@@ -5,9 +5,9 @@ description: Reads the contents of a directory.
 
 # readdir
 
-<SignatureBlock>readdir(path: string, options?: ReaddirOptions): DirEntry[] throws FsError</SignatureBlock>
-
 Reads the contents of a directory and returns an array of `DirEntry` objects.
+
+<SignatureBlock>readdir(path: string, options?: ReaddirOptions): DirEntry[] throws FsError</SignatureBlock>
 
 ## Read options
 
@@ -21,4 +21,6 @@ Reads the contents of a directory and returns an array of `DirEntry` objects.
 
 ## Error handling
 
+::: danger error
 <!-- @include: ../../../.fragments/modules/fs/readdir/error-handling.md -->
+:::

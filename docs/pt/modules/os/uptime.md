@@ -7,13 +7,9 @@ description: Leia o uptime do sistema através do módulo nativo tyrus:os.
 
 `uptime` devolve há quantos segundos o sistema em si foi ligado pela última vez.
 
+<SignatureBlock>uptime(): u64</SignatureBlock>
+
 <!-- @include: ../../../.fragments/modules/os/usage-uptime.md -->
-
-## Assinatura
-
-```tyrus
-uptime(): u64
-```
 
 ::: tip Não é o uptime do processo atual
 Isto é o uptime do sistema, não do programa em execução. Para há quanto tempo o processo atual está rodando, use [`process.uptime()`](../../docs/environment.md).

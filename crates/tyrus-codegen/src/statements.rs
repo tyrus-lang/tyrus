@@ -54,10 +54,10 @@ impl<'ctx> Codegen<'ctx> {
                         transparent_codegen_type(&resolved).clone()
                     {
                         let union_ty = self.union_llvm_type(&variants);
-                        self.entry_alloca(union_ty, name).unwrap()
+                        self.entry_alloca(union_ty, name)?
                     } else {
                         let llvm_ty = self.llvm_type(&resolved);
-                        let alloca = self.entry_alloca(llvm_ty, name).unwrap();
+                        let alloca = self.entry_alloca(llvm_ty, name)?;
                         // An optional binding declared without an initializer
                         // starts empty (absent), represented as a null pointer,
                         // so a read observes absence instead of uninitialized
@@ -70,6 +70,30 @@ impl<'ctx> Codegen<'ctx> {
                                 .const_null();
                             self.builder.build_store(alloca, null).unwrap();
                         }
+                        // A `Map`/`Set` binding is built empty right here, for
+                        // the same reason the optional above starts absent: the
+                        // annotation already says everything the empty value
+                        // needs. `let scores: Map<string, i32>;` names the key
+                        // and the value, so `= Map<string, i32>()` after it only
+                        // repeats the annotation — and repeating it is the kind
+                        // of ceremony that reads as required rather than chosen.
+                        //
+                        // The collection owns a native hash table, so it is
+                        // registered as owned exactly as the explicit
+                        // constructor's result is; scope exit releases it.
+                        match transparent_codegen_type(&resolved).clone() {
+                            Type::Map(key, value) => {
+                                let map = self.emit_new_map(&key, &value, None)?;
+                                self.builder.build_store(alloca, map).unwrap();
+                                self.mark_owned_synchronous_value(name);
+                            }
+                            Type::Set(element) => {
+                                let set = self.emit_new_set(&element, None)?;
+                                self.builder.build_store(alloca, set).unwrap();
+                                self.mark_owned_synchronous_value(name);
+                            }
+                            _ => {}
+                        }
                         alloca
                     };
                     self.store_var(name, alloca, resolved);
@@ -81,7 +105,7 @@ impl<'ctx> Codegen<'ctx> {
                     let alloca = self
                         .async_frame_slot(name)
                         .map(|(slot, _)| slot)
-                        .unwrap_or_else(|| self.entry_alloca(union_ty, name).unwrap());
+                        .map_or_else(|| self.entry_alloca(union_ty, name), Ok)?;
                     let (val, concrete) = if self
                         .expr_type_hint(value)
                         .map(|hint| {
@@ -120,7 +144,7 @@ impl<'ctx> Codegen<'ctx> {
                     let alloca = self
                         .async_frame_slot(name)
                         .map(|(slot, _)| slot)
-                        .unwrap_or_else(|| self.entry_alloca(llvm_ty, name).unwrap());
+                        .map_or_else(|| self.entry_alloca(llvm_ty, name), Ok)?;
                     self.clear_async_frame_local_before_store(fn_val, name, alloca, &ty)?;
                     let val = self.emit_expr_as(value, &ty)?;
                     // A `let`-declared `string` may be reassigned later, and a
@@ -268,7 +292,7 @@ impl<'ctx> Codegen<'ctx> {
                     // a leak and not a second corruption in the same file.
                     let value_is_boxed_here =
                         matches!(transparent_codegen_type(&ty), Type::Optional(_))
-                            && !matches!(value.kind(), ExprKind::Null)
+                            && !matches!(value.kind(), ExprKind::Null | ExprKind::None)
                             && !self
                                 .expr_type_hint(value)
                                 .map(|hint| self.resolve_type(&hint))
@@ -506,7 +530,7 @@ impl<'ctx> Codegen<'ctx> {
                     // entry to find and the box leaks every time.
                     let value_is_boxed_here =
                         matches!(transparent_codegen_type(&target_ty), Type::Optional(_))
-                            && !matches!(value.kind(), ExprKind::Null)
+                            && !matches!(value.kind(), ExprKind::Null | ExprKind::None)
                             && !self
                                 .expr_type_hint(value)
                                 .map(|hint| self.resolve_type(&hint))
@@ -957,7 +981,7 @@ impl<'ctx> Codegen<'ctx> {
                     Some(e) => {
                         if matches!(self.return_types.last(), Some(Type::Void)) {
                             self.emit_expr(e)?;
-                            self.discard_owned_native_result();
+                            self.discard_all_owned_native_results();
                             self.emit_pending_finally(fn_val, false, None)?;
                             if self.current_block_terminated() {
                                 return Ok(());
@@ -995,6 +1019,13 @@ impl<'ctx> Codegen<'ctx> {
                             self.emit_pending_validation_cleanups(None);
                             self.emit_async_cleanup_source_expression(val, expected, e)?;
                             self.emit_owned_closure_cleanups(None)?;
+                            // Like every other `return` path, release any owned
+                            // native temporaries still pending — most notably
+                            // the array of a `for...of` whose iterable is an
+                            // owned native result and whose body returns before
+                            // the loop's exit block (where that array would
+                            // otherwise be released) is ever reached.
+                            self.discard_all_owned_native_results();
                             self.builder.build_return(Some(&owned)).unwrap();
                         } else {
                             self.emit_pending_validation_cleanups(None);
@@ -1039,7 +1070,27 @@ impl<'ctx> Codegen<'ctx> {
                             self.return_types.last(),
                             Some(ty) if matches!(transparent_codegen_type(ty), Type::Optional(_))
                         );
-                        if fn_val.get_name().to_bytes() == b"main" {
+                        let returns_result_void = self.return_types.last().and_then(|ty| {
+                            let Type::Result { success, error } = self.resolve_type(ty) else {
+                                return None;
+                            };
+                            matches!(success.as_ref(), Type::Void).then_some(error)
+                        });
+                        if let Some(error) = returns_result_void {
+                            let variants = vec![Type::Void, (*error).clone()];
+                            let result_ty = self.union_llvm_type(&variants);
+                            let result = result_ty.const_zero();
+                            let result = self
+                                .builder
+                                .build_insert_value(
+                                    result,
+                                    self.context.i8_type().const_zero(),
+                                    0,
+                                    "result.success.void",
+                                )
+                                .map_err(|error| error.to_string())?;
+                            self.builder.build_return(Some(&result)).unwrap();
+                        } else if fn_val.get_name().to_bytes() == b"main" {
                             self.builder
                                 .build_return(Some(&self.context.i32_type().const_zero()))
                                 .unwrap();
@@ -1060,12 +1111,31 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
 
-            StmtKind::Break => {
+            StmtKind::Break(value) => {
                 let target = self
                     .break_targets
                     .last()
-                    .copied()
+                    .cloned()
                     .ok_or("internal: break outside loop or switch")?;
+                if let Some(value_expr) = value {
+                    let (slot, expected) = target
+                        .value_slot
+                        .ok_or("internal: break with a value outside a loop expression")?;
+                    if self.async_owned_value_supported(&expected) {
+                        // The slot outlives the loop body scope, so the value
+                        // stored into it must be an independent owned copy:
+                        // release the source right here instead of letting the
+                        // break's owned-value cleanup sweep a pointer that the
+                        // slot now also holds.
+                        let emitted = self.emit_expr_as(&value_expr, &expected)?;
+                        self.emit_async_clone_value_into(slot, emitted, &expected)?;
+                        self.emit_async_cleanup_source_expression(emitted, &expected, &value_expr)?;
+                    } else {
+                        let emitted = self.emit_expr_as(&value_expr, &expected)?;
+                        self.builder.build_store(slot, emitted).unwrap();
+                        self.transfer_owned_native_return(emitted);
+                    }
+                }
                 if self
                     .async_catch_cleanup_scopes
                     .last()
@@ -1343,6 +1413,15 @@ impl<'ctx> Codegen<'ctx> {
                 }
 
                 let subject = self.emit_expr(expr)?;
+                // Any owned native result the subject expression produced — an
+                // unbound constructor or allocating call inside it — is a
+                // temporary: the subject's own value (an integer, enum or
+                // boolean) is compared by value, so nothing here needs the
+                // allocation after this point. `forget` guards the owned string
+                // subject of `emit_string_switch`, which is compared through a
+                // pointer across the case chain and must outlive this block.
+                self.forget_owned_native_result(subject);
+                self.discard_owned_native_result();
                 let subject_int = subject.into_int_value();
 
                 let end_block = self.context.append_basic_block(fn_val, "switch.end");
@@ -1473,6 +1552,12 @@ impl<'ctx> Codegen<'ctx> {
                 let is_string_match = subject_type == Type::Str;
 
                 let subject = self.emit_expr(expr)?;
+                // The `match` subject has the same contract as a `switch`
+                // subject: owned temporaries inside it are released here, while
+                // a possibly-owned string subject (compared through a pointer
+                // across the arms) is forgotten so it outlives the comparisons.
+                self.forget_owned_native_result(subject);
+                self.discard_owned_native_result();
 
                 let end_block = self.context.append_basic_block(fn_val, "match.end");
                 let parent = self.builder.get_insert_block().unwrap();
@@ -2117,10 +2202,17 @@ impl<'ctx> Codegen<'ctx> {
         body: &[Stmt],
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
-        let i64_type = self.context.i64_type();
-        let index_slot = self.builder.build_alloca(i64_type, "forof_index").unwrap();
+        // Must match `length`'s width, not be hardcoded to i64: on the wasm32
+        // target `length` (extracted from the array struct above) is i32, and
+        // an i64 index here would make `forof_has_next`'s ICmp compare operands
+        // of different widths — invalid LLVM IR, rejected at verification.
+        let index_type = length.get_type();
+        let index_slot = self
+            .builder
+            .build_alloca(index_type, "forof_index")
+            .unwrap();
         self.builder
-            .build_store(index_slot, i64_type.const_zero())
+            .build_store(index_slot, index_type.const_zero())
             .unwrap();
 
         let cond_bb = self.context.append_basic_block(fn_val, "forof.cond");
@@ -2133,7 +2225,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(cond_bb);
         let index = self
             .builder
-            .build_load(i64_type, index_slot, "forof_index_value")
+            .build_load(index_type, index_slot, "forof_index_value")
             .unwrap()
             .into_int_value();
         let has_next = self
@@ -2148,7 +2240,7 @@ impl<'ctx> Codegen<'ctx> {
         self.push_scope();
         let current_index = self
             .builder
-            .build_load(i64_type, index_slot, "forof_current_index")
+            .build_load(index_type, index_slot, "forof_current_index")
             .unwrap()
             .into_int_value();
         let element_slot = unsafe {
@@ -2179,12 +2271,12 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(update_bb);
         let index = self
             .builder
-            .build_load(i64_type, index_slot, "forof_update_index")
+            .build_load(index_type, index_slot, "forof_update_index")
             .unwrap()
             .into_int_value();
         let next = self
             .builder
-            .build_int_add(index, i64_type.const_int(1, false), "forof_next_index")
+            .build_int_add(index, index_type.const_int(1, false), "forof_next_index")
             .unwrap();
         self.builder.build_store(index_slot, next).unwrap();
         self.builder.build_unconditional_branch(cond_bb).unwrap();
@@ -2445,6 +2537,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         let typeof_narrowing = Self::detect_typeof_narrowing(cond);
         let optional_narrowing = Self::detect_optional_presence_narrowing(cond);
+        let result_narrowing = Self::detect_result_narrowing(cond);
         let discriminant_narrowing = Self::detect_discriminant_narrowing(cond);
         let cond_val = if let Some(narrowing) = &discriminant_narrowing {
             self.emit_discriminant_condition(narrowing)?
@@ -2490,6 +2583,15 @@ impl<'ctx> Codegen<'ctx> {
                 self.store_concrete_type(name, concrete);
             }
         }
+        if let Some((name, success_in_then)) = &result_narrowing {
+            if *success_in_then {
+                if let Some(concrete) = self.result_success_type(name) {
+                    self.store_concrete_type(name, concrete);
+                }
+            } else if let Some(concrete) = self.result_error_type(name) {
+                self.store_concrete_type(name, concrete);
+            }
+        }
         if let Some(narrowing) = &discriminant_narrowing {
             if let Some(concrete) = self.discriminant_branch_type(
                 &narrowing.name,
@@ -2517,6 +2619,15 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(else_bb);
         if let Some(else_stmts) = else_block {
             self.push_scope();
+            if let Some((name, success_in_then)) = &result_narrowing {
+                if !*success_in_then {
+                    if let Some(concrete) = self.result_success_type(name) {
+                        self.store_concrete_type(name, concrete);
+                    }
+                } else if let Some(concrete) = self.result_error_type(name) {
+                    self.store_concrete_type(name, concrete);
+                }
+            }
             if let Some((name, type_name, type_in_then)) = &typeof_narrowing {
                 if let Some(concrete) = self.typeof_branch_type(name, type_name, !*type_in_then) {
                     self.store_concrete_type(name, concrete);
@@ -2550,15 +2661,42 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Emits `cond` as an `i1` truth value. An optional condition is truthy when
-    /// present, so it lowers to a null check; anything else is already a boolean.
+    /// Emits `cond` as an `i1` truth value. Optional conditions are truthy when
+    /// present, and Result conditions are truthy for their success variant.
     /// Shared by `if`/`while`/`for`, the ternary condition, `!`, and `&&`/`||`.
     pub(super) fn emit_condition_value(&mut self, cond: &Expr) -> Result<IntValue<'ctx>, String> {
         let value = self.emit_expr(cond)?;
+        // A condition is a boolean test: any owned native result it produced —
+        // an unbound constructor or method call inside the test — is a
+        // temporary by construction, because expression position has no
+        // bindings to hand it to. `if`/`while`/`for`/ternary/`&&`/`||`/`!` all
+        // funnel through here and none of them released such a temporary, so a
+        // `while (BloomFilter(...).contains(...))` leaked its filter handle on
+        // every iteration. Freeing here is dominated: by the time the builder
+        // is at this point the whole condition (including any short-circuit
+        // merge) has been evaluated, and `discard_owned_native_result` is a
+        // no-op when nothing is pending (the ordinary `if (x)` case).
+        self.discard_owned_native_result();
         if matches!(self.expr_type_hint(cond), Some(Type::Optional(_))) {
             return Ok(self
                 .builder
                 .build_is_not_null(value.into_pointer_value(), "optional.is_present")
+                .unwrap());
+        }
+        if matches!(self.expr_type_hint(cond), Some(Type::Result { .. })) {
+            let tag = self
+                .builder
+                .build_extract_value(value.into_struct_value(), 0, "result.condition.tag")
+                .unwrap()
+                .into_int_value();
+            return Ok(self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    self.context.i8_type().const_zero(),
+                    "result.is_success",
+                )
                 .unwrap());
         }
         Ok(value.into_int_value())
@@ -2571,10 +2709,37 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    pub(super) fn detect_result_narrowing(cond: &Expr) -> Option<(String, bool)> {
+        match cond.kind() {
+            ExprKind::Ident(name) => Some((name.clone(), true)),
+            ExprKind::Not(inner) => match inner.kind() {
+                ExprKind::Ident(name) => Some((name.clone(), false)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub(super) fn optional_present_type(&self, name: &str) -> Option<Type> {
         let (_, ty) = self.load_var(name)?;
         match ty {
             Type::Optional(inner) => Some(*inner),
+            _ => None,
+        }
+    }
+
+    pub(super) fn result_success_type(&self, name: &str) -> Option<Type> {
+        let (_, ty) = self.load_var(name)?;
+        match self.resolve_type(&ty) {
+            Type::Result { success, .. } => Some(*success),
+            _ => None,
+        }
+    }
+
+    pub(super) fn result_error_type(&self, name: &str) -> Option<Type> {
+        let (_, ty) = self.load_var(name)?;
+        match self.resolve_type(&ty) {
+            Type::Result { error, .. } => Some(*error),
             _ => None,
         }
     }
@@ -2960,6 +3125,103 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.context.i32_type().const_int(0, false).into())
     }
 
+    /// Emits a `loop` expression. A value-less `loop` is `while true` with
+    /// `cond_bb` looping straight back to the body. A value-producing `loop`
+    /// allocates a slot (zeroed) that every `break value` stores into; the
+    /// break's owned-value cleanup unwinds only the body scope, so the slot's
+    /// payload — owned independently of the body — survives to be loaded here
+    /// after the loop.
+    pub(super) fn emit_loop_expr(
+        &mut self,
+        expr: &Expr,
+        body: &[Stmt],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let current_fn = self
+            .builder
+            .get_insert_block()
+            .and_then(|b| b.get_parent())
+            .ok_or("internal: loop expression outside function")?;
+
+        let cond_bb = self.context.append_basic_block(current_fn, "loop.cond");
+        let body_bb = self.context.append_basic_block(current_fn, "loop.body");
+        let end_bb = self.context.append_basic_block(current_fn, "loop.end");
+
+        let value_type = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty));
+        // Reserved in the entry block, not here. An `alloca` runs every time
+        // control reaches it and its memory is only reclaimed when the function
+        // returns, so a `loop` expression inside an enclosing loop was claiming
+        // a fresh slot per iteration: `const v: i32 = loop { break i; };` under
+        // a three-million-iteration `for` exhausted the stack and died of
+        // SIGSEGV. The store that zeroes the slot stays in the flow, because
+        // each execution of the loop must start from a clean value.
+        let slot = value_type
+            .map(|ty| -> Result<_, String> {
+                let slot = self.entry_alloca(self.llvm_type(&ty), "loop.value")?;
+                self.builder
+                    .build_store(slot, self.llvm_type(&ty).const_zero())
+                    .map_err(|error| error.to_string())?;
+                Ok((slot, ty))
+            })
+            .transpose()?;
+
+        self.builder.build_unconditional_branch(cond_bb).unwrap();
+        self.builder.position_at_end(cond_bb);
+        self.builder.build_unconditional_branch(body_bb).unwrap();
+
+        self.builder.position_at_end(body_bb);
+        self.push_scope();
+        if let Some((slot, ty)) = &slot {
+            self.push_value_loop_control(cond_bb, end_bb, *slot, ty.clone());
+        } else {
+            self.push_loop_control(cond_bb, end_bb);
+        }
+        for stmt in body {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(stmt, current_fn)?;
+        }
+        self.pop_loop_control();
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(cond_bb).unwrap();
+        }
+
+        self.builder.position_at_end(end_bb);
+        match slot {
+            Some((slot, ty)) => {
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(&ty), slot, "loop.value.load")
+                    .map_err(|error| error.to_string())?;
+                // The loaded value is an allocation nobody owns yet, and saying
+                // so here is what keeps it from leaking. `break <value>` stores
+                // an independent *clone* into the slot and releases the source
+                // (see `StmtKind::Break`), precisely so the payload outlives the
+                // body scope — but the registration that would later free it
+                // died with that scope. Whatever binding takes this value now
+                // claims it through the ordinary pending/transfer machinery.
+                //
+                // Without this, `const text: string = loop { break
+                // "value".toUpperCase(); };` leaked its buffer every iteration,
+                // while the same call bound directly leaked nothing: the trip
+                // through the loop's slot was the whole difference.
+                //
+                // `Deep` is the plan the clone earns: it copies every allocable
+                // part, so every allocable part is this value's to release.
+                if self.async_owned_value_supported(&ty) {
+                    self.record_owned_native_result_with(
+                        value,
+                        ty.clone(),
+                        crate::ReleasePlan::Deep,
+                    );
+                }
+                Ok(value)
+            }
+            None => Ok(self.context.i32_type().const_int(0, false).into()),
+        }
+    }
+
     fn emit_string_switch(
         &mut self,
         expr: &Expr,
@@ -2969,6 +3231,13 @@ impl<'ctx> Codegen<'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
         let subject = self.emit_expr(expr)?;
+        // See the numeric `switch` sibling for the rationale: temporaries the
+        // subject produced are released here, while the subject itself — a
+        // possibly-owned string compared across the whole case chain — is
+        // forgotten, not freed, so it survives every comparison and never
+        // lingers as a pending entry.
+        self.forget_owned_native_result(subject);
+        self.discard_owned_native_result();
         let subject_ptr = subject.into_struct_value();
 
         let end_block = self.context.append_basic_block(fn_val, "switch.end");
@@ -3066,8 +3335,20 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<IntValue<'ctx>, String> {
         match pattern {
             MatchPattern::Lit(lit) => {
-                let case_val = self.emit_expr(lit)?;
-                let eq = if is_string_match {
+                let subject_ty = self
+                    .expr_type_hint(subject_expr)
+                    .map(|ty| self.resolve_type(&ty));
+                let is_optional_none_pattern =
+                    matches!(lit.kind(), ExprKind::Null | ExprKind::None)
+                        && subject_ty.as_ref().is_some_and(|ty| {
+                            matches!(transparent_codegen_type(ty), Type::Optional(_))
+                        });
+                let eq = if is_optional_none_pattern {
+                    self.builder
+                        .build_is_null(subject.into_pointer_value(), &format!("match.none.{index}"))
+                        .unwrap()
+                } else if is_string_match {
+                    let case_val = self.emit_expr(lit)?;
                     self.emit_string_equality(
                         subject.into_struct_value(),
                         case_val.into_struct_value(),
@@ -3075,6 +3356,7 @@ impl<'ctx> Codegen<'ctx> {
                     )?
                     .into_int_value()
                 } else {
+                    let case_val = self.emit_expr(lit)?;
                     self.builder
                         .build_int_compare(
                             IntPredicate::EQ,
@@ -3106,17 +3388,95 @@ impl<'ctx> Codegen<'ctx> {
                 let subject_type = self.expr_type_hint(subject_expr).ok_or_else(|| {
                     format!("error: cannot infer type for match binding `{name}`")
                 })?;
-                let resolved_ty = self.resolve_type(&subject_type);
+                let resolved_subject_ty = self.resolve_type(&subject_type);
+                let (resolved_ty, bound_value) =
+                    match transparent_codegen_type(&resolved_subject_ty) {
+                        Type::Optional(inner) => {
+                            let payload_ty = inner.as_ref().clone();
+                            let payload = self
+                                .builder
+                                .build_load(
+                                    self.llvm_type(&payload_ty),
+                                    subject.into_pointer_value(),
+                                    &format!("match.binding.{name}.payload"),
+                                )
+                                .unwrap();
+                            (payload_ty, payload)
+                        }
+                        Type::Result { success, error } => {
+                            let variants = vec![success.as_ref().clone(), error.as_ref().clone()];
+                            let variant_index = index.min(1);
+                            let payload_ty = variants[variant_index].clone();
+                            let slot = self.native_value_slot(
+                                self.llvm_type(&resolved_subject_ty),
+                                subject,
+                                &format!("match.binding.{name}.result"),
+                            )?;
+                            let payload = self.load_union_payload(
+                                &variants,
+                                slot,
+                                &payload_ty,
+                                &format!("match.binding.{name}.payload"),
+                            )?;
+                            (payload_ty, payload)
+                        }
+                        _ => (resolved_subject_ty.clone(), subject),
+                    };
                 let llvm_ty = self.llvm_type(&resolved_ty);
-                let alloca = self.entry_alloca(llvm_ty, name).unwrap();
-                self.builder.build_store(alloca, subject).unwrap();
+                let alloca = self.entry_alloca(llvm_ty, name)?;
+                self.builder.build_store(alloca, bound_value).unwrap();
                 self.store_var(name, alloca, resolved_ty);
 
                 if let Some(guard_expr) = guard {
                     let guard_val = self.emit_expr(guard_expr)?.into_int_value();
-                    Ok(guard_val)
+                    if matches!(
+                        transparent_codegen_type(&resolved_subject_ty),
+                        Type::Result { .. }
+                    ) {
+                        let tag = self
+                            .builder
+                            .build_extract_value(subject.into_struct_value(), 0, "match.result.tag")
+                            .unwrap()
+                            .into_int_value();
+                        let variant = self.context.i8_type().const_int(index.min(1) as u64, false);
+                        let matches_variant = self
+                            .builder
+                            .build_int_compare(
+                                IntPredicate::EQ,
+                                tag,
+                                variant,
+                                "match.result.variant",
+                            )
+                            .unwrap();
+                        Ok(self
+                            .builder
+                            .build_and(matches_variant, guard_val, "match.result.guard")
+                            .unwrap())
+                    } else {
+                        Ok(guard_val)
+                    }
                 } else {
-                    Ok(self.context.bool_type().const_all_ones())
+                    if matches!(
+                        transparent_codegen_type(&resolved_subject_ty),
+                        Type::Result { .. }
+                    ) {
+                        let tag = self
+                            .builder
+                            .build_extract_value(subject.into_struct_value(), 0, "match.result.tag")
+                            .unwrap()
+                            .into_int_value();
+                        Ok(self
+                            .builder
+                            .build_int_compare(
+                                IntPredicate::EQ,
+                                tag,
+                                self.context.i8_type().const_int(index.min(1) as u64, false),
+                                "match.result.variant",
+                            )
+                            .unwrap())
+                    } else {
+                        Ok(self.context.bool_type().const_all_ones())
+                    }
                 }
             }
             MatchPattern::Array(_) => {
@@ -3868,12 +4228,15 @@ impl<'ctx> Codegen<'ctx> {
                     .builder
                     .build_extract_value(issues, 1, "throw.validation.issues.len")
                     .unwrap();
+                // The runtime takes the count as `usize`, which is narrower than
+                // the extracted `i64` on wasm.
+                let count = self.truncate_to_usize(count.into_int_value());
                 let describe = self.declare_libc_fn(
                     "tyrus_validation_error_describe",
                     &[
                         self.string_abi_type(),
                         ptr_ty.into(),
-                        self.context.i64_type().into(),
+                        self.usize_type().into(),
                     ],
                     Some(self.string_abi_type()),
                 );
@@ -3936,6 +4299,37 @@ impl<'ctx> Codegen<'ctx> {
         );
     }
 
+    /// Loop-control push for a `loop` expression: the break target carries the
+    /// slot `break value` stores into, outliving the body scope, so the value
+    /// survives the body's owned-value cleanup.
+    pub(super) fn push_value_loop_control(
+        &mut self,
+        continue_block: BasicBlock<'ctx>,
+        break_block: BasicBlock<'ctx>,
+        value_slot: PointerValue<'ctx>,
+        value_type: Type,
+    ) {
+        let body_scope = self
+            .owned_native_vars
+            .len()
+            .checked_sub(1)
+            .expect("internal: loop control pushed without a body scope");
+        self.loop_stack
+            .push((continue_block, break_block, body_scope));
+        let finally_depth = self.finally_scopes.len();
+        self.break_targets.push(BreakTarget {
+            block: break_block,
+            finally_depth,
+            validation_depth: self.validation_cleanup_scopes.len(),
+            scope_depth: body_scope,
+            value_slot: Some((value_slot, value_type)),
+        });
+        self.break_targets
+            .last_mut()
+            .expect("internal: loop break target was not pushed")
+            .finally_depth = finally_depth;
+    }
+
     pub(super) fn push_loop_control_with_finally_depth(
         &mut self,
         continue_block: BasicBlock<'ctx>,
@@ -3979,6 +4373,7 @@ impl<'ctx> Codegen<'ctx> {
             finally_depth: self.finally_scopes.len(),
             validation_depth: self.validation_cleanup_scopes.len(),
             scope_depth,
+            value_slot: None,
         });
     }
 
@@ -4024,7 +4419,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn emit_pending_finally(
+    pub(super) fn emit_pending_finally(
         &mut self,
         fn_val: FunctionValue<'ctx>,
         for_throw: bool,
@@ -4094,7 +4489,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
     }
 
-    fn emit_pending_validation_cleanups(&self, exiting_loop_depth: Option<usize>) {
+    pub(super) fn emit_pending_validation_cleanups(&self, exiting_loop_depth: Option<usize>) {
         for scope in self.validation_cleanup_scopes.iter().rev() {
             if scope.transferred {
                 continue;
@@ -4319,7 +4714,10 @@ impl<'ctx> Codegen<'ctx> {
             if !transfers_binding
                 && matches!(
                     stmt.kind(),
-                    StmtKind::Return(_) | StmtKind::Throw(_) | StmtKind::Break | StmtKind::Continue
+                    StmtKind::Return(_)
+                        | StmtKind::Throw(_)
+                        | StmtKind::Break(_)
+                        | StmtKind::Continue
                 )
             {
                 if matches!(catch_type, Type::Str) {

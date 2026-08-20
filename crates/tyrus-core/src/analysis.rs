@@ -121,6 +121,10 @@ pub struct DocumentAnalysis {
     pub node_spans: Vec<NodeSpan>,
     pub expression_types: Vec<ExpressionTypeInfo>,
     pub call_sites: Vec<CallSite>,
+    /// Shared semantic facts used by CTFE, diagnostics and editor features.
+    pub comptime_facts: crate::comptime::ComptimeFacts,
+    /// Evaluated values and failures keyed by source wrapper span.
+    pub ctfe: crate::ctfe::CtfeResult,
 }
 
 impl DocumentAnalysis {
@@ -627,7 +631,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                     "check `{name}` before use: `if ({name}) {{ ... }}`"
                 ));
             } else {
-                help.push("check the optional value against `null` before using it".to_string());
+                help.push("check the optional value with `if (value)` before using it".to_string());
             }
         }
         if diagnostic.code == "E0308" {
@@ -970,8 +974,48 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         });
     }
 
+    let comptime_facts = crate::comptime::analyze(&program, source);
+    diagnostics.extend(comptime_facts.diagnostics.iter().map(|diagnostic| {
+        AnalysisDiagnostic {
+            code: diagnostic.code.to_string(),
+            range: diagnostic.span.to_range(),
+            severity: DiagnosticSeverity::Error,
+            message: diagnostic.message.clone(),
+            related: diagnostic
+                .related
+                .iter()
+                .map(|related| AnalysisRelatedInformation {
+                    range: related.span.to_range(),
+                    message: related.message.clone(),
+                })
+                .collect(),
+            help: diagnostic.help.clone(),
+        }
+    }));
+
+    let ctfe = crate::ctfe::evaluate(&program, &comptime_facts);
+    diagnostics.extend(ctfe.diagnostics.iter().map(|diagnostic| {
+        AnalysisDiagnostic {
+            code: diagnostic.code.to_string(),
+            range: diagnostic.span.to_range(),
+            severity: DiagnosticSeverity::Error,
+            message: diagnostic.message.clone(),
+            related: diagnostic
+                .related
+                .iter()
+                .map(|related| AnalysisRelatedInformation {
+                    range: related.span.to_range(),
+                    message: related.message.clone(),
+                })
+                .collect(),
+            help: diagnostic.help.clone(),
+        }
+    }));
+
+    let mut projected_program = program.clone();
+    crate::ctfe::apply_evaluations(&mut projected_program, &ctfe.evaluations);
     let mut checker = BorrowChecker::new();
-    for message in checker.check_program(&program) {
+    for message in checker.check_program(&projected_program) {
         push_checker_diagnostic(
             &mut diagnostics,
             &symbols,
@@ -1001,6 +1045,8 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         node_spans,
         expression_types,
         call_sites,
+        comptime_facts,
+        ctfe,
     }
 }
 
@@ -1276,8 +1322,11 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::Return));
             }
 
-            StmtKind::Break => {
+            StmtKind::Break(value) => {
                 self.seek(|token| matches!(token, Token::Break));
+                if let Some(value) = value {
+                    self.expression(value);
+                }
             }
 
             StmtKind::Continue => {
@@ -1448,16 +1497,16 @@ impl<'a> NodeSpanCollector<'a> {
                 });
                 start = self.last_start();
             }
-            ExprKind::NewRegex { pattern, flags } => {
-                self.seek(|token| matches!(token, Token::New));
+            ExprKind::DecimalLit(value) => {
+                self.seek(|token| matches!(token, Token::DecimalLit(text) if text == value));
                 start = self.last_start();
-                self.expression(pattern);
-                if let Some(flags) = flags {
-                    self.expression(flags);
-                }
             }
+            // Unreachable: `new Regex(...)` no longer parses. The arm stays
+            // only because the AST variant does; see the note on
             ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
-                self.seek(|token| matches!(token, Token::New));
+                self.seek(
+                    |token| matches!(token, Token::Ident(name) if name == "Set" || name == "Map"),
+                );
                 start = self.last_start();
                 if let Some(initial) = initial {
                     self.expression(initial);
@@ -1496,7 +1545,7 @@ impl<'a> NodeSpanCollector<'a> {
                 });
                 start = self.last_start();
             }
-            ExprKind::Null => {
+            ExprKind::Null | ExprKind::None => {
                 self.seek(|token| matches!(token, Token::Null));
                 start = self.last_start();
             }
@@ -1607,6 +1656,7 @@ impl<'a> NodeSpanCollector<'a> {
             | ExprKind::BitNot(inner)
             | ExprKind::Typeof(inner)
             | ExprKind::Await(inner)
+            | ExprKind::Try(inner)
             | ExprKind::Unwrap(inner)
             | ExprKind::Spread(inner) => {
                 self.expression(inner);
@@ -1614,7 +1664,7 @@ impl<'a> NodeSpanCollector<'a> {
             ExprKind::TypeAssert { value, .. } => {
                 self.expression(value);
             }
-            ExprKind::ConstAssert(inner) => {
+            ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {
                 self.expression(inner);
             }
             ExprKind::PrefixIncr(inner)
@@ -1721,6 +1771,12 @@ impl<'a> NodeSpanCollector<'a> {
                     }
                 }
             }
+            ExprKind::Loop { body } => {
+                self.seek(|token| matches!(token, Token::Loop));
+                for statement in body {
+                    self.statement(statement);
+                }
+            }
             ExprKind::In { key, object } => {
                 self.expression(key);
                 self.seek(|token| matches!(token, Token::In));
@@ -1791,10 +1847,13 @@ impl<'a> NodeSpanCollector<'a> {
             | ExprKind::BitNot(inner)
             | ExprKind::Typeof(inner)
             | ExprKind::Await(inner)
+            | ExprKind::Try(inner)
             | ExprKind::Unwrap(inner)
             | ExprKind::Spread(inner) => self.synthetic_expression(inner, range),
             ExprKind::TypeAssert { value, .. } => self.synthetic_expression(value, range),
-            ExprKind::ConstAssert(inner) => self.synthetic_expression(inner, range),
+            ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {
+                self.synthetic_expression(inner, range)
+            }
             ExprKind::PrefixIncr(inner)
             | ExprKind::PrefixDecr(inner)
             | ExprKind::PostfixIncr(inner)
@@ -1833,12 +1892,6 @@ impl<'a> NodeSpanCollector<'a> {
                     self.synthetic_expression(arg, range);
                 }
             }
-            ExprKind::NewRegex { pattern, flags } => {
-                self.synthetic_expression(pattern, range);
-                if let Some(flags) = flags {
-                    self.synthetic_expression(flags, range);
-                }
-            }
             ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 if let Some(initial) = initial {
                     self.synthetic_expression(initial, range);
@@ -1859,6 +1912,11 @@ impl<'a> NodeSpanCollector<'a> {
                     }
                 }
             }
+            ExprKind::Loop { body } => {
+                for statement in body {
+                    self.synthetic_statement(statement, range);
+                }
+            }
             ExprKind::ArrowFn { body, .. } => {
                 for statement in body {
                     self.synthetic_statement(statement, range);
@@ -1877,8 +1935,10 @@ impl<'a> NodeSpanCollector<'a> {
             | ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Ident(_)
             | ExprKind::Topic
             | ExprKind::Borrow { .. } => {}
@@ -1905,7 +1965,12 @@ impl<'a> NodeSpanCollector<'a> {
                 self.synthetic_expression(value, range);
             }
             StmtKind::Return(None) => {}
-            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Break(value) => {
+                if let Some(value) = value {
+                    self.synthetic_expression(value, range);
+                }
+            }
+            StmtKind::Continue => {}
             StmtKind::ArrayDestructure {
                 bindings, value, ..
             }
@@ -2258,9 +2323,9 @@ fn checker_help(
 /// The `expected`/`found` pair of a type mismatch, when both sides are numeric
 /// scalars — the case where `as <type>` is the whole fix.
 fn numeric_mismatch_types(message: &str) -> Option<(String, String)> {
-    const NUMERIC: [&str; 15] = [
+    const NUMERIC: [&str; 16] = [
         "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
-        "f32", "f64", "f128",
+        "f32", "f64", "f128", "decimal",
     ];
     let (_, tail) = message.split_once("expected `")?;
     let (expected, tail) = tail.split_once('`')?;
@@ -3396,7 +3461,7 @@ fn fallback_diagnostic_range(message: &str, tokens: &[SpannedToken]) -> Range<us
             .find(|token| {
                 matches!(
                     token.token,
-                    Token::If | Token::While | Token::For | Token::Do
+                    Token::If | Token::While | Token::Loop | Token::For | Token::Do
                 )
             })
             .map(|token| token.token.clone())
@@ -3419,87 +3484,22 @@ fn locate_unsupported_regex_flag(
     tokens: &[SpannedToken],
 ) -> Option<Range<usize>> {
     let flag = message.split('`').nth(3)?.chars().next()?;
-    tokens
-        .iter()
-        .find_map(|token| {
-            let Token::RegexLit(literal) = &token.token else {
-                return None;
-            };
-            if !literal.flags.contains(flag) {
-                return None;
-            }
-            let text = source.get(token.range.clone())?;
-            let flags_start = text.rfind('/').map(|index| index + 1)?;
-            let relative = text[flags_start..]
-                .char_indices()
-                .find(|(_, character)| *character == flag)
-                .map(|(index, _)| flags_start + index)?;
-            let start = token.range.start + relative;
-            Some(start..start + flag.len_utf8())
-        })
-        .or_else(|| locate_new_regex_string_flag(flag, source, tokens))
-}
-
-fn locate_new_regex_string_flag(
-    flag: char,
-    source: &str,
-    tokens: &[SpannedToken],
-) -> Option<Range<usize>> {
-    for (index, token) in tokens.iter().enumerate() {
-        if !matches!(token.token, Token::New) {
-            continue;
+    tokens.iter().find_map(|token| {
+        let Token::RegexLit(literal) = &token.token else {
+            return None;
+        };
+        if !literal.flags.contains(flag) {
+            return None;
         }
-        if !matches!(
-            tokens.get(index + 1).map(|token| &token.token),
-            Some(Token::Ident(name)) if name == "RegExp"
-        ) {
-            continue;
-        }
-        if !matches!(
-            tokens.get(index + 2).map(|token| &token.token),
-            Some(Token::LParen)
-        ) {
-            continue;
-        }
-
-        let mut depth = 0usize;
-        let mut arg_index = 0usize;
-        for token in &tokens[index + 2..] {
-            match &token.token {
-                Token::LParen => depth += 1,
-                Token::RParen => {
-                    if depth == 1 {
-                        break;
-                    }
-                    depth = depth.saturating_sub(1);
-                }
-                Token::Comma if depth == 1 => arg_index += 1,
-                Token::StringLit(value) if depth == 1 && arg_index == 1 => {
-                    if !value.contains(flag) {
-                        continue;
-                    }
-                    return locate_char_in_string_token(flag, source, token);
-                }
-                _ => {}
-            }
-        }
-    }
-    None
-}
-
-fn locate_char_in_string_token(
-    character: char,
-    source: &str,
-    token: &SpannedToken,
-) -> Option<Range<usize>> {
-    let text = source.get(token.range.clone())?;
-    let body_start = if text.starts_with(['"', '\'']) { 1 } else { 0 };
-    let relative = text[body_start..]
-        .char_indices()
-        .find(|(_, candidate)| *candidate == character)
-        .map(|(index, _)| body_start + index)?;
-    let start = token.range.start + relative;
-    Some(start..start + character.len_utf8())
+        let text = source.get(token.range.clone())?;
+        let flags_start = text.rfind('/').map(|index| index + 1)?;
+        let relative = text[flags_start..]
+            .char_indices()
+            .find(|(_, character)| *character == flag)
+            .map(|(index, _)| flags_start + index)?;
+        let start = token.range.start + relative;
+        Some(start..start + flag.len_utf8())
+    })
 }
 
 pub fn render_diagnostic(path: &Path, source: &str, diagnostic: &AnalysisDiagnostic) -> String {
@@ -4192,7 +4192,12 @@ fn collect_statement(
             collect_expr(value, prototypes, interfaces);
         }
         StmtKind::Return(None) => {}
-        StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::Break(value) => {
+            if let Some(value) = value {
+                collect_expr(value, prototypes, interfaces);
+            }
+        }
+        StmtKind::Continue => {}
         StmtKind::ArrayDestructure {
             bindings, value, ..
         }
@@ -4342,10 +4347,13 @@ fn collect_expr(
         | ExprKind::BitNot(inner)
         | ExprKind::Typeof(inner)
         | ExprKind::Await(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Unwrap(inner)
         | ExprKind::Spread(inner) => collect_expr(inner, prototypes, interfaces),
         ExprKind::TypeAssert { value, .. } => collect_expr(value, prototypes, interfaces),
-        ExprKind::ConstAssert(inner) => collect_expr(inner, prototypes, interfaces),
+        ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {
+            collect_expr(inner, prototypes, interfaces)
+        }
         ExprKind::PrefixIncr(inner)
         | ExprKind::PrefixDecr(inner)
         | ExprKind::PostfixIncr(inner)
@@ -4384,12 +4392,6 @@ fn collect_expr(
                 collect_expr(arg, prototypes, interfaces);
             }
         }
-        ExprKind::NewRegex { pattern, flags } => {
-            collect_expr(pattern, prototypes, interfaces);
-            if let Some(flags) = flags {
-                collect_expr(flags, prototypes, interfaces);
-            }
-        }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
                 collect_expr(initial, prototypes, interfaces);
@@ -4406,6 +4408,7 @@ fn collect_expr(
                 collect_statements(block, prototypes, interfaces);
             }
         }
+        ExprKind::Loop { body } => collect_statements(body, prototypes, interfaces),
         ExprKind::In { key, object } => {
             collect_expr(key, prototypes, interfaces);
             collect_expr(object, prototypes, interfaces);
@@ -4419,8 +4422,10 @@ fn collect_expr(
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => {}

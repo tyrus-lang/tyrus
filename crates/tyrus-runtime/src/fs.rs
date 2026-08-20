@@ -1,5 +1,6 @@
 //! Native filesystem operations for `tyrus:fs`.
 
+use super::abi::FsErrorTaken;
 use super::os::BoxedPayload;
 use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
@@ -36,11 +37,6 @@ macro_rules! fs_error {
 /// Field layout mirrors `FsError` (`crates/tyrus-core/src/builtin_interfaces.rs`)
 /// exactly: `code` and `message`, each a pointer into immutable
 /// process-lifetime storage.
-#[repr(C)]
-pub struct FsErrorTaken {
-    pub code: TyrusString,
-    pub message: TyrusString,
-}
 
 /// Consumes the current thread's pending `tyrus:fs` error, if any, filling
 /// `out`. Leaves `out` untouched when nothing is pending.
@@ -335,7 +331,7 @@ pub struct CpOptionsFfi {
 pub unsafe extern "C" fn tyrus_fs_readdir(
     path: TyrusString,
     options: *const ReaddirOptionsFfi,
-    out: *mut crate::types::TyrusArray,
+    out: *mut crate::abi::TyrusArray,
 ) {
     if out.is_null() {
         return;
@@ -1135,7 +1131,7 @@ fn collect_glob(pattern: &str) -> Vec<TyrusString> {
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_glob(
     pattern: TyrusString,
-    out: *mut crate::types::TyrusStringArray,
+    out: *mut crate::abi::TyrusStringArray,
 ) {
     if out.is_null() {
         return;
@@ -1219,7 +1215,7 @@ fn collect_search(pattern: &str, recursive: bool, max_results: Option<usize>) ->
 pub unsafe extern "C" fn tyrus_fs_search(
     pattern: TyrusString,
     options: *const SearchOptionsFfi,
-    out: *mut crate::types::TyrusStringArray,
+    out: *mut crate::abi::TyrusStringArray,
 ) {
     if out.is_null() {
         return;
@@ -1266,16 +1262,16 @@ pub unsafe extern "C" fn tyrus_fs_search(
 
 #[repr(C)]
 pub struct FsDiffResult {
-    pub added: crate::types::TyrusStringArray,
-    pub removed: crate::types::TyrusStringArray,
-    pub modified: crate::types::TyrusStringArray,
-    pub unchanged: crate::types::TyrusStringArray,
+    pub added: crate::abi::TyrusStringArray,
+    pub removed: crate::abi::TyrusStringArray,
+    pub modified: crate::abi::TyrusStringArray,
+    pub unchanged: crate::abi::TyrusStringArray,
 }
 
-fn collect_string_array(vec: Vec<String>) -> crate::types::TyrusStringArray {
+fn collect_string_array(vec: Vec<String>) -> crate::abi::TyrusStringArray {
     let len = vec.len();
     if len == 0 {
-        return crate::types::TyrusStringArray {
+        return crate::abi::TyrusStringArray {
             data: std::ptr::null(),
             length: 0,
             capacity: 0,
@@ -1283,7 +1279,7 @@ fn collect_string_array(vec: Vec<String>) -> crate::types::TyrusStringArray {
     }
     let ptrs: Vec<TyrusString> = vec.iter().map(|s| alloc_string(s)).collect();
     let data = ptrs.as_ptr();
-    let arr = crate::types::TyrusStringArray {
+    let arr = crate::abi::TyrusStringArray {
         data,
         length: len,
         capacity: len,

@@ -409,7 +409,7 @@ pub unsafe extern "C" fn tyrus_regex_exec(
     // pointer copied into `data` below, so `ptrs` — a plain `Vec<*mut
     // c_char>`, which owns nothing `Drop` cares about — can be dropped
     // normally once its contents are copied out. An earlier version
-    // collected `.as_ptr()` (a borrow) and `mem::forget`'d the whole
+    // collected `.borrow()` (a borrow) and `mem::forget`'d the whole
     // `Vec<CString>` to keep those borrows valid — which also silently
     // leaked the vec's own backing allocation (the `CString` handles
     // themselves, not the bytes they point to), since forgetting skips
@@ -466,7 +466,7 @@ pub unsafe extern "C" fn tyrus_regex_exec_all(
         };
         // `into_raw` transfers ownership of each string's bytes to the raw
         // pointer, so `ptrs` owns nothing `Drop` cares about and needs no
-        // `mem::forget` to stay valid — unlike collecting `.as_ptr()`
+        // `mem::forget` to stay valid — unlike collecting `.borrow()`
         // borrows, which forced forgetting the whole `Vec<CString>` and
         // silently leaked its own backing allocation along with it.
         let ptrs: Vec<TyrusString> = captures
@@ -590,7 +590,7 @@ pub unsafe extern "C" fn tyrus_regex_new(pattern: TyrusString, flags: TyrusStrin
                 }
             }
             other => panic_message(format!(
-                "`RegExp` flag `{other}` is not supported; supported flags are `i`, `m`, `s`, and `x`"
+                "`Regex` flag `{other}` is not supported; supported flags are `i`, `m`, `s`, and `x`"
             )),
         }
     }
@@ -601,7 +601,7 @@ pub unsafe extern "C" fn tyrus_regex_new(pattern: TyrusString, flags: TyrusStrin
     };
     if let Err(error) = regex::Regex::new(&compiled) {
         panic_message(format!(
-            "`RegExp` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
+            "`Regex` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
         ));
     }
     alloc_string(&compiled)
@@ -1238,6 +1238,60 @@ mod tests {
             std::alloc::dealloc(
                 out.data,
                 std::alloc::Layout::from_size_align(size, 1).unwrap(),
+            );
+        }
+    }
+
+    /// Every index in the string API counts characters. Byte indices used to
+    /// leak through: `"héllo".length` answered 6, and slicing across a
+    /// multi-byte character panicked instead of returning the characters.
+    #[test]
+    fn string_indices_count_characters_not_bytes() {
+        let accented = cstr("héllo");
+        let launch = cstr("a🚀b");
+        unsafe {
+            assert_eq!(tyrus_string_len(accented.borrow()), 5);
+            assert_eq!(tyrus_string_len(launch.borrow()), 3);
+
+            assert_eq!(owned(tyrus_string_char_at(accented.borrow(), 1)), "é");
+            assert_eq!(owned(tyrus_string_char_at(launch.borrow(), 1)), "🚀");
+            assert_eq!(owned(tyrus_string_char_at(accented.borrow(), -1)), "o");
+            assert_eq!(tyrus_string_char_code_at(launch.borrow(), 1), '🚀' as i32);
+
+            // The slice that used to panic on a char boundary.
+            assert_eq!(owned(tyrus_string_slice(accented.borrow(), 0, 2)), "hé");
+            assert_eq!(owned(tyrus_string_slice(launch.borrow(), 1, 2)), "🚀");
+            assert_eq!(owned(tyrus_string_slice(accented.borrow(), -2, 5)), "lo");
+            assert_eq!(owned(tyrus_string_substring(accented.borrow(), 1, 3)), "él");
+
+            let l = cstr("l");
+            assert_eq!(tyrus_string_index_of(accented.borrow(), l.borrow(), 0), 2);
+            assert_eq!(
+                tyrus_string_last_index_of(accented.borrow(), l.borrow(), 4),
+                3
+            );
+            let b = cstr("b");
+            assert_eq!(tyrus_string_index_of(launch.borrow(), b.borrow(), 0), 2);
+
+            // Padding counts characters on both sides: the target width and the
+            // pad text.
+            let dot = cstr(".");
+            assert_eq!(
+                owned(tyrus_string_pad_start(accented.borrow(), 7, dot.borrow())),
+                "..héllo"
+            );
+            assert_eq!(
+                owned(tyrus_string_pad_end(launch.borrow(), 5, dot.borrow())),
+                "a🚀b.."
+            );
+            let rocket = cstr("🚀");
+            assert_eq!(
+                owned(tyrus_string_pad_start(
+                    accented.borrow(),
+                    7,
+                    rocket.borrow()
+                )),
+                "🚀🚀héllo"
             );
         }
     }

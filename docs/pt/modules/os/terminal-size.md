@@ -7,14 +7,11 @@ description: Lê as colunas e linhas do terminal através do módulo nativo tyru
 
 `terminalSize` retorna `[colunas, linhas]` do terminal.
 
+<SignatureBlock>terminalSize(): [u16, u16]?</SignatureBlock>
+
+
+
 <!-- @include: ../../../.fragments/modules/os/usage-terminal-size.md -->
-
-## Assinatura
-
-```tyrus
-terminalSize(): [u16, u16]?
-```
-
 ::: tip Ausência é um resultado válido
 Retorna ausente, não um programa abortado, quando a saída padrão não está conectada a um terminal — saída redirecionada por pipe, para um arquivo, ou um processo headless.
 :::

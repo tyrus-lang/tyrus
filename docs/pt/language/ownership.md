@@ -13,7 +13,9 @@ Valores non-Copy como `string` movem em atribuição. O binding original fica in
 
 <!-- @include: ../../.fragments/language/ownership/move-copy.md -->
 
+::: danger error
 <!-- @include: ../../.fragments/language/ownership/moved-value-diagnostic.md -->
+:::
 
 Valores primitivos como `i32`, `i64`, `f32`, `f64` e `boolean` são Copy e continuam utilizáveis depois da atribuição.
 

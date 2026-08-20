@@ -21,7 +21,7 @@ The REPL requires an interactive terminal. It refuses to run in a non-TTY enviro
 
 ### Syntax Highlighting
 
-Code is highlighted in real time as you type, mirroring the classic Monokai color scheme: control keywords and operators in pink/red, types and declaration keywords in cyan, strings and template literals in yellow, numbers in purple, function calls in green, identifiers in off-white, and comments in olive-gray.
+Code is highlighted in real time as you type, mirroring the classic Monokai color scheme: control keywords, operators and most other keywords in pink/red, storage/type keywords (`const`, `let`, primitive types, `interface`/`enum`/`type`, `=>`) in cyan, strings and template literals in yellow, numbers and booleans in purple, function calls in green, identifiers in off-white, and comments in gray.
 
 ### Auto-Completion
 

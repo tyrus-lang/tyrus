@@ -611,6 +611,31 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         },
         Type::Map(_, _) => Some(map_completion_items()),
         Type::Set(_) => Some(set_completion_items()),
+        Type::BinaryHeap(_) => Some(binary_heap_completion_items()),
+        Type::BinomialHeap(_) => Some(binomial_heap_completion_items()),
+        Type::UnionFind(_) => Some(union_find_completion_items()),
+        Type::Counter(_) => Some(counter_completion_items()),
+        Type::Deque(_) => Some(deque_completion_items()),
+        Type::FenwickTree => Some(fenwick_tree_completion_items()),
+        Type::SegmentTree => Some(segment_tree_completion_items()),
+        Type::SparseTable => Some(sparse_table_completion_items()),
+        Type::SegmentTreeLazy => Some(segment_tree_lazy_completion_items()),
+        Type::BitSet => Some(bit_set_completion_items()),
+        Type::LinkedList(_) => Some(linked_list_completion_items()),
+        Type::DoubleLinkedList(_) => Some(double_linked_list_completion_items()),
+        Type::AvlTree(_) => Some(avl_tree_completion_items()),
+        Type::RedBlackTree(_) => Some(red_black_tree_completion_items()),
+        Type::SplayTree(_) => Some(splay_tree_completion_items()),
+        Type::Treap(_) => Some(treap_completion_items()),
+        Type::SortedSet(_) => Some(sorted_set_completion_items()),
+        Type::SkipList(_) => Some(skip_list_completion_items()),
+        Type::SortedMap(_, _) => Some(sorted_map_completion_items()),
+        Type::Trie => Some(trie_completion_items()),
+        Type::BloomFilter => Some(bloom_filter_completion_items()),
+        Type::SuffixTree => Some(suffix_tree_completion_items()),
+        Type::Lca => Some(lca_completion_items()),
+        Type::Hld => Some(hld_completion_items()),
+        Type::Centroid => Some(centroid_completion_items()),
         Type::Str => Some(string_completion_items()),
         Type::Char => Some(char_completion_items()),
         Type::Regex => Some(regex_completion_items()),
@@ -750,6 +775,140 @@ fn parse_completion_type(source: &str) -> Option<Type> {
         return Some(Type::Set(Box::new(element)));
     }
     if let Some(inner) = source
+        .strip_prefix("BinaryHeap<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::BinaryHeap(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("BinomialHeap<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::BinomialHeap(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("UnionFind<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::UnionFind(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("Counter<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::Counter(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("Deque<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::Deque(Box::new(element)));
+    }
+    if source.trim() == "FenwickTree" {
+        return Some(Type::FenwickTree);
+    }
+    if source.trim() == "SegmentTree" {
+        return Some(Type::SegmentTree);
+    }
+    if source.trim() == "SparseTable" {
+        return Some(Type::SparseTable);
+    }
+    if source.trim() == "SegmentTreeLazy" {
+        return Some(Type::SegmentTreeLazy);
+    }
+    if source.trim() == "BitSet" {
+        return Some(Type::BitSet);
+    }
+    if source.trim() == "Trie" {
+        return Some(Type::Trie);
+    }
+    if source.trim() == "SuffixTree" {
+        return Some(Type::SuffixTree);
+    }
+    if source.trim() == "Lca" {
+        return Some(Type::Lca);
+    }
+    if source.trim() == "Hld" {
+        return Some(Type::Hld);
+    }
+    if source.trim() == "Centroid" {
+        return Some(Type::Centroid);
+    }
+    if source.trim() == "BloomFilter" {
+        return Some(Type::BloomFilter);
+    }
+    if let Some(inner) = source
+        .strip_prefix("LinkedList<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::LinkedList(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("DoubleLinkedList<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::DoubleLinkedList(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("AvlTree<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::AvlTree(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("RedBlackTree<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::RedBlackTree(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("SplayTree<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::SplayTree(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("Treap<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::Treap(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("SortedSet<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::SortedSet(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("SkipList<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::SkipList(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("SortedMap<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        if let Some((key, value)) = inner.split_once(',') {
+            let key_ty = parse_completion_type(key.trim()).unwrap_or(Type::Unknown);
+            let value_ty = parse_completion_type(value.trim()).unwrap_or(Type::Unknown);
+            return Some(Type::SortedMap(Box::new(key_ty), Box::new(value_ty)));
+        }
+    }
+    if let Some(inner) = source
         .strip_prefix("Promise<")
         .and_then(|value| value.strip_suffix('>'))
     {
@@ -777,8 +936,9 @@ fn parse_completion_type(source: &str) -> Option<Type> {
         "f32" => Type::F32,
         "f64" => Type::F64,
         "f128" => Type::F128,
+        "decimal" => Type::Decimal,
         "boolean" => Type::Bool,
-        "RegExp" => Type::Regex,
+        "Regex" => Type::Regex,
         "string" => Type::Str,
         "void" => Type::Void,
         "unknown" => Type::Unknown,
@@ -901,7 +1061,7 @@ pub(super) fn keyword_completion_items() -> Vec<CompletionItem> {
             ("async", "async function marker"),
             ("await", "await a Promise<T>"),
             ("new", "constructor expression"),
-            ("null", "null literal"),
+            ("None", "explicit optional absence"),
             ("true", "boolean literal"),
             ("false", "boolean literal"),
         ]
@@ -960,12 +1120,14 @@ pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
         ("f32", "32-bit floating-point number"),
         ("f64", "64-bit floating-point number"),
         ("f128", "128-bit floating-point number"),
+        ("decimal", "bounded base-ten decimal number"),
         ("boolean", "boolean type"),
         ("string", "UTF-8 string"),
         ("void", "no return value"),
         ("unknown", "top type"),
         ("never", "bottom type"),
         ("Array", "generic array type"),
+        ("Result", "success-or-error result type"),
         ("Promise", "native async result type"),
         ("Error", "native asynchronous error type"),
         (
@@ -987,6 +1149,21 @@ pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
 
     items.extend(declared_type_completion_items(source));
     items
+}
+
+pub(super) fn global_builtin_completion_items() -> Vec<CompletionItem> {
+    vec![CompletionItem {
+        label: "parseDecimal".to_string(),
+        kind: Some(CompletionItemKind::FUNCTION),
+        detail: Some("(text: string) => decimal?".to_string()),
+        documentation: Some(Documentation::String(
+            "Parses a complete base-ten decimal string and returns absence when the text is invalid or outside the decimal range.".to_string(),
+        )),
+        insert_text: Some("parseDecimal(${1:text})".to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some("0_function_parseDecimal".to_string()),
+        ..CompletionItem::default()
+    }]
 }
 
 pub(super) fn validator_completion_items(
@@ -1771,6 +1948,297 @@ pub(super) fn set_completion_items() -> Vec<CompletionItem> {
     items
 }
 
+fn algorithm_completion_items(methods: &[(&str, &str, &[&str])]) -> Vec<CompletionItem> {
+    methods
+        .iter()
+        .map(|(name, detail, parameters)| {
+            let mut item = CompletionItem {
+                label: (*name).to_string(),
+                kind: Some(CompletionItemKind::METHOD),
+                detail: Some((*detail).to_string()),
+                ..CompletionItem::default()
+            };
+            apply_function_snippet(
+                &mut item,
+                name,
+                &parameters
+                    .iter()
+                    .map(|value| (*value).to_string())
+                    .collect::<Vec<_>>(),
+            );
+            item
+        })
+        .collect()
+}
+
+pub(super) fn binary_heap_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("push", "(item: T) => void", &["item"]),
+        ("pop", "() => T?", &[]),
+        ("peek", "() => T?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+pub(super) fn binomial_heap_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("push", "(item: T) => void", &["item"]),
+        ("pop", "() => T?", &[]),
+        ("peek", "() => T?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+pub(super) fn union_find_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("find", "(x: T) => T", &["x"]),
+        ("union", "(x: T, y: T) => boolean", &["x", "y"]),
+        ("connected", "(x: T, y: T) => boolean", &["x", "y"]),
+        ("setCount", "() => usize", &[]),
+    ])
+}
+
+pub(super) fn counter_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("add", "(item: T, count?: i32) => void", &["item", "count"]),
+        (
+            "remove",
+            "(item: T, count?: i32) => void",
+            &["item", "count"],
+        ),
+        ("count", "(item: T) => i32", &["item"]),
+        ("mostCommon", "(k: usize) => [T, i32][]", &["k"]),
+        ("total", "() => i32", &[]),
+        ("unique", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+pub(super) fn deque_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("pushFront", "(item: T) => void", &["item"]),
+        ("pushBack", "(item: T) => void", &["item"]),
+        ("popFront", "() => T?", &[]),
+        ("popBack", "() => T?", &[]),
+        ("peekFront", "() => T?", &[]),
+        ("peekBack", "() => T?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+pub(super) fn fenwick_tree_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        (
+            "add",
+            "(index: usize, delta: i32) => void",
+            &["index", "delta"],
+        ),
+        ("sum", "(index: usize) => i32", &["index"]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+    ])
+}
+
+pub(super) fn segment_tree_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        (
+            "update",
+            "(index: usize, value: i32) => void",
+            &["index", "value"],
+        ),
+        ("query", "(from: usize, to: usize) => i32", &["from", "to"]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+    ])
+}
+
+pub(super) fn segment_tree_lazy_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        (
+            "updateRange",
+            "(from: usize, to: usize, delta: i32) => void",
+            &["from", "to", "delta"],
+        ),
+        ("query", "(from: usize, to: usize) => i32", &["from", "to"]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+    ])
+}
+
+pub(super) fn sparse_table_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("query", "(from: usize, to: usize) => i32", &["from", "to"]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+    ])
+}
+
+pub(super) fn bit_set_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        (
+            "set",
+            "(index: usize, value?: boolean) => void",
+            &["index", "value"],
+        ),
+        ("flip", "(index: usize) => void", &["index"]),
+        ("clear", "() => void", &[]),
+        ("get", "(index: usize) => boolean", &["index"]),
+        ("count", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("isSubset", "(other: BitSet) => boolean", &["other"]),
+        ("isSuperset", "(other: BitSet) => boolean", &["other"]),
+        ("union", "(other: BitSet) => BitSet", &["other"]),
+        ("intersection", "(other: BitSet) => BitSet", &["other"]),
+        ("difference", "(other: BitSet) => BitSet", &["other"]),
+        ("complement", "() => BitSet", &[]),
+    ])
+}
+
+pub(super) fn trie_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("insert", "(word: string) => void", &["word"]),
+        ("search", "(word: string) => boolean", &["word"]),
+        ("startsWith", "(prefix: string) => boolean", &["prefix"]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+pub(super) fn suffix_tree_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[("getSuffixArray", "() => usize[]", &[])])
+}
+
+pub(super) fn lca_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[("query", "(u: usize, v: usize) => usize", &["u", "v"])])
+}
+
+pub(super) fn hld_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        (
+            "queryPath",
+            "(u: usize, v: usize) => [usize, usize][]",
+            &["u", "v"],
+        ),
+        ("position", "(v: usize) => usize", &["v"]),
+        ("head", "(v: usize) => usize", &["v"]),
+    ])
+}
+
+pub(super) fn centroid_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("parentOf", "(v: usize) => usize?", &["v"]),
+        ("depth", "(v: usize) => usize", &["v"]),
+    ])
+}
+
+pub(super) fn bloom_filter_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("insert", "(key: string) => void", &["key"]),
+        ("contains", "(key: string) => boolean", &["key"]),
+    ])
+}
+
+pub(super) fn linked_list_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("pushFront", "(item: T) => void", &["item"]),
+        ("pushBack", "(item: T) => void", &["item"]),
+        ("popFront", "() => T?", &[]),
+        ("popBack", "() => T?", &[]),
+        ("front", "() => T?", &[]),
+        ("back", "() => T?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+pub(super) fn double_linked_list_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("pushFront", "(item: T) => void", &["item"]),
+        ("pushBack", "(item: T) => void", &["item"]),
+        ("popFront", "() => T?", &[]),
+        ("popBack", "() => T?", &[]),
+        ("front", "() => T?", &[]),
+        ("back", "() => T?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+fn ordered_tree_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("insert", "(item: T) => void", &["item"]),
+        ("contains", "(item: T) => boolean", &["item"]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+    ])
+}
+
+pub(super) fn avl_tree_completion_items() -> Vec<CompletionItem> {
+    ordered_tree_completion_items()
+}
+
+pub(super) fn red_black_tree_completion_items() -> Vec<CompletionItem> {
+    ordered_tree_completion_items()
+}
+
+pub(super) fn splay_tree_completion_items() -> Vec<CompletionItem> {
+    ordered_tree_completion_items()
+}
+
+pub(super) fn treap_completion_items() -> Vec<CompletionItem> {
+    ordered_tree_completion_items()
+}
+
+pub(super) fn sorted_set_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("insert", "(item: T) => boolean", &["item"]),
+        ("remove", "(item: T) => boolean", &["item"]),
+        ("contains", "(item: T) => boolean", &["item"]),
+        ("min", "() => T?", &[]),
+        ("max", "() => T?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+pub(super) fn skip_list_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("insert", "(item: T) => boolean", &["item"]),
+        ("remove", "(item: T) => boolean", &["item"]),
+        ("contains", "(item: T) => boolean", &["item"]),
+        ("min", "() => T?", &[]),
+        ("max", "() => T?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+pub(super) fn sorted_map_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("set", "(key: K, value: V) => void", &["key", "value"]),
+        ("get", "(key: K) => V?", &["key"]),
+        ("has", "(key: K) => boolean", &["key"]),
+        ("delete", "(key: K) => boolean", &["key"]),
+        ("min", "() => K?", &[]),
+        ("max", "() => K?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
 pub(super) fn char_completion_items() -> Vec<CompletionItem> {
     let mut items = [
         ("toUpperCase", "() => char", &[][..]),
@@ -1829,21 +2297,21 @@ pub(super) fn string_completion_items() -> Vec<CompletionItem> {
         ("trimEnd", "() => string", &[][..]),
         ("toLowerCase", "() => string", &[][..]),
         ("toUpperCase", "() => string", &[][..]),
-        ("match", "(pattern: RegExp) => string[]?", &["pattern"][..]),
+        ("match", "(pattern: Regex) => string[]?", &["pattern"][..]),
         (
             "matchAll",
-            "(pattern: RegExp) => string[][]?",
+            "(pattern: Regex) => string[][]?",
             &["pattern"][..],
         ),
-        ("search", "(pattern: RegExp) => i32", &["pattern"][..]),
+        ("search", "(pattern: Regex) => i32", &["pattern"][..]),
         (
             "split",
-            "(separator: string | RegExp) => string[]",
+            "(separator: string | Regex) => string[]",
             &["separator"][..],
         ),
         (
             "replace",
-            "(search: string | RegExp, replacement: string) => string",
+            "(search: string | Regex, replacement: string) => string",
             &["search", "replacement"][..],
         ),
         ("repeat", "(count: i64) => string", &["count"][..]),

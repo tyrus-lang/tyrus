@@ -1,4 +1,4 @@
-use crate::ast::FloatLiteral;
+use crate::ast::{DecimalLiteral, FloatLiteral, Type};
 use logos::Logos;
 use std::ops::Range;
 
@@ -146,6 +146,83 @@ fn decode_float(s: &str) -> Result<FloatLiteral, ()> {
     Ok(FloatLiteral::new(value, s))
 }
 
+fn decode_decimal(s: &str) -> Result<DecimalLiteral, ()> {
+    let text = s.strip_suffix(['d', 'D']).ok_or(())?;
+    if text.is_empty() {
+        return Err(());
+    }
+    Ok(DecimalLiteral::new(text.replace('_', "")))
+}
+
+fn numeric_suffix(s: &str) -> Option<(&str, Type)> {
+    const SUFFIXES: &[(&str, Type)] = &[
+        ("u8", Type::U8),
+        ("u16", Type::U16),
+        ("u32", Type::U32),
+        ("u64", Type::U64),
+        ("u128", Type::U128),
+        ("usize", Type::Usize),
+        ("i8", Type::I8),
+        ("i16", Type::I16),
+        ("i32", Type::I32),
+        ("i64", Type::I64),
+        ("i128", Type::I128),
+        ("isize", Type::Isize),
+        ("f32", Type::F32),
+        ("f64", Type::F64),
+        ("f128", Type::F128),
+    ];
+    SUFFIXES
+        .iter()
+        .find_map(|(suffix, ty)| s.strip_suffix(suffix).map(|value| (value, ty.clone())))
+}
+
+fn decode_typed_int(s: &str) -> Result<(i128, Type), ()> {
+    let (value, ty) = numeric_suffix(s).ok_or(())?;
+    if matches!(ty, Type::F32 | Type::F64 | Type::F128) {
+        return Err(());
+    }
+    let value = if value.starts_with("0x") || value.starts_with("0X") {
+        decode_hex(value)
+    } else if value.starts_with("0b") || value.starts_with("0B") {
+        decode_binary(value)
+    } else if value.starts_with("0o") || value.starts_with("0O") {
+        decode_octal(value)
+    } else {
+        decode_grouped_decimal(value)?
+    };
+    Ok((value, ty))
+}
+
+fn decode_typed_uint(s: &str) -> Result<(u128, Type), ()> {
+    let (value, ty) = numeric_suffix(s).ok_or(())?;
+    if !matches!(
+        ty,
+        Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128 | Type::Usize
+    ) {
+        return Err(());
+    }
+    let value = value.replace('_', "");
+    let value = if value.starts_with("0x") || value.starts_with("0X") {
+        u128::from_str_radix(&value[2..], 16).map_err(|_| ())?
+    } else if value.starts_with("0b") || value.starts_with("0B") {
+        u128::from_str_radix(&value[2..], 2).map_err(|_| ())?
+    } else if value.starts_with("0o") || value.starts_with("0O") {
+        u128::from_str_radix(&value[2..], 8).map_err(|_| ())?
+    } else {
+        value.parse::<u128>().map_err(|_| ())?
+    };
+    Ok((value, ty))
+}
+
+fn decode_typed_float(s: &str) -> Result<(FloatLiteral, Type), ()> {
+    let (value, ty) = numeric_suffix(s).ok_or(())?;
+    if !matches!(ty, Type::F32 | Type::F64 | Type::F128) {
+        return Err(());
+    }
+    Ok((decode_float(value)?, ty))
+}
+
 fn valid_digit_separators(digits: &str, group_size: usize) -> bool {
     if digits.starts_with('_') || digits.ends_with('_') || digits.contains("__") {
         return false;
@@ -262,6 +339,9 @@ pub enum Token {
     #[token("const")]
     Const,
 
+    #[token("comptime")]
+    Comptime,
+
     #[token("let")]
     Let,
 
@@ -276,6 +356,9 @@ pub enum Token {
 
     #[token("while")]
     While,
+
+    #[token("loop")]
+    Loop,
 
     #[token("for")]
     For,
@@ -364,6 +447,9 @@ pub enum Token {
     #[token("null")]
     Null,
 
+    #[token("None")]
+    None,
+
     // ── Types ────────────────────────────────────────────────────────────────
     #[token("i8")]
     TyI8,
@@ -410,6 +496,9 @@ pub enum Token {
     #[token("f128")]
     TyF128,
 
+    #[token("decimal")]
+    TyDecimal,
+
     #[token("char")]
     TyChar,
 
@@ -431,10 +520,19 @@ pub enum Token {
     #[token("readonly")]
     Readonly,
 
-    #[token("new")]
-    New,
-
     // ── Literals ─────────────────────────────────────────────────────────────
+    #[regex(r"(?:[0-9](?:_?[0-9])*\.[0-9](?:_?[0-9])*(?:[eE][+-]?[0-9](?:_?[0-9])*)?|[0-9](?:_?[0-9])*[eE][+-]?[0-9](?:_?[0-9])*|[0-9](?:_?[0-9])*)[dD]", |lex| decode_decimal(lex.slice()))]
+    DecimalLit(DecimalLiteral),
+
+    #[regex(r"(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*)u(?:8|16|32|64|128|size)", |lex| decode_typed_uint(lex.slice()))]
+    TypedUIntLit((u128, Type)),
+
+    #[regex(r"(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*)i(?:8|16|32|64|128|size)", |lex| decode_typed_int(lex.slice()))]
+    TypedIntLit((i128, Type)),
+
+    #[regex(r"[0-9]+\.[0-9]+(?:[eE][+-]?[0-9]+)?f(?:32|64|128)|[0-9]+[eE][+-]?[0-9]+f(?:32|64|128)", |lex| decode_typed_float(lex.slice()))]
+    TypedFloatLit((FloatLiteral, Type)),
+
     #[regex(r"[0-9]+\.[0-9]+(?:[eE][+-]?[0-9]+)?", |lex| decode_float(lex.slice()))]
     #[regex(r"[0-9]+[eE][+-]?[0-9]+", |lex| decode_float(lex.slice()))]
     FloatLit(FloatLiteral),
@@ -681,6 +779,55 @@ pub fn lex(source: &str) -> Result<Vec<Token>, LexError> {
         .collect())
 }
 
+fn scan_multiline_string_literal(source: &str, start: usize) -> Option<(Token, usize)> {
+    if !source[start..].starts_with("\"\"\"") {
+        return None;
+    }
+    let mut end = start + 3;
+    while end < source.len() {
+        if source[end..].starts_with("\"\"\"") {
+            let raw = &source[start + 3..end];
+            let dedented = dedent_multiline_raw(raw);
+            return Some((Token::StringLit(dedented), end + 3));
+        }
+        end += 1;
+    }
+    None
+}
+
+/// Dedents the raw text captured between a `"""` opening and closing
+/// delimiter. The line directly before the closing delimiter is never part
+/// of the string's content: it only carries the indentation (the dedent
+/// margin) that gets stripped from every other line. That margin is read
+/// from `raw` itself, not from the closing delimiter's position in the
+/// surrounding source, so trailing code after the string cannot skew it.
+fn dedent_multiline_raw(raw: &str) -> String {
+    let (body, closing_line) = match raw.rfind('\n') {
+        Some(idx) => (&raw[..idx], &raw[idx + 1..]),
+        None => (raw, ""),
+    };
+    let closing_indent = closing_line.chars().take_while(|c| *c == ' ').count();
+
+    if body.is_empty() {
+        return String::new();
+    }
+
+    let mut lines = body.split('\n').peekable();
+    if lines.peek().is_some_and(|line| line.trim().is_empty()) {
+        lines.next();
+    }
+
+    let mut result = String::new();
+    for line in lines {
+        let spaces = line.chars().take_while(|c| *c == ' ').count();
+        let to_remove = spaces.min(closing_indent);
+        result.push_str(&line[to_remove..]);
+        result.push('\n');
+    }
+    result.pop();
+    result
+}
+
 pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError> {
     let mut lexer = Token::lexer(source).spanned().peekable();
     let mut tokens = Vec::new();
@@ -693,6 +840,31 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError>
         }
         match result {
             Ok(token) => {
+                match token {
+                    Token::StringLit(ref s)
+                        if s.is_empty()
+                            && source
+                                .get(range.start..)
+                                .is_some_and(|rest| rest.starts_with("\"\"\"")) =>
+                    {
+                        let Some((token, end)) = scan_multiline_string_literal(source, range.start)
+                        else {
+                            return Err(LexError {
+                                range: range.start..source.len(),
+                            });
+                        };
+                        tokens.push((token, range.start..end));
+                        cursor = end;
+                        while lexer
+                            .peek()
+                            .is_some_and(|(_, next_range)| next_range.start < end)
+                        {
+                            lexer.next();
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
                 if matches!(token, Token::Slash)
                     && can_start_regex_literal(tokens.last().map(|(token, _)| token))
                 {
@@ -707,6 +879,16 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError>
                         cursor = end;
                         continue;
                     }
+                }
+                if matches!(token, Token::IntLit(_) | Token::FloatLit(_))
+                    && source
+                        .get(range.end..)
+                        .and_then(|rest| rest.chars().next())
+                        .is_some_and(|character| character.is_ascii_alphabetic())
+                {
+                    return Err(LexError {
+                        range: range.start..range.end + 1,
+                    });
                 }
                 cursor = range.end;
                 tokens.push((token, range));

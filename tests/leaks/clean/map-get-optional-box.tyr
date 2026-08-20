@@ -24,7 +24,7 @@
 // bound optional payload elsewhere in this file, not the narrower `Value`
 // used only for a bare literal's own box.
 const conditional = (present: boolean): i32 => {
-    const shared = new Map<string, i32>();
+    const shared = Map<string, i32>();
     shared.set("a", 1);
     if (present) {
         return shared.get("a") ?? -1;

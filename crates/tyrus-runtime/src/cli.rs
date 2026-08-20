@@ -158,7 +158,7 @@ fn alloc(value: &str) -> TyrusString {
     crate::strings::alloc_string(&value)
 }
 
-/// Builds a validator from an optional `pattern` (a normalized RegExp string,
+/// Builds a validator from an optional `pattern` (a normalized Regex string,
 /// already validated at compile time) and its custom message. `None` when no
 /// pattern is set. The prompt re-asks until the input matches.
 unsafe fn pattern_validator(

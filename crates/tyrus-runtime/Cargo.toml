@@ -10,6 +10,11 @@ description = "Native runtime services for Tyrus programs."
 crate-type = ["rlib", "staticlib"]
 
 [features]
+default = ["os-entropy"]
+# Randomness backed by the operating system. The WASM runtime reuses this
+# crate's pure modules but has no entropy source, so it compiles them with the
+# feature off and gets the deterministic fallback instead.
+os-entropy = []
 fuzzing = []
 benchmarking = []
 # Additive opt-out from the mimalloc global allocator, so a top-level `cargo build
@@ -20,6 +25,7 @@ system-allocator = []
 
 [dependencies]
 tyrus-temporal-data = { path = "../tyrus-temporal-data" }
+tyrus-decimal = { path = "../tyrus-decimal" }
 age.workspace = true
 arboard.workspace = true
 axum.workspace = true
@@ -86,5 +92,15 @@ required-features = ["benchmarking"]
 
 [[bench]]
 name = "crypto_scalability"
+harness = false
+required-features = ["benchmarking"]
+
+[[bench]]
+name = "array_utils"
+harness = false
+required-features = ["benchmarking"]
+
+[[bench]]
+name = "decimal"
 harness = false
 required-features = ["benchmarking"]

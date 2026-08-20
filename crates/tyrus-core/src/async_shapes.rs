@@ -14,12 +14,6 @@ pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a 
             collect_await_expressions(dependency, awaits);
             awaits.push(expression);
         }
-        ExprKind::NewRegex { pattern, flags } => {
-            collect_await_expressions(pattern, awaits);
-            if let Some(flags) = flags {
-                collect_await_expressions(flags, awaits);
-            }
-        }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
                 collect_await_expressions(initial, awaits);
@@ -82,9 +76,11 @@ pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a 
         | ExprKind::PostfixDecr(inner)
         | ExprKind::Unwrap(inner)
         | ExprKind::Typeof(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => collect_await_expressions(inner, awaits),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => collect_await_expressions(inner, awaits),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -113,14 +109,17 @@ pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a 
             }
         }
         ExprKind::If { cond, .. } => collect_await_expressions(cond, awaits),
-        ExprKind::ArrowFn { .. }
+        ExprKind::Loop { .. }
+        | ExprKind::ArrowFn { .. }
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => {}
@@ -130,11 +129,7 @@ pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a 
 pub fn async_expression_children(expression: &Expr) -> Vec<&Expr> {
     match expression.kind() {
         ExprKind::Await(dependency) => vec![dependency],
-        ExprKind::NewRegex { pattern, flags } => {
-            let mut children = vec![pattern.as_ref()];
-            children.extend(flags.as_deref());
-            children
-        }
+        ExprKind::Try(inner) => vec![inner],
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             initial.as_deref().into_iter().collect()
         }
@@ -173,7 +168,8 @@ pub fn async_expression_children(expression: &Expr) -> Vec<&Expr> {
         | ExprKind::Typeof(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => vec![inner],
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => vec![inner],
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -190,14 +186,17 @@ pub fn async_expression_children(expression: &Expr) -> Vec<&Expr> {
             children
         }
         ExprKind::If { cond, .. } => vec![cond],
-        ExprKind::ArrowFn { .. }
+        ExprKind::Loop { .. }
+        | ExprKind::ArrowFn { .. }
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => Vec::new(),
@@ -255,6 +254,7 @@ pub fn async_prefix_requires_storage(expression: &Expr) -> bool {
             | ExprKind::FloatLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Ident(_)
             | ExprKind::Topic
     )
@@ -263,8 +263,6 @@ pub fn async_prefix_requires_storage(expression: &Expr) -> bool {
 pub fn first_await_expression(expression: &Expr) -> Option<&Expr> {
     match expression.kind() {
         ExprKind::Await(_) => Some(expression),
-        ExprKind::NewRegex { pattern, flags } => first_await_expression(pattern)
-            .or_else(|| flags.as_deref().and_then(first_await_expression)),
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             initial.as_deref().and_then(first_await_expression)
         }
@@ -308,9 +306,11 @@ pub fn first_await_expression(expression: &Expr) -> Option<&Expr> {
         | ExprKind::PostfixDecr(inner)
         | ExprKind::Unwrap(inner)
         | ExprKind::Typeof(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => first_await_expression(inner),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => first_await_expression(inner),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -327,14 +327,17 @@ pub fn first_await_expression(expression: &Expr) -> Option<&Expr> {
             first_await_expression(callee).or_else(|| args.iter().find_map(first_await_expression))
         }
         ExprKind::If { cond, .. } => first_await_expression(cond),
+        ExprKind::Loop { .. } => None,
         ExprKind::ArrowFn { .. } => None,
         ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => None,

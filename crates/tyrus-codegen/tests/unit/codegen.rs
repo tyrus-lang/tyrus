@@ -12,6 +12,276 @@ fn compile_error(source: &str) -> String {
 }
 
 #[test]
+fn declaration_only_program_emits_a_no_op_main() {
+    let source = r#"
+        function runGraphExamples(): void {
+            console.log("graph examples");
+        }
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-declaration-only-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+
+    compile(
+        &program,
+        "declaration_only",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("define i32 @main()"), "{ir}");
+    assert!(ir.contains("ret i32 0"), "{ir}");
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_net_ip_address_parser_with_optional_owned_object_result() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-ip-address-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { IpAddress, parseIpAddress } from "tyrus:net";
+            import { SocketAddress, parseSocketAddress } from "tyrus:net";
+            function main(): void {
+                const value: IpAddress? = parseIpAddress("127.0.0.1");
+                if (value) {
+                    console.log(value.address);
+                }
+                const socket: SocketAddress? = parseSocketAddress("127.0.0.1:8080");
+                if (socket) {
+                    console.log(socket.ip.address, socket.port);
+                }
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-ip-address-{}",
+        std::process::id()
+    ));
+    compile(&program, "net_ip_address", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_net_parse_ip_address"), "{ir}");
+    assert!(ir.contains("@tyrus_net_parse_socket_address"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn emits_net_resolve_as_an_async_string_array_promise() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-resolve-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { NetError, resolve, reverseLookup } from "tyrus:net";
+            async function load(): Promise<void> throws NetError {
+                const addresses: string[] = await resolve("localhost");
+                console.log(addresses.length);
+                const name: string = await reverseLookup("127.0.0.1");
+                console.log(name);
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-net-resolve-{}", std::process::id()));
+    compile(&program, "net_resolve", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_net_resolve"), "{ir}");
+    assert!(ir.contains("@tyrus_net_reverse_lookup"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn emits_net_tcp_stream_connect_read_write_and_close() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-tcp-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { NetError, TcpStream, tcpConnect } from "tyrus:net";
+            async function exchange(): Promise<void> throws NetError {
+                const stream: TcpStream = await tcpConnect("127.0.0.1:1", 10);
+                const sent: u64 = await stream.write([1, 2, 3], 10);
+                const received: u8[] = await stream.read(3, 10);
+                console.log(sent, received.length);
+                await stream.shutdown();
+                console.log(stream.localAddress(), stream.peerAddress());
+                stream.close();
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-codegen-net-tcp-{}", std::process::id()));
+    compile(&program, "net_tcp", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_net_tcp_connect"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_read"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_write"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_shutdown"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_local_address"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_peer_address"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_close"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn emits_net_tcp_listener_accept_and_close() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-listener-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { NetError, TcpListener, TcpStream, tcpListen } from "tyrus:net";
+            async function acceptOne(): Promise<void> throws NetError {
+                const listener: TcpListener = await tcpListen("127.0.0.1:0", 10);
+                const stream: TcpStream = await listener.accept(10);
+                console.log(listener.localAddress());
+                listener.close();
+                stream.close();
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-net-listener-{}", std::process::id()));
+    compile(
+        &program,
+        "net_tcp_listener",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_net_tcp_listen"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_listener_accept"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_listener_local_address"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_listener_close"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn emits_net_udp_and_capability_gated_probe_calls() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-udp-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { NetError, UdpPacket, UdpSocket, udpBind, ping, traceroute, supportsIcmp } from "tyrus:net";
+            async function probe(): Promise<void> throws NetError {
+                const socket: UdpSocket = await udpBind("127.0.0.1:0");
+                const sent: u64 = await socket.sendTo([1, 2, 3], "127.0.0.1:9", 10);
+                const packet: UdpPacket = await socket.receiveFrom(32, 10);
+                await socket.setBroadcast(true);
+                await socket.setTtl(1);
+                console.log(sent, packet.data.length, packet.address, socket.localAddress(), supportsIcmp());
+                socket.close();
+                await ping("127.0.0.1", 10);
+                await traceroute("127.0.0.1", 10);
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-codegen-net-udp-{}", std::process::id()));
+    compile(&program, "net_udp", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    for symbol in [
+        "@tyrus_net_udp_bind",
+        "@tyrus_net_udp_send_to",
+        "@tyrus_net_udp_receive_from",
+        "@tyrus_net_udp_set_broadcast",
+        "@tyrus_net_udp_set_ttl",
+        "@tyrus_net_udp_local_address",
+        "@tyrus_net_udp_close",
+        "@tyrus_net_supports_icmp",
+        "@tyrus_net_ping",
+        "@tyrus_net_traceroute",
+    ] {
+        assert!(ir.contains(symbol), "missing {symbol} in {ir}");
+    }
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn materializes_structured_net_error_bindings_in_async_catches() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-error-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { NetError, tcpConnect } from "tyrus:net";
+            async function connectOrReport(): Promise<void> throws NetError {
+                try {
+                    const stream = await tcpConnect("127.0.0.1:1", 1);
+                    stream.close();
+                } catch (error: NetError) {
+                    console.log(error.code, error.message);
+                }
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-net-error-{}", std::process::id()));
+    compile(&program, "net_error", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_promise_error_code"), "{ir}");
+    assert!(ir.contains("async.net.error.code"), "{ir}");
+    assert!(ir.contains("async.net.error.message"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn emits_behavior_methods_and_shorthand_bindings() {
     let source = r#"
         interface User { age: u32; }
@@ -43,8 +313,392 @@ fn emits_behavior_methods_and_shorthand_bindings() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("__tyrus_at_UserMethods_isAdult_0"));
-    assert!(ir.contains("@ageText"));
+    assert!(ir.contains("__tyrus_at___tyrus_module_0_UserMethods_isAdult_0"));
+    assert!(ir.contains("@__tyrus_module_0_ageText"));
+}
+
+#[test]
+fn folds_constant_decimal_addition_without_a_runtime_call() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 0.1d + 0.2d;
+            console.log(value);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!("tyrus-codegen-decimal-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_addition",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(!ir.contains("tyrus_decimal_add"));
+    assert!(ir.contains("i128 3, i32 -1"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn comptime_calls_are_materialized_and_runtime_uses_keep_the_function() {
+    let source = r#"
+        comptime function double(value: i32): i32 { return value * 2; }
+        const main = (): void => {
+            console.log(comptime(double(21)));
+            console.log(double(21));
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-comptime-runtime-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = root.join("comptime_runtime");
+    compile(
+        &program,
+        "comptime_runtime",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert_eq!(ir.matches("@__tyrus_module_0_double(").count(), 2, "{ir}");
+    assert!(ir.contains("i32 42"), "{ir}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn structured_comptime_result_reaches_codegen_as_an_ordinary_literal() {
+    let source = r#"
+        comptime function build(): i32[] { return [20, 22]; }
+        const main = (): void => {
+            const values: i32[] = comptime(build());
+            console.log(values[0] + values[1]);
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-comptime-structured-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = root.join("comptime_structured");
+    compile(
+        &program,
+        "comptime_structured",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert_eq!(ir.matches("@__tyrus_module_0_build(").count(), 1, "{ir}");
+    assert!(ir.contains("i32 20") && ir.contains("i32 22"), "{ir}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn folds_nested_constant_decimal_arithmetic_with_precedence_and_parentheses() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = (0.1d + 0.2d) * 10d - 1d;
+            console.log(value);
+        };
+    "#;
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-decimal-fold-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_constant_fold",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(!ir.contains("tyrus_decimal_add"));
+    assert!(!ir.contains("tyrus_decimal_mul"));
+    assert!(!ir.contains("tyrus_decimal_sub"));
+    assert!(ir.contains("i128 2, i32 0"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn keeps_non_constant_decimal_arithmetic_in_the_runtime() {
+    let source = r#"
+        const sum = (left: decimal, right: decimal): decimal => {
+            return left + right;
+        };
+        const main = (): void => {
+            console.log(sum(0.1d, 0.2d));
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-decimal-runtime-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_runtime_arithmetic",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_decimal_add"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn emits_decimal_min_and_max_constants() {
+    let source = r#"
+        const main = (): void => {
+            const min: decimal = decimal.MIN;
+            const max: decimal = decimal.MAX;
+            console.log(min, max);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-decimal-bounds-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, "decimal_bounds", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("9999999999999999999999999999999999"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn converts_integers_to_decimal_without_a_float_intermediate() {
+    let source = r#"
+        const main = (): void => {
+            const signed: decimal = 12i32 as decimal;
+            const unsigned: decimal = 34u64 as decimal;
+            console.log(signed, unsigned);
+        };
+    "#;
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-decimal-cast-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, "decimal_cast", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("store { i128, i32 } { i128 12, i32 0 }"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    assert!(!ir.contains("sitofp"));
+    assert!(!ir.contains("uitofp"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn converts_integral_decimal_to_an_integer_without_float_parsing() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 12.0d;
+            const integer: i32 = value as i32;
+            console.log(integer);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-decimal-to-int-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, "decimal_to_int", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_decimal_to_i128"));
+    assert!(!ir.contains("fptosi"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn parses_decimal_text_to_an_optional_decimal_without_float_parsing() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal? = parseDecimal("19.3");
+            console.log(value ?? 0d);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-parse-decimal-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, "parse_decimal", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_parse_decimal"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    assert!(!ir.contains("tyrus_parse_f64"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn rejects_decimal_literals_outside_the_finite_range() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 1e6145d;
+            console.log(value);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-decimal-overflow-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let error = compile(
+        &program,
+        "decimal_overflow",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap_err();
+    assert!(error.contains("decimal literal is outside the decimal range"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn normalizes_trailing_zeroes_before_validating_decimal_literal_precision() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 1.0000000000000000000000000000000000000000d;
+            console.log(value);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-decimal-trailing-zeroes-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_trailing_zeroes",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("i128 1"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn folds_constant_decimal_division_without_a_runtime_call() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 1d / 3d;
+            console.log(value);
+        };
+    "#;
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-decimal-div-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_division",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(!ir.contains("tyrus_decimal_div"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn folds_constant_decimal_power_without_a_runtime_call() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 2.5d ** 2d;
+            console.log(value);
+        };
+    "#;
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-decimal-pow-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, "decimal_power", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(!ir.contains("tyrus_decimal_pow"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn folds_constant_decimal_comparisons_without_a_runtime_call() {
+    let source = r#"
+        const main = (): void => {
+            console.log(1.0d === 1.00d, 0.1d < 0.2d);
+        };
+    "#;
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-decimal-cmp-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_comparison",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(!ir.contains("tyrus_decimal_compare"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
 }
 
 // An extension method call carried no type of its own, so printing one
@@ -206,10 +860,10 @@ fn emits_inherited_behavior_methods_for_every_effective_target() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("__tyrus_at_AccountRules_isAdult_0"));
-    assert!(ir.contains("__tyrus_at_PremiumAccountRules_hasPriority_0"));
-    assert!(ir.contains("__tyrus_at_NumericRules_isPositive_0"));
-    assert!(ir.contains("__tyrus_at_NumericRules_isPositive_1"));
+    assert!(ir.contains("__tyrus_at___tyrus_module_0_AccountRules_isAdult_0"));
+    assert!(ir.contains("__tyrus_at___tyrus_module_0_PremiumAccountRules_hasPriority_0"));
+    assert!(ir.contains("__tyrus_at___tyrus_module_0_NumericRules_isPositive_0"));
+    assert!(ir.contains("__tyrus_at___tyrus_module_0_NumericRules_isPositive_1"));
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -233,8 +887,8 @@ fn emits_plain_date_temporal_calls() {
                 console.log(plainTimeEquals(time, time));
                 const later: PlainTime = plainTimeAddSeconds(time, 60);
                 console.log(plainTimeSecondsUntil(time, later));
-                const precise: PlainTime = plainTimeAddNanoseconds(time, 750_000_000);
-                console.log(plainTimeNanosecondsUntil(time, precise));
+                const shiftedTime: PlainTime = plainTimeAddNanoseconds(time, 750_000_000);
+                console.log(plainTimeNanosecondsUntil(time, shiftedTime));
                 const duration: Duration = durationFromFields({ years: 0, months: 0, weeks: 0, days: 0, hours: 1, minutes: 30, seconds: 0, milliseconds: 0, microseconds: 0, nanoseconds: 0 });
                 console.log(durationTotal(duration, "minutes"));
                 console.log(plainDateToString(plainDateAddDuration(date, duration)));
@@ -474,12 +1128,13 @@ fn emits_jwt_options_jwks_and_catchable_error_abi() {
 
         interface SessionClaims {
             sub: string;
+            amount: decimal;
         }
 
         function tokenFlow(): void {
             try {
                 const secret: string = "0123456789abcdef0123456789abcdef";
-                const payload: SessionClaims = { sub: "user-42" };
+                const payload: SessionClaims = { sub: "user-42", amount: 0.1d };
                 const token: string = jwt.sign(payload, secret, {
                     algorithm: "HS384",
                     audience: "tyrus-api",
@@ -530,6 +1185,8 @@ fn emits_jwt_options_jwks_and_catchable_error_abi() {
         "tyrus_crypto_jwt_fetch_jwks",
         "tyrus_crypto_clear_error",
         "tyrus_crypto_take_error",
+        "tyrus_json_builder_add_decimal",
+        "tyrus_json_document_get_decimal",
     ] {
         assert!(ir.contains(symbol), "missing `{symbol}` in generated IR");
     }
@@ -624,7 +1281,7 @@ fn automatically_drops_digest_streams_stored_across_async_suspension() {
     let output = std::env::temp_dir().join(format!("tyrus-async-digest-{}", std::process::id()));
     compile(&program, "async_digest", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("__tyrus_async_drop_hashWithStream"));
+    assert!(ir.contains("__tyrus_async_drop___tyrus_module_0_hashWithStream"));
     assert!(ir.contains("async.payload.drop.digest.stream"));
     assert!(ir.contains("call void @tyrus_crypto_digest_stream_free"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -936,6 +1593,52 @@ fn closed_range_match_pattern_emits_signed_bounds_check() {
     assert!(
         ir.contains("icmp sge") && ir.contains("icmp slt"),
         "expected a signed `>=` and `<` bounds check for `80..90`:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn optional_none_match_pattern_tests_the_box_and_unboxes_the_binding() {
+    let source = r#"
+        function main() {
+            const absent: i32? = None;
+            const present: i32? = 42;
+            match (absent) {
+                None => { console.log("absent"); }
+                value => { console.log(value); }
+            }
+            match (present) {
+                None => { console.log("missing"); }
+                value => { console.log(value); }
+            }
+        }
+    "#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-match-optional-none-{}", std::process::id()));
+    compile(
+        &program,
+        "match_optional_none",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("match.none.0"),
+        "expected optional None check:\n{ir}"
+    );
+    assert!(
+        ir.contains("icmp eq ptr"),
+        "expected pointer presence comparison:\n{ir}"
+    );
+    assert!(
+        ir.contains("match.binding.value.payload"),
+        "expected payload unboxing for the binding:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -3705,7 +4408,7 @@ fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits() {
     assert!(ir.contains("@tyrus_array_reverse"));
     assert!(ir.contains("@tyrus_array_fill_owned_string"));
     assert!(ir.contains("@tyrus_array_copy_within_owned_strings"));
-    assert!(ir.contains("sort.swap"));
+    assert!(ir.contains("stable_sort.take.right"));
     assert!(ir.contains("@tyrus_array_splice_owned_strings"));
     assert!(ir.contains("release.reassigned.async.string.array.deep"));
     assert!(ir.contains("release.reassigned.async.string.array.shallow"));
@@ -3980,6 +4683,7 @@ fn console_log_prints_multiple_arguments_on_one_line() {
 #[test]
 fn console_error_and_warn_write_to_stderr() {
     let source = r#"
+        interface Item { group: i32; value: i32; }
         const main = (): void => {
             console.log("out");
             console.error("err", 1);
@@ -4683,6 +5387,42 @@ fn emits_runtime_calls_for_dynamic_map() {
 }
 
 #[test]
+fn emits_lazy_map_get_or_insert_control_flow() {
+    let source = r#"
+        const fallback = (): i32 => {
+            console.log("fallback");
+            return 42;
+        };
+        const main = (): void => {
+            let values: Map<string, i32> = Map<string, i32>();
+            const first = values.getOrInsert("answer", fallback());
+            const second = values.getOrInsert("answer", fallback());
+            console.log(first, second);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output =
+        std::env::temp_dir().join(format!("tyrus-map-get-or-insert-{}", std::process::id()));
+    compile(
+        &program,
+        "map_get_or_insert",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("tyrus_map_has"));
+    assert!(ir.contains("map.get_or_insert.hit"));
+    assert!(ir.contains("map.get_or_insert.miss"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_conditional_throw_for_assertions() {
     // `assert`/`assertEqual` compile to a conditional `throw`, reusing the
     // try/catch machinery so a failure is catchable by the test harness.
@@ -4856,14 +5596,14 @@ fn emits_conversions_array_methods_and_process_exit() {
 fn emits_runtime_calls_for_set_and_map_collections() {
     let source = r#"
         const main = (): void => {
-            let s: Set<i32> = new Set<i32>();
+            let s: Set<i32> = Set<i32>();
             s.add(1);
             console.log(s.has(1));
             console.log(s.size);
             for (const v of s) {
                 console.log(v);
             }
-            let m: Map<i32, string> = new Map<i32, string>();
+            let m: Map<i32, string> = Map<i32, string>();
             m.set(7, "seven");
             console.log(m.get(7) ?? "none");
             const entries: [i32, string][] = m.entries();
@@ -5001,6 +5741,74 @@ fn emits_object_literal_return_as_tagged_union() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("union.value"));
     assert!(ir.contains("union.payload"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn emits_result_return_propagation_and_match() {
+    let source = r#"
+        function load(): Result<i32, string> { return 7; }
+        function useResult(): Result<i32, string> {
+            const value = load()?;
+            return value;
+        }
+        function inspect(result: Result<i32, string>): Result<i32, string> {
+            if (result) {
+                return result;
+            } else {
+                return result;
+            }
+        }
+        const main = (): void => {
+            const result = useResult();
+            match (result) {
+                value => { console.log(value); }
+                error => { console.log(error); }
+            }
+        };
+    "#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-result-codegen-{}", std::process::id()));
+    compile(&program, "result_codegen", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("result.success"));
+    assert!(ir.contains("result.tag"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn emits_non_copy_result_payload_storage() {
+    let source = r#"
+        function load(): Result<string, string> { return "ready"; }
+        const main = (): void => {
+            const result = load();
+            match (result) {
+                value => { console.log(value); }
+                error => { console.log(error); }
+            }
+        };
+    "#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-result-non-copy-codegen-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "result_non_copy_codegen",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("result.tag"));
     std::fs::remove_file(ir_path).unwrap();
 }
 
@@ -6242,19 +7050,21 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
             name: string;
             @min(18)
             age: i32;
+            amount: decimal;
         }
         interface UserResponse {
             @notEmpty()
             id: string;
             name: string;
             adult: boolean;
+            amount: decimal;
         }
         type CreateUserRouteRequest = {
             body: CreateUserRequest;
         };
         enum HttpStatus { Created = 201 }
         const createUser = (request: CreateUserRouteRequest, reply: HttpReply<UserResponse>): void => {
-            reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true });
+            reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true, amount: request.body.amount });
         };
         const app: HttpRouter = __tyrus_http_createRouter();
         app.post("/users", {
@@ -6280,10 +7090,17 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
     assert!(ir.contains("@__tyrus_http_callback_createUser"));
     assert!(ir.contains("@tyrus_json_get_string"));
     assert!(ir.contains("@tyrus_json_get_i64"));
+    assert!(ir.contains("@tyrus_json_get_decimal"));
     assert!(ir.contains("@tyrus_validate_CreateUserRequest_ok"));
     assert!(ir.contains("@tyrus_validate_UserResponse_ok"));
     assert!(ir.contains("@tyrus_json_builder_add_string"));
+    assert!(ir.contains("@tyrus_json_builder_add_decimal"));
     assert!(ir.contains("@tyrus_http_set_validation_error"));
+    // The body needs no ownership hand-off any more: a `string` carries its own
+    // ownership bit, so `finalize_response` releases whatever it finds — a
+    // literal releases as a no-op, an allocation is reclaimed. The side table
+    // that used to answer "may I free this?" is gone with the pointer it
+    // stood in for.
     std::fs::remove_file(ir_path).unwrap();
 }
 
@@ -6501,8 +7318,31 @@ fn emits_async_http_handlers_that_return_promises_to_the_runtime() {
 #[test]
 fn emits_native_typescript_array_methods() {
     let source = r#"
+        interface Score {
+            score: i32;
+            id: i32;
+        }
         const main = (): void => {
             let values: i32[] = [1, 2, 3];
+            const first: i32? = values.first();
+            const last: i32? = values.last();
+            const total: i32 = values.sum();
+            const multiplied: i32 = values.product();
+            const average: f64? = values.avg();
+            let scores: Score[] = [
+                { score: 30, id: 3 },
+                { score: 10, id: 1 },
+                { score: 20, id: 2 },
+            ];
+            scores.sortBy("score", "desc");
+            const byId: Score[] = scores.sortedBy("id");
+            let rotated: i32[] = [1, 2, 3, 4];
+            rotated.rotate(1);
+            rotated.rotate(-1);
+            console.log(first ?? -1);
+            console.log(last ?? -1);
+            console.log(total);
+            console.log(multiplied);
             console.log(Array.isArray(values));
             console.log(Array.isArray("values"));
             values.push(4);
@@ -6563,17 +7403,48 @@ fn emits_native_typescript_array_methods() {
     ] {
         assert!(ir.contains(symbol), "missing native call `{symbol}`");
     }
+    assert!(ir.contains("array_extreme.present"));
+    assert!(ir.contains("array_extreme.done"));
+    assert!(ir.contains("array_numeric.condition"));
+    assert!(ir.contains("array_sum_next"));
+    assert!(ir.contains("array_product_next"));
+    assert!(ir.contains("array_average.condition"));
+    assert!(ir.contains("stable_sort_key_left"));
+    assert!(ir.contains("stable_sort_key_right"));
+    assert!(ir.contains("array_rotate.reverse.condition"));
+    assert!(ir.contains("array_rotate.done"));
     std::fs::remove_file(ir_path).unwrap();
 }
 
 #[test]
 fn emits_contextual_synchronous_functional_array_methods() {
     let source = r#"
+        interface Item { group: i32; value: i32; }
         const main = (): void => {
             const values: i32[] = [1, 2, 3, 4];
+            const partitioned: [i32[], i32[]] = values.partition(value % 2 === 0);
+            const windowed: i32[][] = values.windows(2);
+            const scanned: i32[] = values.scan(0, (sum, value) => sum + value);
+            const products: [i32, i32][] = values.cartesianProduct([10, 20]);
+            const matrix: i32[][] = [[1, 2], [3, 4]];
+            const transposed: i32[][] = matrix.transpose();
+            const items: Item[] = [{ group: 1, value: 10 }, { group: 2, value: 20 }, { group: 1, value: 30 }];
+            const uniqueByGroup: Item[] = items.uniqueBy("group");
+            const grouped: Map<i32, Item[]> = items.groupBy("group");
+            const uniqueByParityCallback: i32[] = values.uniqueBy(value => value % 2);
+            const uniqueByParityImplicit: i32[] = values.uniqueBy(value % 2);
+            const groupedParityCallback: Map<i32, i32[]> = values.groupBy(value => value % 2);
+            const groupedParityImplicit: Map<i32, i32[]> = values.groupBy(value % 2);
             const mapped: i32[] = values.map(value => value * 2);
             const filtered: i32[] = mapped.filter(value => value > 2);
+            const filteredImplicit: i32[] = mapped.filter(value > 2);
+            const hasLarge: boolean = values.some(value > 3);
+            const allPositive: boolean = values.every(value > 0);
             const found: i32? = filtered.findLast(value => value === 8);
+            const foundImplicit: i32? = values.find(value === 3);
+            const foundLastImplicit: i32? = values.findLast(value > 1);
+            const firstLargeIndex: i64 = values.findIndex(value > 2);
+            const lastLargeIndex: i64 = values.findLastIndex(value > 2);
             const total: i32 = filtered.reduce((sum, value) => sum + value, 0);
             const right: i32 = filtered.reduceRight((sum, value) => sum - value);
             let sortable: i32[] = [3, 1, 2];
@@ -6589,6 +7460,12 @@ fn emits_contextual_synchronous_functional_array_methods() {
             console.log(sorted[0]);
             console.log(flat[0]);
             console.log(expanded[0]);
+            console.log(partitioned[0][0]);
+            console.log(windowed[0][0]);
+            console.log(scanned[4]);
+            console.log(products[0][1]);
+            console.log(transposed[0][1]);
+            console.log(uniqueByGroup[1].value);
         };
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -6612,9 +7489,19 @@ fn emits_contextual_synchronous_functional_array_methods() {
     for marker in [
         "array.map.condition",
         "array.filter.condition",
+        "array.partition.condition",
+        "partition.accepted",
+        "partition.rejected",
+        "array.windows.condition",
+        "array.scan.condition",
+        "array.cartesian.outer.condition",
+        "array.transpose.columns.condition",
+        "array.unique_by.condition",
+        "array.group_by.condition",
         "array.find.done",
         "reduce.condition",
-        "sort.outer.condition",
+        "stable_sort.pass.condition",
+        "stable_sort.merge.condition",
         "array.flat.condition",
         "array.flatMap.condition",
         "array.forEach.condition",
@@ -6648,7 +7535,7 @@ fn emits_native_string_methods() {
             const regexSearch: i32 = name.search(/st/);
             const regexReplaced: string = name.replace(/s+/, "S");
             const regexSplit: string[] = name.split(/s/);
-            const constructedRegex: RegExp = new RegExp("TYRUS", "i");
+            const constructedRegex: Regex = /TYRUS/i;
             const constructedRegexMatch: boolean = constructedRegex.test(name);
             const repeated: string = name.repeat(3);
             const padded: string = name.padStart(10, "-");
@@ -6697,7 +7584,6 @@ fn emits_native_string_methods() {
         "tyrus_string_search_regex",
         "tyrus_regex_replace",
         "tyrus_regex_split",
-        "tyrus_regex_new",
         "tyrus_string_repeat",
         "tyrus_string_pad_start",
     ] {
@@ -8625,6 +9511,31 @@ fn produces_empty_optionals_as_null_pointers() {
 }
 
 #[test]
+fn lowers_explicit_none_returns_and_initializers_to_empty_optionals() {
+    let source = r#"
+        function findValue(): i32? {
+            return None;
+        }
+        const absent: i32? = None;
+        console.log(absent ?? 0);
+        console.log(findValue() ?? -1);
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-explicit-none-{}", std::process::id()));
+    compile(&program, "explicit_none", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("@absent = global ptr null")
+            && ir.contains("store ptr null, ptr @absent")
+            && ir.contains("store ptr null, ptr %owned.return"),
+        "explicit `None` was not lowered directly to an empty optional pointer:\n{ir}"
+    );
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn lowers_rest_parameters_to_a_single_array_argument() {
     // Rest parameters used to compile to fragile LLVM varargs (garbage values,
     // and invalid IR for the empty call). They now take a single array
@@ -10494,7 +11405,7 @@ fn materializes_f128_literals_from_their_source_text() {
 #[test]
 fn a_string_literal_carries_both_lengths_as_a_constant() {
     let context = Context::create();
-    let codegen = Codegen::new(&context, "string_literal", false);
+    let codegen = Codegen::new(&context, "string_literal", false, CompileTarget::Native);
 
     let value = codegen.const_string("héllo");
 
@@ -10512,7 +11423,12 @@ fn a_string_literal_carries_both_lengths_as_a_constant() {
 #[test]
 fn a_string_literal_is_never_owned() {
     let context = Context::create();
-    let codegen = Codegen::new(&context, "string_literal_ownership", false);
+    let codegen = Codegen::new(
+        &context,
+        "string_literal_ownership",
+        false,
+        CompileTarget::Native,
+    );
 
     for text in ["", "hello", "a\u{0}b", "🚀"] {
         let value = codegen.const_string(text);
@@ -10535,7 +11451,7 @@ fn a_string_literal_is_never_owned() {
 #[test]
 fn a_string_is_two_fields_wide_as_the_c_abi_requires() {
     let context = Context::create();
-    let codegen = Codegen::new(&context, "string_shape", false);
+    let codegen = Codegen::new(&context, "string_shape", false, CompileTarget::Native);
 
     let string_type = codegen.string_type();
     assert_eq!(string_type.count_fields(), 2);
@@ -10696,7 +11612,171 @@ fn no_stack_slot_is_allocated_inside_a_loop() {
         "every stack slot must be allocated in the entry block, found:\n{}",
         offenders.join("\n")
     );
+}
 
+#[test]
+fn concurrent_stdout_captures_do_not_steal_each_others_output() {
+    // File descriptor 1 belongs to the process, not to the caller. Without
+    // serialization inside `capture_stdout`, one thread's `dup2` restores the
+    // descriptor while another is still capturing, and that other thread reads
+    // a pipe nothing ever wrote to — the REPL and JIT tests saw this as a step
+    // that produced no output at all.
+    let threads = (0..8)
+        .map(|id| {
+            std::thread::spawn(move || {
+                let marker = format!("capture-{id}\n");
+                let captured = crate::core::capture_stdout(|| {
+                    // Hold the redirection long enough for the other threads to
+                    // reach their own `dup2`. Without the sleep the window is
+                    // too narrow to collide reliably, and the test would pass
+                    // against the very bug it exists to catch.
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    unsafe {
+                        libc::write(1, marker.as_ptr().cast(), marker.len());
+                    }
+                })
+                .expect("capture must succeed");
+                // The test harness writes its own progress lines to the same
+                // descriptor, so a capture legitimately picks up unrelated
+                // text. What must never happen is a marker crossing over: each
+                // capture keeps its own write and sees no other thread's.
+                assert!(
+                    captured.contains(&marker),
+                    "thread {id} lost its own output, got {captured:?}"
+                );
+                for other in 0..8 {
+                    if other == id {
+                        continue;
+                    }
+                    let stolen = format!("capture-{other}\n");
+                    assert!(
+                        !captured.contains(&stolen),
+                        "thread {id} captured thread {other}'s output"
+                    );
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    for thread in threads {
+        thread.join().expect("capture thread must not panic");
+    }
+}
+
+#[test]
+fn emits_boyer_moore_study_result_with_owned_arrays() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-boyer-moore-info-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { BoyerMooreInfo, StringSearchInfo, boyerMooreInfo } from "tyrus:algorithm";
+
+            function main(): void {
+                const info: BoyerMooreInfo = boyerMooreInfo("ababa", "aba");
+                console.log(info.matches, info.badCharacterTable, info.appliedShifts);
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-boyer-moore-info-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "boyer_moore_info",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_algorithm_boyer_moore_info"), "{ir}");
+    assert!(ir.contains("boyer.info.output"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn emits_aho_corasick_study_result_with_owned_string_arrays() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-aho-corasick-info-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { AhoCorasickInfo, ahoCorasickInfo } from "tyrus:algorithm";
+
+            function main(): void {
+                const info: AhoCorasickInfo = ahoCorasickInfo("ababa", ["aba", "ba"]);
+                console.log(info.patterns, info.matches, info.visitedStates);
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-aho-corasick-info-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "aho_corasick_info",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_algorithm_aho_corasick_info"), "{ir}");
+    assert!(ir.contains("aho.info.output"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn emits_suffix_array_study_result_with_owned_snapshot() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-suffix-array-info-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { SuffixArrayInfo, suffixArrayInfo } from "tyrus:algorithm";
+
+            function main(): void {
+                const info: SuffixArrayInfo = suffixArrayInfo("banana");
+                console.log(info.suffixArray, info.comparisonCount, info.comparedByteCount);
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-suffix-array-info-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "suffix_array_info",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_suffix_array_info"), "{ir}");
+    assert!(ir.contains("suffix_array.info.output"), "{ir}");
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);

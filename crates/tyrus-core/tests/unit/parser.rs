@@ -29,6 +29,107 @@ fn omitted_annotation_parses_as_infer() {
 }
 
 #[test]
+fn parses_typed_numeric_literals_without_losing_their_type() {
+    let program = parse("const a = 10u8; const b = 3.14f64; const c = -5i32;");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value: Some(a), .. },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected first declaration");
+    };
+    assert!(matches!(
+        a.kind(),
+        ExprKind::TypeAssert { ty: Type::U8, .. }
+    ));
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value: Some(b), .. },
+        ..
+    }) = &program.items[1]
+    else {
+        panic!("expected second declaration");
+    };
+    assert!(matches!(
+        b.kind(),
+        ExprKind::TypeAssert { ty: Type::F64, .. }
+    ));
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value: Some(c), .. },
+        ..
+    }) = &program.items[2]
+    else {
+        panic!("expected third declaration");
+    };
+    assert!(
+        matches!(c.kind(), ExprKind::Neg(inner) if matches!(inner.kind(), ExprKind::TypeAssert { ty: Type::I32, .. }))
+    );
+}
+
+#[test]
+fn parses_decimal_as_a_primitive_type() {
+    let program = parse("const identity = (value: decimal): decimal => value;");
+    let Item::FnDecl {
+        params, ret_type, ..
+    } = &program.items[0]
+    else {
+        panic!("expected function declaration");
+    };
+    assert_eq!(params[0].ty, Type::Decimal);
+    assert_eq!(*ret_type, Type::Decimal);
+}
+
+#[test]
+fn parses_decimal_literals_without_a_float_approximation() {
+    let program = parse("const a = 0.1d; const b = 12D; const c = 1_000.25_0e-2d;");
+    for item in &program.items {
+        let Item::Stmt(Stmt {
+            kind: StmtKind::VarDecl {
+                value: Some(value), ..
+            },
+            ..
+        }) = item
+        else {
+            panic!("expected decimal declaration");
+        };
+        assert!(matches!(value.kind(), ExprKind::DecimalLit(_)));
+    }
+}
+
+#[test]
+fn decimal_arithmetic_keeps_operator_precedence_and_parentheses() {
+    let program = parse("const first = 1d + 2d * 3d; const second = (1d + 2d) * 3d;");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(first), ..
+        },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected first decimal declaration");
+    };
+    assert!(matches!(
+        first.kind(),
+        ExprKind::BinOp { op: BinOp::Add, right, .. }
+            if matches!(right.kind(), ExprKind::BinOp { op: BinOp::Mul, .. })
+    ));
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(second),
+            ..
+        },
+        ..
+    }) = &program.items[1]
+    else {
+        panic!("expected second decimal declaration");
+    };
+    assert!(matches!(
+        second.kind(),
+        ExprKind::BinOp { op: BinOp::Mul, left, .. }
+            if matches!(left.kind(), ExprKind::BinOp { op: BinOp::Add, .. })
+    ));
+}
+
+#[test]
 fn parses_behavior_interfaces_and_extension_methods() {
     let program = parse(
         "interface User { age: u32; }\n\
@@ -80,7 +181,7 @@ fn explicit_annotation_is_preserved() {
 
 #[test]
 fn parses_regular_expression_literals() {
-    let program = parse("const slugPattern: RegExp = /^[a-z0-9-]+$/i;");
+    let program = parse("const slugPattern: Regex = /^[a-z0-9-]+$/i;");
     let Item::Stmt(Stmt {
         kind: StmtKind::VarDecl { ty, value, .. },
         ..
@@ -93,31 +194,6 @@ fn parses_regular_expression_literals() {
         value,
         Some(Expr { kind: ExprKind::RegexLit { pattern, flags }, .. })
             if pattern == "^[a-z0-9-]+$" && flags == "i"
-    ));
-}
-
-#[test]
-fn parses_regexp_constructor_expression() {
-    let program = parse(r#"const slugPattern: RegExp = new RegExp("^[a-z0-9-]+$", "i");"#);
-    let Item::Stmt(Stmt {
-        kind: StmtKind::VarDecl { ty, value, .. },
-        ..
-    }) = &program.items[0]
-    else {
-        panic!("expected variable declaration");
-    };
-    assert!(matches!(ty, Type::Regex));
-    let Some(Expr {
-        kind: ExprKind::NewRegex { pattern, flags },
-        ..
-    }) = value
-    else {
-        panic!("expected RegExp constructor expression");
-    };
-    assert!(matches!(pattern.as_ref().kind(), ExprKind::StrLit(value) if value == "^[a-z0-9-]+$"));
-    assert!(matches!(
-        flags.as_deref(),
-        Some(Expr { kind: ExprKind::StrLit(value), .. }) if value == "i"
     ));
 }
 
@@ -354,7 +430,7 @@ fn parses_generic_tuple_optional_and_range_types() {
 #[test]
 fn parses_full_numeric_types_and_numeric_constants() {
     let program = parse(
-        "const main = (): void => { const a: i128 = i128.MAX; const b: usize = usize.MIN; const c: f128 = f128.MAX; const d: isize = isize.MAX; };",
+        "const main = (): void => { const a: i128 = i128.MAX; const b: usize = usize.MIN; const c: f128 = f128.MAX; const d: isize = isize.MAX; const e: decimal = decimal.MIN; };",
     );
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
@@ -382,6 +458,14 @@ fn parses_full_numeric_types_and_numeric_constants() {
             value: Some(Expr { kind: ExprKind::FieldAccess { field, .. }, .. }),
             ..
         } if field == "MAX"
+    ));
+    assert!(matches!(
+            body[4].kind(),
+        StmtKind::VarDecl {
+            ty: Type::Decimal,
+            value: Some(Expr { kind: ExprKind::FieldAccess { field, .. }, .. }),
+            ..
+        } if field == "MIN"
     ));
     assert!(matches!(
             body[3].kind(),
@@ -827,6 +911,59 @@ fn preserves_async_function_markers() {
         panic!("expected async function expression");
     };
     assert!(*is_async);
+}
+
+#[test]
+fn preserves_comptime_declarations_and_expressions() {
+    let program = parse("comptime function double(value: i32): i32 { return value * 2; } comptime const mask = (): i32 => 3; const result = comptime(double(mask()));");
+    let Item::FnDecl {
+        name,
+        is_comptime,
+        is_async,
+        ..
+    } = &program.items[0]
+    else {
+        panic!("expected comptime function declaration");
+    };
+    assert_eq!(name, "double");
+    assert!(*is_comptime);
+    assert!(!*is_async);
+    let Item::FnDecl {
+        name, is_comptime, ..
+    } = &program.items[1]
+    else {
+        panic!("expected comptime arrow declaration");
+    };
+    assert_eq!(name, "mask");
+    assert!(*is_comptime);
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
+    }) = &program.items[2]
+    else {
+        panic!("expected result declaration");
+    };
+    assert!(matches!(value.kind(), ExprKind::Comptime(_)));
+}
+
+#[test]
+fn rejects_invalid_comptime_declaration_shapes() {
+    for (source, expected) in [
+        (
+            "comptime const value = 1;",
+            "`comptime const` requires an arrow function initializer",
+        ),
+        (
+            "comptime let value = (): i32 => 1;",
+            "`comptime` may only qualify `function` or a `const` arrow function",
+        ),
+    ] {
+        let tokens = crate::lexer::lex(source).unwrap();
+        let error = Parser::new(tokens).parse_program().unwrap_err();
+        assert_eq!(error.message, expected);
+    }
 }
 
 #[test]

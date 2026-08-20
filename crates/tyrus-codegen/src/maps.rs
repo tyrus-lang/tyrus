@@ -7,29 +7,43 @@ use super::*;
 use tyrus_core::ast::ExprKind;
 
 impl<'ctx> Codegen<'ctx> {
-    fn collection_ptr_type(&self) -> inkwell::types::PointerType<'ctx> {
+    pub(super) fn collection_ptr_type(&self) -> inkwell::types::PointerType<'ctx> {
         self.context.ptr_type(inkwell::AddressSpace::default())
     }
 
-    /// Byte size of `ty`'s native representation.
-    fn type_size(&self, ty: &Type) -> Result<IntValue<'ctx>, String> {
+    /// Byte size of `ty`'s native representation, as a `usize`.
+    ///
+    /// `size_of` always yields an `i64`, but the runtime takes these as `usize`
+    /// — 32-bit on `wasm32`. Narrowing here rather than at each call site is
+    /// what keeps `Map` and `Set` from emitting a call whose argument is wider
+    /// than the parameter, which LLVM rejects outright: `Set` did not compile
+    /// for wasm at all.
+    pub(super) fn type_size(&self, ty: &Type) -> Result<IntValue<'ctx>, String> {
         self.llvm_type(ty)
             .size_of()
+            .map(|size| self.truncate_to_usize(size))
             .ok_or_else(|| format!("error: collection element type `{ty}` has no native size"))
     }
 
-    /// Runtime `kind` for a key/element type: 1 hashes by string content, 0 by
-    /// raw bytes.
+    /// Runtime `kind` for a key/element type: 1 hashes string content, 2/3
+    /// hash canonical f32/f64 values, and 0 hashes other values by bytes.
     fn collection_kind(&self, ty: &Type) -> IntValue<'ctx> {
-        let is_string = matches!(transparent_codegen_type(ty), Type::Str);
-        self.context
-            .i32_type()
-            .const_int(if is_string { 1 } else { 0 }, false)
+        let kind = match transparent_codegen_type(ty) {
+            Type::Str => 1,
+            Type::F32 => 2,
+            Type::F64 => 3,
+            _ => 0,
+        };
+        self.context.i32_type().const_int(kind, false)
     }
 
     /// Stores a key/value into a fresh stack slot and returns the slot pointer,
     /// which is how the runtime receives keys and values.
-    fn emit_value_slot(&mut self, value: BasicValueEnum<'ctx>, ty: &Type) -> PointerValue<'ctx> {
+    pub(super) fn emit_value_slot(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> PointerValue<'ctx> {
         let slot = self
             .builder
             .build_alloca(self.llvm_type(ty), "collection_slot")
@@ -54,7 +68,7 @@ impl<'ctx> Codegen<'ctx> {
 
     // ── Map ────────────────────────────────────────────────────────────────────
 
-    fn emit_map_new(
+    pub(super) fn emit_map_new(
         &mut self,
         key_ty: &Type,
         value_ty: &Type,
@@ -96,7 +110,7 @@ impl<'ctx> Codegen<'ctx> {
             let key = self.const_string_named(key, "map_key");
             self.emit_map_store(handle, key.into(), &Type::Str, value, value_ty)?;
         }
-        // Unlike `new Map()`, whose own dispatch site already claims it, a
+        // Unlike `Map()`, whose own dispatch site already claims it, a
         // `Record<string, T>` literal (`{ apples: 3 }`) built through this
         // function was never registered as owned anywhere — it owns a native
         // hash table exactly the same way, released the same way at scope
@@ -108,7 +122,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(handle.into())
     }
 
-    /// `new Map<K, V>()` / `new Map([[k, v], ...])`.
+    /// `Map<K, V>()` / `Map([[k, v], ...])`.
     pub(super) fn emit_new_map(
         &mut self,
         key_ty: &Type,
@@ -247,7 +261,6 @@ impl<'ctx> Codegen<'ctx> {
         value_ty: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let usize_type = self.usize_type();
-        let ptr = self.collection_ptr_type();
         let keys = self
             .emit_collection_array(handle, "tyrus_map_keys", key_ty)
             .into_struct_value();
@@ -281,7 +294,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_int_mul(entry_size, length, "entries_bytes")
             .unwrap();
-        let malloc = self.declare_libc_fn("malloc", &[usize_type.into()], Some(ptr.into()));
+        let (malloc, alloc_size) = self.declare_malloc(alloc_size);
         let data = self
             .build_call_ptr(malloc, &[alloc_size.into()], "entries_data")
             .into_pointer_value();
@@ -418,6 +431,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_map_insert_ptrs(handle, key_ptr, value_ptr);
                 Ok(handle.into())
             }
+            "getOrInsert" => self.emit_map_get_or_insert(handle, key_ty, value_ty, args),
             "has" | "delete" => {
                 let key_value = self.emit_expr_as(&args[0], key_ty)?;
                 let key_ptr = self.emit_value_slot(key_value, key_ty);
@@ -440,9 +454,89 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Implements `getOrInsert` without evaluating its fallback on a hit.
+    /// The key is materialized before branching so it is evaluated exactly once;
+    /// only the missing branch evaluates, stores, and returns the fallback.
+    fn emit_map_get_or_insert(
+        &mut self,
+        handle: PointerValue<'ctx>,
+        key_ty: &Type,
+        value_ty: &Type,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let ptr = self.collection_ptr_type();
+        let key_value = self.emit_expr_as(&args[0], key_ty)?;
+        let key_ptr = self.emit_value_slot(key_value, key_ty);
+        let has_fn = self.declare_libc_fn(
+            "tyrus_map_has",
+            &[ptr.into(), ptr.into()],
+            Some(self.context.bool_type().into()),
+        );
+        let present = self.build_call_ptr(
+            has_fn,
+            &[handle.into(), key_ptr.into()],
+            "map_get_or_insert_has",
+        );
+        let current = self
+            .builder
+            .get_insert_block()
+            .ok_or_else(|| "error: map getOrInsert has no insertion block".to_string())?;
+        let function = current
+            .get_parent()
+            .ok_or_else(|| "error: map getOrInsert has no parent function".to_string())?;
+        let hit = self
+            .context
+            .append_basic_block(function, "map.get_or_insert.hit");
+        let miss = self
+            .context
+            .append_basic_block(function, "map.get_or_insert.miss");
+        let merge = self
+            .context
+            .append_basic_block(function, "map.get_or_insert.merge");
+        self.builder
+            .build_conditional_branch(present.into_int_value(), hit, miss)
+            .unwrap();
+
+        self.builder.position_at_end(hit);
+        let get_fn =
+            self.declare_libc_fn("tyrus_map_get", &[ptr.into(), ptr.into()], Some(ptr.into()));
+        let stored = self
+            .build_call_ptr(
+                get_fn,
+                &[handle.into(), key_ptr.into()],
+                "map_get_or_insert_get",
+            )
+            .into_pointer_value();
+        let value = self
+            .builder
+            .build_load(self.llvm_type(value_ty), stored, "map_get_or_insert_value")
+            .unwrap();
+        let free = self.declare_libc_fn("free", &[ptr.into()], None);
+        self.builder
+            .build_call(free, &[stored.into()], "map_get_or_insert_free")
+            .unwrap();
+        let hit_end = self.builder.get_insert_block().unwrap();
+        self.builder.build_unconditional_branch(merge).unwrap();
+
+        self.builder.position_at_end(miss);
+        let fallback = self.emit_expr_as(&args[1], value_ty)?;
+        let fallback_ptr = self.emit_value_slot(fallback, value_ty);
+        self.emit_map_insert_ptrs(handle, key_ptr, fallback_ptr);
+        let miss_end = self.builder.get_insert_block().unwrap();
+        self.builder.build_unconditional_branch(merge).unwrap();
+
+        self.builder.position_at_end(merge);
+        let phi = self
+            .builder
+            .build_phi(self.llvm_type(value_ty), "map_get_or_insert_value")
+            .unwrap();
+        phi.add_incoming(&[(&value, hit_end), (&fallback, miss_end)]);
+        Ok(phi.as_basic_value())
+    }
+
     // ── Set ────────────────────────────────────────────────────────────────────
 
-    /// `new Set<T>()` / `new Set([...])`.
+    /// `Set<T>()` / `Set([...])`.
     pub(super) fn emit_new_set(
         &mut self,
         element_ty: &Type,
@@ -545,6 +639,96 @@ impl<'ctx> Codegen<'ctx> {
                 let handle = self.emit_expr(object)?.into_pointer_value();
                 let array = self.emit_collection_array(handle, "tyrus_set_values", &element);
                 Ok(Some((array, element)))
+            }
+            Type::BinaryHeap(element) => {
+                let element = element.as_ref().clone();
+                let handle = self.emit_expr(object)?.into_pointer_value();
+                let array =
+                    self.emit_collection_array(handle, "tyrus_binary_heap_values", &element);
+                Ok(Some((array, element)))
+            }
+            Type::BinomialHeap(element) => {
+                let element = element.as_ref().clone();
+                let handle = self.emit_expr(object)?.into_pointer_value();
+                let array =
+                    self.emit_collection_array(handle, "tyrus_binomial_heap_values", &element);
+                Ok(Some((array, element)))
+            }
+            Type::UnionFind(element) => {
+                let element = element.as_ref().clone();
+                let handle = self.emit_expr(object)?.into_pointer_value();
+                let ptr = self.collection_ptr_type();
+                let array_type = self.llvm_type(&Type::Array(Box::new(element.clone())));
+                let output = self
+                    .builder
+                    .build_alloca(array_type, "union_find_values")
+                    .unwrap();
+                let function = self.declare_libc_fn(
+                    "tyrus_union_find_values",
+                    &[ptr.into(), self.usize_type().into(), ptr.into()],
+                    None,
+                );
+                let size = self.type_size(&element)?;
+                self.builder
+                    .build_call(
+                        function,
+                        &[handle.into(), size.into(), output.into()],
+                        "tyrus_union_find_values",
+                    )
+                    .unwrap();
+                Ok(Some((
+                    self.builder
+                        .build_load(array_type, output, "union_find_values_result")
+                        .unwrap(),
+                    element,
+                )))
+            }
+            Type::Counter(element) => {
+                let element = element.as_ref().clone();
+                let handle = self.emit_expr(object)?.into_pointer_value();
+                let ptr = self.collection_ptr_type();
+                let array_type = self.llvm_type(&Type::Array(Box::new(element.clone())));
+                let output = self
+                    .builder
+                    .build_alloca(array_type, "counter_keys")
+                    .unwrap();
+                let function =
+                    self.declare_libc_fn("tyrus_counter_keys", &[ptr.into(), ptr.into()], None);
+                self.builder
+                    .build_call(
+                        function,
+                        &[handle.into(), output.into()],
+                        "tyrus_counter_keys",
+                    )
+                    .unwrap();
+                Ok(Some((
+                    self.builder
+                        .build_load(array_type, output, "counter_keys_result")
+                        .unwrap(),
+                    element,
+                )))
+            }
+            Type::Deque(element) => {
+                let element = element.as_ref().clone();
+                let handle = self.emit_expr(object)?.into_pointer_value();
+                let ptr = self.collection_ptr_type();
+                let array_type = self.llvm_type(&Type::Array(Box::new(element.clone())));
+                let output = self.builder.build_alloca(array_type, "deque_keys").unwrap();
+                let function =
+                    self.declare_libc_fn("tyrus_deque_keys", &[ptr.into(), ptr.into()], None);
+                self.builder
+                    .build_call(
+                        function,
+                        &[handle.into(), output.into()],
+                        "tyrus_deque_keys",
+                    )
+                    .unwrap();
+                Ok(Some((
+                    self.builder
+                        .build_load(array_type, output, "deque_keys_result")
+                        .unwrap(),
+                    element,
+                )))
             }
             Type::Map(key, value) => {
                 let key = key.as_ref().clone();

@@ -5,10 +5,10 @@ description: Returns the system temp directory.
 
 # tempDir
 
-<SignatureBlock>tempDir(): TempDir</SignatureBlock>
-
 Returns a `TempDir` struct with a `path` field containing the system's
 temporary directory path.
+
+<SignatureBlock>tempDir(): TempDir</SignatureBlock>
 
 ## TempDir fields
 

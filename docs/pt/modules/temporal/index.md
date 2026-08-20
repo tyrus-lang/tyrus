@@ -23,6 +23,4 @@ description: Valores nativos de data e hora expostos por tyrus:temporal.
 
 ## Importação
 
-```tyrus
-import { Instant, PlainDate, TimeZone, instantNow, plainDateFrom, timeZone } from "tyrus:temporal";
-```
+<SignatureBlock>import { Instant, PlainDate, TimeZone, instantNow, plainDateFrom, timeZone } from "tyrus:temporal";</SignatureBlock>

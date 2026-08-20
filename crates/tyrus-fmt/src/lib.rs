@@ -259,7 +259,12 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
             collect_expr_names(value, used);
         }
         StmtKind::Return(Some(expr)) | StmtKind::Expr(expr) => collect_expr_names(expr, used),
-        StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::Return(None) | StmtKind::Continue => {}
+        StmtKind::Break(value) => {
+            if let Some(value) = value {
+                collect_expr_names(value, used);
+            }
+        }
         StmtKind::While { cond, body } => {
             collect_expr_names(cond, used);
             collect_stmt_list_names(body, used);
@@ -400,8 +405,10 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
         | ExprKind::Unwrap(inner)
         | ExprKind::Typeof(inner)
         | ExprKind::Await(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
-        | ExprKind::ConstAssert(inner) => collect_expr_names(inner, used),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => collect_expr_names(inner, used),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -420,12 +427,6 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
             collect_expr_names(object, used);
             for arg in args {
                 collect_expr_names(arg, used);
-            }
-        }
-        ExprKind::NewRegex { pattern, flags } => {
-            collect_expr_names(pattern, used);
-            if let Some(flags) = flags {
-                collect_expr_names(flags, used);
             }
         }
         ExprKind::NewSet { ty, initial } => {
@@ -510,6 +511,7 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
                 collect_stmt_list_names(else_block, used);
             }
         }
+        ExprKind::Loop { body } => collect_stmt_list_names(body, used),
         ExprKind::TemplateLit(parts) => {
             for part in parts {
                 if let TemplatePart::Expr(expr, _) = part {
@@ -530,8 +532,10 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Topic => {}
     }
 }
@@ -546,6 +550,10 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         | Type::Ref(inner)
         | Type::MutRef(inner)
         | Type::Optional(inner) => collect_type_names(inner, used),
+        Type::Result { success, error } => {
+            collect_type_names(success, used);
+            collect_type_names(error, used);
+        }
         Type::Tuple(elements) | Type::Union(elements) => {
             for element in elements {
                 collect_type_names(element, used);
@@ -575,6 +583,27 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
             collect_type_names(value, used);
         }
         Type::Set(value) => collect_type_names(value, used),
+        Type::BinaryHeap(value) => collect_type_names(value, used),
+        Type::BinomialHeap(value) => collect_type_names(value, used),
+        Type::UnionFind(value) => collect_type_names(value, used),
+        Type::Counter(value) => collect_type_names(value, used),
+        Type::Deque(value) => collect_type_names(value, used),
+        Type::LinkedList(value) => collect_type_names(value, used),
+        Type::DoubleLinkedList(value) => collect_type_names(value, used),
+        Type::AvlTree(value) => collect_type_names(value, used),
+        Type::RedBlackTree(value) => collect_type_names(value, used),
+        Type::SplayTree(value) => collect_type_names(value, used),
+        Type::Treap(value) => collect_type_names(value, used),
+        Type::SortedSet(value) => collect_type_names(value, used),
+        Type::SkipList(value) => collect_type_names(value, used),
+        Type::SortedMap(key, value) => {
+            collect_type_names(key, used);
+            collect_type_names(value, used);
+        }
+        Type::Graph(node, weight) => {
+            collect_type_names(node, used);
+            collect_type_names(weight, used);
+        }
         Type::Range(value) => collect_type_names(value, used),
         Type::Conditional {
             check,
@@ -605,13 +634,26 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         | Type::F32
         | Type::F64
         | Type::F128
+        | Type::Decimal
         | Type::Char
         | Type::Bool
         | Type::Regex
         | Type::Str
         | Type::Void
         | Type::Unknown
-        | Type::Never => {}
+        | Type::Never
+        | Type::FenwickTree
+        | Type::BubbleSort
+        | Type::SegmentTree
+        | Type::SparseTable
+        | Type::SegmentTreeLazy
+        | Type::BitSet
+        | Type::Trie
+        | Type::BloomFilter
+        | Type::SuffixTree
+        | Type::Lca
+        | Type::Hld
+        | Type::Centroid => {}
     }
 }
 
@@ -1241,12 +1283,12 @@ mod utility_type_fmt_tests {
     #[test]
     fn formats_set_and_map_collections() {
         let out = fmt(
-            "type Ids = Set<i32>;\ntype Scores = Map<string, i32>;\nconst run = (): void => {\nlet s: Ids = new Set<i32>([1, 2]);\nlet m: Scores = new Map<string, i32>();\nconsole.log(s.size);\nconsole.log(m.size);\n};\n",
+            "type Ids = Set<i32>;\ntype Scores = Map<string, i32>;\nconst run = (): void => {\nlet s: Ids = Set<i32>([1, 2]);\nlet m: Scores = Map<string, i32>();\nconsole.log(s.size);\nconsole.log(m.size);\n};\n",
         );
         assert!(out.contains("type Ids = Set<i32>"));
         assert!(out.contains("type Scores = Map<string, i32>"));
-        assert!(out.contains("new Set<i32>([1, 2])"));
-        assert!(out.contains("new Map<string, i32>()"));
+        assert!(out.contains("Set<i32>([1, 2])"));
+        assert!(out.contains("Map<string, i32>()"));
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
     }
 
@@ -1267,6 +1309,14 @@ mod utility_type_fmt_tests {
         let default = out.find("default").unwrap();
         let second_case = out.find("case 2").unwrap();
         assert!(first_case < default && default < second_case);
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
+    fn preserves_typed_numeric_literal_suffixes() {
+        let out = fmt("const byte = 10u8; const ratio = 3.14f32;\n");
+        assert!(out.contains("10u8"));
+        assert!(out.contains("3.14f32"));
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
     }
 }

@@ -84,6 +84,10 @@ unsafe fn document_field_value<'a>(
     Ok(document.object.get(&key))
 }
 
+fn decimal_value(value: &Value) -> Option<TyrusDecimal> {
+    TyrusDecimal::parse(&value.as_number()?.to_string())
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_document_get_string(
     document: *const TyrusJsonDocument,
@@ -223,6 +227,21 @@ pub unsafe extern "C" fn tyrus_json_document_get_f32(
     }
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_json_document_get_decimal(
+    document: *const TyrusJsonDocument,
+    key: TyrusString,
+    out: *mut TyrusDecimal,
+) -> i32 {
+    match document_field_value(document, key) {
+        Ok(Some(value)) => decimal_value(value)
+            .map(|value| write_out(out, value))
+            .unwrap_or(JSON_TYPE_ERROR),
+        Ok(None) => JSON_MISSING,
+        Err(code) => code,
+    }
+}
+
 unsafe fn write_out<T: Copy>(out: *mut T, value: T) -> i32 {
     if out.is_null() {
         return JSON_INVALID;
@@ -328,6 +347,21 @@ pub unsafe extern "C" fn tyrus_json_get_f64(
     }
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_json_get_decimal(
+    body: TyrusString,
+    key: TyrusString,
+    out: *mut TyrusDecimal,
+) -> i32 {
+    match field_value(body, key) {
+        Ok(Some(value)) => decimal_value(&value)
+            .map(|value| write_out(out, value))
+            .unwrap_or(JSON_TYPE_ERROR),
+        Ok(None) => JSON_MISSING,
+        Err(code) => code,
+    }
+}
+
 #[repr(C)]
 pub struct TyrusJsonBuilder {
     object: serde_json::Map<String, Value>,
@@ -426,6 +460,25 @@ pub unsafe extern "C" fn tyrus_json_builder_add_f64(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_json_builder_add_decimal(
+    builder: *mut TyrusJsonBuilder,
+    key: TyrusString,
+    value: *const TyrusDecimal,
+) -> i32 {
+    let Some((builder, key)) = builder_and_key(builder, key) else {
+        return -1;
+    };
+    let Some(value) = value.as_ref() else {
+        return -1;
+    };
+    let Ok(number) = value.json_number_text().parse::<Number>() else {
+        return -1;
+    };
+    builder.object.insert(key, Value::Number(number));
+    0
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_json_builder_finish(builder: *mut TyrusJsonBuilder) -> TyrusString {
     let Some(builder) = builder.as_ref() else {
         return TyrusString::null();
@@ -494,6 +547,49 @@ mod tests {
             assert!(output_text.contains("\"active\":true"));
             output.release();
             tyrus_json_builder_free(builder);
+        }
+    }
+
+    #[test]
+    fn preserves_decimal_json_numbers_without_f64_conversion() {
+        let body = r#"{"amount":0.1000000000000000000000000000000001}"#;
+        let amount_key = "amount";
+        let mut value = TyrusDecimal {
+            coefficient: 0,
+            exponent: 0,
+        };
+        let mut status = -1;
+        let document =
+            unsafe { tyrus_json_document_parse(TyrusString::literal(body), &mut status) };
+        assert_eq!(status, JSON_OK);
+        let builder = tyrus_json_builder_new();
+
+        unsafe {
+            assert_eq!(
+                tyrus_json_document_get_decimal(
+                    document,
+                    TyrusString::literal(amount_key),
+                    &mut value
+                ),
+                JSON_OK
+            );
+            assert_eq!(
+                value.coefficient,
+                1_000_000_000_000_000_000_000_000_000_000_001
+            );
+            assert_eq!(value.exponent, -34);
+            assert_eq!(
+                tyrus_json_builder_add_decimal(builder, TyrusString::literal(amount_key), &value),
+                JSON_OK
+            );
+            let output = tyrus_json_builder_finish(builder);
+            assert_eq!(
+                text(&output).unwrap(),
+                r#"{"amount":1000000000000000000000000000000001e-34}"#
+            );
+            output.release();
+            tyrus_json_builder_free(builder);
+            tyrus_json_document_free(document);
         }
     }
 

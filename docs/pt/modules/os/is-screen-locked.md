@@ -7,14 +7,11 @@ description: Detecta se a proteção de tela/tela de bloqueio está ativa atrav�
 
 `isScreenLocked` retorna se a proteção de tela/tela de bloqueio está ativa no momento.
 
+<SignatureBlock>isScreenLocked(): boolean</SignatureBlock>
+
+
+
 <!-- @include: ../../../.fragments/modules/os/usage-is-screen-locked.md -->
-
-## Assinatura
-
-```tyrus
-isScreenLocked(): boolean
-```
-
 ::: tip Melhor esforço, só Linux por enquanto
 Consulta a interface D-Bus de proteção de tela do freedesktop (`org.freedesktop.ScreenSaver.GetActive`, implementada pelo GNOME, KDE e a maioria dos outros protetores de tela/bloqueadores do Linux). Retorna `false` em qualquer outra plataforma, ou quando o serviço de proteção de tela via D-Bus não pode ser alcançado — uma máquina headless, sem barramento de sessão.
 :::

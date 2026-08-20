@@ -4,7 +4,7 @@ interface User {
     email: string;
 }
 
-const users: Map<i32, User> = new Map<i32, User>();
+const users: Map<i32, User> = Map<i32, User>();
 users.set(1, { name: "Ada", email: "ada@example.com" });
 users.set(2, { name: "Grace", email: "grace@example.com" });
 
@@ -19,4 +19,7 @@ for (const [id, user] of users.entries()) {
     // 1: Ada
     // 2: Grace
 }
+
+const visits = users.getOrInsert(1, { name: "Ada", email: "ada@example.com" });
+// The fallback expression is evaluated only when key `1` is absent.
 ```

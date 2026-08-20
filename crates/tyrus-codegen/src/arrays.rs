@@ -99,7 +99,7 @@ impl<'ctx> Codegen<'ctx> {
                 // reached: every other field claim below starts from a
                 // value some *other* call already registered.
                 boxed_here = matches!(transparent_codegen_type(&storage_type), Type::Optional(_))
-                    && !matches!(expression.kind(), ExprKind::Null)
+                    && !matches!(expression.kind(), ExprKind::Null | ExprKind::None)
                     && !self
                         .expr_type_hint(expression)
                         .map(|hint| self.resolve_type(&hint))
@@ -193,7 +193,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// The element type of `new Set(initial)` inferred from an array-literal
+    /// The element type of `Set(initial)` inferred from an array-literal
     /// initializer (used when no explicit `<T>` is given).
     pub(super) fn new_set_element_type(&self, initial: Option<&Expr>) -> Option<Type> {
         match initial {
@@ -203,6 +203,37 @@ impl<'ctx> Codegen<'ctx> {
             }) => self.infer_array_literal_type(values),
             _ => None,
         }
+    }
+
+    /// The key and value types of `Map([[k, v], ...])`, recovered from the
+    /// initializer the same way [`Self::new_set_element_type`] recovers a set's
+    /// element type. The type checker has already agreed these types exist;
+    /// this reads them again because the constructor node carries no type once
+    /// the author omitted the arguments.
+    pub(super) fn new_map_entry_types(&self, initial: Option<&Expr>) -> Option<(Type, Type)> {
+        let Some(Expr {
+            kind: ExprKind::ArrayLit(entries),
+            ..
+        }) = initial
+        else {
+            return None;
+        };
+        let mut keys = Vec::with_capacity(entries.len());
+        let mut values = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let ExprKind::ArrayLit(pair) = entry.kind() else {
+                return None;
+            };
+            if pair.len() != 2 {
+                return None;
+            }
+            keys.push(pair[0].clone());
+            values.push(pair[1].clone());
+        }
+        Some((
+            self.infer_array_literal_type(&keys)?,
+            self.infer_array_literal_type(&values)?,
+        ))
     }
 
     pub(super) fn infer_array_literal_type(&self, values: &[Expr]) -> Option<Type> {
@@ -248,12 +279,15 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<PointerValue<'ctx>, String> {
         let usize_type = self.usize_type();
         let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        // `size_of` answers in 64 bits whatever the target, while `usize` is 32
+        // bits on wasm32 — so the element size is narrowed to the target's
+        // width before it multiplies a length that already has it.
+        let element_size = self.truncate_to_usize(element_size);
         let allocation_size = self
             .builder
             .build_int_mul(element_size, length, "array_allocation_size")
             .map_err(|error| error.to_string())?;
-        let malloc =
-            self.declare_libc_fn("malloc", &[usize_type.into()], Some(pointer_type.into()));
+        let (malloc, allocation_size) = self.declare_malloc(allocation_size);
 
         let function = self
             .builder
@@ -1470,6 +1504,7 @@ impl<'ctx> Codegen<'ctx> {
                     .build_load(llvm_array_type, array_slot, "array_result")
                     .map_err(|error| error.to_string())
             }
+            "rotate" => self.emit_array_rotate(array_slot, llvm_array_type, element, &args[0]),
             "at" => {
                 let index = self.emit_expr_as(&args[0], &Type::I64)?.into_int_value();
                 let function = self.declare_libc_fn(
@@ -1487,6 +1522,28 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .ok_or_else(|| "internal: array.at returned void".to_string())
+            }
+            "first" | "last" => self.emit_array_extreme(
+                array_slot,
+                llvm_array_type,
+                element,
+                element_size,
+                method == "last",
+            ),
+            "sum" | "product" => self.emit_array_numeric_reduction(
+                array_slot,
+                llvm_array_type,
+                element,
+                method == "product",
+            ),
+            "avg" => self.emit_array_average(array_slot, llvm_array_type, element),
+            "sortBy" => {
+                let view = self.functional_array_view(object)?;
+                self.emit_keyed_sort(&view, args, false)
+            }
+            "sortedBy" => {
+                let view = self.functional_array_view(object)?;
+                self.emit_keyed_sort(&view, args, true)
             }
             "keys" => {
                 let keys_array_type = self.llvm_type(&Type::Array(Box::new(Type::Usize)));
@@ -1663,6 +1720,42 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
                     .into_int_value();
                 self.emit_abort_if_negative(result, method, "array.method")?;
+                // The helpers above copy bytes. For an element that owns memory
+                // — an inner array, a struct holding a `string` — that copies
+                // the pointer and leaves both arrays sharing one allocation,
+                // which each of them frees at scope exit. `string` elements have
+                // their own duplicating helpers (`owned_string` above); every
+                // other owning element is given its own copy here.
+                if !owned_string && !self.resolve_type(element).is_copy() {
+                    let clone_element = self.emit_array_element_clone(element)?;
+                    let own_elements = self.declare_libc_fn(
+                        "tyrus_array_own_elements",
+                        // `u64` on both targets, like every array element size.
+                        &[
+                            pointer.into(),
+                            self.context.i64_type().into(),
+                            pointer.into(),
+                        ],
+                        Some(i32_type.into()),
+                    );
+                    let status = self
+                        .builder
+                        .build_call(
+                            own_elements,
+                            &[
+                                output.into(),
+                                element_size.into(),
+                                clone_element.as_global_value().as_pointer_value().into(),
+                            ],
+                            "array_own_elements",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap()
+                        .into_int_value();
+                    self.emit_abort_if_negative(status, method, "array.method")?;
+                }
                 if method == "toReversed" {
                     let reverse = self.declare_libc_fn(
                         "tyrus_array_reverse",
@@ -1765,6 +1858,728 @@ impl<'ctx> Codegen<'ctx> {
         result
     }
 
+    /// Return the first or last element as `T?` without calling the runtime.
+    /// The optional representation is a nullable pointer to a boxed payload;
+    /// only the box is owned because the source array remains unchanged.
+    fn emit_array_extreme(
+        &mut self,
+        array_slot: PointerValue<'ctx>,
+        llvm_array_type: BasicTypeEnum<'ctx>,
+        element: &Type,
+        element_size: IntValue<'ctx>,
+        last: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let _ = llvm_array_type;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let array = self
+            .builder
+            .build_load(
+                self.llvm_type(&Type::Array(Box::new(element.clone()))),
+                array_slot,
+                "array_extreme",
+            )
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(array, 0, "array_extreme_data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let length = self
+            .builder
+            .build_extract_value(array, 1, "array_extreme_length")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let result = self
+            .builder
+            .build_alloca(pointer, "array_extreme_result")
+            .unwrap();
+        self.builder
+            .build_store(result, pointer.const_null())
+            .unwrap();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: array extreme outside function")?;
+        let present = self
+            .context
+            .append_basic_block(function, "array_extreme.present");
+        let done = self
+            .context
+            .append_basic_block(function, "array_extreme.done");
+        let empty = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                length,
+                i64_type.const_zero(),
+                "array_extreme_empty",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(empty, done, present)
+            .unwrap();
+        self.builder.position_at_end(present);
+        let index = if last {
+            self.builder
+                .build_int_sub(length, i64_type.const_int(1, false), "array_last_index")
+                .unwrap()
+        } else {
+            i64_type.const_zero()
+        };
+        let element_pointer = unsafe {
+            self.builder
+                .build_gep(
+                    self.llvm_type(element),
+                    data,
+                    &[index],
+                    "array_extreme_element",
+                )
+                .unwrap()
+        };
+        let value = self
+            .builder
+            .build_load(
+                self.llvm_type(element),
+                element_pointer,
+                "array_extreme_value",
+            )
+            .map_err(|error| error.to_string())?;
+        let (malloc, size) = self.declare_malloc(element_size);
+        let storage = self
+            .builder
+            .build_call(malloc, &[size.into()], "array_extreme_storage")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: array extreme malloc returned void")?
+            .into_pointer_value();
+        self.builder.build_store(storage, value).unwrap();
+        self.builder.build_store(result, storage).unwrap();
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(done);
+        self.builder
+            .build_load(pointer, result, "array_extreme_result")
+            .map_err(|error| error.to_string())
+    }
+
+    /// Emit a numeric reduction as a tight typed loop. The accumulator stays
+    /// in the native element type, so this path has no callback, boxing,
+    /// runtime dispatch or conversion overhead.
+    fn emit_array_numeric_reduction(
+        &mut self,
+        array_slot: PointerValue<'ctx>,
+        llvm_array_type: BasicTypeEnum<'ctx>,
+        element: &Type,
+        product: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let array = self
+            .builder
+            .build_load(llvm_array_type, array_slot, "array_numeric_reduction")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(array, 0, "array_numeric_data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let length = self
+            .builder
+            .build_extract_value(array, 1, "array_numeric_length")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let element_llvm = self.llvm_type(element);
+        let accumulator = self
+            .builder
+            .build_alloca(element_llvm, "array_numeric_accumulator")
+            .unwrap();
+        let initial: BasicValueEnum<'ctx> = if element_llvm.is_float_type() {
+            element_llvm
+                .into_float_type()
+                .const_float(if product { 1.0 } else { 0.0 })
+                .into()
+        } else {
+            element_llvm
+                .into_int_type()
+                .const_int(if product { 1 } else { 0 }, false)
+                .into()
+        };
+        self.builder.build_store(accumulator, initial).unwrap();
+        let index = self
+            .builder
+            .build_alloca(self.context.i64_type(), "array_numeric_index")
+            .unwrap();
+        self.builder
+            .build_store(index, self.context.i64_type().const_zero())
+            .unwrap();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: numeric array reduction outside function")?;
+        let condition = self
+            .context
+            .append_basic_block(function, "array_numeric.condition");
+        let body = self
+            .context
+            .append_basic_block(function, "array_numeric.body");
+        let done = self
+            .context
+            .append_basic_block(function, "array_numeric.done");
+        self.builder.build_unconditional_branch(condition).unwrap();
+        self.builder.position_at_end(condition);
+        let current_index = self
+            .builder
+            .build_load(self.context.i64_type(), index, "array_numeric_index_value")
+            .unwrap()
+            .into_int_value();
+        let more = self
+            .builder
+            .build_int_compare(
+                IntPredicate::ULT,
+                current_index,
+                length,
+                "array_numeric_more",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(more, body, done)
+            .unwrap();
+        self.builder.position_at_end(body);
+        let element_pointer = unsafe {
+            self.builder
+                .build_gep(
+                    element_llvm,
+                    data,
+                    &[current_index],
+                    "array_numeric_element",
+                )
+                .unwrap()
+        };
+        let value = self
+            .builder
+            .build_load(element_llvm, element_pointer, "array_numeric_value")
+            .map_err(|error| error.to_string())?;
+        let current = self
+            .builder
+            .build_load(element_llvm, accumulator, "array_numeric_current")
+            .map_err(|error| error.to_string())?;
+        let next: BasicValueEnum<'ctx> = if element_llvm.is_float_type() {
+            let result = if product {
+                self.builder
+                    .build_float_mul(
+                        current.into_float_value(),
+                        value.into_float_value(),
+                        "array_product_next",
+                    )
+                    .unwrap()
+            } else {
+                self.builder
+                    .build_float_add(
+                        current.into_float_value(),
+                        value.into_float_value(),
+                        "array_sum_next",
+                    )
+                    .unwrap()
+            };
+            result.into()
+        } else {
+            let result = if product {
+                self.builder
+                    .build_int_mul(
+                        current.into_int_value(),
+                        value.into_int_value(),
+                        "array_product_next",
+                    )
+                    .unwrap()
+            } else {
+                self.builder
+                    .build_int_add(
+                        current.into_int_value(),
+                        value.into_int_value(),
+                        "array_sum_next",
+                    )
+                    .unwrap()
+            };
+            result.into()
+        };
+        self.builder.build_store(accumulator, next).unwrap();
+        let next_index = self
+            .builder
+            .build_int_add(
+                current_index,
+                self.context.i64_type().const_int(1, false),
+                "array_numeric_next",
+            )
+            .unwrap();
+        self.builder.build_store(index, next_index).unwrap();
+        self.builder.build_unconditional_branch(condition).unwrap();
+        self.builder.position_at_end(done);
+        self.builder
+            .build_load(element_llvm, accumulator, "array_numeric_result")
+            .map_err(|error| error.to_string())
+    }
+
+    /// Compute an average in the widest floating representation required by
+    /// the element type and box only the present result. Empty arrays return a
+    /// null optional pointer without performing a division.
+    fn emit_array_average(
+        &mut self,
+        array_slot: PointerValue<'ctx>,
+        llvm_array_type: BasicTypeEnum<'ctx>,
+        element: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let array = self
+            .builder
+            .build_load(llvm_array_type, array_slot, "array_average")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(array, 0, "array_average_data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let length = self
+            .builder
+            .build_extract_value(array, 1, "array_average_length")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let result_pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let output_type = if matches!(transparent_codegen_type(element), Type::F128) {
+            self.context.f128_type()
+        } else {
+            self.context.f64_type()
+        };
+        let result = self
+            .builder
+            .build_alloca(result_pointer, "array_average_result")
+            .unwrap();
+        self.builder
+            .build_store(result, result_pointer.const_null())
+            .unwrap();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: array average outside function")?;
+        let empty = self
+            .context
+            .append_basic_block(function, "array_average.empty");
+        let present = self
+            .context
+            .append_basic_block(function, "array_average.present");
+        let condition = self
+            .context
+            .append_basic_block(function, "array_average.condition");
+        let body = self
+            .context
+            .append_basic_block(function, "array_average.body");
+        let finish_value = self
+            .context
+            .append_basic_block(function, "array_average.finish_value");
+        let done = self
+            .context
+            .append_basic_block(function, "array_average.done");
+        let is_empty = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                length,
+                self.context.i64_type().const_zero(),
+                "array_average_empty",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(is_empty, empty, present)
+            .unwrap();
+        self.builder.position_at_end(empty);
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(present);
+        let accumulator = self
+            .builder
+            .build_alloca(output_type, "array_average_accumulator")
+            .unwrap();
+        self.builder
+            .build_store(accumulator, output_type.const_zero())
+            .unwrap();
+        let index = self
+            .builder
+            .build_alloca(self.context.i64_type(), "array_average_index")
+            .unwrap();
+        self.builder
+            .build_store(index, self.context.i64_type().const_zero())
+            .unwrap();
+        self.builder.build_unconditional_branch(condition).unwrap();
+        self.builder.position_at_end(condition);
+        let current_index = self
+            .builder
+            .build_load(self.context.i64_type(), index, "array_average_index_value")
+            .unwrap()
+            .into_int_value();
+        let more = self
+            .builder
+            .build_int_compare(
+                IntPredicate::ULT,
+                current_index,
+                length,
+                "array_average_more",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(more, body, finish_value)
+            .unwrap();
+        self.builder.position_at_end(body);
+        let element_llvm = self.llvm_type(element);
+        let element_pointer = unsafe {
+            self.builder
+                .build_gep(
+                    element_llvm,
+                    data,
+                    &[current_index],
+                    "array_average_element",
+                )
+                .unwrap()
+        };
+        let value = self
+            .builder
+            .build_load(element_llvm, element_pointer, "array_average_value")
+            .map_err(|error| error.to_string())?;
+        let value = match transparent_codegen_type(element) {
+            ty if is_float_type(ty) => {
+                let value = value.into_float_value();
+                if output_type.get_bit_width() == value.get_type().get_bit_width() {
+                    value
+                } else {
+                    self.builder
+                        .build_float_ext(value, output_type, "array_average_promote")
+                        .unwrap()
+                }
+            }
+            ty if is_unsigned_int_type(ty) => self
+                .builder
+                .build_unsigned_int_to_float(
+                    value.into_int_value(),
+                    output_type,
+                    "array_average_convert",
+                )
+                .unwrap(),
+            ty if is_integer_type(ty) => self
+                .builder
+                .build_signed_int_to_float(
+                    value.into_int_value(),
+                    output_type,
+                    "array_average_convert",
+                )
+                .unwrap(),
+            _ => {
+                return Err(format!(
+                    "error: array average is not supported for `{element}`"
+                ))
+            }
+        };
+        let current = self
+            .builder
+            .build_load(output_type, accumulator, "array_average_current")
+            .unwrap()
+            .into_float_value();
+        let next = self
+            .builder
+            .build_float_add(current, value, "array_average_sum")
+            .unwrap();
+        self.builder.build_store(accumulator, next).unwrap();
+        let next_index = self
+            .builder
+            .build_int_add(
+                current_index,
+                self.context.i64_type().const_int(1, false),
+                "array_average_next",
+            )
+            .unwrap();
+        self.builder.build_store(index, next_index).unwrap();
+        self.builder.build_unconditional_branch(condition).unwrap();
+        self.builder.position_at_end(finish_value);
+        let total = self
+            .builder
+            .build_load(output_type, accumulator, "array_average_total")
+            .unwrap()
+            .into_float_value();
+        let count = self
+            .builder
+            .build_unsigned_int_to_float(length, output_type, "array_average_count")
+            .unwrap();
+        let average = self
+            .builder
+            .build_float_div(total, count, "array_average_value")
+            .unwrap();
+        let (malloc, size) = self.declare_malloc(output_type.size_of());
+        let storage = self
+            .builder
+            .build_call(malloc, &[size.into()], "array_average_storage")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: array average malloc returned void")?
+            .into_pointer_value();
+        self.builder.build_store(storage, average).unwrap();
+        self.builder.build_store(result, storage).unwrap();
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(done);
+        self.builder
+            .build_load(result_pointer, result, "array_average_result_value")
+            .map_err(|error| error.to_string())
+    }
+
+    /// Rotate an array in place with three reversals. This emits no allocation
+    /// and uses only stack temporaries for indices and one element swap.
+    fn emit_array_rotate(
+        &mut self,
+        array_slot: PointerValue<'ctx>,
+        llvm_array_type: BasicTypeEnum<'ctx>,
+        element: &Type,
+        amount_expr: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let array = self
+            .builder
+            .build_load(llvm_array_type, array_slot, "array_rotate")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(array, 0, "array_rotate_data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let length = self
+            .builder
+            .build_extract_value(array, 1, "array_rotate_length")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let amount = self.emit_expr_as(amount_expr, &Type::I64)?.into_int_value();
+        let i64_type = self.context.i64_type();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: array rotation outside function")?;
+        let skip = self
+            .context
+            .append_basic_block(function, "array_rotate.skip");
+        let normalize = self
+            .context
+            .append_basic_block(function, "array_rotate.normalize");
+        let rotate = self
+            .context
+            .append_basic_block(function, "array_rotate.body");
+        let finish = self
+            .context
+            .append_basic_block(function, "array_rotate.done");
+        let small = self
+            .builder
+            .build_int_compare(
+                IntPredicate::ULE,
+                length,
+                i64_type.const_int(1, false),
+                "array_rotate_small",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(small, skip, normalize)
+            .unwrap();
+        self.builder.position_at_end(skip);
+        self.builder.build_unconditional_branch(finish).unwrap();
+        self.builder.position_at_end(normalize);
+        let remainder = self
+            .builder
+            .build_int_signed_rem(amount, length, "array_rotate_remainder")
+            .unwrap();
+        let negative = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SLT,
+                remainder,
+                i64_type.const_zero(),
+                "array_rotate_negative",
+            )
+            .unwrap();
+        let positive_remainder = self
+            .builder
+            .build_int_add(remainder, length, "array_rotate_positive_remainder")
+            .unwrap();
+        let normalized = self
+            .builder
+            .build_select(
+                negative,
+                positive_remainder,
+                remainder,
+                "array_rotate_amount",
+            )
+            .unwrap()
+            .into_int_value();
+        let no_rotation = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                normalized,
+                i64_type.const_zero(),
+                "array_rotate_noop",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(no_rotation, finish, rotate)
+            .unwrap();
+        self.builder.position_at_end(rotate);
+        self.emit_array_reverse_range(
+            data,
+            element,
+            i64_type.const_zero(),
+            normalized,
+            "array_rotate.first",
+        )?;
+        self.emit_array_reverse_range(data, element, normalized, length, "array_rotate.second")?;
+        self.emit_array_reverse_range(
+            data,
+            element,
+            i64_type.const_zero(),
+            length,
+            "array_rotate.final",
+        )?;
+        self.builder.build_unconditional_branch(finish).unwrap();
+        self.builder.position_at_end(finish);
+        self.builder
+            .build_load(llvm_array_type, array_slot, "array_rotate_result")
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_array_reverse_range(
+        &mut self,
+        data: PointerValue<'ctx>,
+        element: &Type,
+        start: IntValue<'ctx>,
+        end: IntValue<'ctx>,
+        _name: &str,
+    ) -> Result<(), String> {
+        let i64_type = self.context.i64_type();
+        let element_llvm = self.llvm_type(element);
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: array reverse range outside function")?;
+        let left = self
+            .builder
+            .build_alloca(i64_type, "array_rotate_left")
+            .unwrap();
+        let right = self
+            .builder
+            .build_alloca(i64_type, "array_rotate_right")
+            .unwrap();
+        let temporary = self
+            .builder
+            .build_alloca(element_llvm, "array_rotate_temporary")
+            .unwrap();
+        self.builder.build_store(left, start).unwrap();
+        let last = self
+            .builder
+            .build_int_sub(end, i64_type.const_int(1, false), "array_rotate_last")
+            .unwrap();
+        self.builder.build_store(right, last).unwrap();
+        let condition = self
+            .context
+            .append_basic_block(function, "array_rotate.reverse.condition");
+        let body = self
+            .context
+            .append_basic_block(function, "array_rotate.reverse.body");
+        let done = self
+            .context
+            .append_basic_block(function, "array_rotate.reverse.done");
+        self.builder.build_unconditional_branch(condition).unwrap();
+        self.builder.position_at_end(condition);
+        let left_value = self
+            .builder
+            .build_load(i64_type, left, "array_rotate_left_value")
+            .unwrap()
+            .into_int_value();
+        let right_value = self
+            .builder
+            .build_load(i64_type, right, "array_rotate_right_value")
+            .unwrap()
+            .into_int_value();
+        let continue_loop = self
+            .builder
+            .build_int_compare(
+                IntPredicate::ULT,
+                left_value,
+                right_value,
+                "array_rotate_continue",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(continue_loop, body, done)
+            .unwrap();
+        self.builder.position_at_end(body);
+        let left_pointer = unsafe {
+            self.builder
+                .build_gep(
+                    element_llvm,
+                    data,
+                    &[left_value],
+                    "array_rotate_left_pointer",
+                )
+                .unwrap()
+        };
+        let right_pointer = unsafe {
+            self.builder
+                .build_gep(
+                    element_llvm,
+                    data,
+                    &[right_value],
+                    "array_rotate_right_pointer",
+                )
+                .unwrap()
+        };
+        let left_element = self
+            .builder
+            .build_load(element_llvm, left_pointer, "array_rotate_left_element")
+            .map_err(|error| error.to_string())?;
+        let right_element = self
+            .builder
+            .build_load(element_llvm, right_pointer, "array_rotate_right_element")
+            .map_err(|error| error.to_string())?;
+        self.builder.build_store(temporary, left_element).unwrap();
+        self.builder
+            .build_store(left_pointer, right_element)
+            .unwrap();
+        let temporary_value = self
+            .builder
+            .build_load(element_llvm, temporary, "array_rotate_temporary_value")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(right_pointer, temporary_value)
+            .unwrap();
+        let next_left = self
+            .builder
+            .build_int_add(
+                left_value,
+                i64_type.const_int(1, false),
+                "array_rotate_next_left",
+            )
+            .unwrap();
+        let next_right = self
+            .builder
+            .build_int_sub(
+                right_value,
+                i64_type.const_int(1, false),
+                "array_rotate_next_right",
+            )
+            .unwrap();
+        self.builder.build_store(left, next_left).unwrap();
+        self.builder.build_store(right, next_right).unwrap();
+        self.builder.build_unconditional_branch(condition).unwrap();
+        self.builder.position_at_end(done);
+        Ok(())
+    }
+
     /// Builds `[usize, T][]` by pairing each index with its element.
     fn emit_array_entries(
         &mut self,
@@ -1773,7 +2588,6 @@ impl<'ctx> Codegen<'ctx> {
         element: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let usize_type = self.usize_type();
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let array = self
             .builder
             .build_load(array_type, array_slot, "entries_src")
@@ -1799,7 +2613,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_int_mul(entry_size, length, "entries_bytes")
             .unwrap();
-        let malloc = self.declare_libc_fn("malloc", &[usize_type.into()], Some(pointer.into()));
+        let (malloc, bytes) = self.declare_malloc(bytes);
         let out_data = self
             .builder
             .build_call(malloc, &[bytes.into()], "entries_out")

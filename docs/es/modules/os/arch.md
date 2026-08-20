@@ -7,14 +7,11 @@ description: Identifica la arquitectura de CPU objetivo mediante el módulo nati
 
 `arch` devuelve la arquitectura de CPU objetivo como un enum nativo `OsArch`. Refleja el objetivo para el cual se compiló este binario, no una suposición en tiempo de ejecución.
 
+<SignatureBlock>arch(): OsArch</SignatureBlock>
+
+
+
 <!-- @include: ../../../.fragments/modules/os/usage-arch.md -->
-
-## Firma
-
-```tyrus
-arch(): OsArch
-```
-
 ### Miembros de OsArch
 
 | Miembro | Significado |

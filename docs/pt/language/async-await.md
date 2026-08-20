@@ -51,21 +51,31 @@ Use `try`/`catch`/`finally` para tratar rejeições async.
 
 Quando um `finally` suspensivo, inclusive um aninhado recursivamente dentro de laços e ramos, é iniciado com um `return`, `break`, `continue` ou `throw` pendente, o frame assíncrono preserva essa completion até o fim do cleanup. Uma completion produzida dentro do `finally` substitui a pendente, e a rejeição de uma operação de cleanup aguardada tem precedência. Cada `finally` executa exatamente uma vez.
 
+::: danger error
 <!-- @include: ../../.fragments/language/async-await/error-handling.md -->
+:::
 
 Um `throw` dentro de uma função async rejeita a Promise retornada.
 
+::: danger error
 <!-- @include: ../../.fragments/language/async-await/throw-async.md -->
+:::
 
 ## AggregateError
 
 Quando múltiplas operações falham, `AggregateError` agrupa todos os motivos de rejeição.
 
+::: danger error
 <!-- @include: ../../.fragments/language/async-await/aggregate-error.md -->
+:::
 
 ## Promise.resolve e Promise.reject
 
 Crie promises resolvidas ou rejeitadas diretamente.
+
+<SignatureBlock>Promise.resolve&lt;T&gt;(value: T): Promise&lt;T&gt;</SignatureBlock>
+
+<SignatureBlock>Promise.reject&lt;T&gt;(reason: Error): Promise&lt;T&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/async-await/promise-resolve-reject.md -->
 
@@ -73,11 +83,15 @@ Crie promises resolvidas ou rejeitadas diretamente.
 
 Aguarda todas as promises resolverem. Rejeita imediatamente se qualquer promise rejeitar.
 
+<SignatureBlock>Promise.all&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T[]&gt;</SignatureBlock>
+
 <!-- @include: ../../.fragments/language/async-await/promise-all.md -->
 
 ## Promise.allSettled
 
 Aguarda todas as promises se estabelecerem (resolverem ou rejeitarem). Nunca rejeita.
+
+<SignatureBlock>Promise.allSettled&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;PromiseSettledResult&lt;T&gt;[]&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/async-await/promise-all-settled.md -->
 
@@ -85,17 +99,23 @@ Aguarda todas as promises se estabelecerem (resolverem ou rejeitarem). Nunca rej
 
 Resolve ou rejeita com a primeira promise que se estabelecer.
 
+<SignatureBlock>Promise.race&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T&gt;</SignatureBlock>
+
 <!-- @include: ../../.fragments/language/async-await/promise-race.md -->
 
 ## Promise.any
 
 Resolve com a primeira promise bem-sucedida. Rejeita apenas se todas as promises rejeitarem.
 
+<SignatureBlock>Promise.any&lt;T&gt;(values: Promise&lt;T&gt;[]): Promise&lt;T&gt;</SignatureBlock>
+
 <!-- @include: ../../.fragments/language/async-await/promise-any.md -->
 
 ## Promise.withResolvers
 
 Crie uma promise com funções externas de resolve e reject.
+
+<SignatureBlock>Promise.withResolvers&lt;T&gt;(): { promise: Promise&lt;T&gt;, resolve: (value: T) =&gt; void, reject: (reason: Error) =&gt; void }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/async-await/promise-with-resolvers.md -->
 

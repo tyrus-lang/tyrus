@@ -130,11 +130,7 @@ impl<'ctx> Codegen<'ctx> {
                 let size = array_type
                     .size_of()
                     .ok_or("error: regex exec array has no native size")?;
-                let malloc = self.declare_libc_fn(
-                    "malloc",
-                    &[self.context.i64_type().into()],
-                    Some(ptr_type.into()),
-                );
+                let (malloc, size) = self.declare_malloc(size);
                 let storage = self
                     .builder
                     .build_call(malloc, &[size.into()], "regex.exec_storage")
@@ -241,11 +237,7 @@ impl<'ctx> Codegen<'ctx> {
                 let size = outer_array_type
                     .size_of()
                     .ok_or("error: regex exec_all array has no native size")?;
-                let malloc = self.declare_libc_fn(
-                    "malloc",
-                    &[self.context.i64_type().into()],
-                    Some(ptr_type.into()),
-                );
+                let (malloc, size) = self.declare_malloc(size);
                 let storage = self
                     .builder
                     .build_call(malloc, &[size.into()], "regex.exec_all_storage")
@@ -306,7 +298,7 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(result)
             }
 
-            _ => Err(format!("error: unknown RegExp method `{method}`")),
+            _ => Err(format!("error: unknown Regex method `{method}`")),
         }
     }
 
@@ -422,11 +414,7 @@ impl<'ctx> Codegen<'ctx> {
             .llvm_type(&result_type)
             .size_of()
             .ok_or_else(|| format!("error: optional type `{result_type}` has no native size"))?;
-        let malloc = self.declare_libc_fn(
-            "malloc",
-            &[self.context.i64_type().into()],
-            Some(pointer.into()),
-        );
+        let (malloc, size) = self.declare_malloc(size);
         let storage = self
             .builder
             .build_call(malloc, &[size.into()], "optional.field.storage")
@@ -553,11 +541,7 @@ impl<'ctx> Codegen<'ctx> {
             .llvm_type(&result_type)
             .size_of()
             .ok_or_else(|| format!("error: optional type `{result_type}` has no native size"))?;
-        let malloc = self.declare_libc_fn(
-            "malloc",
-            &[self.context.i64_type().into()],
-            Some(pointer.into()),
-        );
+        let (malloc, size) = self.declare_malloc(size);
         let storage = self
             .builder
             .build_call(malloc, &[size.into()], "optional.result.storage")
@@ -929,6 +913,308 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "TcpStream")
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let stream = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "close" if args.is_empty() => {
+                    let close =
+                        self.declare_libc_fn("tyrus_net_tcp_stream_close", &[pointer.into()], None);
+                    self.builder
+                        .build_call(close, &[stream.into()], "net.tcpStream.close")
+                        .unwrap();
+                    return Ok(self.context.bool_type().const_zero().into());
+                }
+                "read" if args.len() == 1 || args.len() == 2 => {
+                    let max_bytes = self.emit_expr_as(&args[0], &Type::U32)?;
+                    let timeout = if args.len() == 2 {
+                        self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                    } else {
+                        pointer.const_null().into()
+                    };
+                    let read = self.declare_libc_fn(
+                        "tyrus_net_tcp_stream_read",
+                        &[
+                            pointer.into(),
+                            self.context.i32_type().into(),
+                            pointer.into(),
+                        ],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            read,
+                            &[stream.into(), max_bytes.into(), timeout.into()],
+                            "net.tcpStream.read",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "write" if args.len() == 1 || args.len() == 2 => {
+                    let array_ty = self.llvm_type(&Type::Array(Box::new(Type::U8)));
+                    let slot = self
+                        .builder
+                        .build_alloca(array_ty, "net.tcpStream.write.data")
+                        .unwrap();
+                    let data = self.emit_expr_as(&args[0], &Type::Array(Box::new(Type::U8)))?;
+                    self.builder.build_store(slot, data).unwrap();
+                    let timeout = if args.len() == 2 {
+                        self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                    } else {
+                        pointer.const_null().into()
+                    };
+                    let write = self.declare_libc_fn(
+                        "tyrus_net_tcp_stream_write",
+                        &[pointer.into(), pointer.into(), pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            write,
+                            &[stream.into(), slot.into(), timeout.into()],
+                            "net.tcpStream.write",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "shutdown" if args.is_empty() => {
+                    let shutdown = self.declare_libc_fn(
+                        "tyrus_net_tcp_stream_shutdown",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(shutdown, &[stream.into()], "net.tcpStream.shutdown")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "localAddress" | "peerAddress" if args.is_empty() => {
+                    let symbol = if method == "localAddress" {
+                        "tyrus_net_tcp_stream_local_address"
+                    } else {
+                        "tyrus_net_tcp_stream_peer_address"
+                    };
+                    // The handle stays a pointer; the address it answers with is
+                    // a `string` value.
+                    let address = self.declare_libc_fn(
+                        symbol,
+                        &[pointer.into()],
+                        Some(self.string_abi_type()),
+                    );
+                    let result = self
+                        .builder
+                        .build_call(address, &[stream.into()], "net.tcpStream.address")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    self.record_owned_native_result(result, Type::Str);
+                    return Ok(result);
+                }
+                _ => {}
+            }
+        }
+
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "TcpListener")
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let listener = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "accept" if args.is_empty() || args.len() == 1 => {
+                    let timeout = if args.len() == 1 {
+                        self.emit_expr_as(&args[0], &Type::Optional(Box::new(Type::U64)))?
+                    } else {
+                        pointer.const_null().into()
+                    };
+                    let accept = self.declare_libc_fn(
+                        "tyrus_net_tcp_listener_accept",
+                        &[pointer.into(), pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            accept,
+                            &[listener.into(), timeout.into()],
+                            "net.tcpListener.accept",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "localAddress" if args.is_empty() => {
+                    let address = self.declare_libc_fn(
+                        "tyrus_net_tcp_listener_local_address",
+                        &[pointer.into()],
+                        Some(self.string_abi_type()),
+                    );
+                    let result = self
+                        .builder
+                        .build_call(address, &[listener.into()], "net.tcpListener.localAddress")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    self.record_owned_native_result(result, Type::Str);
+                    return Ok(result);
+                }
+                "close" if args.is_empty() => {
+                    let close = self.declare_libc_fn(
+                        "tyrus_net_tcp_listener_close",
+                        &[pointer.into()],
+                        None,
+                    );
+                    self.builder
+                        .build_call(close, &[listener.into()], "net.tcpListener.close")
+                        .unwrap();
+                    return Ok(self.context.bool_type().const_zero().into());
+                }
+                _ => {}
+            }
+        }
+
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "UdpSocket")
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let socket = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "sendTo" if args.len() == 2 || args.len() == 3 => {
+                    let array_ty = self.llvm_type(&Type::Array(Box::new(Type::U8)));
+                    let slot = self
+                        .builder
+                        .build_alloca(array_ty, "net.udp.send.data")
+                        .unwrap();
+                    let data = self.emit_expr_as(&args[0], &Type::Array(Box::new(Type::U8)))?;
+                    self.builder.build_store(slot, data).unwrap();
+                    let address = self.emit_expr_as(&args[1], &Type::Str)?.into_struct_value();
+                    let timeout = if args.len() == 3 {
+                        self.emit_expr_as(&args[2], &Type::Optional(Box::new(Type::U64)))?
+                    } else {
+                        pointer.const_null().into()
+                    };
+                    let send = self.declare_libc_fn(
+                        "tyrus_net_udp_send_to",
+                        &[
+                            pointer.into(),
+                            pointer.into(),
+                            self.string_abi_type(),
+                            pointer.into(),
+                        ],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            send,
+                            &[socket.into(), slot.into(), address.into(), timeout.into()],
+                            "net.udp.sendTo",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "receiveFrom" if args.len() == 1 || args.len() == 2 => {
+                    let max_bytes = self.emit_expr_as(&args[0], &Type::U32)?;
+                    let timeout = if args.len() == 2 {
+                        self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                    } else {
+                        pointer.const_null().into()
+                    };
+                    let receive = self.declare_libc_fn(
+                        "tyrus_net_udp_receive_from",
+                        &[
+                            pointer.into(),
+                            self.context.i32_type().into(),
+                            pointer.into(),
+                        ],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            receive,
+                            &[socket.into(), max_bytes.into(), timeout.into()],
+                            "net.udp.receiveFrom",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "setBroadcast" if args.len() == 1 => {
+                    let enabled = self.emit_expr_as(&args[0], &Type::Bool)?;
+                    let set_broadcast = self.declare_libc_fn(
+                        "tyrus_net_udp_set_broadcast",
+                        &[pointer.into(), self.context.bool_type().into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            set_broadcast,
+                            &[socket.into(), enabled.into()],
+                            "net.udp.setBroadcast",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "setTtl" if args.len() == 1 => {
+                    let ttl = self.emit_expr_as(&args[0], &Type::U32)?;
+                    let set_ttl = self.declare_libc_fn(
+                        "tyrus_net_udp_set_ttl",
+                        &[pointer.into(), self.context.i32_type().into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(set_ttl, &[socket.into(), ttl.into()], "net.udp.setTtl")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "localAddress" if args.is_empty() => {
+                    let address = self.declare_libc_fn(
+                        "tyrus_net_udp_local_address",
+                        &[pointer.into()],
+                        Some(self.string_abi_type()),
+                    );
+                    let result = self
+                        .builder
+                        .build_call(address, &[socket.into()], "net.udp.localAddress")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    self.record_owned_native_result(result, Type::Str);
+                    return Ok(result);
+                }
+                "close" if args.is_empty() => {
+                    let close =
+                        self.declare_libc_fn("tyrus_net_udp_close", &[pointer.into()], None);
+                    self.builder
+                        .build_call(close, &[socket.into()], "net.udp.close")
+                        .unwrap();
+                    return Ok(self.context.bool_type().const_zero().into());
+                }
+                _ => {}
+            }
+        }
+
         if let Some(result) = self.emit_http_reply_method(object, method, args) {
             return result;
         }
@@ -944,6 +1230,45 @@ impl<'ctx> Codegen<'ctx> {
 
         // A function-typed field is callable directly (`obj.onClick(x)`): load
         // the field's function value and call it indirectly.
+        // Algorithm module types — `uf.find(x)`, `bh.push(x)`, etc.
+        if let Some(ty) = self.expr_type_hint(object) {
+            let is_algorithm = matches!(
+                transparent_codegen_type(&ty),
+                Type::BinaryHeap(_)
+                    | Type::BinomialHeap(_)
+                    | Type::UnionFind(_)
+                    | Type::Counter(_)
+                    | Type::Deque(_)
+                    | Type::FenwickTree
+                    | Type::BubbleSort
+                    | Type::SegmentTree
+                    | Type::SparseTable
+                    | Type::SegmentTreeLazy
+                    | Type::BitSet
+                    | Type::Trie
+                    | Type::BloomFilter
+                    | Type::SuffixTree
+                    | Type::Lca
+                    | Type::Hld
+                    | Type::Centroid
+                    | Type::LinkedList(_)
+                    | Type::DoubleLinkedList(_)
+                    | Type::AvlTree(_)
+                    | Type::RedBlackTree(_)
+                    | Type::SplayTree(_)
+                    | Type::Treap(_)
+                    | Type::SortedSet(_)
+                    | Type::SkipList(_)
+                    | Type::SortedMap(_, _)
+                    | Type::Graph(_, _)
+            );
+            if is_algorithm {
+                if let Some(result) = self.emit_algorithm_method_call(object, method, args) {
+                    return result;
+                }
+            }
+        }
+
         if let Some((params, ret)) = self.method_field_signature(object, method) {
             let closure = self.emit_expr(&Expr::synthetic(ExprKind::FieldAccess {
                 object: Box::new(object.clone()),
@@ -1070,6 +1395,11 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
             }
+        }
+
+        // Algorithm module types — `uf.find(x)`, `uf.union(x, y)`, etc.
+        if let Some(result) = self.emit_algorithm_method_call(object, method, args) {
+            return Some(result);
         }
 
         None
@@ -1607,7 +1937,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn emit_print_value_inline_to(
-        &self,
+        &mut self,
         val: BasicValueEnum<'ctx>,
         hint: &Type,
         quote_strings: bool,
@@ -1692,6 +2022,47 @@ impl<'ctx> Codegen<'ctx> {
                 .expect("releasing a rendered string is always emittable");
         } else if val.is_struct_value() {
             match transparent_codegen_type(hint).clone() {
+                Type::Decimal => {
+                    // Decimal rendering writes directly to the destination file
+                    // descriptor so it can print the full finite range without
+                    // allocating a language string. Flush preceding `printf`
+                    // output first, otherwise a decimal can overtake earlier
+                    // arguments still held in libc's stdout/stderr buffer.
+                    self.emit_stdout_flush();
+                    let value = val.into_struct_value();
+                    let coefficient = self
+                        .builder
+                        .build_extract_value(value, 0, "print.decimal.coefficient")
+                        .unwrap();
+                    let exponent = self
+                        .builder
+                        .build_extract_value(value, 1, "print.decimal.exponent")
+                        .unwrap();
+                    let fd = match output {
+                        ConsoleOutput::Stdout => 1,
+                        ConsoleOutput::Stderr => 2,
+                    };
+                    let print = self.declare_libc_fn(
+                        "tyrus_decimal_print",
+                        &[
+                            self.context.i128_type().into(),
+                            self.context.i32_type().into(),
+                            self.context.i32_type().into(),
+                        ],
+                        None,
+                    );
+                    self.builder
+                        .build_call(
+                            print,
+                            &[
+                                coefficient.into(),
+                                exponent.into(),
+                                self.context.i32_type().const_int(fd, false).into(),
+                            ],
+                            "",
+                        )
+                        .unwrap();
+                }
                 Type::Named(name) if self.interfaces.contains_key(name.as_str()) => {
                     self.emit_print_struct_to(val.into_struct_value(), &name, false, output);
                 }
@@ -1780,11 +2151,14 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_int_value();
 
-        let i64_type = self.context.i64_type();
+        let idx_type = self.usize_type();
+        let length = self.truncate_to_usize(length);
         let element_llvm = self.llvm_type(element);
-        let index_slot = self.entry_alloca(i64_type, "array.print.idx").unwrap();
+        let index_slot = self
+            .entry_alloca(idx_type, "array.print.idx")
+            .expect("an entry-block slot inside a function is always emittable");
         self.builder
-            .build_store(index_slot, i64_type.const_zero())
+            .build_store(index_slot, idx_type.const_zero())
             .unwrap();
 
         emit_literal("[", "array.print.open");
@@ -1802,7 +2176,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(cond_bb);
         let index = self
             .builder
-            .build_load(i64_type, index_slot, "array.print.i")
+            .build_load(idx_type, index_slot, "array.print.i")
             .unwrap()
             .into_int_value();
         let in_bounds = self
@@ -1820,7 +2194,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_int_compare(
                 IntPredicate::EQ,
                 index,
-                i64_type.const_zero(),
+                idx_type.const_zero(),
                 "array.print.first",
             )
             .unwrap();
@@ -1849,7 +2223,7 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_print_scalar_inline_to(element_value, element, output);
         let next = self
             .builder
-            .build_int_add(index, i64_type.const_int(1, false), "array.print.next")
+            .build_int_add(index, idx_type.const_int(1, false), "array.print.next")
             .unwrap();
         self.builder.build_store(index_slot, next).unwrap();
         self.builder.build_unconditional_branch(cond_bb).unwrap();
@@ -2584,7 +2958,25 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_struct_value();
-        self.emit_printf_to("%s", &[text.into()], "print.f128", output);
+        // `%.*s` writes exactly the recorded byte count. `%s` would run past
+        // the end: the buffer carries no terminator, so it printed whatever
+        // followed it in the heap.
+        let data = self
+            .string_data_ptr(text)
+            .expect("a string value always exposes its buffer");
+        let length = self
+            .string_byte_len(text)
+            .expect("a string value always exposes its length");
+        let precision = self
+            .builder
+            .build_int_truncate(length, self.context.i32_type(), "print.f128.precision")
+            .unwrap();
+        self.emit_printf_to(
+            "%.*s",
+            &[precision.into(), data.into()],
+            "print.f128",
+            output,
+        );
         // The runtime hands back a fresh allocation on every call and nothing
         // else takes ownership of it.
         self.emit_string_release(text)
@@ -2817,12 +3209,21 @@ pub(super) fn array_method_allocates(method: &str) -> bool {
         method,
         "map"
             | "filter"
+            | "partition"
+            | "windows"
+            | "scan"
+            | "unique"
+            | "uniqueBy"
+            | "groupBy"
+            | "cartesianProduct"
+            | "transpose"
             | "slice"
             | "concat"
             | "flat"
             | "flatMap"
             | "toReversed"
             | "toSorted"
+            | "sortedBy"
             | "with"
             | "splice"
             | "values"
@@ -2831,9 +3232,19 @@ pub(super) fn array_method_allocates(method: &str) -> bool {
             | "keys"
             | "entries"
             | "at"
+            | "first"
+            | "last"
+            | "avg"
             | "pop"
             | "shift"
             | "find"
             | "findLast"
     )
+}
+
+/// Whether an `tyrus:algorithm` method hands back a freshly allocated value
+/// that the caller owns — the `getSuffixArray` and `queryPath` result
+/// buffers, for now.
+pub(super) fn algorithm_method_allocates(method: &str) -> bool {
+    matches!(method, "getSuffixArray" | "queryPath")
 }

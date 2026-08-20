@@ -38,7 +38,11 @@ impl Printer {
         self.source
             .get(span.start..)
             .map(str::trim_start)
-            .is_some_and(|rest| rest.starts_with("function") || rest.starts_with("async"))
+            .is_some_and(|rest| {
+                rest.starts_with("function")
+                    || rest.starts_with("async")
+                    || rest.starts_with("comptime function")
+            })
     }
 
     pub fn into_string(self) -> String {
@@ -78,6 +82,24 @@ impl Printer {
         if self.config.brace_spacing {
             self.push(" ");
         }
+    }
+
+    fn typed_numeric_source(&self, expr: &Expr) -> Option<String> {
+        let source = self.source.get(expr.span.start..expr.span.end)?.trim();
+        if source.contains(" as ") {
+            return None;
+        }
+        [
+            "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
+            "f32", "f64", "f128", "d", "D",
+        ]
+        .iter()
+        .any(|suffix| {
+            source
+                .strip_suffix(suffix)
+                .is_some_and(|value| value.as_bytes().last().is_some_and(u8::is_ascii_digit))
+        })
+        .then_some(source.to_string())
     }
 
     /// Emit the opening brace of a code block (function body or control-flow
@@ -500,6 +522,7 @@ impl Printer {
             Item::FnDecl {
                 name,
                 is_async,
+                is_comptime,
                 type_params,
                 params,
                 ret_type,
@@ -515,6 +538,9 @@ impl Printer {
                 let as_arrow = self.config.prefer_arrow_function
                     || !self.fn_decl_written_as_function_keyword(*span);
                 if as_arrow {
+                    if *is_comptime {
+                        self.push("comptime ");
+                    }
                     self.push("const ");
                     self.push(name);
                     self.push(" = ");
@@ -538,6 +564,9 @@ impl Printer {
                 } else {
                     if *is_async {
                         self.push("async ");
+                    }
+                    if *is_comptime {
+                        self.push("comptime ");
                     }
                     self.push("function ");
                     self.push(name);
@@ -698,9 +727,10 @@ impl Printer {
             Type::F32 => self.push("f32"),
             Type::F64 => self.push("f64"),
             Type::F128 => self.push("f128"),
+            Type::Decimal => self.push("decimal"),
             Type::Bool => self.push("boolean"),
             Type::Char => self.push("char"),
-            Type::Regex => self.push("RegExp"),
+            Type::Regex => self.push("Regex"),
             Type::Str => self.push("string"),
             Type::Void => self.push("void"),
             Type::Named(name) | Type::Generic(name) => self.push(name),
@@ -733,6 +763,13 @@ impl Printer {
             Type::Optional(t) => {
                 self.print_type(t);
                 self.push("?");
+            }
+            Type::Result { success, error } => {
+                self.push("Result<");
+                self.print_type(success);
+                self.push(", ");
+                self.print_type(error);
+                self.push(">");
             }
             Type::Function { params, ret } => {
                 self.push("(");
@@ -846,6 +883,121 @@ impl Printer {
             Type::Set(value) => {
                 self.push("Set<");
                 self.print_type(value);
+                self.push(">");
+            }
+            Type::BinaryHeap(value) => {
+                self.push("BinaryHeap<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::BinomialHeap(value) => {
+                self.push("BinomialHeap<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::UnionFind(value) => {
+                self.push("UnionFind<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::Counter(value) => {
+                self.push("Counter<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::Deque(value) => {
+                self.push("Deque<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::FenwickTree => {
+                self.push("FenwickTree");
+            }
+            Type::BubbleSort => {
+                self.push("BubbleSort");
+            }
+            Type::SegmentTree => {
+                self.push("SegmentTree");
+            }
+            Type::SparseTable => {
+                self.push("SparseTable");
+            }
+            Type::SegmentTreeLazy => {
+                self.push("SegmentTreeLazy");
+            }
+            Type::BitSet => {
+                self.push("BitSet");
+            }
+            Type::Trie => {
+                self.push("Trie");
+            }
+            Type::SuffixTree => {
+                self.push("SuffixTree");
+            }
+            Type::Lca => {
+                self.push("Lca");
+            }
+            Type::Hld => {
+                self.push("Hld");
+            }
+            Type::Centroid => {
+                self.push("Centroid");
+            }
+            Type::BloomFilter => {
+                self.push("BloomFilter");
+            }
+            Type::LinkedList(value) => {
+                self.push("LinkedList<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::DoubleLinkedList(value) => {
+                self.push("DoubleLinkedList<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::AvlTree(value) => {
+                self.push("AvlTree<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::RedBlackTree(value) => {
+                self.push("RedBlackTree<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::SplayTree(value) => {
+                self.push("SplayTree<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::Treap(value) => {
+                self.push("Treap<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::SortedSet(value) => {
+                self.push("SortedSet<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::SkipList(value) => {
+                self.push("SkipList<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::SortedMap(key, value) => {
+                self.push("SortedMap<");
+                self.print_type(key);
+                self.push(", ");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::Graph(node, weight) => {
+                self.push("Graph<");
+                self.print_type(node);
+                self.push(", ");
+                self.print_type(weight);
                 self.push(">");
             }
             Type::Range(element) => {
@@ -1086,7 +1238,14 @@ impl Printer {
                 }
                 self.push(";");
             }
-            StmtKind::Break => self.push("break;"),
+            StmtKind::Break(value) => {
+                self.push("break");
+                if let Some(value) = value {
+                    self.push(" ");
+                    self.print_expr(value);
+                }
+                self.push(";");
+            }
             StmtKind::Continue => self.push("continue;"),
             StmtKind::While { cond, body } => {
                 self.push("while (");
@@ -1485,17 +1644,8 @@ impl Printer {
                 self.push("/");
                 self.push(flags);
             }
-            ExprKind::NewRegex { pattern, flags } => {
-                self.push("new RegExp(");
-                self.print_expr(pattern);
-                if let Some(flags) = flags {
-                    self.push(", ");
-                    self.print_expr(flags);
-                }
-                self.push(")");
-            }
             ExprKind::NewSet { ty, initial } => {
-                self.push("new Set");
+                self.push("Set");
                 if let Some(ty) = ty {
                     self.push("<");
                     self.print_type(ty);
@@ -1512,7 +1662,7 @@ impl Printer {
                 value,
                 initial,
             } => {
-                self.push("new Map");
+                self.push("Map");
                 if let (Some(key), Some(value)) = (key, value) {
                     self.push("<");
                     self.print_type(key);
@@ -1533,9 +1683,14 @@ impl Printer {
                 let s = format(n);
                 self.push(&s);
             }
+            ExprKind::DecimalLit(n) => {
+                self.push(n.text());
+                self.push("d");
+            }
             ExprKind::BoolLit(true) => self.push("true"),
             ExprKind::BoolLit(false) => self.push("false"),
             ExprKind::Null => self.push("null"),
+            ExprKind::None => self.push("None"),
             ExprKind::Topic => self.push("%"),
             ExprKind::ObjectLit(fields) => {
                 self.print_object_lit(fields);
@@ -1593,6 +1748,10 @@ impl Printer {
             ExprKind::Await(inner) => {
                 self.push("await ");
                 self.print_expr(inner);
+            }
+            ExprKind::Try(inner) => {
+                self.print_expr(inner);
+                self.push("?");
             }
             ExprKind::PrefixIncr(inner) => {
                 self.push("++");
@@ -1749,6 +1908,10 @@ impl Printer {
                 self.print_expr(inner);
             }
             ExprKind::TypeAssert { value, ty } => {
+                if let Some(source) = self.typed_numeric_source(expr) {
+                    self.push(&source);
+                    return;
+                }
                 // `as` parses at postfix precedence (`parser.rs`'s postfix
                 // loop, alongside `.`/`[]`/`()`/`!`) — tighter than every
                 // binary operator. `value` printed bare would silently
@@ -1770,6 +1933,11 @@ impl Printer {
             ExprKind::ConstAssert(inner) => {
                 self.print_expr(inner);
                 self.push(" as const");
+            }
+            ExprKind::Comptime(inner) => {
+                self.push("comptime(");
+                self.print_expr(inner);
+                self.push(")");
             }
             ExprKind::In { key, object } => {
                 self.print_expr(key);
@@ -1823,6 +1991,13 @@ impl Printer {
                     self.newline();
                     self.push("}");
                 }
+            }
+            ExprKind::Loop { body } => {
+                self.push("loop");
+                self.open_block();
+                self.print_body(body);
+                self.newline();
+                self.push("}");
             }
         }
     }
@@ -2430,17 +2605,10 @@ fn expr_inline_len(expr: &Expr) -> usize {
     match expr.kind() {
         ExprKind::StrLit(s) => s.len() + 2,
         ExprKind::RegexLit { pattern, flags } => pattern.len() + flags.len() + 2,
-        ExprKind::NewRegex { pattern, flags } => {
-            let flags_len = flags
-                .as_ref()
-                .map(|flags| 2 + expr_inline_len(flags))
-                .unwrap_or_default();
-            "new RegExp(".len() + expr_inline_len(pattern) + flags_len + 1
-        }
         ExprKind::NewSet { ty, initial } => {
             let type_len = ty.as_ref().map(|ty| 2 + type_inline_len(ty)).unwrap_or(0);
             let inner = initial.as_deref().map(expr_inline_len).unwrap_or(0);
-            "new Set()".len() + type_len + inner
+            "Set()".len() + type_len + inner
         }
         ExprKind::NewMap {
             key,
@@ -2452,7 +2620,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
                 _ => 0,
             };
             let inner = initial.as_deref().map(expr_inline_len).unwrap_or(0);
-            "new Map()".len() + type_len + inner
+            "Map()".len() + type_len + inner
         }
         ExprKind::TemplateLit(parts) => {
             let inner: usize = parts
@@ -2472,9 +2640,11 @@ fn expr_inline_len(expr: &Expr) -> usize {
         }
         ExprKind::UIntLit(n) => n.to_string().len(),
         ExprKind::FloatLit(n) => format(n).len(),
+        ExprKind::DecimalLit(n) => n.text().len() + 1,
         ExprKind::BoolLit(true) => 4,
         ExprKind::BoolLit(false) => 5,
         ExprKind::Null => 4,
+        ExprKind::None => 4,
         ExprKind::Topic => 1,
         ExprKind::ObjectLit(fields) => {
             if fields.is_empty() {
@@ -2528,6 +2698,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         ExprKind::BitNot(inner) => 1 + expr_inline_len(inner),
         ExprKind::Typeof(inner) => 7 + expr_inline_len(inner),
         ExprKind::Await(inner) => 6 + expr_inline_len(inner),
+        ExprKind::Try(inner) => expr_inline_len(inner) + 1,
         ExprKind::PrefixIncr(inner) => 2 + expr_inline_len(inner),
         ExprKind::PrefixDecr(inner) => 2 + expr_inline_len(inner),
         ExprKind::PostfixIncr(inner) => expr_inline_len(inner) + 2,
@@ -2595,13 +2766,14 @@ fn expr_inline_len(expr: &Expr) -> usize {
         ExprKind::Spread(inner) => 3 + expr_inline_len(inner),
         ExprKind::TypeAssert { value, ty } => 4 + expr_inline_len(value) + type_inline_len(ty),
         ExprKind::ConstAssert(inner) => expr_inline_len(inner) + 9,
+        ExprKind::Comptime(inner) => expr_inline_len(inner) + 10,
         ExprKind::In { key, object } => expr_inline_len(key) + 4 + expr_inline_len(object),
         ExprKind::Range {
             start,
             end,
             inclusive,
         } => expr_inline_len(start) + expr_inline_len(end) + if *inclusive { 3 } else { 2 },
-        ExprKind::ArrowFn { .. } | ExprKind::If { .. } => 30,
+        ExprKind::ArrowFn { .. } | ExprKind::If { .. } | ExprKind::Loop { .. } => 30,
     }
 }
 
@@ -2630,6 +2802,7 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::F32 => 3,
         Type::F64 => 3,
         Type::F128 => 4,
+        Type::Decimal => 7,
         Type::Bool => 7,
         Type::Char => 4,
         Type::Regex => 6,
@@ -2697,7 +2870,35 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::InferVar(name) => 6 + name.len(),
         Type::Map(key, value) => 10 + type_inline_len(key) + type_inline_len(value),
         Type::Set(value) => 6 + type_inline_len(value),
+        Type::BinaryHeap(value) => 13 + type_inline_len(value),
+        Type::BinomialHeap(value) => 14 + type_inline_len(value),
+        Type::UnionFind(value) => 11 + type_inline_len(value),
+        Type::Counter(value) => 9 + type_inline_len(value),
+        Type::Deque(value) => 7 + type_inline_len(value),
+        Type::FenwickTree => 11,
+        Type::BubbleSort => 10,
+        Type::SegmentTree => 12,
+        Type::SparseTable => 12,
+        Type::SegmentTreeLazy => 16,
+        Type::BitSet => 6,
+        Type::Trie => 4,
+        Type::BloomFilter => 12,
+        Type::SuffixTree => 11,
+        Type::Lca => 3,
+        Type::Hld => 3,
+        Type::Centroid => 8,
+        Type::LinkedList(value) => 13 + type_inline_len(value),
+        Type::DoubleLinkedList(value) => 20 + type_inline_len(value),
+        Type::AvlTree(value) => 10 + type_inline_len(value),
+        Type::RedBlackTree(value) => 15 + type_inline_len(value),
+        Type::SplayTree(value) => 11 + type_inline_len(value),
+        Type::Treap(value) => 7 + type_inline_len(value),
+        Type::SortedSet(value) => 12 + type_inline_len(value),
+        Type::SkipList(value) => 11 + type_inline_len(value),
+        Type::SortedMap(key, value) => 12 + type_inline_len(key) + 2 + type_inline_len(value),
+        Type::Graph(node, weight) => 7 + type_inline_len(node) + 2 + type_inline_len(weight),
         Type::Range(element) => 8 + type_inline_len(element),
+        Type::Result { success, error } => 8 + type_inline_len(success) + type_inline_len(error),
     }
 }
 
@@ -2880,6 +3081,15 @@ mod tests {
         assert_eq!(
             result,
             "async function load(): Promise<i32> {\n    return 1;\n}\n"
+        );
+    }
+
+    #[test]
+    fn formats_comptime_declarations_and_expressions() {
+        let result = fmt("comptime function double(value:i32):i32{return value*2;} comptime const mask=():i32=>3; const result=comptime(double(mask()));");
+        assert_eq!(
+            result,
+            "comptime function double(value: i32): i32 {\n    return value * 2;\n}\n\ncomptime const mask = (): i32 => {\n    return 3;\n};\n\nconst result = comptime(double(mask()));\n"
         );
     }
 

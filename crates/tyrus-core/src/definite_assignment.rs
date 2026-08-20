@@ -31,6 +31,21 @@ fn is_optional(ty: &Type) -> bool {
     }
 }
 
+/// A collection whose declared type already says how to build an empty one.
+///
+/// `let scores: Map<string, i32>;` is a complete declaration: the type names
+/// the key and value, so there is exactly one thing an empty map of it can be,
+/// and writing `= Map<string, i32>()` after it only repeats what the annotation
+/// just said. The binding starts empty and readable, the same way an optional
+/// one starts absent.
+fn is_empty_constructible_collection(ty: &Type) -> bool {
+    match ty {
+        Type::Map(_, _) | Type::Set(_) => true,
+        Type::Readonly(inner) => is_empty_constructible_collection(inner),
+        _ => false,
+    }
+}
+
 /// Check every function body (and the top level) and return one diagnostic per
 /// deferred variable that may be read before assignment.
 pub fn check(program: &Program) -> Vec<CheckDiagnostic> {
@@ -152,10 +167,13 @@ impl Analyzer {
                         assigned.insert(name.clone());
                         self.ever_assigned.insert(name.clone());
                     }
-                    None if is_optional(ty) => {
+                    None if is_optional(ty) || is_empty_constructible_collection(ty) => {
                         // An optional binding without an initializer is empty,
                         // which is a valid, readable state (tyrus has no `null`
                         // literal), so it is not a deferred use-before-assign.
+                        // A `Map`/`Set` binding is the same idea: the annotation
+                        // fully determines the empty value, which codegen builds
+                        // at the declaration.
                         assigned.insert(name.clone());
                         self.ever_assigned.insert(name.clone());
                     }
@@ -200,7 +218,13 @@ impl Analyzer {
                 self.reads(value, assigned, out);
                 true
             }
-            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => true,
+            StmtKind::Return(None) | StmtKind::Continue => true,
+            StmtKind::Break(value) => {
+                if let Some(value) = value {
+                    self.reads(value, assigned, out);
+                }
+                true
+            }
             StmtKind::Expr(Expr {
                 kind:
                     ExprKind::If {
@@ -210,6 +234,21 @@ impl Analyzer {
                     },
                 ..
             }) => self.branch_if(cond, then_block, else_block.as_deref(), assigned, out),
+            StmtKind::Expr(Expr {
+                kind: ExprKind::Loop { body },
+                ..
+            }) => {
+                // The body may never end (or exit by `break`), so assignments made
+                // inside it are not guaranteed to persist; but an infinite loop
+                // without any break diverges, like `return`.
+                let mut body_state = assigned.clone();
+                let diverged = self.block(&refs(body), &mut body_state, out);
+                if diverged && !loop_has_break(body) {
+                    true
+                } else {
+                    false
+                }
+            }
             StmtKind::Expr(value) => {
                 self.reads(value, assigned, out);
                 false
@@ -418,15 +457,17 @@ impl Analyzer {
         match expr.kind() {
             ExprKind::Ident(name) => self.read_name(name, assigned, out),
             ExprKind::Borrow { name, .. } => self.read_name(name, assigned, out),
-            ExprKind::ArrowFn { .. } | ExprKind::If { .. } => {}
+            ExprKind::ArrowFn { .. } | ExprKind::If { .. } | ExprKind::Loop { .. } => {}
             ExprKind::Not(inner)
             | ExprKind::Neg(inner)
             | ExprKind::BitNot(inner)
             | ExprKind::Unwrap(inner)
             | ExprKind::Typeof(inner)
             | ExprKind::Await(inner)
+            | ExprKind::Try(inner)
             | ExprKind::Spread(inner)
             | ExprKind::ConstAssert(inner)
+            | ExprKind::Comptime(inner)
             | ExprKind::PrefixIncr(inner)
             | ExprKind::PrefixDecr(inner)
             | ExprKind::PostfixIncr(inner)
@@ -485,12 +526,6 @@ impl Analyzer {
                 self.reads(object, assigned, out);
                 args.iter().for_each(|arg| self.reads(arg, assigned, out));
             }
-            ExprKind::NewRegex { pattern, flags } => {
-                self.reads(pattern, assigned, out);
-                if let Some(flags) = flags {
-                    self.reads(flags, assigned, out);
-                }
-            }
             ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 if let Some(initial) = initial {
                     self.reads(initial, assigned, out);
@@ -516,8 +551,10 @@ impl Analyzer {
             | ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Topic => {}
         }
     }
@@ -551,7 +588,7 @@ fn refs(body: &[Stmt]) -> Vec<&Stmt> {
 fn switch_clause_exit(body: &[Stmt]) -> Option<bool> {
     for statement in body {
         let outcome = match statement.kind() {
-            StmtKind::Break => Some(true),
+            StmtKind::Break(_) => Some(true),
             StmtKind::Continue | StmtKind::Return(_) | StmtKind::Throw(_) => Some(false),
             StmtKind::Expr(Expr {
                 kind:
@@ -595,6 +632,69 @@ fn switch_clause_exit(body: &[Stmt]) -> Option<bool> {
     None
 }
 
+/// Whether any `break` in `body` exits the enclosing `loop` rather than a
+/// nested construct. Breaks inside an inner loop, switch, match, or nested
+/// `loop` expression belong to that construct and are ignored.
+fn loop_has_break(body: &[Stmt]) -> bool {
+    for statement in body {
+        match statement.kind() {
+            StmtKind::Break(_) => return true,
+            StmtKind::Expr(Expr {
+                kind:
+                    ExprKind::If {
+                        then_block,
+                        else_block,
+                        ..
+                    },
+                ..
+            }) => {
+                if loop_has_break(then_block)
+                    || else_block
+                        .as_ref()
+                        .is_some_and(|block| loop_has_break(block))
+                {
+                    return true;
+                }
+            }
+            StmtKind::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                if loop_has_break(try_body)
+                    || loop_has_break(catch_body)
+                    || finally_body
+                        .as_ref()
+                        .is_some_and(|block| loop_has_break(block))
+                {
+                    return true;
+                }
+            }
+            // Nested loops, switches, matches, and nested `loop` expressions
+            // intercept their own breaks; the rest cannot hold one for us.
+            StmtKind::While { .. }
+            | StmtKind::DoWhile { .. }
+            | StmtKind::For { .. }
+            | StmtKind::ForOf { .. }
+            | StmtKind::ForIn { .. }
+            | StmtKind::Switch { .. }
+            | StmtKind::Match { .. }
+            | StmtKind::Expr(_)
+            | StmtKind::Continue
+            | StmtKind::Return(_)
+            | StmtKind::Throw(_)
+            | StmtKind::VarDecl { .. }
+            | StmtKind::ArrayDestructure { .. }
+            | StmtKind::ObjectDestructure { .. }
+            | StmtKind::Assign { .. }
+            | StmtKind::IndexAssign { .. }
+            | StmtKind::FieldAssign { .. } => {}
+        }
+    }
+    false
+}
+
 /// Collect names that appear as assignment targets in a block (used to exclude
 /// closure-assigned variables from flagging).
 fn collect_assigned_names(body: &[Stmt], names: &mut HashSet<String>) {
@@ -625,6 +725,7 @@ fn for_each_closure_body(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
             | ExprKind::Typeof(inner)
             | ExprKind::Spread(inner)
             | ExprKind::ConstAssert(inner)
+            | ExprKind::Comptime(inner)
             | ExprKind::PrefixIncr(inner)
             | ExprKind::PrefixDecr(inner)
             | ExprKind::PostfixIncr(inner)
@@ -674,6 +775,10 @@ fn for_each_closure_body(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
                         .for_each(|stmt| for_each_closure_body(stmt, visit));
                 }
             }
+            ExprKind::Loop { body } => {
+                body.iter()
+                    .for_each(|stmt| for_each_closure_body(stmt, visit));
+            }
             ExprKind::In { key, object } => {
                 in_expr(key, visit);
                 in_expr(object, visit);
@@ -705,6 +810,7 @@ fn for_each_expr(statement: &Stmt, visit: &mut dyn FnMut(&Expr)) {
         | StmtKind::Return(Some(v))
         | StmtKind::Throw(v)
         | StmtKind::Expr(v)
+        | StmtKind::Break(Some(v))
         | StmtKind::ArrayDestructure { value: v, .. }
         | StmtKind::ObjectDestructure { value: v, .. } => visit(v),
         StmtKind::IndexAssign { index, value, .. } => {
@@ -727,6 +833,10 @@ fn for_each_child_block(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
         | StmtKind::DoWhile { body, .. }
         | StmtKind::ForOf { body, .. }
         | StmtKind::ForIn { body, .. } => visit(body),
+        StmtKind::Expr(Expr {
+            kind: ExprKind::Loop { body },
+            ..
+        }) => visit(body),
         StmtKind::For {
             init, update, body, ..
         } => {

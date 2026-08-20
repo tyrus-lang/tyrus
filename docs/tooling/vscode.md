@@ -27,7 +27,9 @@ Compiler and linter diagnostics appear as squiggles in the editor and in the Pro
 
 Set `tyrus.diagnostics.highlightWholeLine` to `false` in `settings.json` to disable the full-line background without changing diagnostics. Alternatively, press `Ctrl+,`, search for `tyrus`, find **Tyrus › Diagnostics: Highlight Whole Line**, and clear the checkbox.
 
+::: danger error
 <!-- @include: ../.fragments/tooling/diagnostics.md -->
+:::
 
 Expected editor feedback:
 
@@ -39,7 +41,7 @@ Expected editor feedback:
 
 ## Completion
 
-Completion includes local symbols, imported symbols, native module exports, keywords, primitive types, validator decorators, object fields, and members for arrays, strings, `RegExp`, `HttpRouter`, `HttpStatus`, and `HttpError`.
+Completion includes local symbols, imported symbols, native module exports, keywords, primitive types, validator decorators, object fields, and members for arrays, strings, `Regex`, `HttpRouter`, `HttpStatus`, and `HttpError`.
 
 <!-- @include: ../.fragments/tooling/completion.md -->
 

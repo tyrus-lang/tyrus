@@ -7,14 +7,11 @@ description: Read the active user's login, home directory, and shell through the
 
 `userInfo` returns the active user's login, home directory, and shell in one call, as a native `UserInfo`.
 
+<SignatureBlock>userInfo(): UserInfo</SignatureBlock>
+
+
+
 <!-- @include: ../../.fragments/modules/os/usage-user-info.md -->
-
-## Signature
-
-```tyrus
-userInfo(): UserInfo
-```
-
 ### UserInfo Fields
 
 | Field | Type | Meaning |

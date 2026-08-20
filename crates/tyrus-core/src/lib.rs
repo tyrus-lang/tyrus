@@ -21,6 +21,7 @@
 //! The formatter (`tyrus-fmt`), linter (`tyrus-lint`) and code generator
 //! (`tyrus-codegen`) are separate crates that consume this one.
 
+pub mod algorithm;
 pub mod analysis;
 pub mod ast;
 pub mod async_shapes;
@@ -29,7 +30,9 @@ pub mod borrow_checker;
 pub mod builtin_interfaces;
 pub mod cli;
 pub mod completion_common;
+pub mod comptime;
 pub mod crypto;
+pub mod ctfe;
 pub mod definite_assignment;
 pub mod doc_comments;
 pub mod env;
@@ -39,6 +42,7 @@ pub mod http_config;
 pub mod keywords;
 pub mod lexer;
 pub mod module_loader;
+pub mod net;
 pub mod os;
 pub mod parser;
 pub mod project;

@@ -1,10 +1,10 @@
 //! Allocation-aware wrappers used only by Criterion benchmarks.
 
+use crate::abi::TyrusArray;
 use crate::crypto::{
     tyrus_crypto_cipher_aes_decrypt_bytes, tyrus_crypto_cipher_aes_encrypt,
     tyrus_crypto_digest_sha256, tyrus_crypto_hmac_sha256,
 };
-use crate::types::TyrusArray;
 use std::ffi::{c_void, CStr, CString};
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};

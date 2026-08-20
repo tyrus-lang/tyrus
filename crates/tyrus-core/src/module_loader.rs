@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 /// name and a concrete rename suggestion. What reached the terminal was one
 /// unanchored line, while a type error two lines below in the same file
 /// reported `file:line:column` with a frame.
-fn render_parse_error(path: &Path, source: &str, error: &ParseError) -> String {
+pub fn render_parse_error(path: &Path, source: &str, error: &ParseError) -> String {
     let Some(range) = error.span.clone() else {
         return format!("error[parse] in `{}`: {}", path.display(), error.message);
     };
@@ -1663,21 +1663,6 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
-            "precise".to_string(),
-            ExportInfo {
-                target: "tyrus_math_precise".to_string(),
-                ty: Type::Function {
-                    params: vec![Type::F64, Type::F64],
-                    ret: Box::new(Type::F64),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: Vec::new(),
-            },
-        ),
-        (
             "mean".to_string(),
             ExportInfo {
                 target: "tyrus_math_mean".to_string(),
@@ -2002,8 +1987,36 @@ pub fn math_constant_value(name: &str) -> Option<f64> {
     }
 }
 
+/// Native modules a sandboxed build may not import.
+///
+/// These reach the operating system — files, sockets, processes, the terminal,
+/// an HTTP listener — none of which exist inside the playground's WASM
+/// instance. The runtime already answers "unavailable" for each of them, but
+/// that answer arrives at *run* time, after the compiler has already parsed and
+/// evaluated the program on the server. Refusing the import is the earlier and
+/// stronger line.
+///
+/// It is also the only line that cannot be talked around. The playground used
+/// to filter these with a regular expression over the request body, which a
+/// comment defeats — `from /* x */ "tyrus:fs"` never matched, and compiled.
+/// Deciding here means the check runs against resolved imports rather than
+/// against text that merely looks like one.
+///
+/// `tyrus:math`, `tyrus:temporal` and `tyrus:utils` are absent on purpose: they
+/// are pure computation and work in the sandbox exactly as they do natively.
+pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
+    "tyrus:cli",
+    "tyrus:crypto",
+    "tyrus:fs",
+    "tyrus:http",
+    "tyrus:net",
+    "tyrus:os",
+    "tyrus:tasks",
+];
+
 fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
     match source {
+        "tyrus:algorithm" => Some(crate::algorithm::algorithm_builtins()),
         "tyrus:fs" => Some(fs_builtins()),
         "tyrus:http" => Some(http_builtins()),
         "tyrus:utils" => Some(utils_builtins()),
@@ -2036,6 +2049,7 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
         ])),
         "tyrus:crypto" => Some(crate::crypto::crypto_builtins()),
         "tyrus:math" => Some(math_builtins()),
+        "tyrus:net" => Some(crate::net::net_builtins()),
         "tyrus:os" => Some(crate::os::os_builtins()),
         "tyrus:temporal" => Some(crate::temporal::temporal_builtins()),
         _ => None,
@@ -2065,7 +2079,32 @@ pub fn native_export_enum(source: &str, name: &str) -> Option<ResolvedEnum> {
     })
 }
 
+/// Behavior exported by a native module. Unlike `native_export_info`, this
+/// preserves method bodies so the code generator can materialize an imported
+/// `interface ... at ...` exactly as if it had been declared by the consumer.
+pub fn native_export_behavior(source: &str, name: &str) -> Option<BehaviorInterfaceInfo> {
+    native_builtins(source).and_then(|builtins| {
+        builtins
+            .get(name)
+            .and_then(|info| info.behavior_info.as_ref().cloned())
+    })
+}
+
 pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Program, String> {
+    load_program_sandboxed(entry, env_schema, false)
+}
+
+/// Load a program, optionally refusing the modules a sandbox cannot provide.
+///
+/// `sandbox` is what `tyrus build --sandbox` passes: the playground compiles
+/// untrusted code on a shared server, so a program that reaches for the
+/// filesystem or the network is rejected before the compiler does any work on
+/// it, rather than after.
+pub fn load_program_sandboxed(
+    entry: &Path,
+    env_schema: Option<&EnvSchema>,
+    sandbox: bool,
+) -> Result<Program, String> {
     let entry = entry
         .canonicalize()
         .map_err(|error| format!("error: could not resolve `{}`: {error}", entry.display()))?;
@@ -2078,6 +2117,7 @@ pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Prog
     let mut loader = ModuleLoader {
         env_schema,
         root,
+        sandbox,
         ..ModuleLoader::default()
     };
     loader.resolve_module(&entry, true)?;
@@ -2118,6 +2158,8 @@ struct ModuleLoader<'a> {
     tests: Vec<String>,
     /// Any module may read `process.env`, so the schema applies to all of them.
     env_schema: Option<&'a EnvSchema>,
+    /// Reject imports of capability modules (see [`SANDBOX_FORBIDDEN_MODULES`]).
+    sandbox: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -2200,6 +2242,21 @@ pub(crate) fn desugar_namespace_imports(program: &mut Program) {
 }
 
 impl ModuleLoader<'_> {
+    /// Refuse a capability module when this build is sandboxed.
+    ///
+    /// The message names the module and says where the limit comes from, so the
+    /// author is not left guessing whether their code or the environment is at
+    /// fault.
+    fn reject_if_sandboxed(&self, source: &str) -> Result<(), String> {
+        if self.sandbox && SANDBOX_FORBIDDEN_MODULES.contains(&source) {
+            return Err(format!(
+                "error: module `{source}` is not available in a sandboxed build; it needs \
+                 operating system access that the playground does not have"
+            ));
+        }
+        Ok(())
+    }
+
     /// Exports of the module a reexport clause points at, native or local.
     fn resolve_export_source(
         &mut self,
@@ -2207,6 +2264,7 @@ impl ModuleLoader<'_> {
         source: &str,
     ) -> Result<HashMap<String, ExportInfo>, String> {
         if source.starts_with("tyrus:") {
+            self.reject_if_sandboxed(source)?;
             return native_builtins(source)
                 .ok_or_else(|| format!("error: unsupported native module `{source}`"));
         }
@@ -2248,7 +2306,7 @@ impl ModuleLoader<'_> {
             .map_err(|error| format!("error: could not read `{}`: {error}", path.display()))?;
         // An imported module is parsed from its own source, so its nodes carry
         // spans into that file rather than dummy ones.
-        let program = Parser::from_source(&source)
+        let mut program = Parser::from_source(&source)
             .map_err(|_| format!("error[lex] in `{}`: invalid token", path.display()))?
             .parse_program()
             .map_err(|error| render_parse_error(path, &source, &error))?;
@@ -2265,7 +2323,9 @@ impl ModuleLoader<'_> {
         let mut occupied = HashSet::new();
 
         for import in &program.imports {
-            let imported_symbols = if import.source.starts_with("tyrus:") {
+            let is_native = import.source.starts_with("tyrus:");
+            let imported_symbols = if is_native {
+                self.reject_if_sandboxed(&import.source)?;
                 native_builtins(&import.source).ok_or_else(|| {
                     format!("error: unsupported native module `{}`", import.source)
                 })?
@@ -2296,6 +2356,15 @@ impl ModuleLoader<'_> {
                         import_types.insert(local.clone(), ty);
                         if let Some(fields) = &target.interface_fields {
                             import_interfaces.insert(local.clone(), fields.clone());
+                            if is_native {
+                                import_interfaces
+                                    .entry(name.clone())
+                                    .or_insert_with(|| fields.clone());
+                                if local != name.as_str() {
+                                    import_type_aliases
+                                        .insert(local.clone(), Type::Named(name.clone()));
+                                }
+                            }
                         }
                         if let Some(behavior) = &target.behavior_info {
                             import_behaviors.insert(local.clone(), behavior.clone());
@@ -2334,6 +2403,17 @@ impl ModuleLoader<'_> {
                 import_types.insert(specifier.local.clone(), ty);
                 if let Some(fields) = &target.interface_fields {
                     import_interfaces.insert(specifier.local.clone(), fields.clone());
+                    if is_native {
+                        import_interfaces
+                            .entry(specifier.imported.clone())
+                            .or_insert_with(|| fields.clone());
+                        if specifier.local != specifier.imported {
+                            import_type_aliases.insert(
+                                specifier.local.clone(),
+                                Type::Named(specifier.imported.clone()),
+                            );
+                        }
+                    }
                 }
                 if let Some(behavior) = &target.behavior_info {
                     import_behaviors.insert(specifier.local.clone(), behavior.clone());
@@ -2386,6 +2466,11 @@ impl ModuleLoader<'_> {
             return Err(rendered);
         }
 
+        // The analyzer keeps source AST and CTFE values separate for editor
+        // provenance. Codegen receives the normalized projection, with every
+        // successfully evaluated wrapper replaced by an ordinary literal.
+        crate::ctfe::apply_evaluations(&mut program, &analysis.ctfe.evaluations);
+
         let mut local_declarations = Vec::new();
         for item in &program.items {
             let Some(name) = item_name(item) else {
@@ -2398,9 +2483,10 @@ impl ModuleLoader<'_> {
                 ));
             }
             let target = if is_entry {
-                name.to_string()
+                debug_assert_eq!(module_id, ENTRY_MODULE_ID);
+                entry_symbol(name)
             } else {
-                format!("__tyrus_module_{module_id}_{name}")
+                module_symbol(module_id, name)
             };
             local_declarations.push((name.to_string(), target.clone(), item));
             symbols.insert(name.to_string(), target);
@@ -2540,6 +2626,23 @@ impl ModuleLoader<'_> {
                     .collect(),
             });
         }
+        for (local, behavior) in &import_behaviors {
+            let target = symbols.get(local).cloned().unwrap_or_else(|| local.clone());
+            if self.items.iter().any(
+                |item| matches!(item, Item::BehaviorInterfaceDecl { name, .. } if name == &target),
+            ) {
+                continue;
+            }
+            self.items.push(Item::BehaviorInterfaceDecl {
+                name: target,
+                type_params: Vec::new(),
+                targets: behavior.targets.clone(),
+                extends: behavior.extends.clone(),
+                methods: behavior.methods.clone(),
+                bindings: behavior.bindings.clone(),
+                span: Span::DUMMY,
+            });
+        }
         let mut renamer = Renamer::new(symbols);
         renamer.namespaces = namespace_locals(&program);
         self.items.extend(
@@ -2634,15 +2737,43 @@ fn item_interface_fields(item: &Item) -> Option<Vec<Field>> {
     }
 }
 
+/// Module id of the entry file. `resolve_module` numbers modules in the order
+/// it visits them and the entry is always visited first, before any of its
+/// imports, so its declarations are prefixed with a fixed, predictable id.
+pub const ENTRY_MODULE_ID: usize = 0;
+
+/// The emitted symbol for a top-level declaration of module `module_id`.
+///
+/// Every user declaration is prefixed. Two modules may declare the same name,
+/// but more importantly an unprefixed name would be emitted into the object
+/// file verbatim: a user function called `read`, `write` or `malloc` would then
+/// take precedence over the libc symbol of that name for the whole process —
+/// the tyrus runtime included — and silently hijack it.
+pub(crate) fn module_symbol(module_id: usize, name: &str) -> String {
+    format!("__tyrus_module_{module_id}_{name}")
+}
+
+/// The emitted symbol for a top-level declaration of the entry file.
+///
+/// `main` is the one name that must survive unmangled: it is the entry point
+/// the linker looks for. Everything else is prefixed like any other module.
+pub fn entry_symbol(name: &str) -> String {
+    if name == "main" {
+        name.to_string()
+    } else {
+        module_symbol(ENTRY_MODULE_ID, name)
+    }
+}
+
 /// The user-visible name behind a global symbol, undoing the module-unique
 /// prefix (`__tyrus_module_<id>_`) [`rename_global`] applies to every
-/// non-entry top-level declaration.
+/// top-level declaration.
 ///
 /// Needed wherever a renamed symbol is also the name a user writes in source.
 /// A behavior binding is the case that motivates it: `interface A at T { f; }`
 /// stores one string that plays both roles — the symbol to call and the method
-/// name in `value.f()` — and renaming makes them diverge. Entry-file symbols
-/// are never prefixed, so this is a no-op for them.
+/// name in `value.f()` — and renaming makes them diverge. `main` is never
+/// prefixed, so this is a no-op for it.
 pub fn original_global_name(symbol: &str) -> &str {
     symbol
         .strip_prefix("__tyrus_module_")
@@ -2927,6 +3058,7 @@ impl Renamer {
             Item::FnDecl {
                 name,
                 is_async,
+                is_comptime,
                 mut type_params,
                 mut params,
                 mut ret_type,
@@ -2954,6 +3086,7 @@ impl Renamer {
                 Item::FnDecl {
                     name: renamed,
                     is_async,
+                    is_comptime,
                     type_params,
                     params,
                     ret_type,
@@ -3029,7 +3162,12 @@ impl Renamer {
             }
             StmtKind::Return(Some(expr)) | StmtKind::Expr(expr) => self.rename_expr(expr),
             StmtKind::Return(None) => {}
-            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Break(value) => {
+                if let Some(value) = value {
+                    self.rename_expr(value);
+                }
+            }
+            StmtKind::Continue => {}
             StmtKind::ArrayDestructure {
                 bindings, value, ..
             }
@@ -3095,6 +3233,10 @@ impl Renamer {
             } => {
                 self.rename_expr(expr);
                 for case in cases {
+                    // A case label is an ordinary expression, not a pattern:
+                    // `case await next():` may call a renamed global just like
+                    // the case body does.
+                    self.rename_expr(&mut case.value);
                     for stmt in &mut case.body {
                         self.rename_stmt(stmt);
                     }
@@ -3215,12 +3357,13 @@ impl Renamer {
             | ExprKind::BitNot(inner)
             | ExprKind::Typeof(inner)
             | ExprKind::Unwrap(inner)
+            | ExprKind::Try(inner)
             | ExprKind::Spread(inner) => self.rename_expr(inner),
             ExprKind::TypeAssert { value, ty } => {
                 self.rename_expr(value);
                 self.rename_type(ty);
             }
-            ExprKind::ConstAssert(inner) => self.rename_expr(inner),
+            ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => self.rename_expr(inner),
             ExprKind::PrefixIncr(inner)
             | ExprKind::PrefixDecr(inner)
             | ExprKind::PostfixIncr(inner)
@@ -3259,12 +3402,6 @@ impl Renamer {
                 }
                 for arg in args {
                     self.rename_expr(arg);
-                }
-            }
-            ExprKind::NewRegex { pattern, flags } => {
-                self.rename_expr(pattern);
-                if let Some(flags) = flags {
-                    self.rename_expr(flags);
                 }
             }
             ExprKind::NewSet { ty, initial } => {
@@ -3328,6 +3465,11 @@ impl Renamer {
                     self.pop_scope();
                 }
             }
+            ExprKind::Loop { body } => {
+                self.push_scope();
+                self.rename_stmts(body);
+                self.pop_scope();
+            }
             ExprKind::In { key, object } => {
                 self.rename_expr(key);
                 self.rename_expr(object);
@@ -3344,15 +3486,24 @@ impl Renamer {
             | ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Topic => {}
         }
     }
 
     fn rename_type(&mut self, ty: &mut Type) {
         match ty {
-            Type::Named(name) => *name = self.rename_global(name),
+            Type::Named(name) => {
+                let renamed = self.rename_global(name);
+                if !crate::algorithm::is_algorithm_type_name(name)
+                    || renamed.starts_with("__tyrus_module_")
+                {
+                    *name = renamed;
+                }
+            }
             Type::Array(inner)
             | Type::Readonly(inner)
             | Type::Ref(inner)
@@ -3360,7 +3511,32 @@ impl Renamer {
             | Type::Optional(inner)
             | Type::KeyOf(inner)
             | Type::Set(inner)
+            | Type::BinaryHeap(inner)
+            | Type::BinomialHeap(inner)
+            | Type::UnionFind(inner)
+            | Type::Counter(inner)
+            | Type::Deque(inner)
+            | Type::LinkedList(inner)
+            | Type::DoubleLinkedList(inner)
+            | Type::AvlTree(inner)
+            | Type::RedBlackTree(inner)
+            | Type::SplayTree(inner)
+            | Type::Treap(inner)
+            | Type::SortedSet(inner)
+            | Type::SkipList(inner)
             | Type::Range(inner) => self.rename_type(inner),
+            Type::Result { success, error } => {
+                self.rename_type(success);
+                self.rename_type(error);
+            }
+            Type::SortedMap(key, value) => {
+                self.rename_type(key);
+                self.rename_type(value);
+            }
+            Type::Graph(node, weight) => {
+                self.rename_type(node);
+                self.rename_type(weight);
+            }
             Type::Tuple(elements) | Type::Union(elements) => {
                 for element in elements {
                     self.rename_type(element);
@@ -3378,7 +3554,12 @@ impl Renamer {
                 }
             }
             Type::Apply { name, args } => {
-                *name = self.rename_global(name);
+                let renamed = self.rename_global(name);
+                if !crate::algorithm::is_algorithm_type_name(name)
+                    || renamed.starts_with("__tyrus_module_")
+                {
+                    *name = renamed;
+                }
                 for arg in args {
                     self.rename_type(arg);
                 }
@@ -3415,6 +3596,7 @@ impl Renamer {
             | Type::F32
             | Type::F64
             | Type::F128
+            | Type::Decimal
             | Type::Char
             | Type::Bool
             | Type::Regex
@@ -3423,7 +3605,19 @@ impl Renamer {
             | Type::Generic(_)
             | Type::Unknown
             | Type::Never
-            | Type::InferVar(_) => {}
+            | Type::InferVar(_)
+            | Type::FenwickTree
+            | Type::BubbleSort
+            | Type::SegmentTree
+            | Type::SegmentTreeLazy
+            | Type::SparseTable
+            | Type::BitSet
+            | Type::Trie
+            | Type::BloomFilter
+            | Type::SuffixTree
+            | Type::Lca
+            | Type::Hld
+            | Type::Centroid => {}
         }
     }
 

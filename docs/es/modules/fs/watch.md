@@ -5,8 +5,6 @@ description: Observa un directorio por cambios.
 
 # watch
 
-<SignatureBlock>watch(path: string): FSWatcher throws FsError</SignatureBlock>
-
 Comienza a observar un archivo o directorio por cambios en el sistema de archivos. Devuelve un manejador `FSWatcher` que se puede usar para dejar de observar.
 
 ## FSWatcher
@@ -14,6 +12,8 @@ Comienza a observar un archivo o directorio por cambios en el sistema de archivo
 El tipo `FSWatcher` tiene un único método:
 
 - `close(): void` — deja de observar y libera todos los recursos.
+
+<SignatureBlock>watch(path: string): FSWatcher throws FsError</SignatureBlock>
 
 ## Ejemplo
 

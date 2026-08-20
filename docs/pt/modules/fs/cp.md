@@ -5,9 +5,9 @@ description: Copies a file or directory.
 
 # cp
 
-<SignatureBlock>cp(src: string, dest: string, options?: CpOptions): void throws FsError</SignatureBlock>
-
 Copies a file or directory from `src` to `dest`. For directories, use `{ recursive: true }`.
+
+<SignatureBlock>cp(src: string, dest: string, options?: CpOptions): void throws FsError</SignatureBlock>
 
 ## Options
 

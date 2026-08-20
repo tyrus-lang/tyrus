@@ -5,9 +5,9 @@ description: Searches for files matching a pattern.
 
 # search
 
-<SignatureBlock>search(pattern: string, options?: SearchOptions): string[] throws FsError</SignatureBlock>
-
 Searches for files matching a glob pattern, optionally recursively.
+
+<SignatureBlock>search(pattern: string, options?: SearchOptions): string[] throws FsError</SignatureBlock>
 
 ## Options
 

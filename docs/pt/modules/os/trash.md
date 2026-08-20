@@ -7,14 +7,11 @@ description: Mova um caminho para a lixeira da plataforma através do módulo na
 
 `trash` move `path` para a lixeira da plataforma — recuperável, diferente de excluir diretamente.
 
+<SignatureBlock>trash(path: string): void throws OsError</SignatureBlock>
+
+
+
 <!-- @include: ../../../.fragments/modules/os/usage-trash.md -->
-
-## Assinatura
-
-```tyrus
-trash(path: string): void throws OsError
-```
-
 Lança `OsError` (`code: "ERR_OS_TRASH_FAILED"`) se `path` não existe ou não pode ser movido para a lixeira.
 
 ### Campos de OsError

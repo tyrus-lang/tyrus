@@ -19,6 +19,8 @@ tyrus keeps familiar TypeScript syntax where it does not weaken the language gua
 
 Functions use explicit parameter and return types. A non-`void` function must return a value on every reachable path.
 
+`Result<T, E>` is a type-level success-or-error value. See [Result values](../language/types.md#result-values) for its payload rules, constructors, narrowing, and propagation.
+
 ## Objects
 
 <!-- @include: ../.fragments/docs/syntax-objects.md -->
@@ -50,12 +52,12 @@ Native runtime APIs are imported through stable `tyrus:*` module names when the 
 ## Safety Defaults
 
 - Variables must be initialized before use.
-- `null` is represented through optional types like `string?`.
+- Absence is represented explicitly by `None` and by optional types like `string?`; `null` is never a value.
 - Non-Copy values follow ownership and move rules.
 
 ## Intentional TypeScript Differences
 
 - tyrus does not depend on Node.js or the TypeScript compiler at runtime.
 - Runtime APIs such as filesystem, HTTP, and future ECMAScript-shaped helpers are native runtime features.
-- Optional values use familiar `T?`, `null`, `??`, and narrowing syntax instead of exposing Rust `Option<T>` directly.
+- Optional values use familiar `T?`, `None`, `??`, and narrowing syntax; `null` is not a value and `Optional<T>` is the equivalent long form.
 - Some TypeScript-compatible syntax is parsed before it is fully lowered to native code; experimental pages call this out explicitly.

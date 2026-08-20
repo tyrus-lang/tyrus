@@ -1311,6 +1311,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dlmalloc"
+version = "0.2.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad5208a115eaba24916f7456929832e310a81518c641f93fee4f89aa93aa3675"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "document-features"
 version = "0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4790,6 +4801,7 @@ dependencies = [
  "llvm-sys",
  "logos",
  "tyrus-core",
+ "tyrus-decimal",
 ]
 
 [[package]]
@@ -4802,9 +4814,14 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "tyrus-decimal",
  "tyrus-temporal-data",
  "tyrus-validators",
 ]
+
+[[package]]
+name = "tyrus-decimal"
+version = "0.1.0"
 
 [[package]]
 name = "tyrus-fmt"
@@ -4881,6 +4898,7 @@ dependencies = [
  "tower 0.5.3",
  "tower-http 0.7.0",
  "trash",
+ "tyrus-decimal",
  "tyrus-string",
  "tyrus-temporal-data",
  "tyrus-validators",
@@ -4889,6 +4907,21 @@ dependencies = [
  "uuid",
  "whoami",
  "zeroize",
+]
+
+[[package]]
+name = "tyrus-runtime-wasm"
+version = "0.1.0"
+dependencies = [
+ "dlmalloc",
+ "jiff",
+ "libc",
+ "regex",
+ "serde_json",
+ "tyrus-decimal",
+ "tyrus-string",
+ "tyrus-temporal-data",
+ "tyrus-validators",
 ]
 
 [[package]]

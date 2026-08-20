@@ -34,20 +34,6 @@ pub struct HttpError {
 }
 
 #[repr(C)]
-pub struct TyrusStringArray {
-    pub data: *const TyrusString,
-    pub length: usize,
-    pub capacity: usize,
-}
-
-#[repr(C)]
-pub struct TyrusArray {
-    pub data: *mut u8,
-    pub length: usize,
-    pub capacity: usize,
-}
-
-#[repr(C)]
 pub struct CorsOptions {
     pub origin: TyrusStringArray,
     pub methods: TyrusStringArray,

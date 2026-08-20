@@ -7,14 +7,11 @@ description: Leia o hostname de rede da máquina através do módulo nativo tyru
 
 `hostname` devolve o hostname de rede da máquina.
 
+<SignatureBlock>hostname(): string</SignatureBlock>
+
+
+
 <!-- @include: ../../../.fragments/modules/os/usage-hostname.md -->
-
-## Assinatura
-
-```tyrus
-hostname(): string
-```
-
 ::: tip Nunca falha o programa
 Cai para `"unknown"` se o sistema operacional não reportar um hostname, em vez de abortar o programa.
 :::

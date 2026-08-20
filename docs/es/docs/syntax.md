@@ -19,6 +19,8 @@ Los bindings `const` son inmutables después de la inicialización. Los bindings
 
 Las funciones usan tipos explícitos para parámetros y retorno. Una función que no retorna `void` debe retornar un valor en todo camino alcanzable.
 
+`Result<T, E>` es un valor de tipo que representa éxito o error. Consulta [Valores Result](../../language/types.md#valores-result) para las reglas de payload, constructores, narrowing y propagación.
+
 ## Objetos
 
 <!-- @include: ../../.fragments/docs/syntax-objects.md -->
@@ -50,12 +52,12 @@ Las APIs nativas de runtime se importan por nombres de módulo estables `tyrus:*
 ## Valores Predeterminados de Seguridad
 
 - Las variables deben inicializarse antes del uso.
-- `null` se representa mediante tipos opcionales como `string?`.
+- La ausencia se representa explícitamente con `None` y con tipos opcionales como `string?`; `null` nunca es un valor.
 - Los valores non-Copy siguen reglas de ownership y move.
 
 ## Diferencias Intencionales con TypeScript
 
 - tyrus no depende de Node.js ni del compilador TypeScript en runtime.
 - APIs de runtime como filesystem, HTTP y futuros helpers con forma ECMAScript son recursos nativos del runtime.
-- Los valores opcionales usan la sintaxis familiar `T?`, `null`, `??` y narrowing en vez de exponer directamente `Option<T>` de Rust.
+- Los valores opcionales usan la sintaxis familiar `T?`, `None`, `??` y narrowing; `null` no es un valor y `Optional<T>` es la forma equivalente completa.
 - Algunas sintaxis compatibles con TypeScript se parsean antes de tener lowering completo a código nativo; las páginas experimentales lo indican explícitamente.

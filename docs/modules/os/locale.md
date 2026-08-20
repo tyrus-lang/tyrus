@@ -7,14 +7,11 @@ description: Read the current locale tag through the native tyrus:os module.
 
 `locale` returns the current locale tag (e.g. `"en-US"`, `"pt-BR"`).
 
+<SignatureBlock>locale(): string</SignatureBlock>
+
+
+
 <!-- @include: ../../.fragments/modules/os/usage-locale.md -->
-
-## Signature
-
-```tyrus
-locale(): string
-```
-
 ::: tip Never fails the program
 Falls back to `"und"` — the standard "undetermined locale" subtag — if the OS-reported locale cannot be read, rather than aborting the program.
 :::

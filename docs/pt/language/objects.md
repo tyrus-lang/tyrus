@@ -74,6 +74,10 @@ Torna todo campo opcional — quem chama pode fornecer qualquer subconjunto.
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/partial.md -->
 
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/partial-error.md -->
+:::
+
 #### `Required<T>`
 
 Torna todo campo opcional em obrigatório — todos os campos devem ser fornecidos.

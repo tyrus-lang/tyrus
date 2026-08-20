@@ -131,57 +131,22 @@ fn infers_primitive_initializer_types() {
 #[test]
 fn accepts_regular_expression_literals() {
     assert_eq!(
-        diagnostics("const slugPattern: RegExp = /^[a-z0-9-]+$/i;"),
-        Vec::<CheckDiagnostic>::new()
-    );
-}
-
-#[test]
-fn accepts_regexp_constructor_with_string_arguments() {
-    assert_eq!(
-        diagnostics(
-            r#"
-                const source: string = "^[a-z0-9-]+$";
-                const flags: string = "i";
-                const slugPattern = new RegExp(source, flags);
-                const ok: boolean = slugPattern.test("release-2026");
-            "#
-        ),
+        diagnostics("const slugPattern: Regex = /^[a-z0-9-]+$/i;"),
         Vec::<CheckDiagnostic>::new()
     );
 }
 
 #[test]
 fn rejects_unsupported_regular_expression_flags_during_type_check() {
-    let diagnostics = diagnostics("const slugPattern: RegExp = /^[a-z0-9-]+$/g;");
+    let diagnostics = diagnostics("const slugPattern: Regex = /^[a-z0-9-]+$/g;");
     assert!(
         diagnostics.iter().any(|diagnostic| {
             diagnostic.code == "E0309"
                 && diagnostic
                     .message
-                    .contains("`RegExp` flag `g` is not supported")
+                    .contains("`Regex` flag `g` is not supported")
         }),
-        "expected unsupported RegExp flag diagnostic, got {diagnostics:#?}"
-    );
-}
-
-#[test]
-fn rejects_regexp_constructor_type_mismatch() {
-    assert_error("const slugPattern = new RegExp(10);", "E0308");
-    assert_error(r#"const slugPattern = new RegExp("slug", 10);"#, "E0308");
-}
-
-#[test]
-fn rejects_invalid_regexp_constructor_literal_inputs() {
-    let diagnostics = diagnostics(r#"const slugPattern = new RegExp("(?=admin).*", "g");"#);
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == "E0309"
-                && diagnostic
-                    .message
-                    .contains("`RegExp` flag `g` is not supported")),
-        "expected unsupported flag diagnostic, got {diagnostics:#?}"
+        "expected unsupported Regex flag diagnostic, got {diagnostics:#?}"
     );
 }
 
@@ -1143,7 +1108,7 @@ fn accepts_owned_string_arrays_and_nested_objects_as_async_payloads() {
 fn reports_async_closure_captures_before_codegen() {
     let source = r#"
         function setup(): void {
-            const values: Set<i32> = new Set<i32>();
+            const values: Set<i32> = Set<i32>();
             const calculate = async (): Promise<i32> => values.size;
             console.log(values.size);
         }
@@ -1979,6 +1944,8 @@ fn accepts_full_numeric_type_set_constants_and_explicit_conversions() {
         const pointerUnsigned: usize = 0;
         const unsignedMin: u64 = u64.MIN;
         const floatMax: f128 = f128.MAX;
+        const decimalMin: decimal = decimal.MIN;
+        const decimalMax: decimal = decimal.MAX;
         const promoted: f128 = unsigned as f128;
         const narrowed: u32 = promoted as u32;
         const signedAgain: i64 = narrowed as i64;
@@ -1993,6 +1960,22 @@ fn accepts_full_numeric_type_set_constants_and_explicit_conversions() {
 }
 
 #[test]
+fn accepts_parse_decimal_as_an_optional_decimal() {
+    assert_eq!(
+        diagnostics("const value: decimal? = parseDecimal(\"19.3\");"),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn rejects_implicit_decimal_mixing_with_integers_and_floats() {
+    assert_error("const value: decimal = 1d + 2;", "E0369");
+    assert_error("const value: decimal = 1d + 2.0;", "E0369");
+    assert_error("const equal: boolean = 1d === 1;", "E0308");
+    assert_error("const ordered: boolean = 1d < 1.0;", "E0369");
+}
+
+#[test]
 fn rejects_integer_literal_that_does_not_fit_its_annotation() {
     assert_error("const byte: u8 = 300;", "E0706");
     assert_error("const small: i16 = 40000;", "E0706");
@@ -2000,6 +1983,11 @@ fn rejects_integer_literal_that_does_not_fit_its_annotation() {
     // The check is not about the new widths only: it closes the same hole on
     // every integer type, where the value used to wrap silently.
     assert_error("const wide: i32 = 3000000000;", "E0706");
+}
+
+#[test]
+fn rejects_constant_integer_expression_that_overflows_its_annotation() {
+    assert_error("const numberOverflow: i32 = i32.MAX + 1;", "E0706");
 }
 
 #[test]
@@ -2816,6 +2804,75 @@ fn print_cr_rejects_a_non_printable_argument() {
         const main = (): void => { printCR(add); };
     "#;
     assert_error(source, "E0277");
+}
+
+#[test]
+fn loop_expression_with_break_value_typechecks() {
+    let source = r#"
+        const search = (limit: i32): i32 => {
+            let index: i32 = 0;
+            const found: i32 = loop {
+                index += 1;
+                if (index === limit) { break index; }
+                continue;
+            };
+            return found;
+        };
+        const main = (): void => {
+            console.log(search(3));
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn loop_statement_form_has_void_type() {
+    let source = r#"
+        const main = (): void => {
+            let counter: i32 = 0;
+            loop {
+                counter += 1;
+                if (counter > 3) { break; }
+            }
+            console.log(counter);
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn loop_without_break_value_cannot_be_used_as_a_value() {
+    let source = r#"
+        const main = (): void => {
+            const result: i32 = loop { break; };
+        };
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn break_with_a_value_is_rejected_outside_a_loop_expression() {
+    for source in [
+        "const f = (): i32 => { let i: i32 = 0; while (i < 3) { i += 1; break 1; } return i; };",
+        "const f = (): i32 => { for (let i: i32 = 0; i < 3; i++) { break 1; } return 0; };",
+        "const f = (): i32 => { switch (1) { case 1: break 2; default: break; } return 0; };",
+    ] {
+        assert_error(source, "E0571");
+    }
+}
+
+#[test]
+fn loop_break_values_must_agree_on_type() {
+    let source = r#"
+        const main = (): void => {
+            const result = loop {
+                if (true) { break 42; }
+                break "text";
+            };
+            console.log(result);
+        };
+    "#;
+    assert_error(source, "E0308");
 }
 
 #[test]

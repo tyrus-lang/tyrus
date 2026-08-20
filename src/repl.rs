@@ -19,6 +19,7 @@ use tempfile::TempDir;
 
 use tyrus_codegen::ReplJitSession;
 use tyrus_core::analysis;
+use tyrus_core::ast::Type;
 use tyrus_core::keywords::{
     is_reserved_future, ACTIVE_KEYWORDS, LITERAL_KEYWORDS, PRIMITIVE_TYPES,
 };
@@ -53,15 +54,19 @@ fn is_control_keyword(word: &str) -> bool {
 // today (iTerm2, Windows Terminal, GNOME Terminal, Alacritty, kitty, VS
 // Code's own integrated terminal, ...), so matching the editor exactly costs
 // nothing in practice.
-const CONTROL_KEYWORD_COLOR: Color = Color::Rgb(0xF9, 0x26, 0x72); // keyword.control (pink/red)
-const KEYWORD_COLOR: Color = Color::Rgb(0x66, 0xD9, 0xEF); // storage.type / storage.modifier / constant.language (cyan)
+// Monokai has no fine-grained sub-rule for `keyword.control.*`,
+// `keyword.operator.*`, `keyword.other.*` or `storage.modifier.*`: they all
+// fall back to its single generic `keyword`/`storage` rule, which is this
+// same pink/red. Only `storage.type.*` gets its own (cyan) rule.
+const CONTROL_KEYWORD_COLOR: Color = Color::Rgb(0xF9, 0x26, 0x72); // keyword.* / storage.modifier.* (pink/red)
+const KEYWORD_COLOR: Color = Color::Rgb(0x66, 0xD9, 0xEF); // storage.type.* (cyan)
 const STRING_COLOR: Color = Color::Rgb(0xE6, 0xDB, 0x74); // string (yellow)
 const REGEX_COLOR: Color = STRING_COLOR; // string.regexp (Monokai does not special-case regex)
-const NUMBER_COLOR: Color = Color::Rgb(0xAE, 0x81, 0xFF); // constant.numeric (purple)
+const NUMBER_COLOR: Color = Color::Rgb(0xAE, 0x81, 0xFF); // constant.numeric / constant.language (purple)
 const FUNCTION_COLOR: Color = Color::Rgb(0xA6, 0xE2, 0x2E); // entity.name.function (green)
 const IDENTIFIER_COLOR: Color = Color::Rgb(0xF8, 0xF8, 0xF2); // variable (off-white)
-const OPERATOR_COLOR: Color = CONTROL_KEYWORD_COLOR; // keyword.operator (same pink/red as control keywords)
-const COMMENT_COLOR: Color = Color::Rgb(0x75, 0x71, 0x5E); // comment (olive-gray)
+const OPERATOR_COLOR: Color = CONTROL_KEYWORD_COLOR; // keyword.operator.* (same pink/red as control keywords)
+const COMMENT_COLOR: Color = Color::Rgb(0x88, 0x84, 0x6F); // comment (gray)
 /// VS Code's default bracket-pair-colorization cycle
 /// (`editorBracketHighlight.foreground1/2/3`). This is a core editor
 /// feature independent of the color theme, so it stays the same under
@@ -72,9 +77,9 @@ const BRACKET_COLORS: [Color; 3] = [
     Color::Rgb(0xDA, 0x70, 0xD6), // orchid
     Color::Rgb(0x17, 0x9F, 0xFF), // blue
 ];
-/// Template interpolation marker (`${` / `}`), styled like plain punctuation
-/// (off-white), same as `IDENTIFIER_COLOR`.
-const INTERPOLATION_COLOR: Color = IDENTIFIER_COLOR;
+/// Template interpolation marker (`${` / `}`), matching the editor's
+/// `punctuation.section.embedded` (same pink/red as `keyword.*`).
+const INTERPOLATION_COLOR: Color = CONTROL_KEYWORD_COLOR;
 
 /// The bracket color for a given nesting depth (1 = outermost), cycling
 /// through [`BRACKET_COLORS`] the way VS Code's bracket-pair-colorization
@@ -173,7 +178,8 @@ fn bracket_depths(tokens: &[(Token, Range<usize>)]) -> Vec<usize> {
 }
 
 /// Pushes the styled segment for one token, splitting template literals so the
-/// `${` interpolation marker renders red.
+/// `${` interpolation marker renders red, and typed numeric literals so the
+/// type suffix renders like a type keyword.
 fn push_token(
     line: &str,
     token: &Token,
@@ -183,33 +189,125 @@ fn push_token(
     range: &Range<usize>,
     styled: &mut StyledText,
 ) {
-    if matches!(token, Token::TemplateLit(_)) {
-        push_template(line, range, styled);
-    } else {
-        styled.push((
+    match token {
+        Token::TemplateLit(_) => push_template(line, range, styled),
+        Token::TypedUIntLit((_, ty))
+        | Token::TypedIntLit((_, ty))
+        | Token::TypedFloatLit((_, ty)) => {
+            push_typed_numeric(line, range, numeric_type_suffix_len(ty), styled)
+        }
+        // `DecimalLit` is only ever lexed with its one-character `d`/`D`
+        // suffix (see `crates/tyrus-core/src/lexer.rs`'s `DecimalLit` regex).
+        Token::DecimalLit(_) => push_typed_numeric(line, range, 1, styled),
+        _ => styled.push((
             token_style(token, index, tokens, depth),
             line[range.clone()].to_string(),
-        ));
+        )),
     }
 }
 
-/// Splits a template literal on `${` so interpolation markers use
-/// `INTERPOLATION_COLOR` while the surrounding text stays a string color.
+/// Byte length of the type suffix the lexer requires for a typed
+/// integer/float literal (`5u32`, `3.14f64`, ...), mirroring
+/// `numeric_suffix` in `crates/tyrus-core/src/lexer.rs`.
+fn numeric_type_suffix_len(ty: &Type) -> usize {
+    match ty {
+        Type::U8 | Type::I8 => 2,
+        Type::U16
+        | Type::I16
+        | Type::U32
+        | Type::I32
+        | Type::U64
+        | Type::I64
+        | Type::F32
+        | Type::F64 => 3,
+        Type::U128 | Type::I128 | Type::F128 => 4,
+        Type::Usize | Type::Isize => 5,
+        _ => 0,
+    }
+}
+
+/// Splits a typed numeric literal into digits and type suffix, matching the
+/// grammar's two-scope capture (`constant.numeric.*` for the digits,
+/// `storage.type` for the suffix): the digits render like plain numbers
+/// (purple), the suffix renders like a type keyword (cyan).
+fn push_typed_numeric(
+    line: &str,
+    range: &Range<usize>,
+    suffix_len: usize,
+    styled: &mut StyledText,
+) {
+    let text = &line[range.clone()];
+    let split = text.len() - suffix_len;
+    styled.push((Style::new().fg(NUMBER_COLOR), text[..split].to_string()));
+    if suffix_len > 0 {
+        styled.push((Style::new().fg(KEYWORD_COLOR), text[split..].to_string()));
+    }
+}
+
+/// Splits a template literal on `${...}` interpolations: the `${`/`}`
+/// markers render in `INTERPOLATION_COLOR`, the surrounding text stays a
+/// string color, and the interpolated expression itself is re-lexed and
+/// highlighted as real code (mirroring `Parser::parse_template_literal` in
+/// `crates/tyrus-core/src/parser.rs`, including its brace-depth and
+/// quote-aware scan for the matching `}` and its `\` escape handling).
 fn push_template(line: &str, range: &Range<usize>, styled: &mut StyledText) {
     let text = &line[range.clone()];
-    let mut start = 0;
-    while let Some(relative) = text[start..].find("${") {
-        if relative > 0 {
-            styled.push((
-                Style::new().fg(STRING_COLOR),
-                text[start..start + relative].to_string(),
-            ));
+    let bytes = text.as_bytes();
+    let mut cursor = 0usize;
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if bytes[i] != b'$' || bytes[i + 1] != b'{' {
+            i += 1;
+            continue;
+        }
+        if cursor < i {
+            styled.push((Style::new().fg(STRING_COLOR), text[cursor..i].to_string()));
         }
         styled.push((Style::new().fg(INTERPOLATION_COLOR), "${".to_string()));
-        start += relative + 2;
+
+        let expr_start = i + 2;
+        let mut depth = 1usize;
+        let mut j = expr_start;
+        while j < bytes.len() && depth > 0 {
+            match bytes[j] {
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                b'"' | b'\'' => {
+                    let quote = bytes[j];
+                    j += 1;
+                    while j < bytes.len() && bytes[j] != quote {
+                        j += if bytes[j] == b'\\' { 2 } else { 1 };
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        let closed = depth == 0;
+        let expr_end = if closed { j - 1 } else { j };
+        push_interpolation_body(&text[expr_start..expr_end], styled);
+        if closed {
+            styled.push((Style::new().fg(INTERPOLATION_COLOR), "}".to_string()));
+        }
+        cursor = j;
+        i = j;
     }
-    if start < text.len() {
-        styled.push((Style::new().fg(STRING_COLOR), text[start..].to_string()));
+    if cursor < text.len() {
+        styled.push((Style::new().fg(STRING_COLOR), text[cursor..].to_string()));
+    }
+}
+
+/// Highlights the source inside a `${...}` interpolation as real code,
+/// falling back to a plain string color if it does not lex cleanly yet
+/// (e.g. while it is still being typed).
+fn push_interpolation_body(body: &str, styled: &mut StyledText) {
+    match lex_spanned(body) {
+        Ok(tokens) => styled.buffer.extend(lexed_highlight(body, &tokens).buffer),
+        Err(_) => styled.push((Style::new().fg(STRING_COLOR), body.to_string())),
     }
 }
 
@@ -268,11 +366,23 @@ fn token_style(
     depth: usize,
 ) -> Style {
     match token {
-        Token::True | Token::False | Token::Null => Style::new().fg(KEYWORD_COLOR),
+        // `true`/`false`/`null` are `constant.numeric.boolean`/`.null` in the
+        // grammar, matched by the theme's generic `constant.numeric` rule.
+        Token::True | Token::False | Token::Null => Style::new().fg(NUMBER_COLOR),
+        // `None` has no dedicated grammar rule yet, so the editor renders it
+        // as a plain identifier.
+        Token::None => Style::new().fg(IDENTIFIER_COLOR),
+        // `DecimalLit`/`TypedUIntLit`/`TypedIntLit`/`TypedFloatLit` are
+        // intercepted by `push_token` before reaching here, since their type
+        // suffix needs its own (cyan) color.
         Token::IntLit(_)
         | Token::IntOverflowLit(_)
         | Token::FloatLit(_)
         | Token::FloatOverflowLit => Style::new().fg(NUMBER_COLOR),
+        Token::DecimalLit(_)
+        | Token::TypedUIntLit(_)
+        | Token::TypedIntLit(_)
+        | Token::TypedFloatLit(_) => Style::new().fg(NUMBER_COLOR),
         Token::StringLit(_) | Token::TemplateLit(_) => Style::new().fg(STRING_COLOR),
         Token::RegexLit(_) => Style::new().fg(REGEX_COLOR),
         // Primitive types (`storage.type` in the TextMate grammar)
@@ -291,6 +401,7 @@ fn token_style(
         | Token::TyF32
         | Token::TyF64
         | Token::TyF128
+        | Token::TyDecimal
         | Token::TyChar
         | Token::TyBool
         | Token::TyString
@@ -303,6 +414,7 @@ fn token_style(
         | Token::Else
         | Token::Return
         | Token::While
+        | Token::Loop
         | Token::For
         | Token::Of
         | Token::In
@@ -323,24 +435,23 @@ fn token_style(
         | Token::From
         | Token::As
         | Token::Function
+        | Token::Comptime
         | Token::Async => Style::new().fg(CONTROL_KEYWORD_COLOR),
-        // Declaration and storage keywords (`storage.type`, `storage.modifier`,
-        // `keyword.other`, `keyword.operator.expression` in the grammar)
-        Token::Const
-        | Token::Let
-        | Token::At
-        | Token::Interface
-        | Token::Enum
-        | Token::Type
-        | Token::Typeof
-        | Token::Await
-        | Token::New
-        | Token::Extends
-        | Token::Readonly => Style::new().fg(KEYWORD_COLOR),
+        // Declaration/storage keywords and the arrow (`storage.type.*` /
+        // `storage.type.function.arrow` in the grammar)
+        Token::Const | Token::Let | Token::Interface | Token::Enum | Token::Type | Token::Arrow => {
+            Style::new().fg(KEYWORD_COLOR)
+        }
+        // `at`/`typeof`/`await` fall through to the grammar's generic
+        // `keyword.other`/`keyword.operator.expression` rule, and
+        // `extends`/`readonly` are `storage.modifier` — both resolve to the
+        // theme's generic (pink) rule, same as control keywords.
+        Token::At | Token::Typeof | Token::Await | Token::Extends | Token::Readonly => {
+            Style::new().fg(CONTROL_KEYWORD_COLOR)
+        }
         // Operators, including the `and`/`or`/`not` word operators
         Token::EqEqEq
         | Token::NotEqEq
-        | Token::Arrow
         | Token::Eq
         | Token::PlusEq
         | Token::MinusEq
@@ -393,8 +504,12 @@ fn token_style(
         | Token::RBrace
         | Token::LBracket
         | Token::RBracket => Style::new().fg(bracket_color(depth)),
+        // `:` matches the grammar's `keyword.control.type.annotation` /
+        // generic operator rule (pink), unlike the other plain punctuation
+        // below which has no grammar rule and stays the default foreground.
+        Token::Colon => Style::new().fg(CONTROL_KEYWORD_COLOR),
         // Plain punctuation
-        Token::Dot | Token::Colon | Token::Comma | Token::Semicolon | Token::AtSign => Style::new(),
+        Token::Dot | Token::Comma | Token::Semicolon | Token::AtSign => Style::new(),
         Token::Ident(name) => ident_style(name, index, tokens),
         // Skipped by the lexer (never produced by `lex_spanned`), present only
         // to keep the match exhaustive.
@@ -408,11 +523,12 @@ fn ident_style(name: &str, index: usize, tokens: &[(Token, Range<usize>)]) -> St
         return Style::new().fg(CONTROL_KEYWORD_COLOR);
     }
     let previous_is_dot = matches!(tokens.get(index.wrapping_sub(1)), Some((Token::Dot, _)));
-    // Words reserved for future features are colored as keywords unless they
-    // appear as a member after `.` (mirroring the TextMate grammar's reserved
-    // rule, which also skips member access).
+    // Words reserved for future features are `keyword.other.reserved` in the
+    // grammar (the theme's generic, pink `keyword` rule), unless they appear
+    // as a member after `.` (mirroring the grammar's reserved rule, which
+    // also skips member access).
     if is_reserved_future(name) && !previous_is_dot {
-        return Style::new().fg(KEYWORD_COLOR);
+        return Style::new().fg(CONTROL_KEYWORD_COLOR);
     }
     let is_builtin_member = previous_is_dot && matches!(name, "log" | "error" | "warn");
     let is_function_call = matches!(tokens.get(index + 1), Some((Token::LParen, _)));
@@ -1243,8 +1359,8 @@ impl Session {
             .as_mut()
             .ok_or("internal: incremental JIT session is missing")?;
         if transform.last_has_step {
-            let step_name = repl_transform::step_name(self.units.len());
-            repl.add_and_run(&program, "__repl__", &step_name)
+            let step_symbol = repl_transform::step_symbol(self.units.len());
+            repl.add_and_run(&program, "__repl__", &step_symbol)
         } else {
             repl.add_module(&program, "__repl__")?;
             Ok(String::new())
@@ -1987,6 +2103,9 @@ mod tests {
 
     #[test]
     fn delete_removes_saved_session_file() {
+        // A `Session` evaluates through the shared JIT engine, which is not
+        // thread-safe: take the same lock every other test that runs code takes.
+        let _guard = crate::compile::acquire_jit_lock();
         let mut session = Session::new();
         let dir = TempDir::new().unwrap();
         session.sessions_dir = dir.path().to_path_buf();
@@ -2003,6 +2122,7 @@ mod tests {
 
     #[test]
     fn restore_without_merge_resets_before_loading() {
+        let _guard = crate::compile::acquire_jit_lock();
         let mut session = Session::new();
         let dir = TempDir::new().unwrap();
         session.sessions_dir = dir.path().to_path_buf();
@@ -2020,6 +2140,7 @@ mod tests {
 
     #[test]
     fn restore_merge_rejects_conflicting_names_without_changing_the_session() {
+        let _guard = crate::compile::acquire_jit_lock();
         let mut session = Session::new();
         let dir = TempDir::new().unwrap();
         session.sessions_dir = dir.path().to_path_buf();
@@ -2037,6 +2158,7 @@ mod tests {
 
     #[test]
     fn restore_merge_loads_without_conflict() {
+        let _guard = crate::compile::acquire_jit_lock();
         let mut session = Session::new();
         let dir = TempDir::new().unwrap();
         session.sessions_dir = dir.path().to_path_buf();
@@ -2053,6 +2175,7 @@ mod tests {
 
     #[test]
     fn load_file_replays_each_statement_as_a_separate_unit() {
+        let _guard = crate::compile::acquire_jit_lock();
         let mut session = Session::new();
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("file.tyr");
@@ -2075,6 +2198,7 @@ mod tests {
 
     #[test]
     fn load_file_rolls_back_on_invalid_code() {
+        let _guard = crate::compile::acquire_jit_lock();
         let mut session = Session::new();
         session.eval("let x: i32 = 1;").unwrap();
         let buffer_before = session.buffer.clone();
@@ -2134,6 +2258,52 @@ mod tests {
             fg_color(&highlight_line("match (v) { when 1 => ok, }"), "when"),
             Some(CONTROL_KEYWORD_COLOR)
         );
+        // `:` is `keyword.control.type.annotation`/the generic operator rule
+        // in the grammar, so it renders pink, not as plain punctuation.
+        assert_eq!(fg_color(&styled, ":"), Some(CONTROL_KEYWORD_COLOR));
+    }
+
+    #[test]
+    fn highlighter_colors_keyword_family_edge_cases() {
+        // `=>` is `storage.type.function.arrow` in the grammar (cyan, like
+        // other `storage.type.*`), not an operator.
+        assert_eq!(
+            fg_color(&highlight_line("const f = () => 1;"), "=>"),
+            Some(KEYWORD_COLOR)
+        );
+        // `typeof`/`at`/`await`/`extends`/`readonly` fall back to the
+        // grammar's generic `keyword`/`storage.modifier` rule (pink), unlike
+        // `const`/`let`/`interface`/`enum`/`type` which get the more
+        // specific (cyan) `storage.type` rule.
+        assert_eq!(
+            fg_color(&highlight_line("const t = typeof x;"), "typeof"),
+            Some(CONTROL_KEYWORD_COLOR)
+        );
+        assert_eq!(
+            fg_color(&highlight_line("@decorator at x"), "at"),
+            Some(CONTROL_KEYWORD_COLOR)
+        );
+        assert_eq!(
+            fg_color(&highlight_line("const v = await p;"), "await"),
+            Some(CONTROL_KEYWORD_COLOR)
+        );
+        assert_eq!(
+            fg_color(&highlight_line("interface A extends B {}"), "extends"),
+            Some(CONTROL_KEYWORD_COLOR)
+        );
+        assert_eq!(
+            fg_color(
+                &highlight_line("interface A { readonly x: i32 }"),
+                "readonly"
+            ),
+            Some(CONTROL_KEYWORD_COLOR)
+        );
+        // `None` has no dedicated grammar rule, so it renders as a plain
+        // identifier, unlike `true`/`false`/`null`.
+        assert_eq!(
+            fg_color(&highlight_line("const n = None;"), "None"),
+            Some(IDENTIFIER_COLOR)
+        );
     }
 
     #[test]
@@ -2152,12 +2322,15 @@ mod tests {
             fg_color(&highlight_line("const c = 'x';"), "'x'"),
             Some(STRING_COLOR)
         );
-        // Template interpolation markers render in the interpolation color;
-        // the rest stays a string.
+        // Template interpolation markers render in the interpolation color,
+        // the interpolated expression is highlighted as real code, and the
+        // surrounding text stays a string.
         let styled = highlight_line("const t = `hi ${name}`;");
         assert_eq!(fg_color(&styled, "`hi "), Some(STRING_COLOR));
         assert_eq!(fg_color(&styled, "${"), Some(INTERPOLATION_COLOR));
-        assert_eq!(fg_color(&styled, "name}`"), Some(STRING_COLOR));
+        assert_eq!(fg_color(&styled, "name"), Some(IDENTIFIER_COLOR));
+        assert_eq!(fg_color(&styled, "}"), Some(INTERPOLATION_COLOR));
+        assert_eq!(fg_color(&styled, "`"), Some(STRING_COLOR));
         assert_eq!(
             fg_color(&highlight_line("const r = /ab+c/;"), "/ab+c/"),
             Some(REGEX_COLOR)
@@ -2175,6 +2348,45 @@ mod tests {
     }
 
     #[test]
+    fn highlighter_colors_template_interpolation() {
+        // `${`/`}` are `punctuation.section.embedded.begin/end` in the
+        // grammar, so both markers use the same interpolation color, not
+        // just the opening one.
+        let styled = highlight_line(r#"console.log(`PI = ${y}`);"#);
+        assert_eq!(fg_color(&styled, "${"), Some(INTERPOLATION_COLOR));
+        assert_eq!(fg_color(&styled, "}"), Some(INTERPOLATION_COLOR));
+        assert_eq!(fg_color(&styled, "y"), Some(IDENTIFIER_COLOR));
+
+        // The interpolated expression is real code: calls, numbers, strings
+        // and nested braces inside it all get their normal colors, not the
+        // surrounding string color.
+        let styled = highlight_line(r#"`${add(1, "x")}`"#);
+        assert_eq!(fg_color(&styled, "add"), Some(FUNCTION_COLOR));
+        assert_eq!(fg_color(&styled, "1"), Some(NUMBER_COLOR));
+        assert_eq!(fg_color(&styled, r#""x""#), Some(STRING_COLOR));
+
+        // A `}` that closes a nested object literal inside the interpolation
+        // does not end the interpolation early (it cycles the normal bracket
+        // colors, like any other brace in code); only the matching outer `}`
+        // ends it, rendering as the interpolation color.
+        let styled = highlight_line(r#"`${f({ a: 1 })}`"#);
+        let close_brace_colors: Vec<Color> = styled
+            .buffer
+            .iter()
+            .filter(|(_, segment)| segment == "}")
+            .filter_map(|(style, _)| style.foreground)
+            .collect();
+        assert_eq!(
+            close_brace_colors,
+            vec![BRACKET_COLORS[1], INTERPOLATION_COLOR]
+        );
+
+        // An escaped `\${` is not an interpolation marker.
+        let styled = highlight_line(r#"`price: \${amount}`"#);
+        assert!(styled.buffer.iter().all(|(_, segment)| segment != "${"));
+    }
+
+    #[test]
     fn highlighter_colors_numbers_and_literals() {
         assert_eq!(
             fg_color(&highlight_line("const n = 42;"), "42"),
@@ -2188,12 +2400,46 @@ mod tests {
             fg_color(&highlight_line("const h = 0xFF;"), "0xFF"),
             Some(NUMBER_COLOR)
         );
+        // `true`/`false`/`null` are `constant.numeric.boolean`/`.null` in the
+        // grammar, so they render like numbers, not like keywords.
         let styled = highlight_line("const ok = true;");
-        assert_eq!(fg_color(&styled, "true"), Some(KEYWORD_COLOR));
+        assert_eq!(fg_color(&styled, "true"), Some(NUMBER_COLOR));
         assert_eq!(
             fg_color(&highlight_line("const missing = null;"), "null"),
-            Some(KEYWORD_COLOR)
+            Some(NUMBER_COLOR)
         );
+    }
+
+    #[test]
+    fn highlighter_colors_typed_numeric_suffix() {
+        // The type suffix of a typed numeric literal is a separate
+        // `storage.type` capture in the grammar (cyan), distinct from the
+        // digits (`constant.numeric.*`, purple).
+        let styled = highlight_line("const x = 5u32;");
+        assert_eq!(fg_color(&styled, "5"), Some(NUMBER_COLOR));
+        assert_eq!(fg_color(&styled, "u32"), Some(KEYWORD_COLOR));
+
+        let styled = highlight_line("const x = 5i64;");
+        assert_eq!(fg_color(&styled, "5"), Some(NUMBER_COLOR));
+        assert_eq!(fg_color(&styled, "i64"), Some(KEYWORD_COLOR));
+
+        let styled = highlight_line("const x = 3.14f64;");
+        assert_eq!(fg_color(&styled, "3.14"), Some(NUMBER_COLOR));
+        assert_eq!(fg_color(&styled, "f64"), Some(KEYWORD_COLOR));
+
+        let styled = highlight_line("const x = 9usize;");
+        assert_eq!(fg_color(&styled, "9"), Some(NUMBER_COLOR));
+        assert_eq!(fg_color(&styled, "usize"), Some(KEYWORD_COLOR));
+
+        let styled = highlight_line("const x = 2d;");
+        assert_eq!(fg_color(&styled, "2"), Some(NUMBER_COLOR));
+        assert_eq!(fg_color(&styled, "d"), Some(KEYWORD_COLOR));
+
+        // A hex literal's `f`/`d`-looking digits must not be mistaken for a
+        // type suffix: the whole thing is `constant.numeric`.
+        let styled = highlight_line("const x = 0xdeadu32;");
+        assert_eq!(fg_color(&styled, "0xdead"), Some(NUMBER_COLOR));
+        assert_eq!(fg_color(&styled, "u32"), Some(KEYWORD_COLOR));
     }
 
     #[test]
@@ -2257,7 +2503,7 @@ mod tests {
     #[test]
     fn highlighter_colors_reserved_future_keywords() {
         let styled = highlight_line("const class = 1;");
-        assert_eq!(fg_color(&styled, "class"), Some(KEYWORD_COLOR));
+        assert_eq!(fg_color(&styled, "class"), Some(CONTROL_KEYWORD_COLOR));
         // Reserved words used as members render as plain identifiers
         // (mirroring the TextMate grammar's `(?<!\.)` skip), even when the
         // member is a function call.
@@ -2275,11 +2521,12 @@ mod tests {
     #[test]
     fn highlighter_fallback_colors_brackets_and_interpolation() {
         // Unterminated templates still split `${` markers in the
-        // interpolation color.
+        // interpolation color and highlight the (incomplete) expression as
+        // code, even with no closing `}` yet.
         let styled = highlight_line(r#"const t = `hi ${na"#);
         assert_eq!(fg_color(&styled, "`hi "), Some(STRING_COLOR));
         assert_eq!(fg_color(&styled, "${"), Some(INTERPOLATION_COLOR));
-        assert_eq!(fg_color(&styled, "na"), Some(STRING_COLOR));
+        assert_eq!(fg_color(&styled, "na"), Some(IDENTIFIER_COLOR));
         // Brackets still cycle colors while typing an unterminated string
         // (which forces the fallback scanner).
         let styled = highlight_line(r#"f((x); "oops"#);
@@ -2371,8 +2618,8 @@ mod tests {
             let program =
                 module_loader::load_program(&entry, None).map_err(|e| format!("error: {e}"))?;
             if transform.last_has_step {
-                let step_name = repl_transform::step_name(units.len());
-                session.add_and_run(&program, "__repl__", &step_name)
+                let step_symbol = repl_transform::step_symbol(units.len());
+                session.add_and_run(&program, "__repl__", &step_symbol)
             } else {
                 // A declaration-only unit contributes no output, matching
                 // `Session::compile_incremental`.
@@ -2498,8 +2745,11 @@ mod tests {
             let program =
                 module_loader::load_program(&entry, None).map_err(|e| format!("error: {e}"))?;
             if transform.last_has_step {
-                let step_name = repl_transform::step_name(units.len());
-                session.add_and_run(&program, "__repl__", &step_name)
+                // The JIT resolves the *mangled* symbol: a step is an ordinary
+                // top-level declaration of the entry file and goes through the
+                // same mangling as any other one.
+                let step_symbol = repl_transform::step_symbol(units.len());
+                session.add_and_run(&program, "__repl__", &step_symbol)
             } else {
                 session.add_module(&program, "__repl__")?;
                 Ok(String::new())
@@ -2560,8 +2810,8 @@ mod tests {
             let program =
                 module_loader::load_program(&entry, None).map_err(|e| format!("error: {e}"))?;
             if transform.last_has_step {
-                let step_name = repl_transform::step_name(units.len());
-                session.add_and_run(&program, "__repl__", &step_name)
+                let step_symbol = repl_transform::step_symbol(units.len());
+                session.add_and_run(&program, "__repl__", &step_symbol)
             } else {
                 session.add_module(&program, "__repl__")?;
                 Ok(String::new())
@@ -2635,8 +2885,8 @@ mod tests {
             let program =
                 module_loader::load_program(&entry, None).map_err(|e| format!("error: {e}"))?;
             if transform.last_has_step {
-                let step_name = repl_transform::step_name(units.len());
-                session.add_and_run(&program, "__repl__", &step_name)
+                let step_symbol = repl_transform::step_symbol(units.len());
+                session.add_and_run(&program, "__repl__", &step_symbol)
             } else {
                 session.add_module(&program, "__repl__")?;
                 Ok(String::new())

@@ -1,9 +1,9 @@
-// Every allocating `RegExp`/`String` regex method leaked unconditionally:
+// Every allocating `Regex`/`String` regex method leaked unconditionally:
 // `.exec()`/`.match()` box a fresh `string[]?`, `.execAll()`/`.matchAll()`
 // build a fresh `string[][]`, `.toString()`/`.source`/`.flags` on a runtime
-// (non-literal) pattern build a fresh `string`, and `new RegExp(...)` builds
+// (non-literal) pattern build a fresh `string`, and dynamic construction built
 // its own fresh `/pattern/flags` string — none of these were registered
-// anywhere, in either the `RegExp` method dispatch or the parallel
+// anywhere, in either the `Regex` method dispatch or the parallel
 // `String.prototype` one (`.match()`/`.matchAll()` share the same runtime
 // calls through a second, independent codegen path).
 //
@@ -20,7 +20,7 @@
 const main = (): void => {
     let total: usize = 0;
     for (let i: i32 = 0; i < 200; i += 1) {
-        const pattern: RegExp = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
+        const pattern: Regex = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
         const result: string[]? = pattern.exec("hello@example.com");
         if (result) {
             total += result[0].length + result[1].length + result[2].length + result[3].length;
@@ -34,7 +34,7 @@ const main = (): void => {
             total += matchResult[0].length;
         }
 
-        const simplePattern: RegExp = /\w+/;
+        const simplePattern: Regex = /\w+/;
         const simpleResult: string[][]? = simplePattern.execAll("hello world");
         if (simpleResult) {
             total += simpleResult.length;
@@ -47,13 +47,18 @@ const main = (): void => {
         const slug: string = /^[a-z0-9-]+$/.toString();
         total += slug.length;
 
-        const dynamicPattern: RegExp = new RegExp("^[a-z0-9-]+$", "i");
+        // Dynamic construction from a runtime pattern used to sit here.
+        // The language dropped it along with the `new` keyword, which is now
+        // reserved for a future feature, so a regex comes only from a literal.
+        // `source`/`flags`/`toString` are still exercised, on a literal.
+        const dynamicPattern: Regex = /^[a-z0-9-]+$/i;
         total += dynamicPattern.source.length + dynamicPattern.flags.length;
         total += dynamicPattern.toString().length;
 
-        // Rebind.
-        let rebound: RegExp = new RegExp("a", "i");
-        rebound = new RegExp("b", "i");
+        // Rebind, which is what made the old dynamic case interesting: the
+        // previous value has to be released before the new one lands.
+        let rebound: Regex = /a/i;
+        rebound = /b/i;
         total += rebound.source.length;
     }
     console.log(total);

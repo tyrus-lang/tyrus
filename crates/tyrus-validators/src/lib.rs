@@ -468,6 +468,41 @@ pub fn char_index_of_byte(value: &str, offset: usize) -> usize {
     value[..offset].chars().count()
 }
 
+/// Byte offset where character `index` starts, or the end of the text when
+/// `index` is past the last character.
+///
+/// The bridge between the two ways of measuring a string. Everything the
+/// language exposes — `.length`, `charAt`, `slice`, `padStart` — counts
+/// characters, while `str` slicing needs byte offsets, and a slice that lands
+/// inside a multi-byte character panics rather than rounding. Converting here,
+/// once, is what keeps that from happening at each call site.
+pub fn char_byte_offset(text: &str, index: usize) -> usize {
+    text.char_indices()
+        .nth(index)
+        .map(|(offset, _)| offset)
+        .unwrap_or(text.len())
+}
+
+/// Resolve a possibly negative character index against a character count,
+/// clamped to `0..=count` — the same rule the array methods use, so `-2` is
+/// "two characters back from the end".
+pub fn normalize_char_index(index: i64, count: usize) -> usize {
+    let count = count as i64;
+    let resolved = if index < 0 {
+        (count + index).max(0)
+    } else {
+        index.min(count)
+    };
+    resolved as usize
+}
+
+/// Character index of the character starting at byte offset `offset` — the
+/// inverse of [`char_byte_offset`], for reporting a search result back in the
+/// units the language uses.
+pub fn char_index_at_byte(text: &str, offset: usize) -> i64 {
+    char_count(&text[..offset.min(text.len())]) as i64
+}
+
 pub fn is_not_empty(value: &str) -> bool {
     !value.is_empty()
 }

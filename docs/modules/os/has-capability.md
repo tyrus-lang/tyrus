@@ -7,14 +7,11 @@ description: Check whether a system capability is available through the native t
 
 `hasCapability` checks whether a `SystemCapability` is available on this system.
 
+<SignatureBlock>hasCapability(cap: SystemCapability): boolean</SignatureBlock>
+
+
+
 <!-- @include: ../../.fragments/modules/os/usage-has-capability.md -->
-
-## Signature
-
-```tyrus
-hasCapability(cap: SystemCapability): boolean
-```
-
 Answers "can I find out?"/"would this work?" without triggering the real effect — checking `Notification` does not pop up a notification, checking `SleepPrevention` does not spawn an inhibitor process.
 
 ### SystemCapability Members

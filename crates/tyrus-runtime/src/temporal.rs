@@ -680,8 +680,37 @@ pub extern "C" fn tyrus_temporal_zoned_date_time_format(
     alloc_string(&timestamp.to_zoned(zone).strftime(&translated).to_string())
 }
 
+/// The current instant.
+///
+/// A WASM instance has no clock of its own: `Timestamp::now()` traps there
+/// because there is no syscall behind it. The host supplies the reading instead,
+/// through the single `env` import below — the playground worker already builds
+/// the import object, so this costs it one field. Everything else in this module
+/// is arithmetic over values and needs no such help, which is why the split is
+/// one function wide.
+#[cfg(not(target_arch = "wasm32"))]
+fn now_timestamp() -> Timestamp {
+    Timestamp::now()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn now_timestamp() -> Timestamp {
+    #[link(wasm_import_module = "env")]
+    extern "C" {
+        /// Milliseconds since the Unix epoch, as the host reads them.
+        fn tyrus_host_now_millis() -> f64;
+    }
+    let millis = unsafe { tyrus_host_now_millis() };
+    // A host that reports something unusable must not take the program down:
+    // the epoch is a defined instant and `now()` cannot fail in its signature.
+    if !millis.is_finite() {
+        return Timestamp::UNIX_EPOCH;
+    }
+    Timestamp::from_millisecond(millis as i64).unwrap_or(Timestamp::UNIX_EPOCH)
+}
+
 pub extern "C" fn tyrus_temporal_instant_now() -> Instant {
-    instant_from_timestamp(Timestamp::now())
+    instant_from_timestamp(now_timestamp())
 }
 
 pub extern "C" fn tyrus_temporal_instant_from(input: TyrusString) -> Instant {
@@ -2518,23 +2547,26 @@ mod tests {
         assert_eq!((wrapped.hour, wrapped.minute, wrapped.second), (0, 30, 15));
         let earlier = tyrus_temporal_plain_time_add_seconds(time, -60);
         assert_eq!(tyrus_temporal_plain_time_seconds_until(earlier, time), 60);
-        let precise = tyrus_temporal_plain_time_add_nanoseconds(time, 750_000_000);
-        assert_eq!((precise.second, precise.nanosecond), (16, 250_000_000));
+        let shifted_time = tyrus_temporal_plain_time_add_nanoseconds(time, 750_000_000);
         assert_eq!(
-            tyrus_temporal_plain_time_nanoseconds_until(time, precise),
+            (shifted_time.second, shifted_time.nanosecond),
+            (16, 250_000_000)
+        );
+        assert_eq!(
+            tyrus_temporal_plain_time_nanoseconds_until(time, shifted_time),
             750_000_000
         );
         assert_eq!(tyrus_temporal_plain_time_from_fields(time), time);
         assert_eq!(
-            tyrus_temporal_plain_time_subtract_duration(precise, one_day),
-            precise
+            tyrus_temporal_plain_time_subtract_duration(shifted_time, one_day),
+            shifted_time
         );
         assert_eq!(
-            tyrus_temporal_plain_time_until(time, precise).nanoseconds,
+            tyrus_temporal_plain_time_until(time, shifted_time).nanoseconds,
             750_000_000
         );
         assert_eq!(
-            tyrus_temporal_plain_time_since(precise, time).nanoseconds,
+            tyrus_temporal_plain_time_since(shifted_time, time).nanoseconds,
             750_000_000
         );
         let duration_fields = Duration {

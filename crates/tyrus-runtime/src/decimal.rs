@@ -1,110 +1,307 @@
-//! Decimal arithmetic for `tyrus:math`'s `precise(...)` macro.
-//!
-//! Implements exact decimal operations using 128-bit fixed-point arithmetic,
-//! avoiding binary floating-point artifacts like `0.1 + 0.2 = 0.30000000000000004`.
+//! Native ABI, printing, and error translation for the language `decimal` primitive.
 
+use std::ffi::c_int;
+use tyrus_decimal::{Decimal as CoreDecimal, DecimalError};
 use tyrus_string::TyrusString;
 
-/// 128-bit signed decimal value: value = mantissa / 10^18
+/// Emit `bytes` on the descriptor generated code named: 1 for the program's
+/// output, 2 for its diagnostics.
+///
+/// Digits are streamed rather than formatted into a `String` because a
+/// `decimal` carries up to 38 of them and printing must not allocate. The WASM
+/// sandbox has no descriptors, so there the same bytes go to the buffer the
+/// playground worker reads back — the routing is the only difference.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_decimal_bytes(fd: c_int, mut bytes: &[u8]) {
+    while !bytes.is_empty() {
+        let written = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
+        if written <= 0 {
+            return;
+        }
+        bytes = &bytes[written as usize..];
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn write_decimal_bytes(fd: c_int, bytes: &[u8]) {
+    unsafe {
+        if fd == 2 {
+            crate::output::write_stderr(bytes);
+        } else {
+            crate::output::write_stdout(bytes);
+        }
+    }
+}
+
+fn write_decimal_zeros(fd: c_int, mut count: usize) {
+    const ZEROS: [u8; 64] = [b'0'; 64];
+    while count != 0 {
+        let chunk = count.min(ZEROS.len());
+        write_decimal_bytes(fd, &ZEROS[..chunk]);
+        count -= chunk;
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn tyrus_decimal_print(mut coefficient: i128, mut exponent: i32, fd: c_int) {
+    if coefficient == 0 {
+        write_decimal_bytes(fd, b"0");
+        return;
+    }
+    while coefficient % 10 == 0 {
+        coefficient /= 10;
+        exponent = exponent.saturating_add(1);
+    }
+    if coefficient < 0 {
+        write_decimal_bytes(fd, b"-");
+    }
+    let mut reversed = [0_u8; 40];
+    let mut value = coefficient.unsigned_abs();
+    let mut digits = 0;
+    while value != 0 {
+        reversed[digits] = b'0' + (value % 10) as u8;
+        value /= 10;
+        digits += 1;
+    }
+    let mut text = [0_u8; 40];
+    for index in 0..digits {
+        text[index] = reversed[digits - index - 1];
+    }
+    if exponent >= 0 {
+        write_decimal_bytes(fd, &text[..digits]);
+        write_decimal_zeros(fd, exponent as usize);
+        return;
+    }
+    let scale = -(i64::from(exponent));
+    if scale >= digits as i64 {
+        write_decimal_bytes(fd, b"0.");
+        write_decimal_zeros(fd, (scale as usize).saturating_sub(digits));
+        write_decimal_bytes(fd, &text[..digits]);
+    } else {
+        let point = digits - scale as usize;
+        write_decimal_bytes(fd, &text[..point]);
+        write_decimal_bytes(fd, b".");
+        write_decimal_bytes(fd, &text[point..digits]);
+    }
+}
+
+fn decimal_value_overflow() -> ! {
+    unsafe { crate::tyrus_panic(c"decimal result is out of range".as_ptr()) }
+}
+
+fn decimal_division_by_zero() -> ! {
+    unsafe { crate::tyrus_panic(c"decimal division by zero".as_ptr()) }
+}
+
+fn decimal_exponent_must_be_a_non_negative_integer() -> ! {
+    unsafe { crate::tyrus_panic(c"decimal exponent must be a non-negative integer".as_ptr()) }
+}
+
+fn decimal_has_fractional_component() -> ! {
+    unsafe { crate::tyrus_panic(c"decimal value has a fractional component".as_ptr()) }
+}
+
+#[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Decimal {
-    pub mantissa: i128,
+pub struct TyrusDecimal {
+    pub coefficient: i128,
+    pub exponent: i32,
 }
 
-impl Decimal {
-    pub const SCALE: u32 = 18;
-    pub const MAX: i128 = i128::MAX / 10;
-    pub const MIN: i128 = i128::MIN / 10;
-
-    pub fn from_f64(value: f64) -> Self {
-        let scaled = (value * 10_f64.powi(Self::SCALE as i32)).round();
-        let clamped = scaled.clamp(Self::MIN as f64, Self::MAX as f64);
+impl From<TyrusDecimal> for CoreDecimal {
+    fn from(value: TyrusDecimal) -> Self {
         Self {
-            mantissa: clamped as i128,
+            coefficient: value.coefficient,
+            exponent: value.exponent,
         }
     }
+}
 
-    pub fn to_f64(self) -> f64 {
-        self.mantissa as f64 / 10_f64.powi(Self::SCALE as i32)
-    }
-
-    pub fn add(self, other: Self) -> Self {
+impl From<CoreDecimal> for TyrusDecimal {
+    fn from(value: CoreDecimal) -> Self {
         Self {
-            mantissa: self.mantissa.saturating_add(other.mantissa),
-        }
-    }
-
-    pub fn sub(self, other: Self) -> Self {
-        Self {
-            mantissa: self.mantissa.saturating_sub(other.mantissa),
-        }
-    }
-
-    pub fn mul(self, other: Self) -> Self {
-        let product = (self.mantissa as i128).saturating_mul(other.mantissa as i128);
-        let scaled = product / 10_i128.pow(Self::SCALE);
-        Self {
-            mantissa: scaled.clamp(Self::MIN, Self::MAX),
-        }
-    }
-
-    pub fn div(self, other: Self) -> Self {
-        if other.mantissa == 0 {
-            return Self { mantissa: 0 };
-        }
-        let scaled = (self.mantissa as i128)
-            .saturating_mul(10_i128.pow(Self::SCALE))
-            .saturating_div(other.mantissa as i128);
-        Self {
-            mantissa: scaled.clamp(Self::MIN, Self::MAX),
+            coefficient: value.coefficient,
+            exponent: value.exponent,
         }
     }
 }
 
-/// Performs a precise addition of two f64 values using decimal arithmetic.
-#[no_mangle]
-pub extern "C" fn tyrus_math_precise_add(a: f64, b: f64) -> f64 {
-    let da = Decimal::from_f64(a);
-    let db = Decimal::from_f64(b);
-    da.add(db).to_f64()
-}
-
-/// Performs a precise subtraction of two f64 values using decimal arithmetic.
-#[no_mangle]
-pub extern "C" fn tyrus_math_precise_sub(a: f64, b: f64) -> f64 {
-    let da = Decimal::from_f64(a);
-    let db = Decimal::from_f64(b);
-    da.sub(db).to_f64()
-}
-
-/// Performs a precise multiplication of two f64 values using decimal arithmetic.
-#[no_mangle]
-pub extern "C" fn tyrus_math_precise_mul(a: f64, b: f64) -> f64 {
-    let da = Decimal::from_f64(a);
-    let db = Decimal::from_f64(b);
-    da.mul(db).to_f64()
-}
-
-/// Performs a precise division of two f64 values using decimal arithmetic.
-#[no_mangle]
-pub extern "C" fn tyrus_math_precise_div(a: f64, b: f64) -> f64 {
-    if b == 0.0 {
-        return 0.0;
+impl TyrusDecimal {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        CoreDecimal::parse(text).map(Into::into)
     }
-    let da = Decimal::from_f64(a);
-    let db = Decimal::from_f64(b);
-    da.div(db).to_f64()
+
+    pub(crate) fn json_number_text(self) -> String {
+        let value = CoreDecimal::from(self)
+            .normalized()
+            .unwrap_or_else(|_| decimal_value_overflow());
+        if value.coefficient == 0 {
+            return "0".to_string();
+        }
+        if value.exponent == 0 {
+            return value.coefficient.to_string();
+        }
+        format!("{}e{}", value.coefficient, value.exponent)
+    }
 }
 
-/// Parses a decimal literal string into a Decimal value.
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_math_precise_parse(literal: TyrusString) -> f64 {
-    if literal.is_null() {
-        return 0.0;
+fn guard_decimal_result(value: Result<CoreDecimal, DecimalError>) -> TyrusDecimal {
+    match value {
+        Ok(value) => value.into(),
+        Err(DecimalError::DivisionByZero) => decimal_division_by_zero(),
+        Err(DecimalError::InvalidExponent) => decimal_exponent_must_be_a_non_negative_integer(),
+        Err(DecimalError::FractionalComponent) => decimal_has_fractional_component(),
+        Err(DecimalError::OutOfRange) => decimal_value_overflow(),
     }
-    let s = unsafe { literal.as_str() };
-    match s.parse::<f64>() {
-        Ok(v) => Decimal::from_f64(v).to_f64(),
-        Err(_) => 0.0,
+}
+
+unsafe fn decimal_operands<'a>(
+    out: *mut TyrusDecimal,
+    left: *const TyrusDecimal,
+    right: *const TyrusDecimal,
+) -> (&'a mut TyrusDecimal, CoreDecimal, CoreDecimal) {
+    let (Some(out), Some(left), Some(right)) =
+        (unsafe { out.as_mut() }, unsafe { left.as_ref() }, unsafe {
+            right.as_ref()
+        })
+    else {
+        decimal_value_overflow();
+    };
+    (out, (*left).into(), (*right).into())
+}
+
+macro_rules! decimal_binary_abi {
+    ($name:ident, $operation:ident) => {
+        #[no_mangle]
+        pub unsafe extern "C" fn $name(
+            out: *mut TyrusDecimal,
+            left: *const TyrusDecimal,
+            right: *const TyrusDecimal,
+        ) {
+            let (out, left, right) = unsafe { decimal_operands(out, left, right) };
+            *out = guard_decimal_result(left.$operation(right));
+        }
+    };
+}
+
+decimal_binary_abi!(tyrus_decimal_add, add);
+decimal_binary_abi!(tyrus_decimal_sub, sub);
+decimal_binary_abi!(tyrus_decimal_mul, mul);
+decimal_binary_abi!(tyrus_decimal_div, div);
+decimal_binary_abi!(tyrus_decimal_pow, pow);
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_decimal_to_i128(value: *const TyrusDecimal) -> i128 {
+    let Some(value) = (unsafe { value.as_ref() }) else {
+        decimal_value_overflow();
+    };
+    match CoreDecimal::from(*value).to_i128_exact() {
+        Ok(value) => value,
+        Err(DecimalError::FractionalComponent) => decimal_has_fractional_component(),
+        Err(_) => decimal_value_overflow(),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_parse_decimal(text: TyrusString) -> *mut TyrusDecimal {
+    if text.is_null() {
+        return std::ptr::null_mut();
+    }
+    let text = unsafe { text.as_str() };
+    TyrusDecimal::parse(text)
+        .map(|value| Box::into_raw(Box::new(value)))
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_decimal_compare(
+    left: *const TyrusDecimal,
+    right: *const TyrusDecimal,
+) -> i32 {
+    let (Some(left), Some(right)) = (unsafe { left.as_ref() }, unsafe { right.as_ref() }) else {
+        decimal_value_overflow();
+    };
+    match CoreDecimal::from(*left)
+        .compare((*right).into())
+        .unwrap_or_else(|_| decimal_value_overflow())
+    {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rendered_decimal(coefficient: i128, exponent: i32) -> String {
+        let mut fds = [0; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        tyrus_decimal_print(coefficient, exponent, fds[1]);
+        assert_eq!(unsafe { libc::close(fds[1]) }, 0);
+        let mut bytes = Vec::new();
+        let mut buffer = [0_u8; 64];
+        loop {
+            let read = unsafe { libc::read(fds[0], buffer.as_mut_ptr().cast(), buffer.len()) };
+            if read <= 0 {
+                break;
+            }
+            bytes.extend_from_slice(&buffer[..read as usize]);
+        }
+        assert_eq!(unsafe { libc::close(fds[0]) }, 0);
+        String::from_utf8(bytes).unwrap()
+    }
+
+    #[test]
+    fn decimal_print_is_canonical_and_does_not_allocate_a_language_string() {
+        assert_eq!(rendered_decimal(100, -2), "1");
+        assert_eq!(rendered_decimal(1, -3), "0.001");
+        assert_eq!(rendered_decimal(-1230, -2), "-12.3");
+        assert_eq!(rendered_decimal(12, 3), "12000");
+    }
+
+    #[test]
+    fn decimal_abi_uses_the_shared_arithmetic_core() {
+        let left = TyrusDecimal {
+            coefficient: 1,
+            exponent: -1,
+        };
+        let right = TyrusDecimal {
+            coefficient: 2,
+            exponent: -1,
+        };
+        let mut result = TyrusDecimal {
+            coefficient: 0,
+            exponent: 0,
+        };
+        unsafe { tyrus_decimal_add(&mut result, &left, &right) };
+        assert_eq!(
+            result,
+            TyrusDecimal {
+                coefficient: 3,
+                exponent: -1,
+            }
+        );
+    }
+
+    #[test]
+    fn decimal_parser_and_json_use_the_shared_normalized_value() {
+        assert_eq!(
+            TyrusDecimal::parse("-1_250.00e-2"),
+            Some(TyrusDecimal {
+                coefficient: -125,
+                exponent: -1,
+            })
+        );
+        assert_eq!(TyrusDecimal::parse("19.3d"), None);
+        assert_eq!(
+            TyrusDecimal {
+                coefficient: 1_230,
+                exponent: -2,
+            }
+            .json_number_text(),
+            "123e-1"
+        );
     }
 }

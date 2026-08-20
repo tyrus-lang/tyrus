@@ -35,6 +35,7 @@ Interfaces are nominal, so a literal states the interface it builds instead of h
 | `f32` | Compact floating-point values where precision tradeoffs are acceptable. | `const ratio: f32 = 0.75;` |
 | `f64` | Default floating-point calculations. | `const total: f64 = 19.99;` |
 | `f128` | Extended floating-point calculations and native min/max constants. | `const largest: f128 = f128.MAX;` |
+| `decimal` | Exact base-ten arithmetic with 34 significant digits. | `const total: decimal = 0.1d + 0.2d;` |
 | `char` | A single Unicode character, for iterating text one character at a time. | `const letter: char = 'A';` |
 | `string` | Owned UTF-8 text. | `const label: string = "tyrus";` |
 | `void` | Functions that do not return a value. | `function log(): void { console.log("ok"); }` |
@@ -53,7 +54,9 @@ Passing an `i64` where an `i32` is expected requires an explicit narrowing conve
 
 <!-- @include: ../.fragments/language/types/narrowing-example.md -->
 
+::: danger error
 <!-- @include: ../.fragments/language/types/narrowing-error.md -->
+:::
 
 ## Numeric Constants
 
@@ -61,12 +64,21 @@ Numeric types expose `MIN` and `MAX` constants through type-name property syntax
 
 <!-- @include: ../.fragments/language/types/numeric-constants.md -->
 
+## Decimal parsing
+
+`parseDecimal(text)` parses a complete base-ten decimal string and returns `decimal?`. Invalid text, a `d` or `D` suffix, values outside the decimal range, and malformed separators produce absence instead of a binary floating-point approximation. Integer-to-decimal casts are exact; a decimal cast to an integer requires an integral value and a destination range that can hold it.
+
+<!-- @include: ../.fragments/language/types/decimal-parsing.md -->
+
 Unsigned integer `MIN` is always zero. `isize` and `usize` are as wide as a pointer on the machine the program is built for, so their bounds are not fixed by the language: they expose no `MIN` or `MAX`, and a fixed-width type should be used when the limit itself matters.
 
 
 ::: warning An integer literal must fit its type
 `const byte: u8 = 300;` is a compile error (`E0706`) anchored on the literal, never a value that wraps silently. The editor offers a quick fix that widens the type to the narrowest one holding the value.
 :::
+Numeric literals may carry an explicit integer or floating-point type suffix. The suffix fixes the literal type, participates in inference, and is distinct from an explicit `as` conversion.
+
+<!-- @include: ../.fragments/language/types/typed-numeric-literals.md -->
 ## Characters
 
 A `char` holds exactly one Unicode character and is never inferred: it arrives through an annotation, and the value is written as a one-character literal. Text of any other length is a `string`.
@@ -110,6 +122,28 @@ Forced unwrap with `value!` is rejected by the compiler (`E0716`) because it can
 Optional types compose with collections and function returns:
 
 <!-- @include: ../.fragments/language/types/optional-composition.md -->
+
+## Result values
+
+`Result<T, E>` represents either a success payload of exactly `T` or an error payload of exactly `E`. A function may return either payload directly; use `Ok(value)` or `Err(value)` when both payload types are identical. The `?` postfix extracts the success payload and returns the error from the current function when needed.
+
+```tyrus
+function loadUser(): Result<User, string> {
+    return fetchUser();
+}
+
+function render(): Result<void, string> {
+    const user = loadUser()?;
+    console.log(user.name);
+    return;
+}
+
+function explicit(): Result<string, string> {
+    return Ok("ready");
+}
+```
+
+The payload types must be exact, and optional payloads such as `Result<User?, string>` are rejected. `Result<void, E>` accepts both `return;` and `return void;`. A result is narrowed with `match`; its success arm is first and its error arm is second.
 
 ## Object Types
 

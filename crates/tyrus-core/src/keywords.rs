@@ -36,6 +36,7 @@ pub enum ReservedKind {
 /// use the correct wording. Kept in alphabetical order; the `active_keywords_lex_to_tokens`
 /// test guards against drift from the lexer.
 pub const ACTIVE_KEYWORDS: &[&str] = &[
+    "None",
     "and",
     "as",
     "async",
@@ -46,8 +47,10 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
     "case",
     "catch",
     "char",
+    "comptime",
     "const",
     "continue",
+    "decimal",
     "default",
     "do",
     "else",
@@ -73,9 +76,9 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
     "interface",
     "isize",
     "let",
+    "loop",
     "match",
     "never",
-    "new",
     "not",
     "null",
     "of",
@@ -105,13 +108,13 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
 /// editor artifacts can color types differently from control keywords. Kept in
 /// alphabetical order; a test checks it is a subset of `ACTIVE_KEYWORDS`.
 pub const PRIMITIVE_TYPES: &[&str] = &[
-    "boolean", "char", "f128", "f32", "f64", "i128", "i16", "i32", "i64", "i8", "isize", "never",
-    "string", "u128", "u16", "u32", "u64", "u8", "unknown", "usize", "void",
+    "boolean", "char", "decimal", "f128", "f32", "f64", "i128", "i16", "i32", "i64", "i8", "isize",
+    "never", "string", "u128", "u16", "u32", "u64", "u8", "unknown", "usize", "void",
 ];
 
 /// The active keywords that are value literals rather than control keywords or
 /// types (`true`, `false`, `null`), so editors can color them as constants.
-pub const LITERAL_KEYWORDS: &[&str] = &["false", "null", "true"];
+pub const LITERAL_KEYWORDS: &[&str] = &["None", "false", "null", "true"];
 
 /// Words reserved for future language features. They currently lex as plain
 /// identifiers, so they must be rejected explicitly in declaration positions.
@@ -140,6 +143,7 @@ pub const RESERVED_FUTURE: &[&str] = &[
     "keyof",
     "module",
     "namespace",
+    "new",
     "out",
     "override",
     "package",
@@ -174,6 +178,8 @@ pub const RESERVED_FUTURE: &[&str] = &[
 /// a user declaring `printCR` today and having it collide with the builtin
 /// once its emission lands.
 pub const AMBIENT_BUILTINS: &[&str] = &[
+    "Map",
+    "Set",
     "assert",
     "assertEqual",
     "assertThrows",

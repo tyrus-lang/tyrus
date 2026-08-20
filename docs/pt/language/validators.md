@@ -248,7 +248,7 @@ Garante que a string contenha a substring informada.
 
 Garante que a string corresponda à expressão regular informada.
 
-<SignatureBlock>@regex(value: RegExp, message?: string)</SignatureBlock>
+<SignatureBlock>@regex(value: Regex, message?: string)</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/validators/string/regex.md -->
 
@@ -470,8 +470,8 @@ A validação de `.env` tipado é a exceção: uma configuração inicial invál
 
 <!-- @include: ../../.fragments/language/validators/in-not-in.md -->
 
-## Validators com RegExp
+## Validators com Regex
 
 <!-- @include: ../../.fragments/language/validators/regex.md -->
 
-`@regex` usa o tipo nativo `RegExp`. As flags suportadas são `i`, `m`, `s` e `x`; look-around e backreferences não são suportados intencionalmente porque o runtime usa Rust `regex`.
+`@regex` usa o tipo nativo `Regex`. As flags suportadas são `i`, `m`, `s` e `x`; look-around e backreferences não são suportados intencionalmente.

@@ -23,9 +23,9 @@
 // own owned parts may need `Deep` to recurse into them differently than the
 // scalar case closed here.
 const main = (): void => {
-    const shared = new Map<string, i32>();
+    const shared = Map<string, i32>();
     shared.set("a", 1);
-    const s = new Set<string>();
+    const s = Set<string>();
     s.add("x");
     let total: usize = 0;
     for (let i: i32 = 0; i < 200; i += 1) {

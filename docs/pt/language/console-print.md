@@ -59,4 +59,6 @@ Apagar funciona escrevendo `\r` (volta pra coluna 0) seguido do escape ANSI "lim
 
 `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual` e `assertThrows` são reservados. Eles lexam como identificadores comuns, não como keywords da linguagem, mas uma declaração que reuse um desses nomes -- função, variável, tipo, parâmetro, catch binding, alias de import ou nome desestruturado -- é rejeitada (`E0003`), exatamente como uma keyword reservada de verdade, tipo `const` ou `throw`. Isso garante que a mesma chamada sempre signifique a mesma coisa, em todo arquivo:
 
+::: danger error
 <!-- @include: ../../.fragments/language/console-print/reserved-names.md -->
+:::

@@ -54,8 +54,8 @@ where
         source.push_str(&module);
         if !step.is_empty() {
             source.push_str(&format!(
-                "const __repl_step_{} = (): void => {{\n",
-                index + 1
+                "const {} = (): void => {{\n",
+                step_name(index + 1)
             ));
             source.push_str(&step);
             source.push_str("};\n");
@@ -70,9 +70,17 @@ where
     }
 }
 
-/// The name of the step function for the unit at `index` (1-based).
+/// The name of the step function for the unit at `index` (1-based), as it is
+/// written in the generated source.
 pub fn step_name(index: usize) -> String {
     format!("__repl_step_{index}")
+}
+
+/// The symbol the step function of `index` is emitted under, which is what the
+/// JIT resolves. A step is an ordinary top-level declaration of the entry file,
+/// so it goes through the same mangling as any other user declaration.
+pub fn step_symbol(index: usize) -> String {
+    tyrus_core::module_loader::entry_symbol(&step_name(index))
 }
 
 fn transform_unit<F>(unit: &str, module: &mut String, step: &mut String, resolve: &mut F)

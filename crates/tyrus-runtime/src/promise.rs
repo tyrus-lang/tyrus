@@ -1,6 +1,7 @@
 //! Native Promise handle ABI used by async lowering.
 
 use super::*;
+pub use crate::abi::TyrusPromiseDrop;
 use std::ffi::CString;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use tyrus_string::TyrusString;
@@ -10,7 +11,6 @@ pub const TYRUS_PROMISE_FULFILLED: i32 = 1;
 pub const TYRUS_PROMISE_REJECTED: i32 = 2;
 pub const TYRUS_PROMISE_CANCELLED: i32 = 3;
 
-pub type TyrusPromiseDrop = Option<unsafe extern "C" fn(*mut c_void)>;
 pub type TyrusPromiseWake = Option<unsafe extern "C" fn(*mut c_void)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +49,7 @@ struct PromiseData {
 #[derive(Clone)]
 struct PromiseError {
     message: CString,
+    code: Option<CString>,
     errors: Vec<CString>,
 }
 
@@ -56,6 +57,15 @@ impl PromiseError {
     fn single(message: impl Into<String>) -> Self {
         Self {
             message: cstring_lossy(message),
+            code: None,
+            errors: Vec::new(),
+        }
+    }
+
+    fn structured(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            message: cstring_lossy(message),
+            code: Some(cstring_lossy(code)),
             errors: Vec::new(),
         }
     }
@@ -63,6 +73,7 @@ impl PromiseError {
     fn aggregate(messages: Vec<String>) -> Self {
         Self {
             message: cstring_lossy("All promises were rejected"),
+            code: None,
             errors: messages.into_iter().map(cstring_lossy).collect(),
         }
     }
@@ -313,6 +324,31 @@ pub unsafe extern "C" fn tyrus_promise_reject_pending(
     1
 }
 
+/// Reject a pending Promise with a stable error code and human-readable message.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_reject_pending_structured(
+    promise: *mut TyrusPromise,
+    code: TyrusString,
+    message: TyrusString,
+) -> i32 {
+    let promise_ref = promise_ref(promise);
+    let waiters = {
+        let mut data = promise_data(promise_ref);
+        if data.state != PromiseState::Pending {
+            return 0;
+        }
+        data.state = PromiseState::Rejected;
+        data.error = Some(PromiseError::structured(
+            message_from_ptr(code, "ERR_RUNTIME"),
+            message_from_ptr(message, "tyrus promise rejected"),
+        ));
+        std::mem::take(&mut data.waiters)
+    };
+    promise_ref.settled.notify_all();
+    wake_all(waiters);
+    1
+}
+
 /// Cancel a pending Promise. Returns 1 when the transition succeeds.
 ///
 /// # Safety
@@ -459,6 +495,20 @@ pub unsafe extern "C" fn tyrus_promise_error_message(promise: *const TyrusPromis
         .error
         .as_ref()
         .and_then(|error| unsafe { TyrusString::lend(error.message.to_str().ok()?) })
+        .unwrap_or_else(TyrusString::null)
+}
+
+/// Return the stable structured error code, or the null string for an
+/// unstructured error.
+///
+/// Lends rather than allocates, exactly like [`tyrus_promise_error_message`]:
+/// the caller clones it into its own frame when it needs to keep it.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_error_code(promise: *const TyrusPromise) -> TyrusString {
+    promise_data(promise_ref(promise))
+        .error
+        .as_ref()
+        .and_then(|error| unsafe { TyrusString::lend(error.code.as_ref()?.to_str().ok()?) })
         .unwrap_or_else(TyrusString::null)
 }
 

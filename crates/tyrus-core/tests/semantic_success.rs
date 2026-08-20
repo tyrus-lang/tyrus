@@ -35,6 +35,87 @@ fn assert_well_typed(source: &str) {
 }
 
 #[test]
+fn accepts_none_as_explicit_optional_absence() {
+    assert_well_typed(
+        r#"
+            interface User { name: string; }
+            const absent: User? = None;
+            const find = (id: i32): User? => {
+                if (id === 1) { return { name: "Ada" }; }
+                return None;
+            };
+            const result = find(2);
+            if (result) { console.log(result.name); }
+        "#,
+    );
+}
+
+#[test]
+fn accepts_result_success_error_propagation_match_and_void_success() {
+    assert_well_typed(
+        r#"
+            function load(): Result<i32, string> { return 7; }
+            function fail(): Result<i32, string> { return "failed"; }
+            function use_result(): Result<i32, string> {
+                let value = load()?;
+                return value;
+            }
+            function done(): Result<void, string> { return void; }
+            function narrowWithIf(result: Result<i32, string>): Result<i32, string> {
+                if (result) {
+                    return result;
+                } else {
+                    return result;
+                }
+            }
+            const main = (): void => {
+                let result = fail();
+                match (result) {
+                    value => { console.log(value); }
+                    error => { console.log(error); }
+                }
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_result_in_generic_and_async_function_returns() {
+    assert_well_typed(
+        r#"
+            type Outcome<T> = Result<T, string>;
+            function identity<T>(value: T): Result<T, string> {
+                return value;
+            }
+            function load(): Outcome<i32> { return 7; }
+            function pass(): Outcome<i32> {
+                return load()?;
+            }
+            async function passAsync(): Promise<Outcome<i32>> {
+                const value = load()?;
+                return value;
+            }
+            const result: Result<i32, string> = identity<i32>(7);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_none_as_an_optional_match_pattern() {
+    assert_well_typed(
+        r#"
+            const describe = (value: string?): void => {
+                match (value) {
+                    None => { console.log("missing"); }
+                    text => { console.log(text); }
+                }
+            };
+            describe(None);
+        "#,
+    );
+}
+
+#[test]
 fn accepts_well_typed_language_constructs() {
     assert_well_typed(
         r#"
@@ -51,6 +132,20 @@ fn accepts_well_typed_language_constructs() {
             console.log(ratio);
             console.log(message);
             console.log(optional ?? "none");
+        "#,
+    );
+}
+
+#[test]
+fn accepts_typed_numeric_literals_and_infers_their_exact_types() {
+    assert_well_typed(
+        r#"
+            const byte = 10u8;
+            const wide = 1000u64;
+            const ratio = 3.14f32;
+            const values = [0u64, 1u64, 2u64];
+            const converted: i32 = 10u8 as i32;
+            console.log(byte, wide, ratio, values, converted);
         "#,
     );
 }
@@ -999,6 +1094,25 @@ fn accepts_type_assertions() {
 }
 
 #[test]
+fn accepts_decimal_as_a_primitive_type() {
+    assert_well_typed(
+        r#"
+            const identity = (value: decimal): decimal => value;
+        "#,
+    );
+}
+
+#[test]
+fn accepts_explicit_and_contextual_decimal_literals() {
+    assert_well_typed(
+        r#"
+            const explicit = 0.1d;
+            const contextual: decimal = 0.2;
+        "#,
+    );
+}
+
+#[test]
 fn accepts_typeof_narrowing() {
     assert_well_typed(
         r#"
@@ -1540,6 +1654,21 @@ fn accepts_dynamic_map_operations() {
 }
 
 #[test]
+fn accepts_map_get_or_insert_with_a_mutable_value_reference() {
+    assert_well_typed(
+        r#"
+            type Counters = Map<string, i32>;
+            const run = (): void => {
+                let counters: Counters = Map<string, i32>();
+                let counter = counters.getOrInsert("visits", 0);
+                counter += 1;
+                console.log(counter);
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_primitive_string_conversions_and_parsing() {
     assert_well_typed(
         r#"
@@ -1644,18 +1773,18 @@ fn accepts_set_and_map_collections() {
             type ScoreMap = Map<string, i32>;
             type NameMap = Map<i32, string>;
             const run = (): void => {
-                let seen: IntSet = new Set<i32>();
+                let seen: IntSet = Set<i32>();
                 seen.add(1);
                 seen.add(1);
                 console.log(seen.size);
                 console.log(seen.has(1));
                 console.log(seen.delete(1));
-                const tags: StringSet = new Set(["a", "b"]);
+                const tags: StringSet = Set(["a", "b"]);
                 for (const tag of tags) {
                     console.log(tag);
                 }
 
-                let scores: ScoreMap = new Map<string, i32>();
+                let scores: ScoreMap = Map<string, i32>();
                 scores.set("ada", 10);
                 const ada: i32? = scores.get("ada");
                 console.log(scores.size);
@@ -1673,7 +1802,7 @@ fn accepts_set_and_map_collections() {
                     console.log(ada);
                 }
 
-                let byId: NameMap = new Map<i32, string>();
+                let byId: NameMap = Map<i32, string>();
                 byId.set(7, "seven");
                 console.log(byId.get(7) ?? "none");
             };
@@ -1954,7 +2083,7 @@ fn accepts_for_of_with_destructuring() {
                 for (const { x, y } of points) {
                     console.log(x * y);
                 }
-                const scores = new Map<string, i32>();
+                const scores = Map<string, i32>();
                 scores.set("ada", 1);
                 for (const [name, score] of scores.entries()) {
                     console.log(name, score);
@@ -2272,10 +2401,10 @@ fn accepts_membership_checks_over_array_range_map_set_and_object() {
                 const r = 0..10;
                 console.log(r.contains(5));
 
-                const names = new Set<string>(["a", "b"]);
+                const names = Set<string>(["a", "b"]);
                 console.log("a" in names);
 
-                const scores = new Map<string, i32>();
+                const scores = Map<string, i32>();
                 console.log("alice" in scores);
 
                 const point: Point = { x: 1, y: 2 };
@@ -2473,7 +2602,7 @@ fn accepts_math_function_imports_and_usage() {
 fn accepts_math_advanced_function_imports_and_usage() {
     assert_well_typed(
         r#"
-            import { approxEqual, clamp, clampMin, clampMax, lerp, inverseLerp, remap, degToRad, radToDeg, gcd, lcm, randomRange, smoothstep, roundTo, mean, median, mode, variance, stdDev, percentile, factorial, permutation, combination, isPrime, nextPrime, primeFactors, fibonacci, hypot, copysign, fmod, logBase, powi, toPolar, toCartesian, precise } from "tyrus:math";
+            import { approxEqual, clamp, clampMin, clampMax, lerp, inverseLerp, remap, degToRad, radToDeg, gcd, lcm, randomRange, smoothstep, roundTo, mean, median, mode, variance, stdDev, percentile, factorial, permutation, combination, isPrime, nextPrime, primeFactors, fibonacci, hypot, copysign, fmod, logBase, powi, toPolar, toCartesian } from "tyrus:math";
             const main = (): void => {
                 console.log(approxEqual(0.1 + 0.2, 0.3));
                 console.log(clamp(15.0, 0.0, 10.0));
@@ -2509,7 +2638,37 @@ fn accepts_math_advanced_function_imports_and_usage() {
                 console.log(powi(2.0, 3));
                 console.log(toPolar(3.0, 4.0));
                 console.log(toCartesian(5.0, 0.9272952180016122));
-                console.log(precise(0.1, 0.2));
+            };
+        "#,
+    );
+}
+
+/// `Map` and `Set` take their types from whatever names them: the type
+/// arguments, the type the context expects, or — for `Map`, as for `Set`
+/// already — the entries of the initializer. Writing `Map<string, i32>` beside
+/// entries that already read `string` and `i32` says the same thing twice.
+#[test]
+fn accepts_maps_and_sets_that_take_their_types_from_the_context_or_the_entries() {
+    assert_well_typed(
+        r#"
+            type Counters = Map<string, i32>;
+            type Rates = Map<string, f64>;
+            type Marks = Set<f64>;
+            const main = (): void => {
+                const inferred = Map([["ada", 1], ["grace", 2]]);
+                console.log(inferred.size);
+
+                const annotated: Counters = Map([["ada", 1]]);
+                console.log(annotated.size);
+
+                const widened: Rates = Map([["half", 1]]);
+                console.log(widened.size);
+
+                const empty: Counters = Map();
+                console.log(empty.size);
+
+                const marks: Marks = Set([1, 2]);
+                console.log(marks.size);
             };
         "#,
     );

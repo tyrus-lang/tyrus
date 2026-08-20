@@ -7,14 +7,11 @@ description: Read the user's config directory through the native tyrus:os module
 
 `configDir` returns the user's platform-standard config directory (e.g. `~/.config` on Linux).
 
+<SignatureBlock>configDir(): string</SignatureBlock>
+
+
+
 <!-- @include: ../../.fragments/modules/os/usage-config-dir.md -->
-
-## Signature
-
-```tyrus
-configDir(): string
-```
-
 ::: tip Never fails the program
 Falls back to an empty string if it cannot be determined, rather than aborting the program.
 :::

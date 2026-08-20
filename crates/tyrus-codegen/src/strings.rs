@@ -6,6 +6,35 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    /// Widen a string-method index argument to the `i64` the runtime takes.
+    ///
+    /// A signed argument has to be *sign*-extended. Zero-extending turned `-2`
+    /// into `4294967294`, so every negative index — the form that counts back
+    /// from the end of the string — became an enormous positive one and the
+    /// method returned nothing. An unsigned argument is zero-extended, since
+    /// its high bit is a value bit and not a sign.
+    fn widen_string_index(
+        &mut self,
+        value: IntValue<'ctx>,
+        argument: &Expr,
+        name: &str,
+    ) -> IntValue<'ctx> {
+        let i64_type = self.context.i64_type();
+        if value.get_type() == i64_type {
+            return value;
+        }
+        let unsigned = self
+            .expr_type_hint(argument)
+            .map(|ty| self.resolve_type(&ty))
+            .is_some_and(|ty| is_unsigned_int_type(&ty));
+        let widened = if unsigned {
+            self.builder.build_int_z_extend(value, i64_type, name)
+        } else {
+            self.builder.build_int_s_extend(value, i64_type, name)
+        };
+        widened.unwrap()
+    }
+
     pub(super) fn emit_string_method(
         &mut self,
         object: &Expr,
@@ -26,13 +55,7 @@ impl<'ctx> Codegen<'ctx> {
         match method {
             "charAt" => {
                 let index = self.emit_expr(&args[0])?.into_int_value();
-                let index = if index.get_type() == i32_type {
-                    self.builder
-                        .build_int_s_extend(index, i64_type, "char_at_index")
-                        .unwrap()
-                } else {
-                    index
-                };
+                let index = self.widen_string_index(index, &args[0], "char_at_index");
                 let function = self.declare_libc_fn(
                     "tyrus_string_char_at",
                     &[str_ty, i64_type.into()],
@@ -51,13 +74,7 @@ impl<'ctx> Codegen<'ctx> {
 
             "charCodeAt" => {
                 let index = self.emit_expr(&args[0])?.into_int_value();
-                let index = if index.get_type() == i32_type {
-                    self.builder
-                        .build_int_s_extend(index, i64_type, "char_code_at_index")
-                        .unwrap()
-                } else {
-                    index
-                };
+                let index = self.widen_string_index(index, &args[0], "char_code_at_index");
                 let function = self.declare_libc_fn(
                     "tyrus_string_char_code_at",
                     &[str_ty, i64_type.into()],
@@ -132,13 +149,7 @@ impl<'ctx> Codegen<'ctx> {
                 let search = self.emit_expr(&args[0])?.into_struct_value();
                 let from_index = if args.len() > 1 {
                     let idx = self.emit_expr(&args[1])?.into_int_value();
-                    if idx.get_type() == i32_type {
-                        self.builder
-                            .build_int_s_extend(idx, i64_type, "from_index")
-                            .unwrap()
-                    } else {
-                        idx
-                    }
+                    self.widen_string_index(idx, &args[1], "from_index")
                 } else {
                     i64_type.const_int(0, false)
                 };
@@ -166,13 +177,7 @@ impl<'ctx> Codegen<'ctx> {
                 let search = self.emit_expr(&args[0])?.into_struct_value();
                 let from_index = if args.len() > 1 {
                     let idx = self.emit_expr(&args[1])?.into_int_value();
-                    if idx.get_type() == i32_type {
-                        self.builder
-                            .build_int_s_extend(idx, i64_type, "from_index")
-                            .unwrap()
-                    } else {
-                        idx
-                    }
+                    self.widen_string_index(idx, &args[1], "from_index")
                 } else {
                     i64_type.const_int(i64::MAX as u64, false)
                 };
@@ -198,23 +203,16 @@ impl<'ctx> Codegen<'ctx> {
 
             "slice" | "substring" => {
                 let start = self.emit_expr(&args[0])?.into_int_value();
-                let start = if start.get_type() == i32_type {
-                    self.builder
-                        .build_int_s_extend(start, i64_type, "slice_start")
-                        .unwrap()
-                } else {
-                    start
-                };
+                let start = self.widen_string_index(start, &args[0], "slice_start");
                 let end = if args.len() > 1 {
                     let e = self.emit_expr(&args[1])?.into_int_value();
-                    if e.get_type() == i32_type {
-                        self.builder
-                            .build_int_s_extend(e, i64_type, "slice_end")
-                            .unwrap()
-                    } else {
-                        e
-                    }
+                    self.widen_string_index(e, &args[1], "slice_end")
                 } else {
+                    // "to the end of the string". `u64::MAX` was all-ones, which
+                    // the runtime read back as `-1` — a negative bound counting
+                    // one character back from the end, so `slice(1)` quietly
+                    // dropped the last character. `i64::MAX` clamps to the end
+                    // instead.
                     i64_type.const_int(i64::MAX as u64, false)
                 };
                 let runtime_name = if method == "slice" {
@@ -335,11 +333,7 @@ impl<'ctx> Codegen<'ctx> {
                 let size = array_type
                     .size_of()
                     .ok_or("error: regex match array has no native size")?;
-                let malloc = self.declare_libc_fn(
-                    "malloc",
-                    &[self.context.i64_type().into()],
-                    Some(ptr_type.into()),
-                );
+                let (malloc, size) = self.declare_malloc(size);
                 let storage = self
                     .builder
                     .build_call(malloc, &[size.into()], "regex_match_storage")
@@ -361,7 +355,7 @@ impl<'ctx> Codegen<'ctx> {
                     (&(storage as PointerValue<'ctx>), present_block),
                 ]);
                 // A fresh box around a fresh array of freshly-`CString`'d
-                // captures, exactly like `RegExp.prototype.exec` — nothing
+                // captures, exactly like `Regex.exec` — nothing
                 // claimed it here either.
                 self.record_owned_native_result_with(
                     phi.as_basic_value(),
@@ -438,13 +432,7 @@ impl<'ctx> Codegen<'ctx> {
 
             "repeat" => {
                 let count = self.emit_expr(&args[0])?.into_int_value();
-                let count = if count.get_type() == i32_type {
-                    self.builder
-                        .build_int_s_extend(count, i64_type, "repeat_count")
-                        .unwrap()
-                } else {
-                    count
-                };
+                let count = self.widen_string_index(count, &args[0], "repeat_count");
                 let function = self.declare_libc_fn(
                     "tyrus_string_repeat",
                     &[str_ty, i64_type.into()],
@@ -463,13 +451,8 @@ impl<'ctx> Codegen<'ctx> {
 
             "padStart" | "padEnd" => {
                 let target_length = self.emit_expr(&args[0])?.into_int_value();
-                let target_length = if target_length.get_type() == i32_type {
-                    self.builder
-                        .build_int_s_extend(target_length, i64_type, "pad_target_length")
-                        .unwrap()
-                } else {
-                    target_length
-                };
+                let target_length =
+                    self.widen_string_index(target_length, &args[0], "pad_target_length");
                 let pad_string = if args.len() > 1 {
                     self.emit_expr(&args[1])?.into_struct_value()
                 } else {

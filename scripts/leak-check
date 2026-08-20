@@ -60,6 +60,16 @@ for argument in "$@"; do
     case "${argument}" in
     --fast) backend="asan" ;;
     --fs-only) fs_scope="only" ;;
+    # An unknown flag used to fall through to `positional`, land in `scope`,
+    # match no branch, and run zero cases — exiting 0. This script's whole job
+    # is to answer "did memory stay clean?", and a typo made it answer "yes"
+    # without measuring anything. A validation gate that can be skipped by
+    # accident is worse than no gate, because it is trusted.
+    -*)
+        echo "error: unknown flag \`${argument}\`; expected \`--fast\` or \`--fs-only\`." >&2
+        echo "usage: scripts/leak-check [--fast] [--fs-only] [all|clean|known] [CASE_NAME]" >&2
+        exit 2
+        ;;
     *) positional+=("${argument}") ;;
     esac
 done
@@ -191,6 +201,29 @@ scope="${1:-all}"
 filter="${2:-}"
 failures=()
 
+# Same reasoning as the unknown-flag branch above: a misspelled scope or case
+# name is an error, not an empty run that reports success.
+case "${scope}" in
+all | clean | known) ;;
+*)
+    echo "error: unknown scope \`${scope}\`; expected \`all\`, \`clean\` or \`known\`." >&2
+    echo "usage: scripts/leak-check [--fast] [--fs-only] [all|clean|known] [CASE_NAME]" >&2
+    exit 2
+    ;;
+esac
+
+if [[ -n ${filter} ]]; then
+    matches=0
+    for candidate in tests/leaks/clean/*.tyr tests/leaks/known/*.tyr; do
+        [[ -e ${candidate} ]] || continue
+        [[ "$(basename "${candidate}" .tyr)" == "${filter}" ]] && matches=1
+    done
+    if [[ ${matches} -eq 0 ]]; then
+        echo "error: no leak case named \`${filter}\` in tests/leaks/{clean,known}/." >&2
+        exit 2
+    fi
+fi
+
 # A named case always runs, whichever group it belongs to; otherwise the
 # filesystem cases are in exactly one of the two runs.
 should_run() {
@@ -292,7 +325,7 @@ if [[ ${scope} == "all" || ${scope} == "clean" ]]; then
     done
 fi
 
-if [[ ${scope} == "all" ]]; then
+if [[ ${scope} == "all" || ${scope} == "known" ]]; then
     echo "==> Categories still open"
     for source in tests/leaks/known/*.tyr; do
         [[ -e ${source} ]] || continue

@@ -34,9 +34,19 @@ pub(super) enum AsyncLocalStorage {
 }
 
 impl<'ctx> Codegen<'ctx> {
-    pub fn new(context: &'ctx Context, module_name: &str, _optimize: bool) -> Self {
+    pub fn new(
+        context: &'ctx Context,
+        module_name: &str,
+        _optimize: bool,
+        target: CompileTarget,
+    ) -> Self {
         let module = context.create_module(module_name);
-        module.set_triple(&TargetMachine::get_default_triple());
+        let triple = if target.triple().is_empty() {
+            TargetMachine::get_default_triple()
+        } else {
+            inkwell::targets::TargetTriple::create(target.triple())
+        };
+        module.set_triple(&triple);
 
         let mut interfaces = tyrus_core::builtin_interfaces::builtin_interfaces();
         for interface in tyrus_core::cli::option_interfaces() {
@@ -61,6 +71,7 @@ impl<'ctx> Codegen<'ctx> {
             owned_native_vars: vec![HashMap::new()],
             optional_chain_depth: 0,
             pending_owned_native_results: Vec::new(),
+            pending_owned_native_guard: Vec::new(),
             pending_conditionally_owned_results: Vec::new(),
             conditionally_owned_vars: vec![HashMap::new()],
             mutable_string_ownership: vec![HashMap::new()],
@@ -112,6 +123,7 @@ impl<'ctx> Codegen<'ctx> {
             env_validation_mode: false,
             validation_target_path: Vec::new(),
             topic_values: Vec::new(),
+            target,
         }
     }
 
@@ -694,7 +706,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         let allocation = match transparent_codegen_type(ty) {
             // `Type::Regex` is represented identically to `Type::Str` — its
-            // own formatted `/pattern/flags` string — so a `RegExp` binding
+            // own formatted `/pattern/flags` string — so a `Regex` binding
             // frees exactly the same way, through the ownership bit.
             Type::Str | Type::Regex => {
                 self.emit_string_release(value.into_struct_value())
@@ -730,6 +742,199 @@ impl<'ctx> Codegen<'ctx> {
                 let free = self.declare_libc_fn("tyrus_set_free", &[pointer.into()], None);
                 self.builder
                     .build_call(free, &[value.into()], "set.drop")
+                    .unwrap();
+                return;
+            }
+            Type::BinaryHeap(_) => {
+                let free = self.declare_libc_fn("tyrus_binary_heap_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "binary_heap.drop")
+                    .unwrap();
+                return;
+            }
+            Type::BinomialHeap(_) => {
+                let free =
+                    self.declare_libc_fn("tyrus_binomial_heap_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "binomial_heap.drop")
+                    .unwrap();
+                return;
+            }
+            Type::UnionFind(_) => {
+                let free = self.declare_libc_fn("tyrus_union_find_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "union_find.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Counter(_) => {
+                let free = self.declare_libc_fn("tyrus_counter_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "counter.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Deque(_) => {
+                let free = self.declare_libc_fn("tyrus_deque_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "deque.drop")
+                    .unwrap();
+                return;
+            }
+            Type::FenwickTree => {
+                let free = self.declare_libc_fn("tyrus_fenwick_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "fenwick_tree.drop")
+                    .unwrap();
+                return;
+            }
+            Type::BubbleSort => {
+                let free = self.declare_libc_fn("tyrus_bubble_sort_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "bubble_sort.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SegmentTree => {
+                let free = self.declare_libc_fn("tyrus_segment_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "segment_tree.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SparseTable => {
+                let free = self.declare_libc_fn("tyrus_sparse_table_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "sparse_table.drop")
+                    .unwrap();
+                return;
+            }
+            Type::AvlTree(_) => {
+                let free = self.declare_libc_fn("tyrus_avl_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "avl_tree.drop")
+                    .unwrap();
+                return;
+            }
+            Type::RedBlackTree(_) => {
+                let free =
+                    self.declare_libc_fn("tyrus_red_black_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "red_black_tree.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SplayTree(_) => {
+                let free = self.declare_libc_fn("tyrus_splay_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "splay_tree.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Treap(_) => {
+                let free = self.declare_libc_fn("tyrus_treap_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "treap.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SortedSet(_) => {
+                let free = self.declare_libc_fn("tyrus_sorted_set_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "sorted_set.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SkipList(_) => {
+                let free = self.declare_libc_fn("tyrus_skip_list_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "skip_list.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SortedMap(_, _) => {
+                let free = self.declare_libc_fn("tyrus_sorted_map_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "sorted_map.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Graph(_, _) => {
+                let free = self.declare_libc_fn("tyrus_graph_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "graph.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SegmentTreeLazy => {
+                let free =
+                    self.declare_libc_fn("tyrus_segment_tree_lazy_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "segment_tree_lazy.drop")
+                    .unwrap();
+                return;
+            }
+            Type::BitSet => {
+                let free = self.declare_libc_fn("tyrus_bit_set_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "bitset.drop")
+                    .unwrap();
+                return;
+            }
+            Type::LinkedList(_) => {
+                let free = self.declare_libc_fn("tyrus_linked_list_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "linked_list.drop")
+                    .unwrap();
+                return;
+            }
+            Type::DoubleLinkedList(_) => {
+                let free =
+                    self.declare_libc_fn("tyrus_double_linked_list_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "double_linked_list.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Trie => {
+                let free = self.declare_libc_fn("tyrus_trie_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "trie.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SuffixTree => {
+                let free = self.declare_libc_fn("tyrus_suffix_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "suffix_tree.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Lca => {
+                let free = self.declare_libc_fn("tyrus_lca_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "lca.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Hld => {
+                let free = self.declare_libc_fn("tyrus_hld_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "hld.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Centroid => {
+                let free = self.declare_libc_fn("tyrus_centroid_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "centroid.drop")
+                    .unwrap();
+                return;
+            }
+            Type::BloomFilter => {
+                let free = self.declare_libc_fn("tyrus_bloom_filter_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "bloom_filter.drop")
                     .unwrap();
                 return;
             }
@@ -1554,7 +1759,24 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn discard_owned_native_result(&mut self) {
-        let pending = std::mem::take(&mut self.pending_owned_native_results);
+        // A `for...of` iterating an owned native result pushes a guard marking
+        // its pending entries as untouchable by the loop body's own expression
+        // statements; those entries are released once, by the loop's exit
+        // block. Without the guard the very first expression-statement in the
+        // body would drain the whole list, freeing the iterable's array mid
+        // loop. `pending_owned_native_guard` is empty outside a loop, so
+        // `split_off(0)` keeps the ordinary "drain everything" behaviour.
+        let guard = self
+            .pending_owned_native_guard
+            .last()
+            .map(|(_, guard)| *guard)
+            .unwrap_or(0);
+        // The guard records a length of the owned list. The conditional list is
+        // parallel but independent, so its entries can be fewer than `guard`;
+        // clamp, or `split_off` would panic on an empty list. Guarded entries
+        // are simply kept: the loop's exit block releases them with the rest.
+        let guard = guard.min(self.pending_owned_native_results.len());
+        let pending = self.pending_owned_native_results.split_off(guard);
         for (value, ty, plan) in pending {
             self.emit_owned_native_release(value, &ty, &plan);
         }
@@ -1562,6 +1784,27 @@ impl<'ctx> Codegen<'ctx> {
         // name, so never reaching `transfer_conditionally_owned_result` — is
         // discarded here the same way: released under its own runtime bit,
         // never unconditionally.
+        let conditional_guard = guard.min(self.pending_conditionally_owned_results.len());
+        let conditional = self
+            .pending_conditionally_owned_results
+            .split_off(conditional_guard);
+        for (value, ty, bit) in conditional {
+            let Some(function) = self
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+            else {
+                continue;
+            };
+            self.emit_conditionally_owned_release(value, &ty, bit, function);
+        }
+    }
+
+    pub(super) fn discard_all_owned_native_results(&mut self) {
+        let pending = std::mem::take(&mut self.pending_owned_native_results);
+        for (value, ty, plan) in pending {
+            self.emit_owned_native_release(value, &ty, &plan);
+        }
         let conditional = std::mem::take(&mut self.pending_conditionally_owned_results);
         for (value, ty, bit) in conditional {
             let Some(function) = self
@@ -1604,7 +1847,7 @@ impl<'ctx> Codegen<'ctx> {
         {
             self.pending_owned_native_results.remove(index);
         }
-        self.discard_owned_native_result();
+        self.discard_all_owned_native_results();
     }
 
     pub(super) fn load_var(&self, name: &str) -> Option<(PointerValue<'ctx>, Type)> {
@@ -2034,6 +2277,24 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
+    /// Whether `expression` is an algorithm method that hands back a freshly
+    /// allocated value (currently `getSuffixArray`), on an algorithm-typed
+    /// receiver. The async-cleanup path needs this to know the source is
+    /// owned when a chained receiver — a constructor call registering its own
+    /// pending result — pushes a `SuffixTree`-bound binding onto the nested
+    /// clone path: `emit_async_cleanup_source_expression` otherwise drops the
+    /// source's pending entry without freeing its buffer.
+    pub(super) fn owned_algorithm_method_call(&self, expression: &Expr) -> bool {
+        matches!(
+            expression.kind(),
+            ExprKind::MethodCall { object, method, .. }
+                if crate::methods::algorithm_method_allocates(method)
+                    && self.expr_type_hint(object).is_some_and(|ty| {
+                        crate::helpers::is_algorithm_value_type(&ty)
+                    })
+        )
+    }
+
     pub(super) fn async_owned_copy_array_expression(&self, expression: &Expr) -> bool {
         self.owned_user_function_call(expression)
             || matches!(expression.kind(), ExprKind::ArrayLit(_))
@@ -2173,7 +2434,7 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::UIntLit(_) => Type::U128,
             ExprKind::FloatLit(_) => Type::F64,
             ExprKind::BoolLit(_) => Type::Bool,
-            ExprKind::Null => Type::Never,
+            ExprKind::Null | ExprKind::None => Type::Never,
             _ => Type::Never,
         }
     }
@@ -2458,11 +2719,76 @@ impl<'ctx> Codegen<'ctx> {
     // ── LLVM type helpers ─────────────────────────────────────────────────────
 
     pub(super) fn usize_type(&self) -> IntType<'ctx> {
-        // The current backend already targets the host process and uses a
-        // 64-bit pointer ABI in generated layouts. Keep the pointer-sized
-        // integer behind one helper so target-data based sizing can replace it
-        // without touching every array/string path.
-        self.context.i64_type()
+        match self.target {
+            CompileTarget::Wasm => self.context.i32_type(),
+            CompileTarget::Native => self.context.i64_type(),
+        }
+    }
+
+    /// Truncate an `i64` value (the width LLVM's `sizeof` always returns) to
+    /// the target's pointer-sized integer (`usize_type`). On x86_64 this is a
+    /// no-op; on wasm32 it truncates to `i32`.
+    pub(super) fn truncate_to_usize(&self, val: IntValue<'ctx>) -> IntValue<'ctx> {
+        let target = self.usize_type();
+        if val.get_type() == target {
+            val
+        } else {
+            self.builder
+                .build_int_truncate(val, target, "usize.trunc")
+                .unwrap()
+        }
+    }
+
+    /// Widen a pointer-sized integer (`usize_type`) to `i64`, the width the
+    /// rest of codegen does index and length arithmetic in. Inverse of
+    /// [`Self::truncate_to_usize`]: a no-op on x86_64, a zero-extend on wasm32.
+    ///
+    /// Lengths and capacities are stored pointer-sized inside the array struct,
+    /// so every read has to come back through here before being combined with
+    /// an `i64` index or constant — otherwise the emitted IR mixes widths and
+    /// fails verification (which is what happened to every functional array
+    /// method on the wasm target).
+    pub(super) fn extend_to_i64(&self, val: IntValue<'ctx>) -> IntValue<'ctx> {
+        let target = self.context.i64_type();
+        if val.get_type() == target {
+            val
+        } else {
+            self.builder
+                .build_int_z_extend(val, target, "usize.zext")
+                .unwrap()
+        }
+    }
+
+    /// Declare `malloc` with the correct `size_t` width for the current
+    /// compilation target and truncate `size` to match.
+    pub(super) fn declare_malloc(
+        &self,
+        size: IntValue<'ctx>,
+    ) -> (FunctionValue<'ctx>, IntValue<'ctx>) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let f = self.declare_libc_fn("malloc", &[self.usize_type().into()], Some(pointer.into()));
+        (f, self.truncate_to_usize(size))
+    }
+
+    /// Declare `calloc` with the correct `size_t` width for the current
+    /// compilation target and truncate both arguments to match.
+    pub(super) fn declare_calloc(
+        &self,
+        nmemb: IntValue<'ctx>,
+        size: IntValue<'ctx>,
+    ) -> (FunctionValue<'ctx>, IntValue<'ctx>, IntValue<'ctx>) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let usize_type = self.usize_type();
+        let f = self.declare_libc_fn(
+            "calloc",
+            &[usize_type.into(), usize_type.into()],
+            Some(pointer.into()),
+        );
+        (
+            f,
+            self.truncate_to_usize(nmemb),
+            self.truncate_to_usize(size),
+        )
     }
 
     /// A stack slot, always placed at the top of the enclosing function.
@@ -2482,27 +2808,24 @@ impl<'ctx> Codegen<'ctx> {
         ty: T,
         name: &str,
     ) -> Result<PointerValue<'ctx>, String> {
-        let function = self
+        let entry = self
             .builder
             .get_insert_block()
             .and_then(|block| block.get_parent())
+            .and_then(|function| function.get_first_basic_block())
             .ok_or("internal: a stack slot needs an enclosing function")?;
-        let entry = function
-            .get_first_basic_block()
-            .ok_or("internal: a function always has an entry block")?;
-        let restore = self.builder.get_insert_block();
+        // A builder of its own, rather than moving this one and putting it
+        // back: the caller is mid-emission, and an early return between the
+        // two halves of a save/restore would leave it writing into the entry
+        // block.
+        let builder = self.context.create_builder();
         match entry.get_first_instruction() {
-            Some(first) => self.builder.position_before(&first),
-            None => self.builder.position_at_end(entry),
+            Some(first) => builder.position_before(&first),
+            None => builder.position_at_end(entry),
         }
-        let slot = self
-            .builder
+        builder
             .build_alloca(ty, name)
-            .map_err(|error| error.to_string())?;
-        if let Some(block) = restore {
-            self.builder.position_at_end(block);
-        }
-        Ok(slot)
+            .map_err(|error| error.to_string())
     }
 
     pub(super) fn heap_alloc(
@@ -2510,12 +2833,10 @@ impl<'ctx> Codegen<'ctx> {
         ty: BasicTypeEnum<'ctx>,
         name: &str,
     ) -> Result<PointerValue<'ctx>, String> {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let size = ty
             .size_of()
             .ok_or_else(|| format!("error: `{name}` has no native allocation size"))?;
-        let malloc =
-            self.declare_libc_fn("malloc", &[self.usize_type().into()], Some(pointer.into()));
+        let (malloc, size) = self.declare_malloc(size);
         Ok(self
             .builder
             .build_call(malloc, &[size.into()], name)
@@ -2548,6 +2869,16 @@ impl<'ctx> Codegen<'ctx> {
             Type::F32 => self.context.f32_type().into(),
             Type::F64 => self.context.f64_type().into(),
             Type::F128 => self.context.f128_type().into(),
+            Type::Decimal => self
+                .context
+                .struct_type(
+                    &[
+                        self.context.i128_type().into(),
+                        self.context.i32_type().into(),
+                    ],
+                    false,
+                )
+                .into(),
             Type::Bool => self.context.bool_type().into(),
             // A Unicode scalar value fits in 32 bits, like Rust's `char`.
             Type::Char => self.context.i32_type().into(),
@@ -2579,7 +2910,13 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .into(),
             Type::Named(name) => {
-                if name == "HttpRouter" || name == "DigestStream" || name == "FSWatcher" {
+                if name == "HttpRouter"
+                    || name == "DigestStream"
+                    || name == "FSWatcher"
+                    || name == "TcpStream"
+                    || name == "TcpListener"
+                    || name == "UdpSocket"
+                {
                     return self
                         .context
                         .ptr_type(inkwell::AddressSpace::default())
@@ -2627,7 +2964,35 @@ impl<'ctx> Codegen<'ctx> {
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
             // A dynamic map or set is an opaque runtime handle (a single pointer).
-            Type::Map(_, _) | Type::Set(_) => self
+            Type::Map(_, _)
+            | Type::Set(_)
+            | Type::BinaryHeap(_)
+            | Type::BinomialHeap(_)
+            | Type::UnionFind(_)
+            | Type::Counter(_)
+            | Type::Deque(_)
+            | Type::FenwickTree
+            | Type::BubbleSort
+            | Type::SegmentTree
+            | Type::SparseTable
+            | Type::SegmentTreeLazy
+            | Type::BitSet
+            | Type::Trie
+            | Type::SuffixTree
+            | Type::Lca
+            | Type::Hld
+            | Type::Centroid
+            | Type::BloomFilter
+            | Type::LinkedList(_)
+            | Type::DoubleLinkedList(_)
+            | Type::AvlTree(_)
+            | Type::RedBlackTree(_)
+            | Type::SplayTree(_)
+            | Type::Treap(_)
+            | Type::SortedSet(_)
+            | Type::SkipList(_)
+            | Type::SortedMap(_, _)
+            | Type::Graph(_, _) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
@@ -2648,6 +3013,9 @@ impl<'ctx> Codegen<'ctx> {
                         .collect::<Vec<_>>(),
                     false,
                 )
+                .into(),
+            Type::Result { success, error } => self
+                .union_llvm_type(&[success.as_ref().clone(), error.as_ref().clone()])
                 .into(),
             Type::Union(variants) => self.union_llvm_type(variants).into(),
             Type::Unknown => self
@@ -2686,6 +3054,10 @@ impl<'ctx> Codegen<'ctx> {
             Type::F32 => self.context.f32_type().const_float(0.0).into(),
             Type::F64 => self.context.f64_type().const_float(0.0).into(),
             Type::F128 => self.context.f128_type().const_float(0.0).into(),
+            Type::Decimal => self.llvm_type(ty).const_zero(),
+            // A `string` zero value is the null *value*, not a null pointer:
+            // the representation carries lengths beside the pointer, so the
+            // pointer alone no longer describes it.
             Type::Str => self.null_string().into(),
             Type::Ref(_) | Type::MutRef(_) => self
                 .context
@@ -2718,8 +3090,37 @@ impl<'ctx> Codegen<'ctx> {
             // Pointer plus both lengths, in two registers.
             Type::Str | Type::Regex => (16, 8),
             Type::I128 | Type::U128 | Type::F128 => (16, 16),
+            Type::Decimal => (32, 16),
             Type::F64 => (8, 8),
-            Type::Map(_, _) | Type::Set(_) => (8, 8),
+            Type::Map(_, _)
+            | Type::Set(_)
+            | Type::BinaryHeap(_)
+            | Type::BinomialHeap(_)
+            | Type::UnionFind(_)
+            | Type::Counter(_)
+            | Type::Deque(_)
+            | Type::FenwickTree
+            | Type::BubbleSort
+            | Type::SegmentTree
+            | Type::SparseTable
+            | Type::SegmentTreeLazy
+            | Type::BitSet
+            | Type::Trie
+            | Type::SuffixTree
+            | Type::Lca
+            | Type::Hld
+            | Type::Centroid
+            | Type::BloomFilter
+            | Type::LinkedList(_)
+            | Type::DoubleLinkedList(_)
+            | Type::AvlTree(_)
+            | Type::RedBlackTree(_)
+            | Type::SplayTree(_)
+            | Type::Treap(_)
+            | Type::SortedSet(_)
+            | Type::SkipList(_)
+            | Type::SortedMap(_, _)
+            | Type::Graph(_, _) => (8, 8),
             Type::Range(element) => {
                 let element = element.as_ref().clone();
                 self.aggregate_layout([element.clone(), element, Type::Bool].iter())
@@ -2760,6 +3161,10 @@ impl<'ctx> Codegen<'ctx> {
                 let size = align_to(offset + payload.0, payload.1);
                 (size, payload.1)
             }
+            Type::Result { success, error } => self.type_layout(&Type::Union(vec![
+                success.as_ref().clone(),
+                error.as_ref().clone(),
+            ])),
             Type::Lit(expr) => self.type_layout(&self.lit_underlying_type(expr)),
             Type::TypeQuery(expr) => self.type_layout(&self.type_query_underlying_type(expr)),
             Type::Infer | Type::Void | Type::Unknown | Type::Never => (0, 1),
@@ -2993,10 +3398,51 @@ impl<'ctx> Codegen<'ctx> {
         cleanup_name: Option<&str>,
         cleanup_globals: &[String],
     ) -> Result<Module<'ctx>, String> {
+        // On wasm32, pre-declare libc allocator functions with the correct
+        // `size_t` (i32) signature before any other code has a chance to
+        // declare them with a hard-coded i64_type. On native, the default
+        // i64_type matches x86_64's size_t, so no pre-declaration is needed.
+        if self.target == CompileTarget::Wasm {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let size_param = self.usize_type().into();
+            self.declare_libc_fn("malloc", &[size_param], Some(pointer.into()));
+            self.declare_libc_fn(
+                "realloc",
+                &[pointer.into(), size_param],
+                Some(pointer.into()),
+            );
+            self.declare_libc_fn("free", &[pointer.into()], None);
+        }
         // Resolve generic applications and `keyof` in every annotation up front,
         // matching the type checker, so the backend only sees concrete types.
         let mut program = program.clone();
         tyrus_core::type_resolve::normalize_program(&mut program);
+        // Native modules can export behavior interfaces just like source
+        // modules. Materialize an imported behavior in this program so its
+        // body reaches the same extension-method registration and emission
+        // path as a locally declared `interface Methods at T`.
+        let native_behavior_items = program
+            .imports
+            .iter()
+            .flat_map(|import| {
+                import.specifiers.iter().filter_map(move |specifier| {
+                    let behavior = tyrus_core::module_loader::native_export_behavior(
+                        &import.source,
+                        &specifier.imported,
+                    )?;
+                    Some(Item::BehaviorInterfaceDecl {
+                        name: specifier.local.clone(),
+                        type_params: Vec::new(),
+                        targets: behavior.targets,
+                        extends: behavior.extends,
+                        methods: behavior.methods,
+                        bindings: behavior.bindings,
+                        span: tyrus_core::span::Span::DUMMY,
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        program.items.extend(native_behavior_items);
         tyrus_core::validators::resolve_membership_decorator_constants(
             &mut program,
             &std::collections::HashMap::new(),
@@ -3403,6 +3849,12 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_item(item)?;
         }
 
+        // A declaration-only entry file still represents a valid executable
+        // program. Emit the synthetic no-op entry point so the native linker
+        // always receives a `main` symbol.
+        if self.module.get_function("main").is_none() {
+            self.ensure_main_block()?;
+        }
         self.finish_main();
 
         if let Some(cleanup_name) = cleanup_name {
@@ -3901,6 +4353,7 @@ impl<'ctx> Codegen<'ctx> {
                         let synthetic = Item::FnDecl {
                             name: format!("__tyrus_at_{}_{}_{}", name, method.name, target_index),
                             is_async: false,
+                            is_comptime: false,
                             type_params: method.type_params.clone(),
                             params: specialize_extension_receiver(&method.params, target),
                             ret_type: method.ret_type.clone(),
@@ -4116,9 +4569,6 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_stmt(stmt, fn_val)?;
                 }
 
-                // LLVM requires every basic block to have a terminator. An
-                // `if/else` whose branches both return still leaves an
-                // unreachable merge block behind.
                 if !self.current_block_terminated() {
                     self.emit_owned_closure_cleanups(None)?;
                     if name == "main" && matches!(ret_type, Type::Void) {
@@ -4132,6 +4582,7 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
 
+                self.pending_owned_native_results.clear();
                 self.pop_scope();
                 self.return_types.pop();
                 Ok(())
@@ -6475,7 +6926,7 @@ impl<'ctx> Codegen<'ctx> {
                 for statement in catch_body {
                     if matches!(
                         statement.kind(),
-                        StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue
+                        StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue
                     ) {
                         self.emit_async_error_cleanup(&error_cleanup);
                     }
@@ -9368,7 +9819,7 @@ impl<'ctx> Codegen<'ctx> {
                             entry,
                             throw_entry,
                             throw_storage: completion.throw_storage.clone(),
-                            break_target: self.break_targets.last().copied(),
+                            break_target: self.break_targets.last().cloned(),
                             continue_target: self
                                 .loop_stack
                                 .last()
@@ -10987,6 +11438,7 @@ impl<'ctx> Codegen<'ctx> {
                                         finally_depth,
                                         validation_depth: self.validation_cleanup_scopes.len(),
                                         scope_depth: self.owned_native_vars.len(),
+                                        value_slot: None,
                                     }
                                 }),
                                 continue_target: loop_targets
@@ -11796,7 +12248,7 @@ impl<'ctx> Codegen<'ctx> {
                         entry,
                         throw_entry: None,
                         throw_storage: throw_storage.clone(),
-                        break_target: self.break_targets.last().copied(),
+                        break_target: self.break_targets.last().cloned(),
                         continue_target: self
                             .loop_stack
                             .last()
@@ -14643,24 +15095,13 @@ impl<'ctx> Codegen<'ctx> {
             Some(pointer.into()),
         );
         let frame = if let Some(frame_type) = frame_type {
-            let calloc = self.declare_libc_fn(
-                "calloc",
-                &[
-                    self.context.i64_type().into(),
-                    self.context.i64_type().into(),
-                ],
-                Some(pointer.into()),
+            let (calloc, nmemb, size) = self.declare_calloc(
+                self.context.i64_type().const_int(1, false),
+                frame_type.size_of().unwrap(),
             );
             let frame = self
                 .builder
-                .build_call(
-                    calloc,
-                    &[
-                        self.context.i64_type().const_int(1, false).into(),
-                        frame_type.size_of().unwrap().into(),
-                    ],
-                    "async.frame",
-                )
+                .build_call(calloc, &[nmemb.into(), size.into()], "async.frame")
                 .unwrap()
                 .try_as_basic_value()
                 .basic()
@@ -14987,6 +15428,8 @@ impl<'ctx> Codegen<'ctx> {
         let ty = self.resolve_type(ty);
         match transparent_codegen_type(&ty) {
             Type::Named(name) if name == "DigestStream" => false,
+            Type::Named(name) if name == "TcpStream" => true,
+            Type::Named(name) if matches!(name.as_str(), "TcpListener" | "UdpSocket") => true,
             Type::Named(name) if name == "Error" => true,
             Type::Lit(_) => true,
             Type::Str => true,
@@ -14995,6 +15438,10 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Optional(inner) => {
                 self.is_copy_for_async(inner) || self.async_owned_value_supported(inner)
+            }
+            Type::Result { success, error } => {
+                (self.is_copy_for_async(success) || self.async_owned_value_supported(success))
+                    && (self.is_copy_for_async(error) || self.async_owned_value_supported(error))
             }
             Type::Union(variants) => variants.iter().all(|variant| {
                 self.is_copy_for_async(variant) || self.async_owned_value_supported(variant)
@@ -15035,6 +15482,7 @@ impl<'ctx> Codegen<'ctx> {
         match transparent_codegen_type(&ty) {
             Type::Array(_)
             | Type::Optional(_)
+            | Type::Result { .. }
             | Type::Union(_)
             | Type::Named(_)
             | Type::Object(_) => self.async_owned_value_supported(&ty),
@@ -15768,6 +16216,29 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_struct_value();
         let owned_message = self.emit_string_clone(message, "async.error.message.clone")?;
+        let net_code = if matches!(&resolved, Type::Named(name) if name == "NetError") {
+            let error_code = self.declare_libc_fn(
+                "tyrus_promise_error_code",
+                &[pointer.into()],
+                Some(self.string_abi_type()),
+            );
+            let code = self
+                .builder
+                .build_call(error_code, &[dependency.into()], "async.error.code")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_struct_value();
+            // Lent by the runtime, like the message: cloned here because the
+            // frame outlives the promise it came from.
+            Some(
+                self.emit_string_clone(code.into(), "async.error.code.clone")?
+                    .into_struct_value(),
+            )
+        } else {
+            None
+        };
         let value: BasicValueEnum<'ctx> = match &resolved {
             Type::Named(name) if name == "Error" => self
                 .builder
@@ -15783,6 +16254,20 @@ impl<'ctx> Codegen<'ctx> {
                 .into_struct_value()
                 .into(),
             Type::Str => owned_message.into(),
+            Type::Named(name) if name == "NetError" => {
+                let code =
+                    net_code.ok_or_else(|| "error: missing network error code".to_string())?;
+                let error_type = self.llvm_type(&resolved).into_struct_type();
+                let error = self
+                    .builder
+                    .build_insert_value(error_type.const_zero(), code, 0, "async.net.error.code")
+                    .map_err(|error| error.to_string())?;
+                self.builder
+                    .build_insert_value(error, owned_message, 1, "async.net.error.message")
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value()
+                    .into()
+            }
             _ => {
                 return Err(format!(
                     "error: async catch binding `{binding}` must use `Error` until aggregate materialization is available"
@@ -15799,16 +16284,27 @@ impl<'ctx> Codegen<'ctx> {
             self.mark_async_frame_slot_initialized(slot, true);
         }
         self.store_var(binding, slot, resolved);
-        Ok(AsyncErrorCleanup::Message(
-            owned_message.into_struct_value(),
-        ))
+        let owned_message = owned_message.into_struct_value();
+        Ok(match net_code {
+            Some(code) => AsyncErrorCleanup::NetError {
+                code,
+                message: owned_message,
+            },
+            None => AsyncErrorCleanup::Message(owned_message),
+        })
     }
 
     fn emit_async_error_cleanup(&mut self, cleanup: &AsyncErrorCleanup<'ctx>) {
         match cleanup {
-            // The message is a string value, so it is released the way every
-            // string is: through the ownership bit it carries.
+            // A string value is released the way every string is: through the
+            // ownership bit it carries.
             AsyncErrorCleanup::Message(message) => {
+                self.emit_string_release(*message)
+                    .expect("releasing a caught message is always emittable");
+            }
+            AsyncErrorCleanup::NetError { code, message } => {
+                self.emit_string_release(*code)
+                    .expect("releasing a caught error code is always emittable");
                 self.emit_string_release(*message)
                     .expect("releasing a caught message is always emittable");
             }
@@ -15946,6 +16442,15 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name) if name == "DigestStream" => {
                 self.builder.build_store(destination, value).unwrap();
             }
+            Type::Named(name) if name == "TcpStream" => {
+                self.builder.build_store(destination, value).unwrap();
+            }
+            Type::Named(name) if name == "TcpListener" => {
+                self.builder.build_store(destination, value).unwrap();
+            }
+            Type::Named(name) if name == "UdpSocket" => {
+                self.builder.build_store(destination, value).unwrap();
+            }
             Type::Str => {
                 let cloned: BasicValueEnum<'ctx> = self
                     .emit_string_clone(value.into_struct_value(), "async.payload.string.clone")?
@@ -15992,7 +16497,8 @@ impl<'ctx> Codegen<'ctx> {
                     &[
                         pointer.into(),
                         pointer.into(),
-                        self.usize_type().into(),
+                        // `u64` on both targets, like every array element size.
+                        self.context.i64_type().into(),
                         pointer.into(),
                     ],
                     Some(self.context.i32_type().into()),
@@ -16018,6 +16524,10 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Optional(inner) => {
                 let source = value.into_pointer_value();
+                if source.is_null() {
+                    self.builder.build_store(destination, source).unwrap();
+                    return Ok(());
+                }
                 let function = self
                     .builder
                     .get_insert_block()
@@ -16199,6 +16709,17 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    /// A `void(dst, src)` function that deep-clones one element of `element`
+    /// type. Generated once per type and reused; reads its source fully before
+    /// writing, so `dst == src` is a supported way to give a shallow copy an
+    /// allocation of its own.
+    pub(super) fn emit_array_element_clone(
+        &mut self,
+        element: &Type,
+    ) -> Result<FunctionValue<'ctx>, String> {
+        self.emit_async_array_element_clone(element)
+    }
+
     fn emit_async_array_element_clone(
         &mut self,
         element: &Type,
@@ -16268,6 +16789,9 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
         expression: &Expr,
     ) -> Result<(), String> {
+        if matches!(expression.kind(), ExprKind::Null | ExprKind::None) {
+            return Ok(());
+        }
         let ty = self.resolve_type(ty);
         // An exact pending entry is the authoritative ownership description of
         // this source. The clone now owns an independent copy, so release the
@@ -16294,7 +16818,8 @@ impl<'ctx> Codegen<'ctx> {
         // registration (if the direct forget missed it) must go now as well.
         if !removed_direct
             && (self.owned_user_function_call(expression)
-                || self.async_owned_string_expression(expression))
+                || self.async_owned_string_expression(expression)
+                || self.owned_algorithm_method_call(expression))
         {
             if let Some(index) = self
                 .pending_owned_native_results
@@ -16651,6 +17176,80 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_unconditional_branch(next).unwrap();
                 self.builder.position_at_end(next);
             }
+            Type::Named(name) if name == "TcpStream" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.tcp.stream")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let release = self.context.append_basic_block(function, "drop.tcp.stream");
+                let next = self
+                    .context
+                    .append_basic_block(function, "drop.tcp.stream.next");
+                let present = self
+                    .builder
+                    .build_is_not_null(value, "async.payload.drop.tcp.stream.present")
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(present, release, next)
+                    .unwrap();
+                self.builder.position_at_end(release);
+                let free =
+                    self.declare_libc_fn("tyrus_net_tcp_stream_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+                self.builder.build_unconditional_branch(next).unwrap();
+                self.builder.position_at_end(next);
+            }
+            Type::Named(name) if name == "TcpListener" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.tcp.listener")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let release = self
+                    .context
+                    .append_basic_block(function, "drop.tcp.listener");
+                let next = self
+                    .context
+                    .append_basic_block(function, "drop.tcp.listener.next");
+                let present = self
+                    .builder
+                    .build_is_not_null(value, "async.payload.drop.tcp.listener.present")
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(present, release, next)
+                    .unwrap();
+                self.builder.position_at_end(release);
+                let free =
+                    self.declare_libc_fn("tyrus_net_tcp_listener_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+                self.builder.build_unconditional_branch(next).unwrap();
+                self.builder.position_at_end(next);
+            }
+            Type::Named(name) if name == "UdpSocket" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.udp.socket")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let release = self.context.append_basic_block(function, "drop.udp.socket");
+                let next = self
+                    .context
+                    .append_basic_block(function, "drop.udp.socket.next");
+                let present = self
+                    .builder
+                    .build_is_not_null(value, "async.payload.drop.udp.socket.present")
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(present, release, next)
+                    .unwrap();
+                self.builder.position_at_end(release);
+                let free =
+                    self.declare_libc_fn("tyrus_net_udp_socket_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+                self.builder.build_unconditional_branch(next).unwrap();
+                self.builder.position_at_end(next);
+            }
             Type::Str => {
                 // Loads the whole string and releases it through its ownership
                 // bit, rather than loading the first eight bytes as a pointer
@@ -16693,9 +17292,18 @@ impl<'ctx> Codegen<'ctx> {
                 let element_size = self.llvm_type(element).size_of().ok_or_else(|| {
                     format!("error: async array element `{element}` must be sized")
                 })?;
+                // The runtime takes this width as `u64` on both targets, not
+                // `usize`: element sizes travel at a fixed width so the array
+                // helpers keep one signature everywhere. Declaring it as
+                // `usize` made the call pass an `i64` into an `i32` parameter
+                // on wasm, which LLVM rejects.
                 let drop_contents = self.declare_libc_fn(
                     "tyrus_array_drop_owned_contents",
-                    &[pointer.into(), self.usize_type().into(), pointer.into()],
+                    &[
+                        pointer.into(),
+                        self.context.i64_type().into(),
+                        pointer.into(),
+                    ],
                     None,
                 );
                 self.builder
@@ -17377,7 +17985,8 @@ fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
             validate_codegen_expr(object)?;
             validate_codegen_expr(value)?;
         }
-        StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::Return(None) | StmtKind::Break(None) | StmtKind::Continue => {}
+        StmtKind::Break(Some(value)) => validate_codegen_expr(value)?,
         StmtKind::While { cond, body } => {
             validate_codegen_expr(cond)?;
             validate_codegen_stmts(body)?;
@@ -17475,6 +18084,7 @@ fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
 fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
     match expr.kind() {
         ExprKind::Await(_) => return Err("error: await codegen is not implemented yet".to_string()),
+        ExprKind::Try(inner) => validate_codegen_expr(inner)?,
         ExprKind::ArrowFn {
             is_async,
             params,
@@ -17523,6 +18133,7 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
         | ExprKind::Typeof(inner)
         | ExprKind::Spread(inner)
         | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner)
         | ExprKind::PrefixIncr(inner)
         | ExprKind::PrefixDecr(inner)
         | ExprKind::PostfixIncr(inner)
@@ -17568,12 +18179,6 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
             }
             for arg in args {
                 validate_codegen_expr(arg)?;
-            }
-        }
-        ExprKind::NewRegex { pattern, flags } => {
-            validate_codegen_expr(pattern)?;
-            if let Some(flags) = flags {
-                validate_codegen_expr(flags)?;
             }
         }
         ExprKind::NewSet { ty, initial } => {
@@ -17626,6 +18231,7 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
                 validate_codegen_stmts(else_block)?;
             }
         }
+        ExprKind::Loop { body } => validate_codegen_stmts(body)?,
         ExprKind::In { key, object } => {
             validate_codegen_expr(key)?;
             validate_codegen_expr(object)?;
@@ -17638,10 +18244,12 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Borrow { .. }
         | ExprKind::Topic => {}
     }
@@ -17667,6 +18275,10 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         | Type::Readonly(inner)
         | Type::Range(inner)
         | Type::KeyOf(inner) => validate_codegen_type(inner),
+        Type::Result { success, error } => {
+            validate_codegen_type(success)?;
+            validate_codegen_type(error)
+        }
         Type::Tuple(elements) | Type::Union(elements) => {
             for element in elements {
                 validate_codegen_type(element)?;
@@ -17708,7 +18320,40 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
             validate_codegen_type(value)
         }
         Type::Set(value) => validate_codegen_type(value),
-        Type::Infer
+        Type::BinaryHeap(value) => validate_codegen_type(value),
+        Type::BinomialHeap(value) => validate_codegen_type(value),
+        Type::UnionFind(value) => validate_codegen_type(value),
+        Type::Counter(value) => validate_codegen_type(value),
+        Type::Deque(value) => validate_codegen_type(value),
+        Type::LinkedList(value) => validate_codegen_type(value),
+        Type::DoubleLinkedList(value) => validate_codegen_type(value),
+        Type::AvlTree(value) => validate_codegen_type(value),
+        Type::RedBlackTree(value) => validate_codegen_type(value),
+        Type::SplayTree(value) => validate_codegen_type(value),
+        Type::Treap(value) => validate_codegen_type(value),
+        Type::SortedSet(value) => validate_codegen_type(value),
+        Type::SkipList(value) => validate_codegen_type(value),
+        Type::SortedMap(key, value) => {
+            validate_codegen_type(key)?;
+            validate_codegen_type(value)
+        }
+        Type::Graph(node, weight) => {
+            validate_codegen_type(node)?;
+            validate_codegen_type(weight)
+        }
+        Type::FenwickTree
+        | Type::BubbleSort
+        | Type::SegmentTree
+        | Type::SparseTable
+        | Type::SegmentTreeLazy
+        | Type::BitSet
+        | Type::Trie
+        | Type::BloomFilter
+        | Type::SuffixTree
+        | Type::Lca
+        | Type::Hld
+        | Type::Centroid
+        | Type::Infer
         | Type::Char
         | Type::I8
         | Type::I16
@@ -17725,6 +18370,7 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         | Type::F32
         | Type::F64
         | Type::F128
+        | Type::Decimal
         | Type::Bool
         | Type::Str
         | Type::Regex
@@ -17780,12 +18426,6 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
     );
     match &mut expression.kind {
         ExprKind::Await(dependency) => assign_async_expression_ids(dependency, outer_index, next),
-        ExprKind::NewRegex { pattern, flags } => {
-            assign_async_expression_ids(pattern, outer_index, next);
-            if let Some(flags) = flags {
-                assign_async_expression_ids(flags, outer_index, next);
-            }
-        }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
                 assign_async_expression_ids(initial, outer_index, next);
@@ -17848,9 +18488,11 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
         | ExprKind::PostfixDecr(inner)
         | ExprKind::Unwrap(inner)
         | ExprKind::Typeof(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => assign_async_expression_ids(inner, outer_index, next),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => assign_async_expression_ids(inner, outer_index, next),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -17879,14 +18521,19 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
             }
         }
         ExprKind::If { cond, .. } => assign_async_expression_ids(cond, outer_index, next),
+        // A `loop` body is a nested async block when it awaits; with no await
+        // it has nothing to assign ids to. Either way nothing to do here.
+        ExprKind::Loop { .. } => {}
         ExprKind::ArrowFn { .. }
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => {}
@@ -17972,7 +18619,7 @@ fn collect_nested_async_statements<'a>(statement: &'a Stmt, statements: &mut Vec
         | StmtKind::IndexAssign { .. }
         | StmtKind::FieldAssign { .. }
         | StmtKind::Return(_)
-        | StmtKind::Break
+        | StmtKind::Break(_)
         | StmtKind::Continue
         | StmtKind::Throw(_) => {}
     }
@@ -19016,13 +19663,19 @@ struct AsyncFrameParam {
     pattern: ParamPattern,
 }
 
-/// What an async `catch` binding has to release when its scope ends. The two
-/// cases release through different mechanisms, so the value says which one it
-/// is rather than pairing a pointer with a flag that reinterprets it.
+/// What an async `catch` binding has to release when its scope ends. The cases
+/// release through different mechanisms, so the value says which one it is
+/// rather than pairing a pointer with a flag that reinterprets it.
 enum AsyncErrorCleanup<'ctx> {
     /// The caught message, cloned into the frame. Released through its own
     /// ownership bit.
     Message(StructValue<'ctx>),
+    /// A `NetError`: its stable code and its message, both cloned into the
+    /// frame and both released through their own ownership bits.
+    NetError {
+        code: StructValue<'ctx>,
+        message: StructValue<'ctx>,
+    },
     /// An aggregate error, owned by the runtime that built it.
     Aggregate(PointerValue<'ctx>),
 }
@@ -19223,7 +19876,10 @@ fn async_string_array(ty: &Type) -> bool {
     matches!(transparent_codegen_type(ty), Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str))
 }
 
-/// Serializes stdout redirection, because the redirection is process-wide.
+/// Serializes the redirection below. File descriptor 1 belongs to the whole
+/// process, so two threads capturing at once interleave their `dup2` calls: the
+/// second one points fd 1 at its own pipe, and when it restores the descriptor
+/// the first capture is left reading a pipe nothing ever wrote to.
 ///
 /// The lock lives next to the mechanism rather than at the call sites. It used
 /// to live only in the REPL's test helper, which meant the guarantee held for
@@ -19244,6 +19900,9 @@ static STDOUT_CAPTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// that is not capturing cannot be — the descriptor is shared state, and the
 /// only defence is not printing from another thread while this runs.
 pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
+    // A panic inside `run` leaves the descriptor restored by the code below
+    // only on the normal path, so a poisoned lock says nothing useful about
+    // this capture's own state — recover it rather than propagating.
     let _serialized = STDOUT_CAPTURE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());

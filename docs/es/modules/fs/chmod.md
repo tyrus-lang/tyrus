@@ -5,10 +5,10 @@ description: Changes file permissions.
 
 # chmod
 
-<SignatureBlock>chmod(path: string, mode: FileMode): void throws FsError</SignatureBlock>
-
 Changes the permissions of a file or directory. The `mode` parameter is a
 `FileMode` enum value.
+
+<SignatureBlock>chmod(path: string, mode: FileMode): void throws FsError</SignatureBlock>
 
 ## FileMode members
 

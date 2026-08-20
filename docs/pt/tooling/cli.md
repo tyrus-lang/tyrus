@@ -34,8 +34,16 @@ Execute `tyrus new` sem informação suficiente para usar o fluxo interativo. A 
 | `tyrus info` | Imprime metadados do projeto. |
 | `tyrus check` | Faz parse, type-check e borrow-check sem gerar binário nativo. |
 | `tyrus build [--release] [--rotate-seal-key]` | Compila o projeto. |
-| `tyrus run [--release] [--rotate-seal-key] [-- <args>...]` | Compila e executa o projeto; argumentos depois de `--` são repassados ao programa. |
+| `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compila e executa `src/main.tyr`, ou o arquivo especificado como entrada independente; argumentos depois de `--` são repassados ao programa. |
 | `tyrus test [--release]` | Executa funções marcadas para o test harness. |
+
+Passe um caminho de fonte para `tyrus run` para executar um arquivo separado sem alterar `src/main.tyr`. Isso é útil para experimentos rápidos e exemplos que contêm statements de topo:
+
+```bash
+tyrus run example.tyr
+```
+
+Sem um caminho, `tyrus run` continua compilando e executando `src/main.tyr`.
 
 ## Comandos de tooling
 

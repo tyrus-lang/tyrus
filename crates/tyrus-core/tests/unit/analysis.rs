@@ -2,6 +2,85 @@ use super::*;
 use crate::span::Span;
 
 #[test]
+fn comptime_invalid_target_points_to_the_call_and_relates_the_wrapper() {
+    let source = "function runtime(value: i32): i32 { return value; }\nconst result: i32 = comptime(runtime(21));\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == crate::comptime::INVALID_TARGET
+                && diagnostic.message.contains("runtime")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call_start = source.rfind("runtime(21)").unwrap();
+    assert_eq!(
+        diagnostic.range,
+        call_start..call_start + "runtime(21)".len()
+    );
+    assert!(diagnostic.related.iter().any(|related| {
+        &source[related.range.clone()] == "comptime(runtime(21))"
+            && related.message.contains("required by this wrapper")
+    }));
+    assert!(diagnostic.help.iter().any(|help| help.contains("runtime")));
+}
+
+#[test]
+fn comptime_effect_analysis_publishes_the_transitive_call_chain() {
+    let source = "function runtime(): i32 { return 1; }\ncomptime function leaf(): i32 { return runtime(); }\ncomptime function root(): i32 { return leaf(); }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.message.contains("`root` transitively"))
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(diagnostic.code, crate::comptime::INVALID_TARGET);
+    assert_eq!(&source[diagnostic.range.clone()], "runtime()");
+    assert!(diagnostic.related.iter().any(|related| {
+        &source[related.range.clone()] == "leaf()"
+            && related.message.contains("`root` calls `leaf`")
+    }));
+}
+
+#[test]
+fn comptime_arrow_mutable_capture_points_to_use_and_declaration() {
+    let source = "let seed: i32 = 2;\ncomptime const scale = (value: i32): i32 => value * seed;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == crate::comptime::NON_CONSTANT)
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let use_start = source.rfind("seed").unwrap();
+    assert_eq!(diagnostic.range, use_start..use_start + "seed".len());
+    assert!(diagnostic
+        .related
+        .iter()
+        .any(|related| { &source[related.range.clone()] == "let seed: i32 = 2;" }));
+}
+
+#[test]
+fn comptime_effect_analysis_allows_local_structured_mutation_only() {
+    let source = "let external: i32[] = [1];\ncomptime function local(): i32 { let values: i32[] = [1]; values[0] = 2; let record = { value: values[0] }; record.value += 1; return record.value; }\ncomptime function observable(): void { external[0] = 2; }\nconst result: i32 = comptime(local());\n";
+    let analysis = analyze(source);
+    assert!(!analysis
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message.contains("`local`")));
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == crate::comptime::FORBIDDEN_EFFECT
+                && diagnostic
+                    .message
+                    .contains("external indexed value `external`")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(&source[diagnostic.range.clone()], "external[0] = 2;");
+}
+
+#[test]
 fn ambiguous_behavior_method_points_to_call_and_both_origins() {
     let source = r#"
 interface User { age: u32; }
@@ -204,7 +283,7 @@ fn huge_float_diagnostic_uses_literal_range() {
 
 #[test]
 fn unsupported_regex_flag_diagnostic_uses_flag_range() {
-    let source = "const slugPattern: RegExp = /^[a-z0-9-]+$/g;\n";
+    let source = "const slugPattern: Regex = /^[a-z0-9-]+$/g;\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -212,20 +291,6 @@ fn unsupported_regex_flag_diagnostic_uses_flag_range() {
         .find(|diagnostic| diagnostic.code == "E0309")
         .expect("expected unsupported regex flag diagnostic");
     let start = source.find("/g").unwrap() + 1;
-    assert_eq!(diagnostic.range, start..start + "g".len());
-    assert_eq!(&source[diagnostic.range.clone()], "g");
-}
-
-#[test]
-fn unsupported_regexp_constructor_flag_diagnostic_uses_flag_range() {
-    let source = "const slugPattern = new RegExp(\"^[a-z0-9-]+$\", \"g\");\n";
-    let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0309")
-        .expect("expected unsupported regex flag diagnostic");
-    let start = source.find("\"g\"").unwrap() + 1;
     assert_eq!(diagnostic.range, start..start + "g".len());
     assert_eq!(&source[diagnostic.range.clone()], "g");
 }
@@ -243,6 +308,19 @@ fn reports_unused_import_and_unknown_function() {
     assert!(analysis.diagnostics.iter().any(|diagnostic| diagnostic
         .message
         .contains("undeclared identifier `missing`")));
+}
+
+#[test]
+fn undeclared_initializer_identifier_points_to_its_initializer_use() {
+    let source = "const u8MIN = u8MIN;\nconsole.log(u8MIN);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0425")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let initializer = source.find("u8MIN;").unwrap();
+    assert_eq!(diagnostic.range, initializer..initializer + "u8MIN".len());
 }
 
 #[test]
@@ -1191,7 +1269,7 @@ fn validator_diagnostics_point_at_decorator() {
 
 #[test]
 fn async_closure_capture_points_at_the_captured_reference() {
-    let source = "function setup(): void {\nconst values: Set<i32> = new Set<i32>();\nconst calculate = async (): Promise<i32> => values.size;\nconsole.log(values.size);\n}\n";
+    let source = "function setup(): void {\nconst values: Set<i32> = Set<i32>();\nconst calculate = async (): Promise<i32> => values.size;\nconsole.log(values.size);\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -2511,6 +2589,26 @@ fn integer_literal_out_of_range_is_reported_for_the_wider_types_too() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
 
     assert_eq!(&source[diagnostic.range.clone()], "3000000000");
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("the narrowest type that holds this value is `i64`")));
+}
+
+#[test]
+fn constant_integer_overflow_points_at_the_operation_and_suggests_a_wider_type() {
+    let source = "const main = (): void => {\n    const numberOverflow: i32 = i32.MAX + 1;\n    console.log(numberOverflow);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0706")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+
+    assert_eq!(&source[diagnostic.range.clone()], "i32.MAX + 1");
+    assert!(diagnostic
+        .message
+        .contains("integer constant result `2147483648`"));
     assert!(diagnostic
         .help
         .iter()

@@ -7,14 +7,11 @@ description: Identify the target operating system through the native tyrus:os mo
 
 `platform` returns the target operating system as a native `OsPlatform` enum. It reflects the target this binary was compiled for, not a runtime guess.
 
+<SignatureBlock>platform(): OsPlatform</SignatureBlock>
+
+
+
 <!-- @include: ../../.fragments/modules/os/usage-platform.md -->
-
-## Signature
-
-```tyrus
-platform(): OsPlatform
-```
-
 ### OsPlatform Members
 
 | Member | Meaning |

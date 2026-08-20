@@ -8,6 +8,7 @@ description = "Parser and semantic analysis for the Tyrus programming language."
 
 [dependencies]
 tyrus-temporal-data = { path = "../tyrus-temporal-data" }
+tyrus-decimal = { path = "../tyrus-decimal" }
 anstyle.workspace = true
 bytesize.workspace = true
 logos.workspace = true

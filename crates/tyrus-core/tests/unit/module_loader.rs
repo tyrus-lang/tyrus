@@ -1,6 +1,12 @@
 use super::*;
 use crate::ast::ExprKind;
 use crate::ast::StmtKind;
+// This file compiles in two parents — inside `module_loader` via `#[path]`, and
+// as a module of the `unit` test crate — so items are reached through `crate::`,
+// which `tests/unit.rs` re-exports to make resolvable in both.
+use crate::module_loader::render_parse_error;
+use crate::parser::ParseError;
+use std::path::Path;
 
 #[test]
 fn resolves_local_and_native_named_imports() {
@@ -65,6 +71,72 @@ fn resolves_local_and_native_named_imports() {
 }
 
 #[test]
+fn projects_comptime_results_before_codegen_receives_the_program() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-comptime-projection-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        "comptime function double(value: i32): i32 { return value * 2; } const answer: i32 = comptime(double(21));",
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
+    }) = &program.items[1]
+    else {
+        panic!("expected projected comptime binding");
+    };
+    assert!(matches!(value.kind(), ExprKind::IntLit(42)));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn projects_structured_comptime_results_before_codegen_receives_the_program() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-structured-comptime-projection-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        "enum Mode { Fast = 1 } interface Config { name: string; values: i32[]; mode: Mode; } comptime function build(): Config { return { name: `ready`, values: [20, 22], mode: Mode.Fast }; } const config: Config = comptime(build());",
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
+    }) = &program.items[3]
+    else {
+        panic!("expected projected structured comptime binding");
+    };
+    let ExprKind::ObjectLit(fields) = value.kind() else {
+        panic!("expected projected object literal");
+    };
+    assert!(fields.iter().any(|(name, value)| {
+        name == "mode"
+            && matches!(
+                value.kind(),
+                ExprKind::FieldAccess { object, field }
+                    if field == "Fast" && matches!(object.kind(), ExprKind::Ident(name) if name == "__tyrus_module_0_Mode")
+            )
+    }));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn rejects_the_removed_source_extension() {
     let root = std::env::temp_dir().join(format!(
         "tyrus-removed-extension-test-{}",
@@ -96,6 +168,52 @@ fn exposes_tasks_sleep_as_a_native_promise_function() {
     assert_eq!(ty, crate::tasks::sleep_type());
     assert!(fields.is_none());
     assert!(alias.is_none());
+    let (ty, fields, alias) = native_export_info("tyrus:net", "reverseLookup").unwrap();
+    assert!(matches!(ty, Type::Function { .. }));
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+}
+
+#[test]
+fn exposes_tyrus_net_address_and_error_types() {
+    for export in [
+        "NetError",
+        "IpAddress",
+        "SocketAddress",
+        "TcpStream",
+        "TcpListener",
+        "UdpSocket",
+        "UdpPacket",
+    ] {
+        let (ty, fields, alias) = native_export_info("tyrus:net", export)
+            .unwrap_or_else(|| panic!("missing tyrus:net export `{export}`"));
+        assert_eq!(ty, Type::Named(export.to_string()));
+        assert!(fields.is_some(), "missing fields for `{export}`");
+        assert!(alias.is_none());
+    }
+    let (ty, fields, alias) = native_export_info("tyrus:net", "parseIpAddress").unwrap();
+    assert!(matches!(ty, Type::Function { .. }));
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+    let (ty, fields, alias) = native_export_info("tyrus:net", "parseSocketAddress").unwrap();
+    assert!(matches!(ty, Type::Function { .. }));
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+    let (ty, fields, alias) = native_export_info("tyrus:net", "resolve").unwrap();
+    assert!(matches!(ty, Type::Function { .. }));
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+    let (ty, fields, alias) = native_export_info("tyrus:net", "tcpListen").unwrap();
+    assert!(matches!(ty, Type::Function { .. }));
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+    for export in ["udpBind", "ping", "traceroute", "supportsIcmp"] {
+        let (ty, fields, alias) = native_export_info("tyrus:net", export)
+            .unwrap_or_else(|| panic!("missing tyrus:net export `{export}`"));
+        assert!(matches!(ty, Type::Function { .. }));
+        assert!(fields.is_none());
+        assert!(alias.is_none());
+    }
 }
 
 #[test]
@@ -1360,13 +1478,6 @@ fn exposes_math_functions() {
             },
         ),
         (
-            "precise",
-            Type::Function {
-                params: vec![Type::F64, Type::F64],
-                ret: Box::new(Type::F64),
-            },
-        ),
-        (
             "mean",
             Type::Function {
                 params: vec![Type::Array(Box::new(Type::F64))],
@@ -1564,8 +1675,8 @@ fn original_global_name_undoes_only_a_real_module_prefix() {
         "ownerText"
     );
     assert_eq!(original_global_name("__tyrus_module_42_a_b"), "a_b");
-    // Entry-file symbols are never prefixed, so they pass through untouched.
-    assert_eq!(original_global_name("ownerText"), "ownerText");
+    // `main` is never prefixed, so it passes through untouched.
+    assert_eq!(original_global_name("main"), "main");
     // A lookalike whose "id" is not numeric is a user name, not a prefix.
     assert_eq!(
         original_global_name("__tyrus_module_x_ownerText"),
@@ -1617,4 +1728,98 @@ fn a_parse_error_without_a_span_keeps_the_plain_message() {
         rendered,
         "error[parse] in `main.tyr`: Unexpected token in expression: Some(Semicolon)"
     );
+}
+
+#[test]
+fn entry_declarations_are_mangled_except_main() {
+    // An unmangled `read` would be emitted into the executable verbatim and
+    // take precedence over libc's `read(2)` for the whole process, the tyrus
+    // runtime included. Only `main` keeps its raw name: the linker needs it.
+    let root = std::env::temp_dir().join(format!("tyrus-entry-mangling-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            const read = (): i32 => 42;
+            const main = (): void => {
+                console.log(read());
+            };
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    let names = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::FnDecl { name, .. } => Some(name.as_str()),
+            Item::Stmt(Stmt {
+                kind: StmtKind::VarDecl { name, .. },
+                ..
+            }) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(names, vec!["__tyrus_module_0_read", "main"]);
+    assert_eq!(entry_symbol("read"), "__tyrus_module_0_read");
+    assert_eq!(entry_symbol("main"), "main");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn switch_case_labels_are_renamed_like_any_other_expression() {
+    // A case label is an expression, not a pattern: leaving it unrenamed left a
+    // call to a name no longer defined anywhere.
+    let root = std::env::temp_dir().join(format!("tyrus-switch-rename-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            const label = (): string => "first";
+            const main = (): void => {
+                switch ("first") {
+                    case label(): {
+                        console.log("matched");
+                        break;
+                    }
+                    default: {
+                        break;
+                    }
+                }
+            };
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    let body = match program.items.last() {
+        Some(Item::FnDecl { body, .. }) => body.clone(),
+        Some(Item::Stmt(Stmt {
+            kind: StmtKind::VarDecl {
+                value: Some(main), ..
+            },
+            ..
+        })) => match main.kind() {
+            ExprKind::ArrowFn { body, .. } => body.clone(),
+            other => panic!("expected `main` to be an arrow function, got {other:?}"),
+        },
+        other => panic!("expected `main` to be the last item, got {other:?}"),
+    };
+    let Some(Stmt {
+        kind: StmtKind::Switch { cases, .. },
+        ..
+    }) = body.first()
+    else {
+        panic!("expected a `switch` statement in `main`");
+    };
+    assert!(matches!(
+        cases[0].value.kind(),
+        ExprKind::FnCall { callee, .. } if callee == "__tyrus_module_0_label"
+    ));
+
+    let _ = fs::remove_dir_all(&root);
 }

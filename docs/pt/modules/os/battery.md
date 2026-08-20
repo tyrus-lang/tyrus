@@ -7,14 +7,11 @@ description: Leia informações de bateria através do módulo nativo tyrus:os.
 
 `battery` devolve as informações da primeira bateria como um `BatteryInfo?` nativo.
 
+<SignatureBlock>battery(): BatteryInfo?</SignatureBlock>
+
+
+
 <!-- @include: ../../../.fragments/modules/os/usage-battery.md -->
-
-## Assinatura
-
-```tyrus
-battery(): BatteryInfo?
-```
-
 ### Campos de BatteryInfo
 
 | Campo | Tipo | Significado |

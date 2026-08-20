@@ -7,12 +7,9 @@ description: Lee la memoria total del sistema mediante el módulo nativo tyrus:o
 
 `totalMem` devuelve la memoria total del sistema, en bytes.
 
+<SignatureBlock>totalMem(): u64</SignatureBlock>
+
+
+
 <!-- @include: ../../../.fragments/modules/os/usage-total-mem.md -->
-
-## Firma
-
-```tyrus
-totalMem(): u64
-```
-
 Consulta también [`freeMem`](./free-mem.md).

@@ -7,14 +7,11 @@ description: List active network interfaces and their local IP addresses through
 
 `networkInterfaces` returns one `NetworkInterface` per local IP address found on every active network adapter — an adapter with both an IPv4 and an IPv6 address contributes two entries.
 
+<SignatureBlock>networkInterfaces(): NetworkInterface[]</SignatureBlock>
+
+
+
 <!-- @include: ../../.fragments/modules/os/usage-network-interfaces.md -->
-
-## Signature
-
-```tyrus
-networkInterfaces(): NetworkInterface[]
-```
-
 ### NetworkInterface Fields
 
 | Field | Type | Meaning |

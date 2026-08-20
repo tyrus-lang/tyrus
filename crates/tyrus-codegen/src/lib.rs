@@ -25,6 +25,26 @@ use std::path::Path;
 use tyrus_core::ast::*;
 use tyrus_core::env::EnvSchema;
 
+/// Compilation target for the Tyrus compiler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompileTarget {
+    /// Compile for the host platform (default).
+    Native,
+    /// Compile to WebAssembly (wasm32-unknown-unknown).
+    Wasm,
+}
+
+impl CompileTarget {
+    /// LLVM target triple for this compilation target.
+    pub fn triple(self) -> &'static str {
+        match self {
+            CompileTarget::Native => "", // empty = host default
+            CompileTarget::Wasm => "wasm32-unknown-unknown",
+        }
+    }
+}
+
+mod algorithm;
 mod arrays;
 mod cli;
 mod core;
@@ -137,6 +157,19 @@ pub struct Codegen<'ctx> {
     owned_native_vars: Vec<HashMap<String, ReleasePlan>>,
     /// Native temporaries awaiting transfer or end-of-expression cleanup.
     pending_owned_native_results: Vec<(BasicValueEnum<'ctx>, Type, ReleasePlan)>,
+    /// Stack of pending-list ranges protected by a statement that owns them.
+    /// `discard_owned_native_result` normally drains the whole pending list;
+    /// a `for...of` whose iterable is an owned native result (a direct
+    /// `for (const x of g.nodes())`) pushes `(start, guard)` here — the list
+    /// length before and after evaluating the iterable — so that
+    /// expression-statements inside the loop body only drain the entries they
+    /// created themselves, leaving the iterable's array alive until the
+    /// loop's exit block releases that `start..guard` range exactly once.
+    /// `return` clears the stack so a return out of the loop releases the
+    /// iterable instead of leaking it. `discard_owned_native_result` uses the
+    /// top `guard` as the split point, and an empty stack keeps the ordinary
+    /// "drain everything" behaviour.
+    pending_owned_native_guard: Vec<(usize, usize)>,
     /// A call result from a function in `fn_conditionally_owned_returns`,
     /// awaiting transfer to a binding, alongside the runtime bit — loaded from
     /// `tyrus.return.owned` right after the call — saying whether the callee
@@ -306,6 +339,9 @@ pub struct Codegen<'ctx> {
     validation_depth: usize,
     /// Pipeline topic values. The innermost value is used by `%`.
     topic_values: Vec<(BasicValueEnum<'ctx>, Type)>,
+    /// Compilation target (native or wasm32). Controls `usize_type()` and
+    /// pointer-sized integer widths in generated layouts.
+    target: CompileTarget,
 }
 
 #[derive(Clone)]
@@ -326,7 +362,7 @@ fn specialize_extension_receiver(params: &[Param], target: &Type) -> Vec<Param> 
     params
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct BreakTarget<'ctx> {
     block: BasicBlock<'ctx>,
     finally_depth: usize,
@@ -335,6 +371,10 @@ struct BreakTarget<'ctx> {
     /// owned by the scopes it jumps out of, down to this depth and no further:
     /// the loop's own bindings, a `for` counter among them, outlive the jump.
     scope_depth: usize,
+    /// Where a `break value` stores its payload before leaving the loop — set
+    /// only by `loop` expressions. A plain `loop`/`while`/`for`/`switch`
+    /// target carries `None`.
+    value_slot: Option<(PointerValue<'ctx>, Type)>,
 }
 
 #[derive(Clone)]
@@ -451,8 +491,28 @@ pub fn compile_with_env_options(
     env_schema: Option<&EnvSchema>,
     sealed_env: Option<&SealedEnvMetadata>,
 ) -> Result<(), String> {
+    compile_with_env_options_and_target(
+        program,
+        project_name,
+        output_path,
+        optimize,
+        env_schema,
+        sealed_env,
+        CompileTarget::Native,
+    )
+}
+
+pub fn compile_with_env_options_and_target(
+    program: &Program,
+    project_name: &str,
+    output_path: &str,
+    optimize: bool,
+    env_schema: Option<&EnvSchema>,
+    sealed_env: Option<&SealedEnvMetadata>,
+    target: CompileTarget,
+) -> Result<(), String> {
     let context = Context::create();
-    let mut codegen = Codegen::new(&context, project_name, optimize);
+    let mut codegen = Codegen::new(&context, project_name, optimize, target);
     if let Some(schema) = env_schema {
         if let Some(sealed) = sealed_env {
             codegen.set_sealed_env_schema(schema, sealed);
@@ -467,7 +527,7 @@ pub fn compile_with_env_options(
 /// This is the entry point for the REPL's JIT mode.
 pub fn jit_run(program: &Program, project_name: &str) -> Result<String, String> {
     let context = Context::create();
-    let codegen = Codegen::new(&context, project_name, false);
+    let codegen = Codegen::new(&context, project_name, false, CompileTarget::Native);
     codegen.jit_and_run(program)
 }
 

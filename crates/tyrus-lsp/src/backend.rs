@@ -377,10 +377,42 @@ impl Backend {
                         ty
                     };
                     import_types.insert(import.name.clone(), ty);
+                    if let Some((_, interface_fields, type_alias)) =
+                        tyrus_core::module_loader::native_export_info(source, imported)
+                    {
+                        if let Some(fields) = interface_fields {
+                            import_interfaces.insert(import.name.clone(), fields.clone());
+                            import_interfaces
+                                .entry(imported.to_string())
+                                .or_insert(fields);
+                            if import.name != imported {
+                                import_type_aliases
+                                    .insert(import.name.clone(), Type::Named(imported.to_string()));
+                            }
+                        }
+                        if let Some(alias) = type_alias {
+                            import_type_aliases.insert(import.name.clone(), alias);
+                        }
+                    }
+                    if let Some(behavior) =
+                        tyrus_core::module_loader::native_export_behavior(source, imported)
+                    {
+                        import_behaviors.insert(import.name.clone(), behavior);
+                    }
                     if let Some(enum_info) =
                         tyrus_core::module_loader::native_export_enum(source, imported)
                     {
                         import_enums.insert(import.name.clone(), enum_info);
+                    }
+                    // A native module's exported object type (e.g. temporal's
+                    // `Duration`, `PlainDate`) carries field info the type
+                    // checker needs to recognize the name in annotations —
+                    // without it, `check_type_name` sees no interface/alias
+                    // for the name and raises a spurious E0412.
+                    if let Some((_, Some(fields), _)) =
+                        tyrus_core::module_loader::native_export_info(source, imported)
+                    {
+                        import_interfaces.insert(import.name.clone(), fields);
                     }
                 } else {
                     analysis.diagnostics.push(AnalysisDiagnostic {
@@ -921,6 +953,11 @@ impl Backend {
         analysis: &DocumentAnalysis,
         callee: &str,
     ) -> Option<CallSignature> {
+        if analysis.symbol_named(callee).is_none() {
+            if let Some(signature) = global_builtin_call_signature(callee) {
+                return Some(signature);
+            }
+        }
         if let Some(signature) = native_promise_call_signature(callee) {
             return Some(signature);
         }
@@ -959,6 +996,16 @@ impl Backend {
                 parameters: parameter_names(target),
                 detail: Some(target.ty.clone()),
             })
+    }
+}
+
+pub(super) fn global_builtin_call_signature(callee: &str) -> Option<CallSignature> {
+    match callee {
+        "parseDecimal" => Some(CallSignature {
+            parameters: vec!["text".to_string()],
+            detail: Some("(text: string) => decimal?".to_string()),
+        }),
+        _ => None,
     }
 }
 

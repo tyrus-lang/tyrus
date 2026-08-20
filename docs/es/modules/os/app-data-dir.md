@@ -7,14 +7,11 @@ description: Lee un directorio de datos específico de aplicación mediante el m
 
 `appDataDir` devuelve un subdirectorio específico de aplicación dentro de [`dataDir`](./data-dir.md) para `app`.
 
+<SignatureBlock>appDataDir(app: string): string</SignatureBlock>
+
+
+
 <!-- @include: ../../../.fragments/modules/os/usage-app-data-dir.md -->
-
-## Firma
-
-```tyrus
-appDataDir(app: string): string
-```
-
 ::: tip Nunca falla el programa
 Recurre a una cadena vacía si no puede determinarse, en lugar de abortar el programa.
 :::

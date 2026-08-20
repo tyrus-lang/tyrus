@@ -7,14 +7,11 @@ description: Verifica si una capacidad del sistema está disponible mediante el 
 
 `hasCapability` verifica si una `SystemCapability` está disponible en este sistema.
 
+<SignatureBlock>hasCapability(cap: SystemCapability): boolean</SignatureBlock>
+
+
+
 <!-- @include: ../../../.fragments/modules/os/usage-has-capability.md -->
-
-## Firma
-
-```tyrus
-hasCapability(cap: SystemCapability): boolean
-```
-
 Responde "¿se puede saber?"/"¿esto funcionaría?" sin activar el efecto real — verificar `Notification` no muestra una notificación, verificar `SleepPrevention` no inicia un proceso inhibidor.
 
 ### Miembros de SystemCapability

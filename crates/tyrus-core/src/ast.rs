@@ -61,6 +61,24 @@ impl FloatLiteral {
     }
 }
 
+/// A base-ten decimal literal whose source text is preserved exactly until the
+/// compiler materializes the bounded decimal value. Unlike [`FloatLiteral`],
+/// it deliberately has no binary floating-point approximation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecimalLiteral {
+    text: Box<str>,
+}
+
+impl DecimalLiteral {
+    pub fn new(text: impl Into<Box<str>>) -> Self {
+        Self { text: text.into() }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
 /// All types available in tyrus v1.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Type {
@@ -81,6 +99,8 @@ pub enum Type {
     F32,
     F64,
     F128,
+    /// A bounded base-ten decimal value. Its runtime representation never passes through a binary float.
+    Decimal,
     Bool,
     /// A single Unicode scalar value (a code point, surrogates excluded).
     Char,
@@ -101,6 +121,11 @@ pub enum Type {
     MutRef(Box<Type>),
     /// T?  (nullable — equivalent to Option<T>)
     Optional(Box<Type>),
+    /// Result<T, E>: an internally tagged success or error value.
+    Result {
+        success: Box<Type>,
+        error: Box<Type>,
+    },
     /// Range<T> — a bounded numeric range (`a..b`, `a..=b`).
     Range(Box<Type>),
     /// (T1, T2) => Ret (non-capturing function value)
@@ -146,6 +171,61 @@ pub enum Type {
     Map(Box<Type>, Box<Type>),
     /// `Set<T>` — a runtime hash set of unique values.
     Set(Box<Type>),
+    /// `BinaryHeap<T>` — a runtime binary max-heap (priority queue).
+    BinaryHeap(Box<Type>),
+    /// `BinomialHeap<T>` — a runtime binomial max-heap (priority queue).
+    BinomialHeap(Box<Type>),
+    /// `UnionFind<T>` — a runtime disjoint-set (union-find) data structure.
+    UnionFind(Box<Type>),
+    /// `Counter<T>` — a runtime frequency counter (hash map T → i32).
+    Counter(Box<Type>),
+    /// `Deque<T>` — a runtime double-ended queue.
+    Deque(Box<Type>),
+    /// `FenwickTree` — a runtime binary indexed tree for prefix sums.
+    FenwickTree,
+    /// `BubbleSort` — an observable Bubble Sort execution over `i32` values.
+    BubbleSort,
+    /// `SegmentTree` — a runtime segment tree for range sums.
+    SegmentTree,
+    /// `SparseTable` — a runtime immutable RMQ (range minimum query) table.
+    SparseTable,
+    /// `SegmentTreeLazy` — a runtime segment tree with lazy propagation for range sums.
+    SegmentTreeLazy,
+    /// `BitSet` — a compact runtime set of bits.
+    BitSet,
+    /// `LinkedList<T>` — a runtime singly linked list.
+    LinkedList(Box<Type>),
+    /// `DoubleLinkedList<T>` — a runtime doubly linked list.
+    DoubleLinkedList(Box<Type>),
+    /// `AvlTree<T>` — a runtime self-balancing AVL tree.
+    AvlTree(Box<Type>),
+    /// `RedBlackTree<T>` — a runtime self-balancing red-black tree.
+    RedBlackTree(Box<Type>),
+    /// `SplayTree<T>` — a runtime self-adjusting splay tree.
+    SplayTree(Box<Type>),
+    /// `Treap<T>` — a runtime randomized treap (randomized BST).
+    Treap(Box<Type>),
+    /// `SortedSet<T>` — a runtime ordered set backed by a balanced BST.
+    SortedSet(Box<Type>),
+    /// `SkipList<T>` — a runtime probabilistic skip list (ordered set).
+    SkipList(Box<Type>),
+    /// `SortedMap<K, V>` — a runtime ordered map (key → value) backed by a balanced BST.
+    SortedMap(Box<Type>, Box<Type>),
+    /// `Graph<N, W>` — a runtime directed, weighted graph. Nodes are ordered
+    /// values (numeric, boolean, or string) and weights are numeric values.
+    Graph(Box<Type>, Box<Type>),
+    /// `Trie` — a runtime prefix tree storing strings.
+    Trie,
+    /// `BloomFilter` — a runtime probabilistic set membership filter over strings.
+    BloomFilter,
+    /// `SuffixTree` — a runtime suffix tree over a string (Ukkonen's linear-time construction).
+    SuffixTree,
+    /// `Lca` — a runtime lowest common ancestor table (binary lifting) over a tree.
+    Lca,
+    /// `Hld` — a runtime heavy-light decomposition over a tree.
+    Hld,
+    /// `Centroid` — a runtime centroid decomposition over a tree.
+    Centroid,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -184,9 +264,10 @@ impl std::fmt::Display for Type {
             Type::F32 => write!(f, "f32"),
             Type::F64 => write!(f, "f64"),
             Type::F128 => write!(f, "f128"),
+            Type::Decimal => write!(f, "decimal"),
             Type::Bool => write!(f, "boolean"),
             Type::Char => write!(f, "char"),
-            Type::Regex => write!(f, "RegExp"),
+            Type::Regex => write!(f, "Regex"),
             Type::Str => write!(f, "string"),
             Type::Void => write!(f, "void"),
             Type::Named(name) => write!(f, "{name}"),
@@ -207,6 +288,7 @@ impl std::fmt::Display for Type {
             Type::Ref(t) => write!(f, "&{t}"),
             Type::MutRef(t) => write!(f, "&mut {t}"),
             Type::Optional(t) => write!(f, "{t}?"),
+            Type::Result { success, error } => write!(f, "Result<{success}, {error}>"),
             Type::Function { params, ret } => {
                 let params = params
                     .iter()
@@ -276,6 +358,33 @@ impl std::fmt::Display for Type {
             Type::InferVar(name) => write!(f, "infer {name}"),
             Type::Map(key, value) => write!(f, "Record<{key}, {value}>"),
             Type::Set(value) => write!(f, "Set<{value}>"),
+            Type::BinaryHeap(value) => write!(f, "BinaryHeap<{value}>"),
+            Type::BinomialHeap(value) => write!(f, "BinomialHeap<{value}>"),
+            Type::UnionFind(value) => write!(f, "UnionFind<{value}>"),
+            Type::Counter(value) => write!(f, "Counter<{value}>"),
+            Type::Deque(value) => write!(f, "Deque<{value}>"),
+            Type::FenwickTree => write!(f, "FenwickTree"),
+            Type::BubbleSort => write!(f, "BubbleSort"),
+            Type::SegmentTree => write!(f, "SegmentTree"),
+            Type::SparseTable => write!(f, "SparseTable"),
+            Type::SegmentTreeLazy => write!(f, "SegmentTreeLazy"),
+            Type::BitSet => write!(f, "BitSet"),
+            Type::LinkedList(value) => write!(f, "LinkedList<{value}>"),
+            Type::DoubleLinkedList(value) => write!(f, "DoubleLinkedList<{value}>"),
+            Type::AvlTree(value) => write!(f, "AvlTree<{value}>"),
+            Type::RedBlackTree(value) => write!(f, "RedBlackTree<{value}>"),
+            Type::SplayTree(value) => write!(f, "SplayTree<{value}>"),
+            Type::Treap(value) => write!(f, "Treap<{value}>"),
+            Type::SortedSet(value) => write!(f, "SortedSet<{value}>"),
+            Type::SkipList(value) => write!(f, "SkipList<{value}>"),
+            Type::SortedMap(key, value) => write!(f, "SortedMap<{key}, {value}>"),
+            Type::Graph(node, weight) => write!(f, "Graph<{node}, {weight}>"),
+            Type::Trie => write!(f, "Trie"),
+            Type::BloomFilter => write!(f, "BloomFilter"),
+            Type::SuffixTree => write!(f, "SuffixTree"),
+            Type::Lca => write!(f, "Lca"),
+            Type::Hld => write!(f, "Hld"),
+            Type::Centroid => write!(f, "Centroid"),
             Type::Range(element) => write!(f, "Range<{element}>"),
         }
     }
@@ -289,23 +398,14 @@ pub fn expr_display(expr: &Expr) -> String {
         ExprKind::RegexLit { pattern, flags } => {
             format!("/{}/{}", pattern.replace('/', "\\/"), flags)
         }
-        ExprKind::NewRegex { pattern, flags } => {
-            if let Some(flags) = flags {
-                format!(
-                    "new RegExp({}, {})",
-                    expr_display(pattern),
-                    expr_display(flags)
-                )
-            } else {
-                format!("new RegExp({})", expr_display(pattern))
-            }
-        }
         ExprKind::IntLit(n) => n.to_string(),
         ExprKind::UIntLit(n) => n.to_string(),
         ExprKind::FloatLit(n) => n.text().to_string(),
+        ExprKind::DecimalLit(n) => format!("{}d", n.text()),
         ExprKind::BoolLit(true) => "true".to_string(),
         ExprKind::BoolLit(false) => "false".to_string(),
         ExprKind::Null => "null".to_string(),
+        ExprKind::None => "None".to_string(),
         ExprKind::Ident(name) => name.clone(),
         ExprKind::Topic => "%".to_string(),
         ExprKind::Pipeline { left, right } => {
@@ -322,9 +422,6 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
     match expr.kind() {
         ExprKind::Topic => true,
         ExprKind::Pipeline { .. } => false,
-        ExprKind::NewRegex { pattern, flags } => {
-            contains_outer_topic(pattern) || flags.as_deref().is_some_and(contains_outer_topic)
-        }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             initial.as_deref().is_some_and(contains_outer_topic)
         }
@@ -363,9 +460,11 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
         | ExprKind::Unwrap(inner)
         | ExprKind::Typeof(inner)
         | ExprKind::Await(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => contains_outer_topic(inner),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => contains_outer_topic(inner),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -395,13 +494,16 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
                     .as_ref()
                     .is_some_and(|block| block.iter().any(stmt_contains_outer_topic))
         }
+        ExprKind::Loop { body } => body.iter().any(stmt_contains_outer_topic),
         ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Borrow { .. } => false,
     }
@@ -435,6 +537,7 @@ fn stmt_contains_outer_topic(stmt: &Stmt) -> bool {
             contains_outer_topic(object) || contains_outer_topic(value)
         }
         StmtKind::Return(value) => value.as_ref().is_some_and(contains_outer_topic),
+        StmtKind::Break(value) => value.as_ref().is_some_and(contains_outer_topic),
         StmtKind::While { cond, body } | StmtKind::DoWhile { body, cond } => {
             contains_outer_topic(cond) || body.iter().any(stmt_contains_outer_topic)
         }
@@ -481,7 +584,7 @@ fn stmt_contains_outer_topic(stmt: &Stmt) -> bool {
                     .as_ref()
                     .is_some_and(|block| block.iter().any(stmt_contains_outer_topic))
         }
-        StmtKind::Break | StmtKind::Continue => false,
+        StmtKind::Continue => false,
     }
 }
 
@@ -575,9 +678,11 @@ pub fn lit_display(expr: &Expr) -> String {
         ExprKind::IntLit(n) => n.to_string(),
         ExprKind::UIntLit(n) => n.to_string(),
         ExprKind::FloatLit(n) => float_literal_source(n),
+        ExprKind::DecimalLit(n) => format!("{}d", n.text()),
         ExprKind::BoolLit(true) => "true".to_string(),
         ExprKind::BoolLit(false) => "false".to_string(),
         ExprKind::Null => "null".to_string(),
+        ExprKind::None => "None".to_string(),
         _ => "<literal>".to_string(),
     }
 }
@@ -601,6 +706,7 @@ impl Type {
             | Type::F32
             | Type::F64
             | Type::F128
+            | Type::Decimal
             | Type::Bool
             | Type::Char
             | Type::Regex
@@ -609,6 +715,10 @@ impl Type {
             // A tuple is Copy when all of its elements are Copy, mirroring Rust:
             // `(i32, bool)` is Copy, but `(i32, string)` moves.
             Type::Tuple(elements) | Type::Union(elements) => elements.iter().all(Type::is_copy),
+            Type::Result { success, error } => success.is_copy() && error.is_copy(),
+            Type::Apply { name, args } if name == "Result" && args.len() == 2 => {
+                args.iter().all(Type::is_copy)
+            }
             _ => false,
         }
     }
@@ -776,16 +886,12 @@ pub enum ExprKind {
         pattern: String,
         flags: String,
     },
-    NewRegex {
-        pattern: Box<Expr>,
-        flags: Option<Box<Expr>>,
-    },
-    /// `new Set<T>()` or `new Set([...])`.
+    /// `Set<T>()` or `Set([...])`.
     NewSet {
         ty: Option<Type>,
         initial: Option<Box<Expr>>,
     },
-    /// `new Map<K, V>()` or `new Map([[k, v], ...])`.
+    /// `Map<K, V>()` or `Map([[k, v], ...])`.
     NewMap {
         key: Option<Type>,
         value: Option<Type>,
@@ -795,8 +901,10 @@ pub enum ExprKind {
     IntLit(i128),
     UIntLit(u128),
     FloatLit(FloatLiteral),
+    DecimalLit(DecimalLiteral),
     BoolLit(bool),
     Null,
+    None,
     ObjectLit(Vec<(String, Expr)>),
     ObjectUpdate {
         base: Box<Expr>,
@@ -882,6 +990,9 @@ pub enum ExprKind {
     // Await: await expr
     Await(Box<Expr>),
 
+    /// Result propagation: expr? extracts success or returns its error.
+    Try(Box<Expr>),
+
     // Spread: ...expr (in arrays, calls, or destructure)
     Spread(Box<Expr>),
 
@@ -893,6 +1004,9 @@ pub enum ExprKind {
 
     // Const assertion: value as const
     ConstAssert(Box<Expr>),
+
+    /// `comptime(expr)` preserves the source expression until CTFE lowers it.
+    Comptime(Box<Expr>),
 
     // Optional chaining: expr?.method(args)
     OptionalMethodCall {
@@ -952,6 +1066,13 @@ pub enum ExprKind {
         cond: Box<Expr>,
         then_block: Vec<Stmt>,
         else_block: Option<Vec<Stmt>>,
+    },
+
+    /// `loop { body }` — an infinite loop that evaluates to the value carried by
+    /// `break expr;` when one appears, as in Rust. A `loop` without any
+    /// value-carrying `break` is a `void` (never-ending or plain-`break`) loop.
+    Loop {
+        body: Vec<Stmt>,
     },
 
     /// "key" in obj  — property existence / union narrowing
@@ -1103,8 +1224,9 @@ pub enum StmtKind {
     /// return expr;
     Return(Option<Expr>),
 
-    /// break;
-    Break,
+    /// break;  — or `break expr;` in a `loop`, which makes the loop evaluate to
+    /// the value carried by the break (as in Rust).
+    Break(Option<Expr>),
 
     /// continue;
     Continue,
@@ -1328,6 +1450,8 @@ pub enum Item {
     FnDecl {
         name: String,
         is_async: bool,
+        /// Written with `comptime function` or `comptime const name = (...) =>`.
+        is_comptime: bool,
         type_params: Vec<TypeParam>,
         params: Vec<Param>,
         ret_type: Type,
@@ -1775,9 +1899,12 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<S
         | ExprKind::BitNot(value)
         | ExprKind::Typeof(value)
         | ExprKind::Await(value)
+        | ExprKind::Try(value)
         | ExprKind::Unwrap(value) => collect_expr_identifiers(value, names),
         ExprKind::TypeAssert { value, .. } => collect_expr_identifiers(value, names),
-        ExprKind::ConstAssert(inner) => collect_expr_identifiers(inner, names),
+        ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {
+            collect_expr_identifiers(inner, names)
+        }
         ExprKind::PrefixIncr(value)
         | ExprKind::PrefixDecr(value)
         | ExprKind::PostfixIncr(value)
@@ -1805,12 +1932,6 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<S
                 collect_expr_identifiers(arg, names);
             }
         }
-        ExprKind::NewRegex { pattern, flags } => {
-            collect_expr_identifiers(pattern, names);
-            if let Some(flags) = flags {
-                collect_expr_identifiers(flags, names);
-            }
-        }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
                 collect_expr_identifiers(initial, names);
@@ -1828,6 +1949,7 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<S
                 collect_block_identifiers(block, names);
             }
         }
+        ExprKind::Loop { body } => collect_block_identifiers(body, names),
         ExprKind::In { key, object } => {
             collect_expr_identifiers(key, names);
             collect_expr_identifiers(object, names);
@@ -1841,8 +1963,10 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<S
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Topic => {}
         ExprKind::Spread(inner) => collect_expr_identifiers(inner, names),
     }
@@ -1896,7 +2020,12 @@ fn collect_block_identifiers(body: &[Stmt], names: &mut std::collections::HashSe
                 collect_block_identifiers(body, names);
             }
             StmtKind::Return(None) => {}
-            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Break(value) => {
+                if let Some(value) = value {
+                    collect_expr_identifiers(value, names);
+                }
+            }
+            StmtKind::Continue => {}
             StmtKind::ArrayDestructure {
                 bindings, value, ..
             }

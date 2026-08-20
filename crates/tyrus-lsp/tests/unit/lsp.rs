@@ -94,6 +94,24 @@ fn validator_redundant_is_language_owned_not_lint_owned() {
 }
 
 #[test]
+fn undeclared_initializer_identifier_publishes_its_own_lsp_range() {
+    let source = "const u8MIN = u8MIN;\nconsole.log(u8MIN);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0425")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let initializer = source.find("u8MIN;").unwrap();
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, initializer..initializer + "u8MIN".len())
+    );
+}
+
+#[test]
 fn hover_markdown_includes_documentation() {
     let doc = DocComment {
         range: 0..1,
@@ -104,6 +122,36 @@ fn hover_markdown_includes_documentation() {
     let markdown = hover_markdown("greet", "(name: string) => void", None, Some(&doc));
     assert!(markdown.starts_with("Greets the caller."));
     assert!(markdown.contains("```tyrus\ngreet: (name: string) => void\n```"));
+}
+
+#[test]
+fn parse_decimal_builtin_has_completion_hover_and_signature_metadata() {
+    use crate::backend::global_builtin_call_signature;
+    use crate::completion::global_builtin_completion_items;
+    use crate::server::global_builtin_hover_at;
+
+    let completion = global_builtin_completion_items()
+        .into_iter()
+        .find(|item| item.label == "parseDecimal")
+        .unwrap();
+    assert_eq!(
+        completion.detail.as_deref(),
+        Some("(text: string) => decimal?")
+    );
+    assert_eq!(
+        completion.insert_text.as_deref(),
+        Some("parseDecimal(${1:text})")
+    );
+    let signature = global_builtin_call_signature("parseDecimal").unwrap();
+    assert_eq!(signature.parameters, ["text"]);
+    assert_eq!(
+        signature.detail.as_deref(),
+        Some("(text: string) => decimal?")
+    );
+    let source = "const value = parseDecimal(\"19.3\");";
+    let (range, markdown) = global_builtin_hover_at(source, 18).unwrap();
+    assert_eq!(&source[range], "parseDecimal");
+    assert!(markdown.contains("decimal?"));
 }
 
 #[test]
@@ -519,7 +567,7 @@ fn inferred_type_hints_only_for_omitted_annotations() {
             "boolean",
             "string[]",
             "string[]?",
-            "RegExp"
+            "Regex"
         ]
     );
     // The explicitly annotated binding gets no hint.
@@ -1215,7 +1263,7 @@ fn async_borrow_across_await_diagnostic_exposes_related_await() {
 
 #[test]
 fn async_closure_capture_diagnostic_exposes_precise_reference_and_declaration() {
-    let source = "function setup(): void {\nconst values: Set<i32> = new Set<i32>();\nconst calculate = async (): Promise<i32> => values.size;\nconsole.log(values.size);\n}\n";
+    let source = "function setup(): void {\nconst values: Set<i32> = Set<i32>();\nconst calculate = async (): Promise<i32> => values.size;\nconsole.log(values.size);\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -1392,6 +1440,154 @@ fn await_outside_async_quick_fix_adds_async_to_enclosing_function() {
 }
 
 #[test]
+fn ambiguous_result_return_offers_ok_and_err_quick_fixes() {
+    let source = "function choose(): Result<string, string> { return \"value\"; }\n";
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let diagnostic = Diagnostic::new_simple(
+        byte_range_to_lsp(source, 0..0),
+        "ambiguous Result return".to_string(),
+    );
+    let mut actions = Vec::new();
+    crate::server::push_result_variant_code_actions(&mut actions, &uri, source, &diagnostic);
+    assert_eq!(actions.len(), 2);
+    let titles: Vec<&str> = actions
+        .iter()
+        .filter_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => Some(action.title.as_str()),
+            CodeActionOrCommand::Command(_) => None,
+        })
+        .collect();
+    assert!(titles.contains(&"Return this value as `Ok(...)`"));
+    assert!(titles.contains(&"Return this value as `Err(...)`"));
+}
+
+#[test]
+fn comptime_dynamic_value_publishes_range_related_help_and_wrapper_fix() {
+    let source = "let dynamic: i32 = 21;\nconst result: i32 = comptime(dynamic + 1);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == tyrus_core::comptime::NON_CONSTANT)
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let dynamic_use = source.rfind("dynamic").unwrap();
+    assert_eq!(diagnostic.range, dynamic_use..dynamic_use + "dynamic".len());
+    assert!(!diagnostic.related.is_empty());
+    assert!(!diagnostic.help.is_empty());
+
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, diagnostic.range.clone())
+    );
+    assert!(lsp_diagnostic
+        .related_information
+        .as_ref()
+        .is_some_and(|related| !related.is_empty()));
+    let mut actions = Vec::new();
+    crate::server::push_remove_comptime_wrapper_code_action(
+        &mut actions,
+        &uri,
+        source,
+        &lsp_diagnostic,
+    );
+    let [CodeActionOrCommand::CodeAction(action)] = actions.as_slice() else {
+        panic!("expected one comptime code action");
+    };
+    assert_eq!(action.title, "Evaluate this expression at runtime");
+    let edits = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("expected wrapper edits");
+    assert_eq!(edits.len(), 2);
+    assert_eq!(
+        edits[0].range,
+        byte_range_to_lsp(
+            source,
+            source.find("comptime(").unwrap()
+                ..source.find("comptime(").unwrap() + "comptime(".len()
+        )
+    );
+    let closing = source.rfind(')').unwrap();
+    assert_eq!(
+        edits[1].range,
+        byte_range_to_lsp(source, closing..closing + 1)
+    );
+    assert!(edits.iter().all(|edit| edit.new_text.is_empty()));
+}
+
+#[test]
+fn comptime_evaluation_failure_publishes_the_cause_range_related_info_and_help() {
+    let source = "const result: i32 = comptime(42 / 0);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == tyrus_core::comptime::UNSUPPORTED_VALUE)
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let zero = source.rfind('0').unwrap();
+    assert_eq!(diagnostic.range, zero..zero + 1);
+    assert!(diagnostic.message.contains("division by zero"));
+    assert!(diagnostic
+        .related
+        .iter()
+        .any(|related| related.message.contains("wrapper")));
+    assert!(diagnostic.help.iter().any(|help| help.contains("non-zero")));
+
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, zero..zero + 1)
+    );
+    assert!(lsp_diagnostic
+        .related_information
+        .as_ref()
+        .is_some_and(|related| !related.is_empty()));
+}
+
+#[test]
+fn comptime_hover_shows_the_evaluated_type_and_bounded_value() {
+    let source = "comptime function build(): i32[] { return [20, 22]; }\nconst result: i32[] = comptime(build());\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:#?}",
+        analysis.diagnostics
+    );
+    let start = source.rfind("comptime").unwrap();
+    let (range, markdown) =
+        crate::positions::comptime_hover_at(&analysis, start + 2).expect("expected comptime hover");
+    assert_eq!(range, start..start + "comptime".len());
+    assert!(markdown.contains("Evaluated at compile time."));
+    assert!(markdown.contains("```tyrus\ni32[]\n```"), "{markdown}");
+    assert!(markdown.contains("Value: `[20, 22]`"));
+    assert!(
+        crate::positions::comptime_hover_at(&analysis, source.rfind("build").unwrap()).is_none()
+    );
+}
+
+#[test]
+fn comptime_hover_truncates_large_values() {
+    let value = "a".repeat(200);
+    let source = format!("const result: string = comptime(\"{value}\");\n");
+    let analysis = analyze(&source);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:#?}",
+        analysis.diagnostics
+    );
+    let start = source.find("comptime").unwrap();
+    let (_, markdown) =
+        crate::positions::comptime_hover_at(&analysis, start).expect("expected comptime hover");
+    assert!(markdown.contains('…'), "{markdown}");
+    assert!(markdown.chars().count() < 180, "{markdown}");
+}
+
+#[test]
 fn unhandled_validation_error_offers_catch_and_propagation_quick_fixes() {
     let source = "const accept = (@min(18) age: i32): void => {};\nconst run = (age: i32): void => {\n    accept(age);\n};\n";
     let analysis = analyze(source);
@@ -1564,6 +1760,30 @@ fn lint_rule_without_fix_offers_no_quick_fix() {
         .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
     let lsp = lint_diagnostic_to_lsp(source, lint);
     assert!(crate::server::matching_lint_fix(&diagnostics, source, &lsp).is_none());
+}
+
+#[test]
+fn optional_presence_comparison_offers_a_quick_fix() {
+    let source = "const check = (value: string?): boolean => value === None;\n";
+    let none_start = source.find("None").unwrap();
+    let range = byte_range_to_lsp(source, none_start..none_start + 4);
+    let edit = crate::server::optional_presence_comparison_edit(source, range)
+        .expect("expected optional comparison quick fix");
+    assert_eq!(edit.new_text, "!value");
+    assert_eq!(
+        edit.range,
+        byte_range_to_lsp(
+            source,
+            source.find("value === None").unwrap()..source.find("None").unwrap() + 4
+        )
+    );
+
+    let source = "const check = (value: string?): boolean => None !== value;\n";
+    let none_start = source.find("None").unwrap();
+    let range = byte_range_to_lsp(source, none_start..none_start + 4);
+    let edit = crate::server::optional_presence_comparison_edit(source, range)
+        .expect("expected reversed optional comparison quick fix");
+    assert_eq!(edit.new_text, "value");
 }
 
 #[test]
@@ -1762,6 +1982,127 @@ fn offers_no_surface_on_a_mixed_tuple() {
 }
 
 #[test]
+fn completes_segment_tree_lazy_methods() {
+    let items = member_completion_items_for_type(&Type::SegmentTreeLazy).unwrap();
+    let update_range = items
+        .iter()
+        .find(|item| item.label == "updateRange")
+        .unwrap();
+    assert_eq!(
+        update_range.detail.as_deref(),
+        Some("(from: usize, to: usize, delta: i32) => void")
+    );
+    assert_eq!(
+        update_range.insert_text.as_deref(),
+        Some("updateRange(${1:from}, ${2:to}, ${3:delta})")
+    );
+    assert!(items.iter().any(|item| item.label == "query"));
+    assert!(items.iter().any(|item| item.label == "len"));
+    assert!(items.iter().any(|item| item.label == "isEmpty"));
+}
+
+#[test]
+fn completes_sparse_table_methods() {
+    let items = member_completion_items_for_type(&Type::SparseTable).unwrap();
+    let query = items.iter().find(|item| item.label == "query").unwrap();
+    assert_eq!(
+        query.detail.as_deref(),
+        Some("(from: usize, to: usize) => i32")
+    );
+    assert_eq!(
+        query.insert_text.as_deref(),
+        Some("query(${1:from}, ${2:to})")
+    );
+    assert!(items.iter().any(|item| item.label == "len"));
+    assert!(items.iter().any(|item| item.label == "isEmpty"));
+    assert!(!items.iter().any(|item| item.label == "update"));
+}
+
+#[test]
+fn completes_trie_methods() {
+    let items = member_completion_items_for_type(&Type::Trie).unwrap();
+    let insert = items.iter().find(|item| item.label == "insert").unwrap();
+    assert_eq!(insert.detail.as_deref(), Some("(word: string) => void"));
+    assert_eq!(insert.insert_text.as_deref(), Some("insert(${1:word})"));
+    let starts_with = items
+        .iter()
+        .find(|item| item.label == "startsWith")
+        .unwrap();
+    assert_eq!(
+        starts_with.detail.as_deref(),
+        Some("(prefix: string) => boolean")
+    );
+    assert_eq!(
+        starts_with.insert_text.as_deref(),
+        Some("startsWith(${1:prefix})")
+    );
+    assert!(items.iter().any(|item| item.label == "search"));
+    assert!(items.iter().any(|item| item.label == "len"));
+    assert!(items.iter().any(|item| item.label == "isEmpty"));
+    assert!(items.iter().any(|item| item.label == "clear"));
+}
+
+#[test]
+fn completes_suffix_tree_methods() {
+    let items = member_completion_items_for_type(&Type::SuffixTree).unwrap();
+    let get_suffix_array = items
+        .iter()
+        .find(|item| item.label == "getSuffixArray")
+        .unwrap();
+    assert_eq!(get_suffix_array.detail.as_deref(), Some("() => usize[]"));
+    assert_eq!(
+        get_suffix_array.insert_text.as_deref(),
+        Some("getSuffixArray()")
+    );
+    assert_eq!(items.len(), 1);
+}
+
+#[test]
+fn completes_lca_methods() {
+    let items = member_completion_items_for_type(&Type::Lca).unwrap();
+    let query = items.iter().find(|item| item.label == "query").unwrap();
+    assert_eq!(
+        query.detail.as_deref(),
+        Some("(u: usize, v: usize) => usize")
+    );
+    assert_eq!(query.insert_text.as_deref(), Some("query(${1:u}, ${2:v})"));
+    assert_eq!(items.len(), 1);
+}
+
+#[test]
+fn completes_hld_methods() {
+    let items = member_completion_items_for_type(&Type::Hld).unwrap();
+    let query_path = items.iter().find(|item| item.label == "queryPath").unwrap();
+    assert_eq!(
+        query_path.detail.as_deref(),
+        Some("(u: usize, v: usize) => [usize, usize][]")
+    );
+    assert_eq!(
+        query_path.insert_text.as_deref(),
+        Some("queryPath(${1:u}, ${2:v})")
+    );
+    let position = items.iter().find(|item| item.label == "position").unwrap();
+    assert_eq!(position.detail.as_deref(), Some("(v: usize) => usize"));
+    assert_eq!(position.insert_text.as_deref(), Some("position(${1:v})"));
+    let head = items.iter().find(|item| item.label == "head").unwrap();
+    assert_eq!(head.detail.as_deref(), Some("(v: usize) => usize"));
+    assert_eq!(head.insert_text.as_deref(), Some("head(${1:v})"));
+    assert_eq!(items.len(), 3);
+}
+
+#[test]
+fn completes_centroid_methods() {
+    let items = member_completion_items_for_type(&Type::Centroid).unwrap();
+    let parent_of = items.iter().find(|item| item.label == "parentOf").unwrap();
+    assert_eq!(parent_of.detail.as_deref(), Some("(v: usize) => usize?"));
+    assert_eq!(parent_of.insert_text.as_deref(), Some("parentOf(${1:v})"));
+    let depth = items.iter().find(|item| item.label == "depth").unwrap();
+    assert_eq!(depth.detail.as_deref(), Some("(v: usize) => usize"));
+    assert_eq!(depth.insert_text.as_deref(), Some("depth(${1:v})"));
+    assert_eq!(items.len(), 2);
+}
+
+#[test]
 fn completes_array_static_methods() {
     let source = "const result = Array.";
     let analysis = analyze(source);
@@ -1833,7 +2174,7 @@ fn completes_string_members() {
     let match_item = items.iter().find(|item| item.label == "match").unwrap();
     assert_eq!(
         match_item.detail.as_deref(),
-        Some("(pattern: RegExp) => string[]?")
+        Some("(pattern: Regex) => string[]?")
     );
     assert_eq!(
         match_item.insert_text.as_deref(),
@@ -1842,7 +2183,7 @@ fn completes_string_members() {
     let split = items.iter().find(|item| item.label == "split").unwrap();
     assert_eq!(
         split.detail.as_deref(),
-        Some("(separator: string | RegExp) => string[]")
+        Some("(separator: string | Regex) => string[]")
     );
 }
 
@@ -1880,7 +2221,7 @@ fn member_completion_does_not_fall_back_to_globals_for_dangling_dot() {
 #[test]
 fn member_completion_offers_regexp_members() {
     let source = r#"
-        const pattern: RegExp = /tyrus/i;
+        const pattern: Regex = /tyrus/i;
 
         console.log(pattern.
     "#;
@@ -1907,7 +2248,7 @@ fn completes_keywords_literals_and_types() {
         "readonly",
         "of",
         "new",
-        "null",
+        "None",
         "true",
         "async",
         "await",
@@ -1963,9 +2304,13 @@ fn completes_keywords_literals_and_types() {
 
     let source = r#"
         interface User { name: string; }
-        type Result = { ok: true } | { ok: false };
     "#;
     let types = type_completion_items(source);
+    let result = types.iter().find(|item| item.label == "Result").unwrap();
+    assert_eq!(
+        result.detail.as_deref(),
+        Some("success-or-error result type")
+    );
     for expected in [
         "i32",
         "i128",
@@ -1973,6 +2318,7 @@ fn completes_keywords_literals_and_types() {
         "u64",
         "u128",
         "f128",
+        "decimal",
         "string",
         "unknown",
         "never",
@@ -2000,6 +2346,17 @@ fn native_promise_hover_describes_current_support() {
     assert!(markdown.contains("Promise<T>"));
     assert!(markdown.contains("native asynchronous result type"));
     assert!(markdown.contains("failure propagation"));
+}
+
+#[test]
+fn result_hover_describes_success_and_error_payloads() {
+    let source = "const value: Result<i32, string> = load();\n";
+    let offset = source.find("Result").unwrap();
+    let (range, markdown) = crate::server::native_promise_hover_at(source, offset).unwrap();
+    assert_eq!(range, offset..offset + "Result".len());
+    assert!(markdown.contains("Result<T, E>"));
+    assert!(markdown.contains("success value"));
+    assert!(markdown.contains("`match`"));
 }
 
 #[test]
@@ -2200,6 +2557,28 @@ fn exposes_native_module_signatures() {
     assert!(native_import_type("tyrus:http", "serve").is_none());
     assert!(native_import_detail("tyrus:http", "serve").is_none());
     assert_eq!(
+        native_import_type("tyrus:net", "ping").unwrap().to_string(),
+        "(string, u64?) => Promise<u64>"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:net", "UdpSocket"),
+        Some("type UdpSocket")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:net", "ping"),
+        Some("(address: string, timeoutMs?: u64) => Promise<u64> throws NetError")
+    );
+    assert_eq!(
+        crate::native::native_parameter_names("tyrus:net", "ping"),
+        Some(vec!["address".to_string(), "timeoutMs".to_string()])
+    );
+    assert_eq!(
+        native_import_type("tyrus:net", "NetError")
+            .unwrap()
+            .to_string(),
+        "NetError"
+    );
+    assert_eq!(
         native_import_type("tyrus:temporal", "PlainDate")
             .unwrap()
             .to_string(),
@@ -2266,10 +2645,154 @@ fn exposes_native_module_signatures() {
         native_import_detail("tyrus:utils", "figlet"),
         Some("(text: string, font?: \"standard\" | \"small\" | \"big\" | \"slant\") => string")
     );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "suffixArray")
+            .unwrap()
+            .to_string(),
+        "(string) => usize[]"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "suffixArray"),
+        Some("(text: string) => usize[] — starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)")
+    );
+    assert_eq!(
+        native_import_example("tyrus:algorithm", "suffixArray", "suffixArray").as_deref(),
+        Some("const indices: usize[] = suffixArray(\"banana\");")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "suffixTreeUkkonen")
+            .unwrap()
+            .to_string(),
+        "(string) => SuffixTree"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "suffixTreeUkkonen"),
+        Some("(text: string) => SuffixTree — suffix tree over a string built with Ukkonen's linear-time algorithm (getSuffixArray)")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "SuffixTree")
+            .unwrap()
+            .to_string(),
+        "SuffixTree"
+    );
+    assert_eq!(
+        native_import_example("tyrus:algorithm", "suffixTreeUkkonen", "suffixTreeUkkonen")
+            .as_deref(),
+        Some("const tree: SuffixTree = suffixTreeUkkonen(\"banana\");")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "lcaBinaryLifting")
+            .unwrap()
+            .to_string(),
+        "(usize[][], usize) => Lca"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "lcaBinaryLifting"),
+        Some("(adj: usize[][], root: usize) => Lca — lowest common ancestor tables built with binary lifting (query)")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "Lca")
+            .unwrap()
+            .to_string(),
+        "Lca"
+    );
+    assert_eq!(
+        native_import_example("tyrus:algorithm", "lcaBinaryLifting", "lcaBinaryLifting").as_deref(),
+        Some("const lca: Lca = lcaBinaryLifting([[1], [0, 2], [1]], 0);")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "heavyLightDecomposition")
+            .unwrap()
+            .to_string(),
+        "(usize[][], usize) => Hld"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "heavyLightDecomposition"),
+        Some("(adj: usize[][], root: usize) => Hld — heavy-light decomposition over a tree (queryPath, position, head)")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "Hld")
+            .unwrap()
+            .to_string(),
+        "Hld"
+    );
+    assert_eq!(
+        native_import_example(
+            "tyrus:algorithm",
+            "heavyLightDecomposition",
+            "heavyLightDecomposition"
+        )
+        .as_deref(),
+        Some("const hld: Hld = heavyLightDecomposition([[1], [0, 2], [1]], 0);")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "centroidDecomposition")
+            .unwrap()
+            .to_string(),
+        "(usize[][]) => Centroid"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "centroidDecomposition"),
+        Some("(adj: usize[][]) => Centroid — centroid decomposition over a tree (parentOf, depth)")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "Centroid")
+            .unwrap()
+            .to_string(),
+        "Centroid"
+    );
+    assert_eq!(
+        native_import_example(
+            "tyrus:algorithm",
+            "centroidDecomposition",
+            "centroidDecomposition"
+        )
+        .as_deref(),
+        Some("const ct: Centroid = centroidDecomposition([[1], [0, 2], [1]]);")
+    );
+    // Data-structure types resolve through the compiler's native export table
+    // (single source of truth), not the editor-specific signature map.
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "Graph")
+            .unwrap()
+            .to_string(),
+        "() => Graph"
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "UnionFind")
+            .unwrap()
+            .to_string(),
+        "(usize) => UnionFind"
+    );
     assert!(native_import_type("tyrus:cli", "missing").is_none());
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "select"));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "suffixArray" && export.kind == SymbolKind::Function));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "suffixTreeUkkonen" && export.kind == SymbolKind::Function));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "lcaBinaryLifting" && export.kind == SymbolKind::Function));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "Lca" && export.kind == SymbolKind::TypeAlias));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "heavyLightDecomposition"
+            && export.kind == SymbolKind::Function));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "Hld" && export.kind == SymbolKind::TypeAlias));
+    assert!(native_exports().iter().any(
+        |export| export.name == "centroidDecomposition" && export.kind == SymbolKind::Function
+    ));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "Centroid" && export.kind == SymbolKind::TypeAlias));
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "HttpStatus" && export.kind == SymbolKind::Enum));
@@ -2279,6 +2802,75 @@ fn exposes_native_module_signatures() {
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "HttpError" && export.kind == SymbolKind::TypeAlias));
+}
+
+// `add_import_diagnostics` treats a `tyrus:` import's object type as a usable
+// type name only when the type checker also receives its interface fields —
+// giving it just `import_types` (a bare `Type::Named("Duration")`) leaves
+// `check_type_name` with no interface to find, so the editor raised a
+// spurious E0412 on code the CLI compiles cleanly (`tyrus check` resolves
+// these fields through the same `native_export_info` data).
+#[test]
+fn temporal_object_annotation_needs_interface_fields_to_avoid_e0412() {
+    let source = r#"
+        import { Duration } from "tyrus:temporal";
+
+        const oneDay: Duration = {
+            years: 0,
+            months: 0,
+            weeks: 0,
+            days: 1,
+            hours: 0,
+            minutes: 0,
+            seconds: 0,
+            milliseconds: 0,
+            microseconds: 0,
+            nanoseconds: 0,
+        };
+    "#;
+    let import_types: HashMap<String, Type> =
+        HashMap::from([("Duration".to_string(), Type::Named("Duration".to_string()))]);
+
+    let (_, fields, _) =
+        tyrus_core::module_loader::native_export_info("tyrus:temporal", "Duration")
+            .expect("tyrus:temporal should export `Duration`");
+    let fields = fields.expect("`Duration` should carry interface fields");
+
+    // Without the fields (the pre-fix state), the annotation is unresolved.
+    let without_fields = tyrus_core::analysis::analyze_with_imports(
+        source,
+        &import_types,
+        &HashMap::new(),
+        &HashMap::new(),
+    );
+    assert!(
+        without_fields
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0412"
+                && diagnostic.message.contains("Duration")),
+        "expected E0412 without interface fields: {:#?}",
+        without_fields.diagnostics
+    );
+
+    // With the fields wired in (what the fix in add_import_diagnostics does
+    // for every `tyrus:` object export), the annotation resolves cleanly.
+    let import_interfaces: HashMap<String, Vec<Field>> =
+        HashMap::from([("Duration".to_string(), fields)]);
+    let with_fields = tyrus_core::analysis::analyze_with_imports(
+        source,
+        &import_types,
+        &import_interfaces,
+        &HashMap::new(),
+    );
+    assert!(
+        !with_fields
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0412"),
+        "unexpected E0412 with interface fields: {:#?}",
+        with_fields.diagnostics
+    );
 }
 
 #[test]
@@ -2297,6 +2889,137 @@ fn indexes_native_exports_for_auto_import() {
         import_source_for_export(None, &write_file.uri).as_deref(),
         Some("tyrus:fs")
     );
+}
+
+#[test]
+fn native_algorithm_study_result_metadata_exposes_fields() {
+    let source = "import { BubbleSortInfo, bubbleSortInfo } from \"tyrus:algorithm\";\nconst run = (): void => { const info: BubbleSortInfo = bubbleSortInfo([4, 1, 3, 2]); console.log(info.comparisonCount, info.passCount); };\n";
+    let names = ["BubbleSortInfo", "bubbleSortInfo"];
+    let mut types = std::collections::HashMap::new();
+    let mut interfaces = std::collections::HashMap::new();
+    for name in names {
+        types.insert(
+            name.to_string(),
+            native_import_type("tyrus:algorithm", name).expect("native export type"),
+        );
+        if let Some((_, Some(fields), _)) =
+            tyrus_core::module_loader::native_export_info("tyrus:algorithm", name)
+        {
+            interfaces.insert(name.to_string(), fields);
+        }
+    }
+    let analysis = tyrus_core::analysis::analyze_with_context(
+        source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&types),
+            import_interfaces: Some(&interfaces),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "analysis diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "bubbleSortInfo"),
+        Some("(values: i32[]) => BubbleSortInfo — sorted and original snapshots with deterministic Bubble Sort metrics")
+    );
+    assert!(native_exports()
+        .iter()
+        .any(|export| { export.name == "BubbleSortInfo" && export.kind == SymbolKind::Interface }));
+    assert!(!native_exports()
+        .iter()
+        .any(|export| export.name == "SortInfoMethods" || export.name == "BubbleSortInfoMethods"));
+    for (function, interface, detail, parameters) in [
+        (
+            "kmpSearchInfo",
+            "KmpSearchInfo",
+            "(text: string, pattern: string) => KmpSearchInfo — prefix-function search metrics",
+            vec!["text".to_string(), "pattern".to_string()],
+        ),
+        (
+            "zAlgorithmInfo",
+            "ZAlgorithmInfo",
+            "(input: string) => ZAlgorithmInfo — Z-table construction metrics",
+            vec!["input".to_string()],
+        ),
+        (
+            "rabinKarpInfo",
+            "RabinKarpInfo",
+            "(text: string, pattern: string) => RabinKarpInfo — rolling-hash search metrics",
+            vec!["text".to_string(), "pattern".to_string()],
+        ),
+    ] {
+        assert_eq!(
+            native_import_detail("tyrus:algorithm", function),
+            Some(detail)
+        );
+        assert_eq!(
+            native_parameter_names("tyrus:algorithm", function),
+            Some(parameters)
+        );
+        assert!(native_import_example("tyrus:algorithm", function, function).is_some());
+        assert!(native_exports()
+            .iter()
+            .any(|export| { export.name == function && export.kind == SymbolKind::Function }));
+        assert!(native_exports()
+            .iter()
+            .any(|export| { export.name == interface && export.kind == SymbolKind::Interface }));
+    }
+    assert!(native_exports().iter().any(|export| {
+        export.name == "StringSearchInfo" && export.kind == SymbolKind::Interface
+    }));
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "boyerMooreInfo"),
+        Some("(text: string, pattern: string) => BoyerMooreInfo — bad-character search metrics")
+    );
+    assert!(native_exports()
+        .iter()
+        .any(|export| { export.name == "BoyerMooreInfo" && export.kind == SymbolKind::Interface }));
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "ahoCorasickInfo"),
+        Some("(text: string, patterns: string[]) => AhoCorasickInfo — multi-pattern automaton metrics")
+    );
+    assert!(native_exports().iter().any(|export| {
+        export.name == "AhoCorasickInfo" && export.kind == SymbolKind::Interface
+    }));
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "suffixArrayInfo"),
+        Some("(text: string) => SuffixArrayInfo — deterministic suffix sorting rounds and comparison metrics")
+    );
+    assert!(native_exports().iter().any(|export| {
+        export.name == "SuffixArrayInfo" && export.kind == SymbolKind::Interface
+    }));
+
+    let invalid_source = "import { SuffixArrayInfo, suffixArrayInfo } from \"tyrus:algorithm\";\nconst run = (): void => { const info: SuffixArrayInfo = suffixArrayInfo(\"banana\"); console.log(info.unknownMetric); };\n";
+    let mut invalid_types = std::collections::HashMap::new();
+    let mut invalid_interfaces = std::collections::HashMap::new();
+    for name in ["SuffixArrayInfo", "suffixArrayInfo"] {
+        invalid_types.insert(
+            name.to_string(),
+            native_import_type("tyrus:algorithm", name).expect("native export type"),
+        );
+        if let Some((_, Some(fields), _)) =
+            tyrus_core::module_loader::native_export_info("tyrus:algorithm", name)
+        {
+            invalid_interfaces.insert(name.to_string(), fields);
+        }
+    }
+    let invalid_analysis = tyrus_core::analysis::analyze_with_context(
+        invalid_source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&invalid_types),
+            import_interfaces: Some(&invalid_interfaces),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    assert!(invalid_analysis.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == "E0609"
+            && diagnostic
+                .message
+                .contains("no field `unknownMetric` on type `SuffixArrayInfo`")
+    }));
 }
 
 #[test]
@@ -2798,6 +3521,17 @@ fn reserved_keyword_ranges_skips_member_access() {
 }
 
 #[test]
+fn comptime_keyword_ranges_marks_expressions_functions_and_arrow_declarations() {
+    let source = "comptime function build(): i32 { return 42; }\ncomptime const arrow = (): i32 => 42;\nconst result = comptime(build());\n";
+    let ranges = crate::positions::comptime_keyword_ranges(source);
+    let words = ranges
+        .iter()
+        .map(|range| &source[range.clone()])
+        .collect::<Vec<_>>();
+    assert_eq!(words, ["comptime", "comptime", "const", "comptime"]);
+}
+
+#[test]
 fn encode_semantic_tokens_delta_encodes_by_type() {
     // Two keywords on the same line: `class` (0..5) and `public` (6..12).
     let source = "class public\n";
@@ -2981,6 +3715,37 @@ fn out_of_range_integer_literal_quick_fix_widens_the_annotation() {
         edit.range,
         byte_range_to_lsp(source, annotation..annotation + 2)
     );
+}
+
+#[test]
+fn constant_integer_overflow_publishes_the_operation_range_and_widens_the_annotation() {
+    let source =
+        "const main = (): void => {\n    const numberOverflow: i32 = i32.MAX + 1;\n    console.log(numberOverflow);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0706")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let operation = source.find("i32.MAX + 1").unwrap();
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, operation..operation + "i32.MAX + 1".len())
+    );
+
+    let mut actions = Vec::new();
+    crate::server::push_widen_integer_annotation_code_action(
+        &mut actions,
+        &uri,
+        source,
+        &lsp_diagnostic,
+    );
+    let [CodeActionOrCommand::CodeAction(action)] = actions.as_slice() else {
+        panic!("expected one code action");
+    };
+    assert_eq!(action.title, "Change type annotation to `i64`");
 }
 
 #[test]

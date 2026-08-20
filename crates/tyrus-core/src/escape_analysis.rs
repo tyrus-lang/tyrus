@@ -244,17 +244,19 @@ impl Walker<'_> {
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
             | ExprKind::BoolLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Topic => {}
+
+            ExprKind::Try(inner) | ExprKind::Comptime(inner) => self.expr(inner),
+
+            // A `loop` is a block, and `break <value>` inside it can carry a
+            // binding out of the function — so its body is walked in full.
+            ExprKind::Loop { body } => self.statements(body),
 
             // Everything else is walked in full: any `Ident` reached from here
             // is a mention that escapes.
-            ExprKind::NewRegex { pattern, flags } => {
-                self.expr(pattern);
-                if let Some(flags) = flags {
-                    self.expr(flags);
-                }
-            }
             ExprKind::NewSet { initial, .. } => {
                 if let Some(initial) = initial {
                     self.expr(initial);
@@ -467,7 +469,12 @@ impl Walker<'_> {
                     self.statements(finally_body);
                 }
             }
-            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Break(value) => {
+                if let Some(value) = value {
+                    self.expr(value);
+                }
+            }
+            StmtKind::Continue => {}
         }
     }
 }
@@ -509,7 +516,7 @@ fn expression_bodies(statement: &Stmt) -> Vec<Vec<Stmt>> {
         StmtKind::ForOf { iterable, .. } => collect(iterable),
         StmtKind::ForIn { object, .. } => collect(object),
         StmtKind::Switch { expr, .. } | StmtKind::Match { expr, .. } => collect(expr),
-        StmtKind::TryCatch { .. } | StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::TryCatch { .. } | StmtKind::Break(_) | StmtKind::Continue => {}
     }
     bodies
 }
@@ -539,12 +546,11 @@ fn collect_expression_bodies(expr: &Expr, bodies: &mut Vec<Vec<Stmt>>) {
 fn child_expressions(expr: &Expr) -> Vec<&Expr> {
     let mut children: Vec<&Expr> = Vec::new();
     match expr.kind() {
-        ExprKind::NewRegex { pattern, flags } => {
-            children.push(pattern);
-            if let Some(flags) = flags {
-                children.push(flags);
-            }
-        }
+        ExprKind::DecimalLit(_) | ExprKind::None => {}
+        ExprKind::Try(inner) | ExprKind::Comptime(inner) => children.push(inner),
+        // The body is a block, not an expression: `collect_expression_bodies`
+        // reaches it through the statement walk, not through this list.
+        ExprKind::Loop { .. } => {}
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
                 children.push(initial);

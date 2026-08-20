@@ -5,10 +5,10 @@ description: Gets detailed file metadata.
 
 # metadata
 
-<SignatureBlock>metadata(path: string): Metadata throws FsError</SignatureBlock>
-
 Returns detailed metadata about a file or directory. Unlike `stat`, this
 function follows symbolic links and throws an `FsError` on failure.
+
+<SignatureBlock>metadata(path: string): Metadata throws FsError</SignatureBlock>
 
 ## Fields
 

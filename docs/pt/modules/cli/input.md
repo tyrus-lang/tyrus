@@ -7,6 +7,9 @@ description: Leia texto por tyrus:cli.
 
 `input` lê um valor de texto do terminal.
 
+<SignatureBlock>input(options: InputOptions): string</SignatureBlock>
+
+
 ```tyrus
 import { input } from "tyrus:cli";
 
@@ -15,10 +18,4 @@ const name: string = input({
     pattern: /^[a-z][a-z0-9-]*$/,
     patternMessage: "lowercase, start with a letter",
 });
-```
-
-## Assinatura
-
-```tyrus
-input(options: InputOptions): string
 ```

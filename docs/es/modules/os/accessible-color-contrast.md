@@ -7,14 +7,11 @@ description: Verifica si un par de colores de primer plano/fondo cumple las dire
 
 `accessibleColorContrast` verifica si un par de colores de primer plano/fondo cumple las directrices de contraste WCAG.
 
+<SignatureBlock>accessibleColorContrast(fg: Color, bg: Color): boolean</SignatureBlock>
+
+
+
 <!-- @include: ../../../.fragments/modules/os/usage-accessible-color-contrast.md -->
-
-## Firma
-
-```tyrus
-accessibleColorContrast(fg: Color, bg: Color): boolean
-```
-
 Devuelve si `fg`/`bg` alcanzan la proporción de contraste WCAG 2.x de `4.5:1` — el umbral AA para texto de tamaño normal. La proporción se calcula a partir de la luminancia relativa de cada color (`(L1 + 0.05) / (L2 + 0.05)`, siendo `L1` el más claro de los dos), así que cuál argumento es primer plano frente a fondo no cambia el resultado.
 
 ### Campos de Color

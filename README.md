@@ -2,7 +2,7 @@
 
 **TypeScript syntax. Rust semantics.**
 
-Tyrus is a compiled, systems programming language that combines familiar TypeScript syntax with Rust-inspired ownership and borrowing analysis, compiled to native binaries via LLVM. The current compiler does not claim the complete memory-safety guarantees of Rust.
+Tyrus is a compiled, systems programming language that combines familiar TypeScript syntax with Rust-inspired ownership and borrowing analysis, compiled to native binaries via LLVM.
 
 ---
 
@@ -22,7 +22,7 @@ Tyrus bridges the two worlds: write code that looks like TypeScript, get binarie
 |-----------|--------|
 | **No tracing garbage collector** | Generated programs use native stack storage, explicit runtime allocation and compiler-inserted cleanup; complete deterministic destruction and freedom from memory leaks are not yet guaranteed |
 | **No `undefined`** | Variables must be initialized before use — the compiler rejects uninitialized reads |
-| **No `null` literal** | Nullable values are expressed as `T?`; absence comes from optional fields, optional parameters, and external boundaries |
+| **No `null` literal** | Optional values are expressed as `T?`/`Optional<T>`; absence comes from `None`, optional fields, optional parameters, and external boundaries |
 | **Move by default** | Non-Copy types are moved on assignment; the original variable becomes invalid |
 | **Copy for primitives** | `i32`, `i64`, `f32`, `f64`, `boolean` are implicitly copied — no move semantics |
 | **Strict equality** | Uses `===` and `!==` (no implicit coercion) |
@@ -319,12 +319,24 @@ A static library written in Rust that provides the runtime services the generate
 - **HTTP routing** — `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, etc.) with native async request handling
 - **File system** — `tyrus:fs` module (`readFile`, `readFileSync`, `writeFile`, `writeFileSync`, `exists`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `stat`, `metadata`, `diskUsage`, `mime`, `chmod`, `chown`, `readlink`, `symlink`, `hardLink`, `canonicalize`, `glob`, `search`, `diff`, `atomicWrite`, `tempDir`, `tempFile`, `watch`) with recoverable `FsError`, async variants, and cross-platform path resolution
 - **Operating system** — `tyrus:os` module: system/user identification (`platform`, `arch`, `EOL`, `hostname`, `userInfo`, standard directories), hardware (`cpus`, `totalMem`, `battery`, `cpuTemp`), networking (`networkInterfaces`), notifications and desktop interaction (`notify`, `openUrl`, `trash`, clipboard), screen/session state and sleep prevention (`isDarkMode`, `terminalSize`, `preventSleep`), fonts and accessibility (`systemFonts`, `accessibleColorContrast`), and capability detection (`hasCapability`)
+- **Networking** — `tyrus:net` module: validated IP and socket addresses, system name resolution with timeouts, asynchronous TCP and UDP sockets with broadcast and TTL options, Linux ICMP `ping` and UDP/ICMP `traceroute`, and capability-gated probe errors for unavailable platforms or denied socket access
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
 - **Temporal values** — `tyrus:temporal` provides a checked-in IANA `TimeZone` enum, `Instant`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `PlainMonthDay`, `ZonedDateTime`, and `Duration` with native parsing, formatting, comparison, signed calendar arithmetic, field construction, immutable replacement, duration application and subtraction, fixed-length instant arithmetic, zoned conversion, configurable date/time differences, duration rounding with explicit calendar references, nanosecond clock arithmetic, calendar queries, fixed-unit totals, epoch conversion, and typed `TemporalError` failures
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
+
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
+- **Sorting algorithms** — `tyrus:algorithm` exposes `mergeSort`, `quickSort`, `heapSort`, `countingSort`, `radixSort`, `bucketSort`, `timSort`, `insertionSort`, `shellSort`, `selectionSort`, `bubbleSort`, and `shakerSort` for ascending `i32[]` copies; `bubbleSortInfo` returns independent original/sorted `i32[]` snapshots and deterministic comparison, swap, and pass counts through explicitly imported `BubbleSortInfo`
+- **Search and selection algorithms** — `tyrus:algorithm` exposes `quickselect`, `binarySearch`, `interpolationSearch`, and `exponentialSearch` for integer selection and ordered `i32[]` lookup
+- **Search and selection study results** — `binarySearchInfo`, `interpolationSearchInfo`, `exponentialSearchInfo`, and `quickselectInfo` return imported result interfaces with input snapshots and deterministic search, probe, range, partition, comparison, and swap metrics
+- **Graph traversal study results** — `bfsInfo`, `dfsInfo`, and `iddfsInfo` accept adjacency arrays or `Graph` and return explicitly imported `TraversalInfo`/`IddfsInfo` values with visit order, edge, frontier, depth, and iteration metrics
+- **Shortest-path study results** — `dijkstraInfo`, `aStarInfo`, `bellmanFordInfo`, `spfaInfo`, `johnsonInfo`, and `floydWarshallInfo` accept the same array or `Graph` inputs as their direct counterparts and return explicitly imported result interfaces with distances, predecessors, relaxations, queue/heuristic/pass metrics, all-pairs execution counts, and negative-cycle evidence where available
+- **Spanning-tree study results** — `kruskalInfo`, `primInfo`, `boruvkaInfo`, and `steinerTreeInfo` accept weighted arrays or `Graph` and return explicitly imported result interfaces with selected edges, weights, component, examination, union, heap, phase, terminal, and dynamic-programming metrics
+- **Flow study results** — `edmondsKarpInfo`, `dinicInfo`, `pushRelabelInfo`, `minCutInfo`, and `minCostMaxFlowInfo` return explicitly imported snapshots of flow, cuts, partitions, costs, augmentations, and algorithm-specific construction metrics
+- **Eulerian study results** — `fleuryEulerianInfo` and `hierholzerEulerianInfo` accept undirected adjacency arrays or `Graph` and return explicitly imported result interfaces with the optional path, edge counts, circuit status, bridge decisions, and stack metrics
+- **String algorithms** — `tyrus:algorithm` exposes `kmpSearch`, `zAlgorithm`, `rabinKarp`, `boyerMoore`, `ahoCorasick`, and `levenshtein` for substring matching, multi-pattern search, prefix preprocessing, and edit distance
+- **String algorithm study results** — `kmpSearchInfo`, `zAlgorithmInfo`, `rabinKarpInfo`, `boyerMooreInfo`, `ahoCorasickInfo`, `levenshteinInfo`, and `suffixArrayInfo` return explicitly imported result interfaces with input snapshots and deterministic preprocessing, comparison, transition, failure, edit-distance, and suffix-sorting metrics
 
 The runtime exposes a C ABI that the generated LLVM code links against at compile time. The runtime is statically linked into the final binary and does not use a tracing garbage collector. Generated code and runtime services currently combine stack allocation, explicit heap allocation and targeted cleanup; deterministic destruction for every resource type and a formal absence-of-leaks guarantee remain pending.
 
@@ -525,8 +537,8 @@ tyrus new <name> [--target script|cli|api]
 tyrus info          # show name, version, description, and authors
 tyrus build [--rotate-seal-key]
                    # compile the project; rotate the sealed-env key when requested
-tyrus run [--rotate-seal-key]
-                   # compile and immediately run the binary
+tyrus run [<path>] [--rotate-seal-key]
+                   # compile and run src/main.tyr, or a standalone source file
 tyrus fmt [--check] # format source files (use --check to verify without writing)
 tyrus lsp           # start the Language Server over stdio (used by editors)
 tyrus --version     # print compiler version
@@ -684,16 +696,41 @@ The Language Server is written in Rust and reuses the compiler analysis. The VS 
 | `never` | bottom type — no value can inhabit this type | ✅ |
 | `void` | no value (function return) | — |
 
-Fixed-width numeric types expose `MIN` and `MAX` constants through type-name property syntax:
+Fixed-width numeric types and `decimal` expose `MIN` and `MAX` constants through type-name property syntax:
 
 ```typescript
 const lower: i64 = i64.MIN;
 const byte: u8 = u8.MAX;
 const upper: u128 = u128.MAX;
 const largestFloat: f128 = f128.MAX;
+const largestDecimal: decimal = decimal.MAX;
 ```
 
+`parseDecimal(text)` parses a complete base-ten decimal string and returns `decimal?`; invalid text, a `d`/`D` suffix, malformed separators, or a value outside the decimal range yield absence. Integer-to-decimal casts are exact, and a decimal cast to an integer requires an integral value that fits the destination.
+
 `isize` and `usize` are as wide as a pointer on the machine the program is built for, so their bounds are not fixed by the language and they expose no `MIN` or `MAX`; use a fixed-width type when the limit itself matters.
+
+### Result values
+
+`Result<T, E>` represents either a success payload of exactly `T` or an error payload of exactly `E`. A function may return either payload directly; use `Ok(value)` or `Err(value)` when both payload types are identical. The `?` postfix extracts the success payload and returns the error from the current function when needed.
+
+```tyrus
+function loadUser(): Result<User, string> {
+    return fetchUser();
+}
+
+function render(): Result<void, string> {
+    const user = loadUser()?;
+    console.log(user.name);
+    return;
+}
+
+function explicit(): Result<string, string> {
+    return Ok("ready");
+}
+```
+
+Payload types must be exact, optional payloads such as `Result<User?, string>` are rejected, and `Result<void, E>` accepts both `return;` and `return void;`. `match` handles the success arm first and the error arm second; `if (result)` and `if (!result)` narrow those payloads in their respective branches.
 
 A `char` holds exactly one Unicode character and is never inferred: it arrives through an annotation, and the value is written as a one-character literal. Text of any other length is a `string`.
 
@@ -728,7 +765,7 @@ An integer literal must fit the type it is written against. `const byte: u8 = 30
 
 Integer operations on unsigned types use LLVM wrapping semantics. Signed debug builds keep the existing runtime overflow checks for checked operations, while release builds emit the native LLVM arithmetic directly.
 
-`console.log` prints `f128` values through a native formatter. Ordinary values use fixed decimal output, while very large values such as `f128.MIN` and `f128.MAX` use scientific notation without narrowing through `f64`. Current decimal float literals are still parsed through the `f64` literal path before contextual lowering, so use `f128.MIN`, `f128.MAX`, or explicit conversions when exact 128-bit literal precision matters.
+`console.log` prints `f128` values through a native formatter. Ordinary values use fixed decimal output, while very large values such as `f128.MIN` and `f128.MAX` use scientific notation without narrowing through `f64`. Bare decimal float literals are still parsed through the `f64` literal path before contextual lowering; use an `f128` suffix when exact 128-bit literal precision matters.
 
 ### Numeric literals
 
@@ -828,7 +865,7 @@ const class = 1;
 //    ^^^^^ error[E0003]: `class` is reserved for future use in tyrus and cannot be used as an identifier
 ```
 
-Three groups are reserved. The first is the keywords already in the language (`const`, `let`, `if`, `else`, `for`, `while`, `function`, `interface`, `type`, `enum`, `import`, `export`, `match`, `and`, `or`, `not`, the primitive type names such as `i32`/`f64`/`boolean`/`string`, and so on). The second is a set of words reserved for future language features, so that adopting them later never breaks existing code:
+Three groups are reserved. The first is the keywords already in the language (`const`, `let`, `if`, `else`, `for`, `while`, `loop`, `function`, `interface`, `type`, `enum`, `import`, `export`, `match`, `and`, `or`, `not`, the primitive type names such as `i32`/`f64`/`boolean`/`string`, and so on). The second is a set of words reserved for future language features, so that adopting them later never breaks existing code:
 
 `abstract`, `asserts`, `await`, `class`, `constructor`, `debugger`, `declare`, `delete`, `get`, `implements`, `infer`, `instanceof`, `intrinsic`, `is`, `keyof`, `module`, `namespace`, `out`, `override`, `package`, `private`, `protected`, `public`, `require`, `satisfies`, `set`, `static`, `super`, `this`, `unique`, `var`, `with`, `yield`.
 
@@ -898,6 +935,20 @@ console.log(message); // Valor: 3.14 | Codigo: 0042
 
 `.Nf` requires a float value and `0Nd` requires an integer value; a mismatch is a compile error (`E0717`) naming the required kind.
 
+### Multiline strings
+
+A string delimited by `"""` can span multiple lines while staying aligned with the surrounding code. The compiler dedents it at compile time: from every line, it strips as many leading spaces as the closing `"""` itself is indented with, and it drops a first line left blank right after the opening `"""`. The result is an ordinary `string` literal, so there is no runtime cost to writing an aligned query or template instead of one flush against the left margin.
+
+```typescript
+const query: string = """
+    SELECT id, name
+    FROM users
+    WHERE active = true
+    """;
+```
+
+The dedent margin only counts spaces; a `"""` closed on a tab-indented line measures a margin of zero, so use spaces for the indentation you want stripped.
+
 ### Comments
 
 tyrus supports TypeScript-style line and block comments. Comments are discarded by the lexer and do not affect semantic analysis or native code generation.
@@ -962,8 +1013,8 @@ Borrow a value without transferring ownership:
 // Immutable borrow — multiple allowed simultaneously
 const name: string = "tyrus";
 const r: &string = &name;
-console.log(name);  // OK — name still owns the value
-console.log(r);     // OK — reading through the borrow
+console.log(name); // OK — name still owns the value
+console.log(r); // OK — reading through the borrow
 
 // Mutable borrow — only one allowed, no other borrows may exist
 let counter: i32 = 0;
@@ -975,27 +1026,28 @@ Temporary borrows end at the end of the statement, while borrows stored in a bin
 
 ```typescript
 let name: string = "Ada";
-console.log(&name);   // temporary borrow ends here
-name = "Grace";       // OK
+console.log(&name); // temporary borrow ends here
+name = "Grace"; // OK
 
 if (true) {
     const borrowed: &string = &name;
     console.log(borrowed);
 }
-                   // stored borrow ends here
-name = "Linus";       // OK
+// stored borrow ends here
+name = "Linus"; // OK
 ```
 
 Reference lifetimes are inferred. A reference cannot outlive the value it points to, and the compiler rejects references that escape a local scope:
 
 ```typescript
 const identity = (name: &string): &string => {
-    return name;      // OK — returns a reference received from the caller
+    return name; // OK — returns a reference received from the caller
 };
 
 const bad = (): &string => {
     const name: string = "Ada";
-    return &name;     // ERROR: cannot return reference to local variable `name`
+
+    return &name; // ERROR: cannot return reference to local variable `name`
 };
 ```
 
@@ -1012,7 +1064,7 @@ Rules enforced at compile time:
 
 ### Nullable types (`T?`)
 
-`tyrus` has no `undefined`, and the `null` keyword is rejected in user code. Nullable values use `T?` or the equivalent `Optional<T>`; absence is produced by optional fields, optional parameters, and external boundaries:
+`tyrus` has no `undefined`, and the `null` keyword is rejected in user code. Optional values use `T?` or the equivalent `Optional<T>`; write `None` for explicit absence. Absence is also produced by optional fields, optional parameters, and external boundaries:
 
 ```typescript
 interface Profile {
@@ -1022,6 +1074,7 @@ interface Profile {
 const profile: Profile = {};
 const name: string? = profile.nickname; // absent optional field
 const other: string? = "hello";         // has a value
+const missing: string? = None;          // explicit absence
 
 // Nullish coalescing operator
 const value: string = name ?? "default";
@@ -1032,11 +1085,16 @@ const size: usize? = name?.length;
 if (name) {
     const present: string = name;
 }
+
+match (name) {
+    None => { console.log("missing"); }
+    present => { console.log(present); }
+}
 ```
 
 Forced unwrap (`name!`) is rejected. Check nullable values explicitly with `if (value)` before using them, or provide a fallback with `??`.
 
-`let message: string;` is valid deferred initialization, but `let message = null;` is rejected. Reading a variable before it has a value is rejected at compile time.
+`let message: string;` is valid deferred initialization, but `let message = None;` is rejected without an optional type annotation. Reading a variable before it has a value is rejected at compile time.
 
 ### Deferred initialization (`let x: T;`)
 
@@ -1090,6 +1148,37 @@ const result: i32 = double(21);
 ```
 
 Function values may capture `Copy` values from an outer scope. See [Closures](#closures) for the native representation and current ownership limitations.
+
+Functions that return `Result<T, E>` are covered in the type reference above.
+
+### Compile-time evaluation
+
+`comptime(expression)` evaluates a deterministic expression during compilation and materializes its result as an ordinary scalar or structural literal. A called function must be declared explicitly with `comptime function`, or as a `comptime const` arrow; qualified functions remain callable at runtime, and only calls wrapped in `comptime(...)` are removed from runtime execution.
+
+```tyrus
+comptime function fibonacci(index: i32): i64 {
+    let previous: i64 = 0;
+    let current: i64 = 1;
+
+    for (let position: i32 = 0; position < index; position++) {
+        const next: i64 = previous + current;
+        previous = current;
+        current = next;
+    }
+
+    return previous;
+}
+
+const fibonacci50: i64 = comptime(fibonacci(50));
+
+const main = (): void => {
+    console.log(fibonacci50); // 12586269025, with no runtime Fibonacci calculation
+};
+```
+
+Eligible code may use local mutation, conditionals, loops, recursion, `break`, `continue`, deterministic arithmetic, strings, arrays, tuples, records and enums. It cannot observe mutable external state, call ordinary or native functions, perform I/O, read time or randomness, throw or catch, use `async`/`await`, or produce closures, references, promises, regexes, `Map`, `Set` or native resources. A `comptime const` arrow may capture only compile-time constants.
+
+Each wrapper has deterministic limits of 1,000,000 steps, 256 nested calls, 65,536 structural elements and 16 MiB of temporary/materialized values. Diagnostics use stable `comptime-*` codes, preserve the wrapper and call trace as related information, and offer `Evaluate this expression at runtime` when removing the wrapper is a safe correction. Hovering the `comptime` keyword shows the evaluated type and a bounded value summary.
 
 A function can also return a function. The returned value keeps its function type, so a binding that receives it stays callable without an annotation:
 
@@ -1436,7 +1525,7 @@ const port: i64 = integer({ message: "Port?", default: 3000, min: 1, max: 65535 
 const ratio: f64 = number({ message: "Ratio?", default: 1.5 });
 ```
 
-The prompts and their return types are: `input`/`password`/`select` → `string`, `confirm` → `boolean`, `multiselect` → `string[]`, `integer` → `i64`, `number` → `f64`. Every options object requires a `message`; the rest are optional (`default`, `help`, `placeholder`, `minLength`/`maxLength`, `pattern`/`patternMessage` for `input`, `choices` for `select`/`multiselect`, `pageSize`, `min`/`max` for `integer`/`number`, `confirm`/`confirmMessage` for `password`, `yes`/`no` labels for `confirm`, `required` for `multiselect`). Validation is enforced at the prompt: `integer`/`number` reject non-numeric input and out-of-range values and re-ask until valid; `input` enforces the length bounds; `pattern` (a `RegExp`) requires the answer to match, showing `patternMessage` otherwise; `multiselect` with `required: true` needs at least one selection.
+The prompts and their return types are: `input`/`password`/`select` → `string`, `confirm` → `boolean`, `multiselect` → `string[]`, `integer` → `i64`, `number` → `f64`. Every options object requires a `message`; the rest are optional (`default`, `help`, `placeholder`, `minLength`/`maxLength`, `pattern`/`patternMessage` for `input`, `choices` for `select`/`multiselect`, `pageSize`, `min`/`max` for `integer`/`number`, `confirm`/`confirmMessage` for `password`, `yes`/`no` labels for `confirm`, `required` for `multiselect`). Validation is enforced at the prompt: `integer`/`number` reject non-numeric input and out-of-range values and re-ask until valid; `input` enforces the length bounds; `pattern` (a `Regex`) requires the answer to match, showing `patternMessage` otherwise; `multiselect` with `required: true` needs at least one selection.
 
 `confirm` renders as an arrow-navigable Yes/No selection (relabel with `yes`/`no`, e.g. `yes: "Sim", no: "Não"`); `default: true` starts the cursor on the affirmative option. `password` masks input with `*`, and `confirm: true` asks a second time to verify (customizable with `confirmMessage`).
 
@@ -1687,7 +1776,7 @@ interface UserMethods at AgedUser {
 }
 
 const ageText = (user: AgedUser): string => user.age.toString();
-interface UserText at AgedUser { ageText; }
+interface UserText at AgedUser { ageText }
 
 const user: AgedUser = { id: 1, name: "Ada", age: 21, active: true };
 console.log(user.isAdult()); // true
@@ -1802,7 +1891,7 @@ When the keys are open (`Record<string, T>` instead of a literal-key union), the
 
 | Operation | What it does | Result |
 |-----------|--------------|--------|
-| `m["k"]` | Read the value at a key. | `T?` (`null` when absent) |
+| `m["k"]` | Read the value at a key. | `T?` (`None` when absent) |
 | `m["k"] = v` | Insert or overwrite an entry. | — |
 | `m.size` | Number of entries. | `usize` |
 | `m.has("k")` | Whether the key is present. | `boolean` |
@@ -1836,14 +1925,15 @@ for (const item of stock.keys()) {
 
 | Operation | What it does | Result |
 |-----------|--------------|--------|
-| `new Set<T>()` / `new Set([...])` | Create an empty set or one seeded from an array (duplicates dropped). | `Set<T>` |
+| `let s: Set<T>;` | Declare an empty set — the annotation is the construction, so no initializer is needed. | `Set<T>` |
+| `Set<T>()` / `Set([...])` | Create an empty set, or one seeded from an array (duplicates dropped). The type argument may be omitted whenever the annotation or the elements supply the type. | `Set<T>` |
 | `s.add(v)` | Add a value (ignored if already present). | `Set<T>` |
 | `s.has(v)` / `s.delete(v)` | Test or remove membership. | `boolean` |
 | `s.size` | Number of elements. | `usize` |
 | `s.values()` | The elements, in insertion order. | `T[]` |
 
 ```typescript
-let seen: Set<i32> = new Set([1, 2, 2, 3]);
+let seen: Set<i32> = Set([1, 2, 2, 3]);
 seen.add(4);
 console.log(seen.size);       // 4
 console.log(seen.has(2));     // true
@@ -1856,15 +1946,17 @@ for (const value of seen) {
 
 | Operation | What it does | Result |
 |-----------|--------------|--------|
-| `new Map<K, V>()` / `new Map([[k, v], ...])` | Create an empty map or one seeded from entry pairs. | `Map<K, V>` |
+| `let m: Map<K, V>;` | Declare an empty map — the annotation is the construction, so no initializer is needed. | `Map<K, V>` |
+| `Map<K, V>()` / `Map([[k, v], ...])` | Create an empty map, or one seeded from entry pairs. The type arguments may be omitted whenever the annotation or the entries supply the types. | `Map<K, V>` |
 | `m.set(k, v)` | Insert or overwrite an entry. | `Map<K, V>` |
-| `m.get(k)` | Read a value. | `V?` (`null` when absent) |
+| `m.get(k)` | Read a value. | `V?` (`None` when absent) |
+| `m.getOrInsert(k, v)` | Return a mutable reference to the value, inserting `v` only when the key is absent. The fallback is lazy. | `&mut V` |
 | `m.has(k)` / `m.delete(k)` | Test or remove a key. | `boolean` |
 | `m.size` | Number of entries. | `usize` |
 | `m.keys()` / `m.values()` / `m.entries()` | Keys, values, or `[key, value]` pairs, in insertion order. | `K[]` / `V[]` / `[K, V][]` |
 
 ```typescript
-let scores: Map<string, i32> = new Map<string, i32>();
+let scores: Map<string, i32> = Map();
 scores.set("ada", 10);
 scores.set("linus", 20);
 
@@ -1877,9 +1969,12 @@ for (const entry of scores) {
 }
 
 // Keys are not limited to strings.
-let byId: Map<i32, string> = new Map<i32, string>();
+let byId: Map<i32, string> = Map<i32, string>();
 byId.set(7, "seven");
 console.log(byId.get(7) ?? "missing");
+
+const visits = byId.getOrInsert(8, "new");
+// The fallback expression is evaluated only when key 8 is absent.
 ```
 
 ### Validator Decorations
@@ -2135,9 +2230,9 @@ interface StringRules {
 | `@startsWith(string)` | string | `value must start with <string>` |
 | `@endsWith(string)` | string | `value must end with <string>` |
 | `@includes(string)` | string | `value must include <string>` |
-| `@regex(RegExp, string?)` | string | `value must match <pattern>` |
+| `@regex(Regex, string?)` | string | `value must match <pattern>` |
 
-`@regex(/pattern/flags)` uses a native regular expression engine with predictable performance. Regex literals are part of the tyrus language and use TypeScript-style `/pattern/flags` syntax; their type is `RegExp`. Supported flags are `i`, `m`, `s`, and `x`; unsupported JavaScript flags are rejected by the compiler. Common JavaScript-style regular expression constructs are supported, including anchors, character classes, groups, alternation, and quantifiers. Look-ahead, look-behind, and backreferences are intentionally not supported.
+`@regex(/pattern/flags)` uses a native regular expression engine with predictable performance. Regex literals are part of the tyrus language and use `/pattern/flags` syntax; their type is `Regex`. Supported flags are `i`, `m`, `s`, and `x`; unsupported flags are rejected by the compiler. Common regular expression constructs are supported, including anchors, character classes, groups, alternation, and quantifiers. Look-ahead, look-behind, and backreferences are intentionally not supported.
 
 #### String format validators
 
@@ -2339,36 +2434,29 @@ Enums are validated for safety:
 `console.log` prints an enum directly by its underlying value, just like TypeScript, so no cast is needed for output:
 
 ```typescript
-console.log(Role.Admin); // prints: admin
+console.log(Role.Admin); // admin
 const name: string = Role.Admin as string; // explicit cast to use as a string
 ```
 
-### RegExp
+### Regex
 
-`RegExp` is a native tyrus type for regular expressions. It keeps the familiar TypeScript syntax while using a native regular expression engine in the runtime, so matching is native, deterministic, and does not depend on JavaScript or Node.js.
+`Regex` is a native tyrus type for regular expressions. It uses `/pattern/flags` literals and native, deterministic matching.
 
 ```typescript
-const regex: RegExp = /hello world/i;
-const literal: RegExp = /^[a-z0-9-]+$/;
-const dynamic: RegExp = new RegExp("^[a-z0-9-]+$", "i");
+const regex: Regex = /hello world/i;
+const literal: Regex = /^[a-z0-9-]+$/;
 ```
 
 #### Construction
 
 | Syntax | Description |
 |--------|-------------|
-| `/pattern/flags` | RegExp literal with compile-time pattern and flags |
-| `new RegExp(pattern: string)` | Runtime constructor with no flags |
-| `new RegExp(pattern: string, flags: string)` | Runtime constructor with flags |
+| `/pattern/flags` | Regex literal with compile-time pattern and flags |
 
-`new RegExp(...)` accepts string expressions only. Literal constructor arguments are validated during type checking; dynamic values are validated by the native runtime before use.
+Patterns and flags are validated during type checking. `new` is not part of Regex construction.
 
 ```typescript
-const slugLiteral: RegExp = /^[a-z0-9-]+$/i;
-
-const source: string = "^[a-z0-9-]+$";
-const flags: string = "i";
-const slugDynamic: RegExp = new RegExp(source, flags);
+const slugLiteral: Regex = /^[a-z0-9-]+$/i;
 ```
 
 #### Flags
@@ -2380,11 +2468,10 @@ const slugDynamic: RegExp = new RegExp(source, flags);
 | `s` | `dotAll` | `.` also matches newlines |
 | `x` | none | Extended/free-spacing mode |
 
-Unsupported flags are compile-time errors when written literally and runtime errors when supplied dynamically:
+Unsupported flags are compile-time errors:
 
 ```typescript
-const invalidLiteral: RegExp = /test/g;          // error E0309
-const invalidDynamic: RegExp = new RegExp("test", "g"); // error E0309
+const invalidLiteral: Regex = /test/g; // error E0309
 ```
 
 The `g`, `u`, `y`, and `d` flags are intentionally not supported. Global matching is explicit through `execAll()` and `matchAll()` instead of implicit stateful `lastIndex` mutation.
@@ -2405,7 +2492,7 @@ The `g`, `u`, `y`, and `d` flags are intentionally not supported. Global matchin
 | `lastIndex` | `i32` | Always `0` (immutable — no global state) |
 
 ```typescript
-const email: RegExp = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/i;
+const email: Regex = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/i;
 
 console.log(email.source);
 console.log(email.flags);
@@ -2413,19 +2500,19 @@ console.log(email.ignoreCase);
 console.log(email.lastIndex); // 0
 ```
 
-#### Methods — `RegExp`
+#### Methods — `Regex`
 
 | Signature | Returns | Description |
 |-----------|---------|-------------|
 | `test(str: string)` | `boolean` | Whether the pattern matches anywhere in `str` |
-| `exec(str: string)` | `string[]?` | First match as `[fullMatch, ...captures]`, or `null` if none |
-| `execAll(str: string)` | `string[][]?` | All non-overlapping matches as an array of match arrays, or `null` if none |
+| `exec(str: string)` | `string[]?` | First match as `[fullMatch, ...captures]`, or `None` if none |
+| `execAll(str: string)` | `string[][]?` | All non-overlapping matches as an array of match arrays, or `None` if none |
 | `toString()` | `string` | String representation of the regex pattern |
 
 `exec()` returns `string[]?` because matching can fail. The returned array contains the full match at index `0`, followed by capture groups.
 
 ```typescript
-const email: RegExp = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
+const email: Regex = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
 const result: string[]? = email.exec("hello@example.com");
 
 if (result) {
@@ -2457,15 +2544,15 @@ if (words) {
 }
 ```
 
-#### Methods — `String` with `RegExp`
+#### Methods — `String` with `Regex`
 
 | Signature | Returns | Description |
 |-----------|---------|-------------|
-| `.match(re: RegExp)` | `string[]?` | First match (same as `re.exec(str)`) |
-| `.matchAll(re: RegExp)` | `string[][]?` | All non-overlapping matches (same as `re.execAll(str)`) |
-| `.search(re: RegExp)` | `i32` | Start position of the first match, or `-1` if none |
-| `.replace(re: RegExp, replacement: string)` | `string` | Replace first occurrence only (no `g` flag) |
-| `.split(re: RegExp)` | `string[]` | Split the string at every match |
+| `.match(re: Regex)` | `string[]?` | First match (same as `re.exec(str)`) |
+| `.matchAll(re: Regex)` | `string[][]?` | All non-overlapping matches (same as `re.execAll(str)`) |
+| `.search(re: Regex)` | `i32` | Start position of the first match, or `-1` if none |
+| `.replace(re: Regex, replacement: string)` | `string` | Replace first occurrence only (no `g` flag) |
+| `.split(re: Regex)` | `string[]` | Split the string at every match |
 
 `replace` and `split` also accept a `string` as the first argument (falling back to the literal string runtime).
 
@@ -2487,7 +2574,7 @@ console.log(parts[0]);  // hello
 
 #### Validators
 
-Validator decorations can use `RegExp` literals through `@regex`:
+Validator decorations can use `Regex` literals through `@regex`:
 
 ```typescript
 interface UserInput {
@@ -2501,20 +2588,18 @@ The validator runs for compile-time literal validation and for emitted runtime c
 #### Diagnostics and Safety
 
 - Unsupported literal flags are reported as `E0309` at the offending flag range.
-- Constructor argument type errors are reported as `E0308`.
 - Invalid literal patterns are reported during type checking.
-- Dynamic constructor inputs are checked by the runtime before the regex is used.
 - `match()` and `exec()` return `string[]?`, so direct indexed access requires narrowing with `if (result)`.
 - Force unwrap (`result!`) is an error-prone escape hatch and is diagnosed by the language tooling; prefer presence checks.
 
 #### Limitations
 
-tyrus does not aim to be a byte-for-byte clone of JavaScript `RegExp`. Current intentional differences:
+Regex values are immutable. Current intentional differences:
 
 - No mutable `lastIndex`.
 - No `g`, `u`, `y`, or `d` flags.
 - No well-known symbol hooks such as `[Symbol.match]`.
-- No `RegExpExecArray` object with `.index`, `.input`, or `.groups`; matches are represented as arrays of strings.
+- No match-result object with `.index`, `.input`, or `.groups`; matches are represented as arrays of strings.
 - Look-around assertions and backreferences are not supported because the runtime uses Rust `regex`.
 
 ### Arrays
@@ -2543,7 +2628,17 @@ Both `T[]` and `Array<T>` are accepted. Elements are checked against the declare
 
 Indexing with a `Range` is sugar for `.slice()`: `statuses[0..2]` is `statuses.slice(0, 2)`, `statuses[0..=1]` is inclusive of index `1`, and every open-ended form works too — `statuses[1..]`, `statuses[..1]`, `statuses[..=1]`, and the full-range `statuses[..]`. Like `.slice()` itself, this always copies into a new array — tyrus arrays have no zero-copy borrowed-slice representation yet.
 
-The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `splitAt`, `count`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sort`, `toSorted`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
+The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `first`, `last`, `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `rotate`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `splitAt`, `count`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `partition`, `windows`, `scan`, `cartesianProduct`, `transpose`, `unique`, `uniqueBy`, `groupBy`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sum`, `product`, `avg`, `sort`, `toSorted`, `sortBy`, `sortedBy`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
+
+#### Array utility benchmarks
+
+The runtime includes Criterion benchmarks for the native `unique()` and `groupBy()` paths, plus a deliberately quadratic `unique()` baseline. They measure input sizes 32, 1,024, and 16,384 using the same ABI entry points used by generated programs. Run them with:
+
+```text
+cargo bench -p tyrus-runtime --features benchmarking --bench array_utils
+```
+
+The benchmark is an engineering baseline for native throughput and allocation behavior; results depend on the host, compiler profile, and runtime environment.
 
 `count()` returns the array's length; `count(value)` counts elements equal to `value`; `count(condition)` — a plain expression referencing exactly one identifier not already declared in the current scope — is promoted to an implicit per-element condition, sugar for `count((implicitParam): boolean => condition)`, with no arrow function to write:
 
@@ -2622,7 +2717,7 @@ Array capacity cannot currently be assigned or reserved explicitly. A literal st
 
 ### Conversions and parsing
 
-Primitives convert to strings explicitly, and strings parse to numbers. `x.toString()` and `String(x)` render any numeric type, `boolean`, or `string`; parsing returns `T?` (`null` when the text does not parse), keeping tyrus null-safe instead of producing `NaN`.
+Primitives convert to strings explicitly, and strings parse to numbers. `x.toString()` and `String(x)` render any numeric type, `boolean`, or `string`; parsing returns `T?` (`None` when the text does not parse), keeping tyrus safe instead of producing `NaN`.
 
 | Function | What it does | Result |
 |----------|--------------|--------|
@@ -2636,7 +2731,7 @@ const label: string = (42).toString();     // "42"
 const flag: string = String(true);         // "true"
 const port: i64? = parseInt("8080/tcp");    // 8080 (leading integer)
 const ratio: f64? = parseFloat("3.5e2!");   // 350.0
-const strict: f64? = Number("2.5abc");      // null — whole string must parse
+const strict: f64? = Number("2.5abc");      // None — whole string must parse
 console.log(port ?? -1);
 ```
 
@@ -2728,6 +2823,8 @@ const main = (): void => {
 ### Checking and testing
 
 `tyrus check` runs the full semantic analysis — types, ownership and borrows — across every module without generating a binary, so it is the fastest way to validate a change. Any error is reported with a `rustc`-style code frame (`^^^^`), related information, and a concrete `help:` line for the common cases, and the command exits non-zero.
+
+`tyrus run <path>` compiles and executes the specified source file as a standalone entry point. This is useful for quick experiments and examples with top-level statements; without a path, `tyrus run` continues to execute `src/main.tyr`.
 
 Tests are functions annotated with `@test`. `tyrus test` runs each one in isolation and reports `ok`/`FAIL` per test, exiting non-zero if any assertion fails (`tyrus run` runs `main` and ignores tests). The built-in `assert(condition, message?)` and `assertEqual(a, b)` (for scalar values) throw on failure — the message becomes the reported reason.
 
@@ -3069,6 +3166,7 @@ if (x > 10) {
 
 // while
 let i: i32 = 0;
+
 while (i < 10) {
     i += 1;
 }
@@ -3081,6 +3179,12 @@ for (let j: i32 = 0; j < 10; j += 1) {
 
     console.log(j);
 }
+
+// loop (infinite until a break; a break with a value makes it an expression)
+const found: i32 = loop {
+    break 42;
+};
+console.log(found);
 
 // do … while
 // (pending)

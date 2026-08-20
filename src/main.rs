@@ -23,12 +23,13 @@ Usage:
                            Create a new tyrus project (prompts for name/target when omitted)
   tyrus --init              Add missing default keys to tyrus.json (keeps existing values)
   tyrus info                Show project metadata
-   tyrus build [--release] [--rotate-seal-key]
-                           Compile the project in the current directory
+   tyrus build [--release] [--rotate-seal-key] [--sandbox] [--compile-target native|wasm]
+                            Compile the project in the current directory
+                            --sandbox skips env loading (for playground use)
    tyrus check               Type-check and borrow-check the project without generating code
    tyrus test [--release]    Run every `@test` function and report pass/fail
-   tyrus run [--release] [--rotate-seal-key] [-- <args>...]
-                           Compile and run the project
+   tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]
+                           Compile and run `src/main.tyr`, or the specified file
                            arguments after `--` are passed to the program
    tyrus fmt [--check] [--stdout] [--init] [--default] [<path>...]
                            Format source files in the project
@@ -61,11 +62,16 @@ fn main() {
         }
         Some("build") => {
             let dir = env::current_dir().unwrap();
+            let compile_target = parse_compile_target(&args[2..]);
+            let sandbox = args.iter().any(|arg| arg == "--sandbox");
             cmd_build(
                 &dir,
                 args.iter().any(|arg| arg == "--release"),
                 args.iter().any(|arg| arg == "--rotate-seal-key"),
                 false,
+                None,
+                compile_target,
+                sandbox,
             );
         }
         Some("check") => {
@@ -74,7 +80,15 @@ fn main() {
         }
         Some("test") => {
             let dir = env::current_dir().unwrap();
-            let binary = cmd_build(&dir, args.iter().any(|arg| arg == "--release"), false, true);
+            let binary = cmd_build(
+                &dir,
+                args.iter().any(|arg| arg == "--release"),
+                false,
+                true,
+                None,
+                codegen::CompileTarget::Native,
+                false,
+            );
             cmd_run(&binary, &[]);
         }
         Some("info") => {
@@ -87,17 +101,19 @@ fn main() {
         }
         Some("run") => {
             let dir = env::current_dir().unwrap();
-            // Everything after `--` belongs to the program, not to `tyrus`, so
-            // the compiler's own flags are only read before that separator.
-            let separator = args.iter().position(|arg| arg == "--");
-            let tyrus_args = &args[..separator.unwrap_or(args.len())];
-            let forwarded = separator
-                .map(|index| args[index + 1..].to_vec())
-                .unwrap_or_default();
+            let compile_target = parse_compile_target(&args[2..]);
+            let (entry, release, rotate_seal_key, forwarded) = parse_run_args(&args[2..])
+                .unwrap_or_else(|error| {
+                    eprintln!("error: {error}\nRun `tyrus --help` for usage.");
+                    process::exit(1);
+                });
             let binary = cmd_build(
                 &dir,
-                tyrus_args.iter().any(|arg| arg == "--release"),
-                tyrus_args.iter().any(|arg| arg == "--rotate-seal-key"),
+                release,
+                rotate_seal_key,
+                false,
+                entry.as_deref(),
+                compile_target,
                 false,
             );
             cmd_run(&binary, &forwarded);
@@ -192,6 +208,24 @@ fn cmd_init(dir: &Path) {
         "  {} tyrus.json",
         if existed { "Updated" } else { "Created" }
     );
+}
+
+// ── compile target ────────────────────────────────────────────────────────────
+
+/// Extract `--compile-target` from CLI args. Returns `None` (native) if absent.
+fn parse_compile_target(args: &[String]) -> codegen::CompileTarget {
+    let value = args
+        .windows(2)
+        .find(|w| w[0] == "--compile-target")
+        .map(|w| w[1].as_str());
+    match value {
+        Some("wasm") => codegen::CompileTarget::Wasm,
+        Some(other) => {
+            eprintln!("error: unknown compile target `{other}` (expected `native` or `wasm`)");
+            process::exit(1);
+        }
+        None => codegen::CompileTarget::Native,
+    }
 }
 
 // ── tyrus new ──────────────────────────────────────────────────────────────────
@@ -966,11 +1000,7 @@ fn inject_test_harness(program: &mut tyrus_core::ast::Program) {
     for test in &program.tests {
         // Display the original test name, stripping the module-unique prefix
         // (`__tyrus_module_<id>_`) the loader adds.
-        let display = test
-            .strip_prefix("__tyrus_module_")
-            .and_then(|rest| rest.split_once('_'))
-            .map(|(_, name)| name)
-            .unwrap_or(test.as_str());
+        let display = tyrus_core::module_loader::original_global_name(test);
         source.push_str(&format!(
             "    try {{\n        {test}();\n        console.log(\"ok\", \"{display}\");\n    }} catch (__tyrus_error: string) {{\n        console.log(\"FAIL\", \"{display}\", __tyrus_error);\n        __tyrus_failed += 1;\n    }}\n"
         ));
@@ -999,7 +1029,15 @@ fn inject_test_harness(program: &mut tyrus_core::ast::Program) {
     program.items.push(harness);
 }
 
-fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) -> PathBuf {
+fn cmd_build(
+    dir: &Path,
+    release: bool,
+    rotate_seal_key: bool,
+    test_mode: bool,
+    entry_path: Option<&Path>,
+    compile_target: codegen::CompileTarget,
+    sandbox: bool,
+) -> PathBuf {
     // 1. Load project config
     let config = project::load_project(dir).unwrap_or_else(|e| {
         eprintln!("{e}");
@@ -1007,10 +1045,12 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) 
     });
 
     let project_name = &config.project.name;
-    let entry = dir.join("src/main.tyr");
+    let entry = entry_path
+        .map(|path| dir.join(path))
+        .unwrap_or_else(|| dir.join("src/main.tyr"));
 
     if !entry.exists() {
-        eprintln!("error: required entry file `src/main.tyr` not found");
+        eprintln!("error: entry file `{}` not found", entry.display());
         process::exit(1);
     }
 
@@ -1023,37 +1063,42 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) 
 
     // 2. Load and validate the env schema configured in tyrus.json, keeping the
     //    `.env.example` mirror in sync with the readable env file.
-    let env_schema = tyrus_env::load_env_schema(dir, &config).unwrap_or_else(|e| {
-        eprintln!("error: {e}");
-        process::exit(1);
-    });
-    let env_schema = match env_schema {
-        Some((schema, diagnostics)) => {
-            if let Err(e) = tyrus_env::sync_env_example(&schema) {
-                eprintln!(
-                    "warning: could not write `{}`: {e}",
-                    tyrus_env::example_path(&schema.file_path).display()
-                );
+    //    In sandbox mode (playground), skip env loading entirely — no .env needed.
+    let env_schema = if sandbox {
+        None
+    } else {
+        let raw = tyrus_env::load_env_schema(dir, &config).unwrap_or_else(|e| {
+            eprintln!("error: {e}");
+            process::exit(1);
+        });
+        match raw {
+            Some((schema, diagnostics)) => {
+                if let Err(e) = tyrus_env::sync_env_example(&schema) {
+                    eprintln!(
+                        "warning: could not write `{}`: {e}",
+                        tyrus_env::example_path(&schema.file_path).display()
+                    );
+                }
+                if !diagnostics.is_empty() {
+                    let rendered = diagnostics
+                        .iter()
+                        .map(|diagnostic| {
+                            tyrus_env::render_env_diagnostic(
+                                &schema.file_path,
+                                &schema.source,
+                                &schema.vars,
+                                diagnostic,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    eprintln!("{rendered}");
+                    process::exit(1);
+                }
+                Some(schema)
             }
-            if !diagnostics.is_empty() {
-                let rendered = diagnostics
-                    .iter()
-                    .map(|diagnostic| {
-                        tyrus_env::render_env_diagnostic(
-                            &schema.file_path,
-                            &schema.source,
-                            &schema.vars,
-                            diagnostic,
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                eprintln!("{rendered}");
-                process::exit(1);
-            }
-            Some(schema)
+            None => None,
         }
-        None => None,
     };
 
     let env_sealed = config
@@ -1069,8 +1114,8 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) 
     // 3. Resolve, parse and bundle the entry point and all of its modules --
     //    `load_program` already checks the entry point's `main` signature
     //    (E0580/E0601) as part of its semantic analysis.
-    let mut program =
-        module_loader::load_program(&entry, env_schema.as_ref()).unwrap_or_else(|e| {
+    let mut program = module_loader::load_program_sandboxed(&entry, env_schema.as_ref(), sandbox)
+        .unwrap_or_else(|e| {
             eprintln!("{e}");
             process::exit(1);
         });
@@ -1117,52 +1162,197 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) 
     let ll_stem = target_dir.join(project_name);
     let ll_path = format!("{}.ll", ll_stem.display());
 
-    codegen::compile_with_env_options(
+    codegen::compile_with_env_options_and_target(
         &program,
         project_name,
         &ll_stem.to_string_lossy(),
         optimized,
         env_schema.as_ref(),
         sealed_env.as_ref(),
+        compile_target,
     )
     .unwrap_or_else(|e| {
         eprintln!("error[codegen]: {e}");
         process::exit(1);
     });
 
-    // 6. clang: LLVM IR → native binary
+    // 6. Link LLVM IR to final binary
     let binary_path = target_dir.join(project_name);
 
-    let clang = find_clang();
-    let mut clang_command = process::Command::new(&clang);
-    clang_command.arg(&ll_path);
-    if optimized {
-        clang_command.args(["-O3", "-DNDEBUG"]);
-    } else {
-        clang_command.arg("-O0");
-    }
-    clang_command.arg("-lm");
-    if let Some(runtime) = find_runtime_library() {
-        clang_command.arg(runtime);
-        clang_command.args(["-lpthread", "-ldl", "-lrt", "-lutil"]);
-    }
-    compile::configure_sanitizer_linking(&mut clang_command);
-    let binary_arg = binary_path.to_string_lossy().to_string();
-    let status = clang_command
-        .args(["-o", &binary_arg])
-        .status()
-        .unwrap_or_else(|_| {
-            eprintln!("error: `{clang}` not found. Install LLVM 17 (sudo apt install clang-17).");
-            process::exit(1);
-        });
+    match compile_target {
+        codegen::CompileTarget::Native => {
+            let clang = find_clang();
+            let mut clang_command = process::Command::new(&clang);
+            clang_command.arg(&ll_path);
+            if optimized {
+                clang_command.args(["-O3", "-DNDEBUG"]);
+            } else {
+                clang_command.arg("-O0");
+            }
+            clang_command.arg("-lm");
+            if let Some(runtime) = find_runtime_library() {
+                clang_command.arg(runtime);
+                clang_command.args(["-lpthread", "-ldl", "-lrt", "-lutil"]);
+            }
+            compile::configure_sanitizer_linking(&mut clang_command);
+            let binary_arg = binary_path.to_string_lossy().to_string();
+            let status = clang_command
+                .args(["-o", &binary_arg])
+                .status()
+                .unwrap_or_else(|_| {
+                    eprintln!(
+                        "error: `{clang}` not found. Install LLVM 17 (sudo apt install clang-17)."
+                    );
+                    process::exit(1);
+                });
 
-    if !status.success() {
-        eprintln!("error: clang failed to compile the generated IR");
-        process::exit(1);
+            if !status.success() {
+                eprintln!("error: clang failed to compile the generated IR");
+                process::exit(1);
+            }
+        }
+        codegen::CompileTarget::Wasm => {
+            let obj_path = format!("{}.o", ll_stem.display());
+            let wasm_path = target_dir.join(format!("{project_name}.wasm"));
+
+            // llc: LLVM IR → WASM object file
+            let llc = find_llc();
+            let mut llc_command = process::Command::new(&llc);
+            llc_command.args(["--mtriple=wasm32-unknown-unknown", "--filetype=obj"]);
+            llc_command.arg(&ll_path);
+            llc_command.args(["-o", &obj_path]);
+            if optimized {
+                llc_command.args(["-O3"]);
+            }
+            let status = llc_command.status().unwrap_or_else(|_| {
+                eprintln!("error: `{llc}` not found. Install LLVM 17 (sudo apt install llvm-17).");
+                process::exit(1);
+            });
+            if !status.success() {
+                eprintln!("error: llc failed to compile IR to WASM object");
+                process::exit(1);
+            }
+
+            // wasm-ld: WASM object → standalone .wasm
+            let wasm_ld = find_wasm_ld();
+            let mut ld_command = process::Command::new(&wasm_ld);
+            ld_command.arg(&obj_path);
+            ld_command.arg("--no-entry");
+            // Export only what the host actually calls, and drop everything the
+            // program does not reach. `--export-dynamic` exports every symbol in
+            // the runtime, which both publishes the whole internal C ABI to the
+            // page and pins every function against garbage collection.
+            ld_command.args([
+                "--export=main",
+                "--export=tyrus_playground_stdout_ptr",
+                "--export=tyrus_playground_stdout_len",
+                "--export=tyrus_playground_stderr_ptr",
+                "--export=tyrus_playground_stderr_len",
+                "--export=tyrus_playground_clear",
+                "--gc-sections",
+                "--strip-all",
+            ]);
+            // Import memory from the host (env.memory) instead of defining it inside
+            // the module, and cap growth at the playground's advertised limits
+            // (1 MB initial / 8 MB max, matching WASM_MEMORY_PAGES_INITIAL/MAXIMUM
+            // in playground/frontend/js/worker-runtime.js). Without --import-memory,
+            // the module exports its own unbounded internal memory and the host's
+            // WebAssembly.Memory({maximum}) passed via the import object is silently
+            // ignored — Node/browser testing confirmed a module built without this
+            // flag grows past 3.9 GB on a single `memory.grow()` call with no cap.
+            //
+            // The initial size has to clear the runtime's static data, which the
+            // regex engine and the JSON parser dominate; `wasm-ld` refuses the
+            // link outright when it does not ("initial memory too small"). It is
+            // a floor, not a reservation: the heap still starts empty and grows
+            // to the same 8 MB ceiling.
+            ld_command.args([
+                "--import-memory",
+                "--initial-memory=1048576",
+                "--max-memory=8388608",
+            ]);
+            // A runtime function whose signature disagrees with the one codegen
+            // declared is otherwise only a *warning*: wasm-ld links a stub that
+            // traps on call, so the mismatch surfaces as an unexplained
+            // `unreachable` the first time a program touches that function.
+            // Failing the link instead turns a silent runtime landmine into a
+            // build error naming the exact function.
+            ld_command.arg("--fatal-warnings");
+            // The runtime imports exactly one thing from the host: the wall
+            // clock, which a WASM instance has no syscall for. Naming it in an
+            // allow-undefined file rather than passing a blanket
+            // `--allow-undefined` keeps every *other* missing symbol a link
+            // error — a runtime function that failed to build would otherwise
+            // become a silent host import that never gets supplied.
+            let undefined_path = target_dir.join("wasm-host-imports.txt");
+            if fs::write(&undefined_path, "tyrus_host_now_millis\n").is_ok() {
+                ld_command.arg(format!(
+                    "--allow-undefined-file={}",
+                    undefined_path.to_string_lossy()
+                ));
+            }
+            // Link against the WASM runtime staticlib if available.
+            if let Some(wasm_runtime) = find_wasm_runtime_library() {
+                ld_command.arg(&wasm_runtime);
+            }
+            let wasm_arg = wasm_path.to_string_lossy().to_string();
+            ld_command.args(["-o", &wasm_arg]);
+            let status = ld_command.status().unwrap_or_else(|_| {
+                eprintln!(
+                    "error: `{wasm_ld}` not found. Install LLVM 17 (sudo apt install lld-17)."
+                );
+                process::exit(1);
+            });
+            if !status.success() {
+                eprintln!("error: wasm-ld failed to link WASM object");
+                process::exit(1);
+            }
+
+            // Clean up intermediate .o file.
+            let _ = fs::remove_file(&obj_path);
+
+            return wasm_path;
+        }
     }
 
     println!("  Finished → {}", binary_path.display());
     binary_path
+}
+
+/// Parses the flags and optional standalone entry file for `tyrus run`.
+/// Everything after `--` is forwarded to the generated program.
+fn parse_run_args(args: &[String]) -> Result<(Option<PathBuf>, bool, bool, Vec<String>), String> {
+    let separator = args.iter().position(|arg| arg == "--");
+    let compiler_args = &args[..separator.unwrap_or(args.len())];
+    let forwarded = separator
+        .map(|index| args[index + 1..].to_vec())
+        .unwrap_or_default();
+    let mut entry = None;
+    let mut release = false;
+    let mut rotate_seal_key = false;
+
+    let mut skip_next = false;
+    for arg in compiler_args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        match arg.as_str() {
+            "--release" => release = true,
+            "--rotate-seal-key" => rotate_seal_key = true,
+            "--compile-target" => {
+                skip_next = true; // skip the value (e.g., "wasm")
+            }
+            "--sandbox" => {} // recognized but unused in run context
+            _ if arg.starts_with('-') => return Err(format!("unknown option `{arg}`")),
+            _ if entry.is_some() => {
+                return Err("only one standalone entry file may be specified".to_string())
+            }
+            _ => entry = Some(PathBuf::from(arg)),
+        }
+    }
+
+    Ok((entry, release, rotate_seal_key, forwarded))
 }
 
 fn find_runtime_library() -> Option<PathBuf> {
@@ -1235,6 +1425,54 @@ fn find_clang() -> String {
     "clang".to_string()
 }
 
+/// Find an available `llc` binary for WASM object compilation.
+fn find_llc() -> String {
+    for candidate in &["llc-17", "llc-16", "llc"] {
+        if process::Command::new(candidate)
+            .arg("--version")
+            .output()
+            .is_ok()
+        {
+            return candidate.to_string();
+        }
+    }
+    "llc".to_string()
+}
+
+/// Find an available `wasm-ld` binary for linking WASM objects.
+fn find_wasm_ld() -> String {
+    for candidate in &["wasm-ld-17", "wasm-ld-16", "wasm-ld"] {
+        if process::Command::new(candidate)
+            .arg("--version")
+            .output()
+            .is_ok()
+        {
+            return candidate.to_string();
+        }
+    }
+    "wasm-ld".to_string()
+}
+
+/// Find the WASM runtime staticlib for linking.
+fn find_wasm_runtime_library() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("TYRUS_WASM_RUNTIME_LIB").map(PathBuf::from) {
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    // Look relative to the tyru binary (same directory or parent target dirs).
+    let executable = std::env::current_exe().ok()?;
+    let executable_dir = executable.parent()?;
+    // Check the canonical target directory for the WASM runtime.
+    // The tyru binary is at target/{profile}/tyrus, so go up one level to target/.
+    let target_dir = executable_dir.parent()?;
+    let candidates = [
+        target_dir.join("wasm32-unknown-unknown/release/libtyrus_runtime_wasm.a"),
+        target_dir.join("wasm32-unknown-unknown/debug/libtyrus_runtime_wasm.a"),
+    ];
+    candidates.into_iter().find(|path| path.is_file())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1246,6 +1484,26 @@ mod tests {
         assert!(matches!(Target::parse("api"), Some(Target::Api)));
         assert!(Target::parse("web").is_none());
         assert_eq!(Target::Cli.as_str(), "cli");
+    }
+
+    #[test]
+    fn run_args_accept_a_standalone_entry_and_forward_program_args() {
+        let args = ["example.tyr", "--release", "--", "--verbose", "report.txt"].map(String::from);
+
+        let (entry, release, rotate_seal_key, forwarded) = parse_run_args(&args).unwrap();
+        assert_eq!(entry, Some(PathBuf::from("example.tyr")));
+        assert!(release);
+        assert!(!rotate_seal_key);
+        assert_eq!(forwarded, vec!["--verbose", "report.txt"]);
+    }
+
+    #[test]
+    fn run_args_reject_multiple_standalone_entries() {
+        let args = ["first.tyr", "second.tyr"].map(String::from);
+        assert_eq!(
+            parse_run_args(&args),
+            Err("only one standalone entry file may be specified".to_string())
+        );
     }
 
     #[test]

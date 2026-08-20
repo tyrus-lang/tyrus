@@ -7,14 +7,11 @@ description: Lee el directorio de datos del usuario mediante el módulo nativo t
 
 `dataDir` devuelve el directorio de datos estándar de la plataforma para el usuario (ej.: `~/.local/share` en Linux).
 
+<SignatureBlock>dataDir(): string</SignatureBlock>
+
+
+
 <!-- @include: ../../../.fragments/modules/os/usage-data-dir.md -->
-
-## Firma
-
-```tyrus
-dataDir(): string
-```
-
 ::: tip Nunca falla el programa
 Recurre a una cadena vacía si no puede determinarse, en lugar de abortar el programa.
 :::

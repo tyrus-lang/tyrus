@@ -7,14 +7,11 @@ description: Move a path to the platform trash or recycle bin through the native
 
 `trash` moves `path` to the platform trash/recycle bin — recoverable, unlike deleting it outright.
 
+<SignatureBlock>trash(path: string): void throws OsError</SignatureBlock>
+
+
+
 <!-- @include: ../../.fragments/modules/os/usage-trash.md -->
-
-## Signature
-
-```tyrus
-trash(path: string): void throws OsError
-```
-
 Throws `OsError` (`code: "ERR_OS_TRASH_FAILED"`) if `path` does not exist or cannot be moved to the trash.
 
 ### OsError Fields

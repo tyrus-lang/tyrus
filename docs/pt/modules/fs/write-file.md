@@ -7,20 +7,18 @@ description: Escreve arquivos UTF-8 de forma assíncrona pelo módulo nativo tyr
 
 `writeFile` escreve dados em um arquivo de forma assíncrona. Se o arquivo não existir, é criado; se existir, é sobrescrito.
 
+<SignatureBlock>writeFile(path: string, data: string): Promise&lt;void&gt; throws FsError</SignatureBlock>
+
+
+
 <!-- @include: ../../../.fragments/modules/fs/write-file/basic-usage.md -->
-
-## Assinatura
-
-```typescript
-function writeFile(path: string, data: string): Promise<void>
-    throws FsError
-```
-
 ## Tratamento de erros
 
 Se o arquivo não puder ser escrito, a promise retornada é rejeitada com um `FsError`. Trate-a com `try`/`catch`:
 
+::: danger error
 <!-- @include: ../../../.fragments/modules/fs/write-file/error-handling.md -->
+:::
 
 ## Copiar um arquivo
 

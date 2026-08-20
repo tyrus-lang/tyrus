@@ -79,6 +79,12 @@ fn rejects_cli_prompt_wrong_return_binding() {
 }
 
 #[test]
+fn rejects_mixed_typed_numeric_array_elements() {
+    let codes = error_codes("const values = [0u8, 1u16]; console.log(values);");
+    assert!(codes.contains(&"E0310"), "got {codes:?}");
+}
+
+#[test]
 fn rejects_cli_prompt_wrong_option_field_type() {
     // `pageSize` must be an integer, not a string.
     let codes = cli_error_codes(
@@ -518,11 +524,11 @@ fn rejects_semantically_invalid_programs() {
         ("const xs: i32[] = [1, 2, 3]; console.log(\"x\" in xs);", "E0308"),
         ("const r = 0..10; console.log(\"x\" in r);", "E0308"),
         (
-            "const s = new Set<string>([\"a\"]); console.log(1 in s);",
+            "const s = Set<string>([\"a\"]); console.log(1 in s);",
             "E0308",
         ),
         (
-            "const m = new Map<string, i32>(); console.log(1 in m);",
+            "const m = Map<string, i32>(); console.log(1 in m);",
             "E0308",
         ),
         // `in`: right side must be an object/array/Range/Map/Set when the left
@@ -800,6 +806,14 @@ fn rejects_wrong_map_value_type() {
 }
 
 #[test]
+fn rejects_wrong_map_get_or_insert_value_type() {
+    let codes = error_codes(
+        "const run = (): void => { let m: Map<string, i32> = Map<string, i32>(); const v = m.getOrInsert(\"key\", \"oops\"); console.log(v); };",
+    );
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}
+
+#[test]
 fn rejects_unindexed_map_read_as_non_optional() {
     // Reading `m["k"]` yields `T?`, so binding it to a non-optional `i32` fails.
     let codes = error_codes(
@@ -819,7 +833,7 @@ fn rejects_unknown_map_method() {
 #[test]
 fn rejects_wrong_set_element_type() {
     let codes = error_codes(
-        "const run = (): void => { let s: Set<i32> = new Set<i32>(); s.add(\"x\"); console.log(s.size); };",
+        "const run = (): void => { let s: Set<i32> = Set<i32>(); s.add(\"x\"); console.log(s.size); };",
     );
     assert!(codes.contains(&"E0308"), "got {codes:?}");
 }
@@ -827,7 +841,7 @@ fn rejects_wrong_set_element_type() {
 #[test]
 fn rejects_unknown_set_method() {
     let codes = error_codes(
-        "const run = (): void => { let s: Set<i32> = new Set<i32>(); console.log(s.clear()); };",
+        "const run = (): void => { let s: Set<i32> = Set<i32>(); console.log(s.clear()); };",
     );
     assert!(codes.contains(&"E0599"), "got {codes:?}");
 }
@@ -835,7 +849,7 @@ fn rejects_unknown_set_method() {
 #[test]
 fn rejects_wrong_map_key_type() {
     let codes = error_codes(
-        "const run = (): void => { let m: Map<string, i32> = new Map<string, i32>(); m.set(1, 2); console.log(m.size); };",
+        "const run = (): void => { let m: Map<string, i32> = Map<string, i32>(); m.set(1, 2); console.log(m.size); };",
     );
     assert!(codes.contains(&"E0308"), "got {codes:?}");
 }
@@ -882,6 +896,33 @@ fn rejects_bare_return_in_a_non_optional_function() {
     // returning a concrete type must return a value.
     let codes = error_codes("const f = (): i32 => { return; };");
     assert!(codes.contains(&"E0069"), "unexpected codes: {codes:?}");
+}
+
+#[test]
+fn rejects_non_exhaustive_optional_match_without_a_present_arm() {
+    let codes = error_codes(
+        r#"
+            const describe = (value: string?): void => {
+                match (value) {
+                    None => { console.log("missing"); }
+                }
+            };
+        "#,
+    );
+    assert!(codes.contains(&"E0004"), "unexpected codes: {codes:?}");
+}
+
+#[test]
+fn rejects_comparing_optional_presence_with_none() {
+    let codes = error_codes(
+        r#"
+            const check = (value: string?): boolean => value === None;
+        "#,
+    );
+    assert!(
+        codes.contains(&"optional-presence-comparison"),
+        "unexpected codes: {codes:?}"
+    );
 }
 
 #[test]
@@ -1004,6 +1045,18 @@ fn type_assertion_rejects_unrelated_types() {
     );
     assert_eq!(error_codes(r#"const wrong = true as i32;"#), vec!["E0605"]);
     assert_eq!(error_codes(r#"const wrong = 1 as boolean;"#), vec!["E0605"]);
+}
+
+#[test]
+fn type_assertion_rejects_decimal_and_binary_float_conversions() {
+    assert_eq!(
+        error_codes(r#"const value: decimal = 1d; const wrong = value as f64;"#),
+        vec!["E0605"]
+    );
+    assert_eq!(
+        error_codes(r#"const value: f64 = 1.5; const wrong = value as decimal;"#),
+        vec!["E0605"]
+    );
 }
 
 /// An interface is nominal, so a plain assignment between two interfaces with
@@ -1503,6 +1556,71 @@ fn count_implicit_condition_shadowed_by_an_outer_binding_is_a_type_mismatch_with
 }
 
 #[test]
+fn rejects_ambiguous_result_return_and_offers_explicit_variants() {
+    let source = r#"function ambiguous(): Result<string, string> { return "value"; }"#;
+    let codes = error_codes(source);
+    assert!(codes.contains(&"result-ambiguous-return"), "got: {codes:?}");
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let diagnostic = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "result-ambiguous-return")
+        .expect("expected ambiguous Result return diagnostic");
+    assert!(diagnostic.help.iter().any(|help| help.contains("Ok")));
+    assert!(diagnostic.help.iter().any(|help| help.contains("Err")));
+}
+
+#[test]
+fn rejects_optional_result_payloads() {
+    let codes = error_codes("function invalid(): Result<string?, string> { return \"x\"; }");
+    assert!(codes.contains(&"result-optional-payload"), "got: {codes:?}");
+}
+
+#[test]
+fn rejects_result_propagation_with_a_non_result_enclosing_return() {
+    let codes = error_codes(
+        "function load(): Result<i32, string> { return 1; }\nfunction invalid(): i32 {\n    let value = load()?;\n    return value;\n}",
+    );
+    assert!(
+        codes.contains(&"result-try-return-type") || codes.contains(&"result-try-non-result"),
+        "got: {codes:?}"
+    );
+}
+
+#[test]
+fn rejects_result_propagation_with_a_different_error_type() {
+    let codes = error_codes(
+        "function load(): Result<i32, string> { return 1; }\nfunction invalid(): Result<i32, boolean> { let value = load()?; return value; }",
+    );
+    assert!(
+        codes.contains(&"result-error-type-mismatch"),
+        "got: {codes:?}"
+    );
+}
+
+#[test]
+fn rejects_result_propagation_outside_a_result_function() {
+    let codes = error_codes(
+        "function load(): Result<i32, string> { return 1; }\nfunction invalid(): void { let value = load()?; }",
+    );
+    assert!(
+        codes.contains(&"result-try-return-type") || codes.contains(&"result-try-non-result"),
+        "got: {codes:?}"
+    );
+}
+
+#[test]
+fn rejects_non_exhaustive_result_match() {
+    let codes = error_codes(
+        "function invalid(result: Result<i32, string>): void { match (result) { value => { console.log(value); } } }",
+    );
+    assert!(codes.contains(&"E0004"), "got: {codes:?}");
+}
+
+#[test]
 fn count_value_form_rejects_a_mismatched_element_type() {
     let source = r#"const main = (): void => { const words: string[] = ["hello", "world"]; const bad = words.count(42); console.log(bad); };"#;
     let tokens = tyrus_core::lexer::lex(source).unwrap();
@@ -1583,4 +1701,30 @@ fn overlapping_behavior_interfaces_require_unambiguous_method_names() {
         "label",
         "the primary range must point at the ambiguous method"
     );
+}
+
+/// `Map` infers from its entries, but only when the entries agree on one key
+/// type and one value type and every one of them is a pair. Anything else has
+/// no single answer, and guessing one would silently pick a type the author
+/// never wrote — so it stays an error asking for the type arguments.
+#[test]
+fn rejects_map_entries_that_do_not_determine_one_pair_of_types() {
+    for entries in [
+        // Values disagree.
+        r#"[["a", 1], ["b", "two"]]"#,
+        // Keys disagree.
+        r#"[["a", 1], [2, 3]]"#,
+        // Not a pair.
+        r#"[["a", 1, 2]]"#,
+        // No entry to read a type from.
+        "[]",
+        // A key type a hash table cannot hold.
+        "[[[1], 2]]",
+    ] {
+        let source = format!("const main = (): void => {{ const m = Map({entries}); }};");
+        assert!(
+            error_codes(&source).contains(&"E0282"),
+            "`Map({entries})` must report E0282"
+        );
+    }
 }

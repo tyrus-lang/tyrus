@@ -33,6 +33,7 @@
 ## Arquitetura
 
 - `crates/tyrus-core`: lexer, parser, AST, análise semântica, tipos, módulos e borrow checker.
+- `crates/tyrus-decimal`: núcleo puro de aritmética decimal limitada, compartilhado entre avaliação em compilação e runtime e isolado para verificação formal.
 - `crates/tyrus-codegen`: geração de LLVM IR e código nativo.
 - `crates/tyrus-lsp`: implementação independente de editor do Language Server.
 - `editors/vscode`: cliente TypeScript do VS Code, gramática e empacotamento.
@@ -59,6 +60,9 @@
 
 - Mensagens de erro, falha de validação e abort do programa gerado devem ser escritas em **stderr** e encerrar o processo com status diferente de zero. Reserve o stdout exclusivamente para a saída normal do programa (`console.log`). O stderr também carrega a "chrome" de interação com o terminal (UI de prompts interativos, progress), não apenas erros/warnings: é dado de interface, não a saída de dados do programa. Assim o stdout permanece limpo para captura em pipe (`x=$(programa)`), seguindo a convenção de `git`/`npm`/`cargo`. Todo abort de runtime deve passar por um helper de runtime: checagens de segurança inseridas pelo compilador (overflow, divisão por zero, range de narrowing, unwrap de `null`, expoente negativo) usam `tyrus_panic`; falhas de validator decorations usam `tyrus_panic_validation`. Não emita erro de runtime via `puts`/`printf` (stdout).
 - O compilador instalado linka a staticlib canônica `target/<profile>/libtyrus_runtime.a`; em builds de desenvolvimento e testes, também reconhece a staticlib com hash produzida pelo Cargo em `target/<profile>/deps/libtyrus_runtime-*.a`. Após alterar `crates/tyrus-runtime`, use `cargo build --workspace` ou `cargo build -p tyrus-runtime` para regenerar a staticlib canônica; `cargo test --workspace` produz e valida a variante com hash. Um `cargo build` simples na raiz compila o runtime apenas como dependência `rlib`. O fluxo de instalação `scripts/tyrus` regenera e instala a staticlib explicitamente.
+- **A staticlib canônica não é invalidada por troca de branch, e é a armadilha de ambiente mais cara desta base.** Ela é produzida por um comando explícito (`scripts/tyrus` ou `cargo build -p tyrus-runtime`), não pelo fingerprint normal do Cargo, então continua no `target/` depois de um `git checkout` — e o compilador da branch nova passa a linkar o runtime da branch antiga. Se a ABI mudou entre as duas (representação de `string`, layout de array, assinatura de função nativa), o resultado é SIGSEGV, hang ou dado corrompido **longe da causa**, num teste que não tem relação com o que mudou. Foi exatamente assim que um `scripts/tyrus` na `main` quebrou com SIGSEGV depois de um trabalho de performance noutra branch: a staticlib no `target/` ainda exportava `tyrus_string_share`, que o runtime da `main` nem define.
+- Depois de qualquer troca de branch que envolva `crates/tyrus-runtime` ou `crates/tyrus-string`, regenere antes de rodar qualquer coisa: `cargo build -p tyrus-runtime` e, em seguida, `touch build.rs && cargo build` para o build script re-extrair os objetos que o JIT resolve. Para descobrir a qual branch a staticlib atual pertence, procure nela um símbolo que só existe numa delas: `nm -g target/debug/libtyrus_runtime.a | grep <símbolo>`.
+- **Um SIGSEGV, hang ou resultado absurdo logo após trocar de branch é suspeito de staticlib obsoleta até prova em contrário.** Verifique isso antes de investigar o código: o sintoma imita um bug de compilador com fidelidade suficiente para consumir uma sessão inteira de depuração no lugar errado.
 
 ## Qualidade
 

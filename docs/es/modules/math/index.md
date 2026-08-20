@@ -9,9 +9,7 @@ description: Constantes y funciones matemáticas de tyrus:math.
 
 ## Imports
 
-```tyrus
-import { PI, E, TAU } from "tyrus:math";
-```
+<SignatureBlock>import { PI, E, TAU } from "tyrus:math";</SignatureBlock>
 
 ## Elementos Exportados
 

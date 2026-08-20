@@ -9,9 +9,7 @@ description: Native HTTP APIs for tyrus services and generated API projects.
 
 ## Imports
 
-```tyrus
-import { createRouter, HttpError, HttpReply, HttpStatus } from "tyrus:http";
-```
+<SignatureBlock>import { createRouter, HttpError, HttpReply, HttpStatus } from "tyrus:http";</SignatureBlock>
 
 ## Exported Items
 

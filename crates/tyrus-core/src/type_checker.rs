@@ -15,13 +15,16 @@ use crate::validators::{
     regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
     validate_literal_value, validator_display, ValidatorDiagnosticSeverity,
 };
-use regex::Regex;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 mod count;
 mod functional_arrays;
 
 use functional_arrays::is_functional_array_method;
+
+pub use functional_arrays::is_functional_array_method as is_functional_array_method_surface;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckSeverity {
@@ -150,6 +153,12 @@ struct DiscriminantNarrowing {
     matches_in_then: bool,
 }
 
+#[derive(Debug, Clone)]
+struct ResultNarrowing {
+    name: String,
+    success_in_then: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 struct ValidatorFacts {
     numeric_min: Option<f64>,
@@ -231,10 +240,16 @@ struct Symbol {
 
 /// A construct that a `break`/`continue` could refer to. Loops are valid targets
 /// for both, `switch` is a valid `break` target, and `match` accepts neither.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum ControlContext {
     Loop,
     Switch,
+    /// A `loop` expression body, which accepts `break <value>` to produce the
+    /// loop's value. The slot accumulates the unified type of every value
+    /// break in the body; `None` means no value break has been seen yet.
+    LoopExpr {
+        value_type: Rc<RefCell<Option<Type>>>,
+    },
     /// A non-breakable branch, named for diagnostics.
     Branch(&'static str),
 }
@@ -1117,6 +1132,7 @@ impl TypeChecker {
                         let synthetic = Item::FnDecl {
                             name: format!("__tyrus_at_{name}_{}_{target_index}", method.name),
                             is_async: false,
+                            is_comptime: false,
                             type_params: method.type_params.clone(),
                             params: specialize_extension_receiver(&method.params, target),
                             ret_type: method.ret_type.clone(),
@@ -1229,6 +1245,11 @@ impl TypeChecker {
                 // `check_stmt_kind`, so its annotation needs its own name check.
                 self.check_type_name(ty, *span);
                 if let Some(value) = value {
+                    // Top-level declarations are hoisted for forward references,
+                    // but a binding must not resolve to itself while its
+                    // initializer is checked. Removing only this name preserves
+                    // valid references to declarations below it.
+                    let hoisted = self.scopes.last_mut().and_then(|scope| scope.remove(name));
                     let expected_ty =
                         (!matches!(ty, Type::Infer)).then(|| self.resolve_type_annotation(ty));
                     let actual = if matches!(ty, Type::Infer) {
@@ -1245,18 +1266,16 @@ impl TypeChecker {
                             self.validate_object_literal_decorators(&resolved_ty, fields);
                         }
                     }
-                    // The hoisting pass declared this binding with the raw
-                    // (possibly `Infer`) annotation; update it in place with the
-                    // resolved type so later references see a concrete type.
+                    // Restore the hoisted binding with the resolved type so
+                    // later references see a concrete type.
                     let array_len = self.initial_array_len(&resolved_ty, value);
-                    if let Some(scope) = self.scopes.last_mut() {
-                        if let Some(symbol) = scope.get_mut(name) {
-                            symbol.ty = ValueType::known(&resolved_ty);
-                            symbol.array_len = array_len;
-                            if matches!(actual, ValueType::Known(Type::Function { .. })) {
-                                symbol.kind = SymbolKind::Function;
-                            }
+                    if let (Some(scope), Some(mut symbol)) = (self.scopes.last_mut(), hoisted) {
+                        symbol.ty = ValueType::known(&resolved_ty);
+                        symbol.array_len = array_len;
+                        if matches!(actual, ValueType::Known(Type::Function { .. })) {
+                            symbol.kind = SymbolKind::Function;
                         }
+                        scope.insert(name.clone(), symbol);
                     }
                 }
             }
@@ -2044,6 +2063,7 @@ impl TypeChecker {
                         | "pop"
                         | "shift"
                         | "reverse"
+                        | "rotate"
                         | "fill"
                         | "copyWithin"
                         | "sort"
@@ -2354,6 +2374,7 @@ impl TypeChecker {
                         | "pop"
                         | "shift"
                         | "reverse"
+                        | "rotate"
                         | "fill"
                         | "copyWithin"
                         | "sort"
@@ -2483,11 +2504,20 @@ impl TypeChecker {
         let ty = self.resolve_type_annotation(ty);
         match &ty {
             Type::Named(name) if name == "DigestStream" => false,
+            Type::Named(name)
+                if matches!(name.as_str(), "TcpStream" | "TcpListener" | "UdpSocket") =>
+            {
+                true
+            }
             Type::Named(name) if name == "Error" => true,
             Type::Lit(_) => true,
             Type::Str => true,
             Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),
             Type::Optional(inner) => inner.is_copy() || self.async_owned_value_supported(inner),
+            Type::Result { success, error } => {
+                (success.is_copy() || self.async_owned_value_supported(success))
+                    && (error.is_copy() || self.async_owned_value_supported(error))
+            }
             Type::Union(variants) => variants
                 .iter()
                 .all(|variant| variant.is_copy() || self.async_owned_value_supported(variant)),
@@ -2504,6 +2534,7 @@ impl TypeChecker {
         match &ty {
             Type::Array(_)
             | Type::Optional(_)
+            | Type::Result { .. }
             | Type::Union(_)
             | Type::Named(_)
             | Type::Object(_) => self.async_owned_value_supported(&ty),
@@ -3125,17 +3156,114 @@ impl TypeChecker {
                             returns.push(ValueType::Known(Type::Void));
                         }
                     }
+                    (Some(Type::Result { success, error }), Some(expr)) => {
+                        if let ExprKind::FnCall {
+                            callee,
+                            args,
+                            type_args,
+                        } = expr.kind()
+                        {
+                            if matches!(callee.as_str(), "Ok" | "Err") {
+                                if !type_args.is_empty() || args.len() != 1 {
+                                    self.error(
+                                        "result-constructor-arity",
+                                        format!("`{callee}` requires exactly one payload argument"),
+                                        Some(callee),
+                                    );
+                                    return;
+                                }
+                                let actual = self.check_expr(&args[0]);
+                                let target = if callee == "Ok" {
+                                    success.as_ref()
+                                } else {
+                                    error.as_ref()
+                                };
+                                let actual_ty = value_type_to_type(&actual);
+                                let exact = actual_ty.as_ref().is_some_and(|ty| {
+                                    ty == target
+                                        || matches!(
+                                            (&actual, target),
+                                            (ValueType::IntegerLiteral, Type::I32)
+                                                | (ValueType::NegativeIntegerLiteral, Type::I32)
+                                                | (ValueType::FloatLiteral, Type::F64)
+                                        )
+                                });
+                                if !exact && !matches!(actual, ValueType::Error) {
+                                    self.error(
+                                        "E0308",
+                                        format!("`{callee}` payload must have exactly type `{target}`, found `{}`", actual.display()),
+                                        expression_subject(&args[0]),
+                                    );
+                                }
+                                return;
+                            }
+                        }
+                        let actual = self.check_expr(expr);
+                        let actual_ty = value_type_to_type(&actual);
+                        if let Some(Type::Result {
+                            success: actual_success,
+                            error: actual_error,
+                        }) = actual_ty.as_ref()
+                        {
+                            if actual_success.as_ref() == success.as_ref()
+                                && actual_error.as_ref() == error.as_ref()
+                            {
+                                return;
+                            }
+                        }
+                        let success_match = actual_ty.as_ref().is_some_and(|ty| {
+                            ty == success.as_ref()
+                                || matches!(
+                                    (&actual, success.as_ref()),
+                                    (ValueType::IntegerLiteral, Type::I32)
+                                        | (ValueType::NegativeIntegerLiteral, Type::I32)
+                                        | (ValueType::FloatLiteral, Type::F64)
+                                )
+                        });
+                        let error_match = actual_ty.as_ref().is_some_and(|ty| {
+                            ty == error.as_ref()
+                                || matches!(
+                                    (&actual, error.as_ref()),
+                                    (ValueType::IntegerLiteral, Type::I32)
+                                        | (ValueType::NegativeIntegerLiteral, Type::I32)
+                                        | (ValueType::FloatLiteral, Type::F64)
+                                )
+                        });
+                        if success_match && error_match {
+                            self.error_on_declaration_with_help(
+                                "result-ambiguous-return",
+                                format!(
+                                    "return value has type `{}` which matches both success and error in `Result<{}, {}>`",
+                                    actual.display(), success, error
+                                ),
+                                Some("return"),
+                                vec![
+                                    "mark this return as success with `Ok(...)`".to_string(),
+                                    "mark this return as error with `Err(...)`".to_string(),
+                                ],
+                            );
+                        } else if !success_match
+                            && !error_match
+                            && !matches!(actual, ValueType::Error)
+                        {
+                            self.error(
+                                "E0308",
+                                format!(
+                                    "return value `{}` does not exactly match success type `{}` or error type `{}`",
+                                    actual.display(), success, error
+                                ),
+                                Some("return"),
+                            );
+                        }
+                    }
+                    (Some(Type::Result { success, .. }), None)
+                        if matches!(success.as_ref(), Type::Void) => {}
                     (Some(expected), Some(expr)) => {
                         // Check against the declared return type so literals coerce
                         // to it (e.g. `return false` to a `false` literal member of
                         // a union), matching how variable annotations coerce.
                         let actual = self.check_expr_as(expr, &expected);
-                        let code = if self
-                            .async_function_stack
-                            .last()
-                            .copied()
-                            .unwrap_or(false)
-                        {
+                        let code = if self.async_function_stack.last().copied().unwrap_or(false) {
                             "async-return-type-mismatch"
                         } else {
                             "E0308"
@@ -3151,10 +3279,7 @@ impl TypeChecker {
                         };
                         let assignable = self.is_assignable(&expected, &actual)
                             || direct_promise_payload.is_some_and(|payload| {
-                                self.is_assignable(
-                                    &expected,
-                                    &ValueType::Known(payload.clone()),
-                                )
+                                self.is_assignable(&expected, &ValueType::Known(payload.clone()))
                             });
                         if code == "async-return-type-mismatch" && !assignable {
                             let expected_subject = expected.to_string();
@@ -3178,11 +3303,8 @@ impl TypeChecker {
                         // optional yields the absent value — tyrus has no `null`
                         // literal, so this is how absence is produced explicitly.
                         if !matches!(transparent_type(&expected), Type::Optional(_)) {
-                            let is_async = self
-                                .async_function_stack
-                                .last()
-                                .copied()
-                                .unwrap_or(false);
+                            let is_async =
+                                self.async_function_stack.last().copied().unwrap_or(false);
                             let code = if is_async {
                                 "async-return-type-mismatch"
                             } else {
@@ -3196,43 +3318,88 @@ impl TypeChecker {
                                 format!("expected return value of type `{expected}`")
                             };
                             let expected_subject = expected.to_string();
-                            self.error(code, message, is_async.then_some(expected_subject.as_str()));
+                            self.error(
+                                code,
+                                message,
+                                is_async.then_some(expected_subject.as_str()),
+                            );
                         }
                     }
                 }
             }
-            StmtKind::Break => match self.control_stack.last() {
-                Some(ControlContext::Loop | ControlContext::Switch) => {}
-                // A `break` under a non-breakable branch would otherwise target
-                // an outer loop or switch, which is too surprising to accept.
-                Some(ControlContext::Branch(kind))
-                    if self
-                        .control_stack
-                        .iter()
-                        .any(|context| {
-                            matches!(context, ControlContext::Loop | ControlContext::Switch)
+            StmtKind::Break(value) => {
+                let value_type = value.as_ref().map(|value| self.check_expr(value));
+                match self.control_stack.last() {
+                    Some(ControlContext::LoopExpr { value_type: slot }) => {
+                        if let Some((value_expr, value_ty)) =
+                            value.as_ref().zip(value_type.as_ref())
+                        {
+                            let slot = slot.clone();
+                            let slot_ty = slot.borrow().clone();
+                            match slot_ty {
+                                Some(expected) => {
+                                    self.require_assignable(
+                                        &expected,
+                                        value_ty,
+                                        "break value",
+                                        "E0308",
+                                    );
+                                }
+                                None => {
+                                    // Resolve literal breaks the way an inferred
+                                    // binding does (`break 10` widens to `i64`),
+                                    // so the loop's value type is concrete.
+                                    if let Some(ty) = infer_binding_type(value_expr, value_ty) {
+                                        *slot.borrow_mut() = Some(ty);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Some(ControlContext::Loop | ControlContext::Switch) => {
+                        if value.is_some() {
+                            self.error(
+                                "E0571",
+                                "`break` with a value can only be used inside a `loop` expression"
+                                    .to_string(),
+                                Some("break"),
+                            );
+                        }
+                    }
+                    // A `break` under a non-breakable branch would otherwise target
+                    // an outer loop or switch, which is too surprising to accept.
+                    Some(ControlContext::Branch(kind))
+                        if self.control_stack.iter().any(|context| {
+                            matches!(
+                                context,
+                                ControlContext::Loop
+                                    | ControlContext::LoopExpr { .. }
+                                    | ControlContext::Switch
+                            )
                         }) =>
-                {
-                    self.error(
-                        "E0269",
-                        format!(
-                            "`break` inside a `{kind}` arm would exit the enclosing control structure, not the `{kind}`"
-                        ),
+                    {
+                        self.error(
+                            "E0269",
+                            format!(
+                                "`break` inside a `{kind}` arm would exit the enclosing control structure, not the `{kind}`"
+                            ),
+                            Some("break"),
+                        )
+                    }
+                    _ => self.error(
+                        "E0268",
+                        "`break` outside a loop or switch".to_string(),
                         Some("break"),
-                    )
+                    ),
                 }
-                _ => self.error(
-                    "E0268",
-                    "`break` outside a loop or switch".to_string(),
-                    Some("break"),
-                ),
-            },
+            }
             StmtKind::Continue => {
-                if !self
-                    .control_stack
-                    .iter()
-                    .any(|context| matches!(context, ControlContext::Loop))
-                {
+                if !self.control_stack.iter().any(|context| {
+                    matches!(
+                        context,
+                        ControlContext::Loop | ControlContext::LoopExpr { .. }
+                    )
+                }) {
                     self.error(
                         "E0268",
                         "`continue` outside a loop".to_string(),
@@ -3313,12 +3480,10 @@ impl TypeChecker {
                     ValueType::Known(Type::Array(element)) => Some(element.as_ref().clone()),
                     // A tuple iterates its fixed positions, so only a uniform one
                     // has a single element to bind.
-                    ValueType::Known(Type::Tuple(elements)) => {
-                        match tuple_sequence(elements) {
-                            TupleSequence::Uniform { element } => Some(element),
-                            TupleSequence::Mixed { .. } | TupleSequence::Empty => None,
-                        }
-                    }
+                    ValueType::Known(Type::Tuple(elements)) => match tuple_sequence(elements) {
+                        TupleSequence::Uniform { element } => Some(element),
+                        TupleSequence::Mixed { .. } | TupleSequence::Empty => None,
+                    },
                     // Iterating a deeply readonly array or tuple yields readonly
                     // elements, keeping `readonly` transitive through `for...of`.
                     ValueType::Known(Type::Readonly(inner)) => match inner.as_ref() {
@@ -3332,7 +3497,12 @@ impl TypeChecker {
                     ValueType::Array(values) => infer_array_element_type(values),
                     // A `Set<T>` iterates its values; a `Map<K, V>` iterates its
                     // `[K, V]` entries (matching JavaScript).
-                    ValueType::Known(Type::Set(element)) => Some(element.as_ref().clone()),
+                    ValueType::Known(Type::Set(element))
+                    | ValueType::Known(Type::BinaryHeap(element))
+                    | ValueType::Known(Type::BinomialHeap(element))
+                    | ValueType::Known(Type::UnionFind(element))
+                    | ValueType::Known(Type::Counter(element))
+                    | ValueType::Known(Type::Deque(element)) => Some(element.as_ref().clone()),
                     ValueType::Known(Type::Map(key, value)) => Some(Type::Tuple(vec![
                         key.as_ref().clone(),
                         value.as_ref().clone(),
@@ -3415,11 +3585,15 @@ impl TypeChecker {
                 // A logical expression statement (`cond && effect();`) runs the
                 // right side for its short-circuit side effect, so — unlike the
                 // expression form — the right operand need not be boolean.
-                if let Expr { kind: ExprKind::BinOp {
-                    op: op @ (BinOp::And | BinOp::Or),
-                    left,
-                    right,
-                }, .. } = expr
+                if let Expr {
+                    kind:
+                        ExprKind::BinOp {
+                            op: op @ (BinOp::And | BinOp::Or),
+                            left,
+                            right,
+                        },
+                    ..
+                } = expr
                 {
                     let left_ty = self.check_expr(left);
                     if !is_optional_value(&left_ty) {
@@ -3467,10 +3641,10 @@ impl TypeChecker {
                 self.check_match_exhaustiveness(&expr_ty, arms, default.is_some());
                 self.branch_depth += 1;
                 self.control_stack.push(ControlContext::Branch("match"));
-                for arm in arms {
+                for (i, arm) in arms.iter().enumerate() {
                     self.push_scope();
                     self.check_match_pattern_support(&arm.pattern, &expr_ty);
-                    self.declare_match_bindings(&arm.pattern, &expr_ty);
+                    self.declare_match_bindings(&arm.pattern, &expr_ty, i);
                     if let Some(guard) = &arm.guard {
                         let guard_ty = self.check_expr(guard);
                         self.require_assignable(&Type::Bool, &guard_ty, "match guard", "E0308");
@@ -3491,7 +3665,11 @@ impl TypeChecker {
                 if let Some(expected) = self.try_catch_type.last().cloned() {
                     self.require_assignable(&expected, &actual, "throw", "E0308");
                 } else if let ValueType::Known(actual) = &actual {
-                    if !self.current_throws.last().is_some_and(|types| types.contains(actual)) {
+                    if !self
+                        .current_throws
+                        .last()
+                        .is_some_and(|types| types.contains(actual))
+                    {
                         self.error(
                             "unhandled-throw",
                             format!("thrown error `{actual}` must be caught or declared with `throws {actual}`"),
@@ -3552,8 +3730,14 @@ impl TypeChecker {
         let mut covered = vec![false; variants.len()];
         let mut fully_covered = false;
 
-        for arm in arms {
-            let matched = match_pattern_variant_indices(&arm.pattern, &variants);
+        for (arm_index, arm) in arms.iter().enumerate() {
+            let matched = if matches!(subject_ty, ValueType::Known(Type::Result { .. }))
+                && matches!(arm.pattern, MatchPattern::Binding(_))
+            {
+                vec![arm_index.min(1)]
+            } else {
+                match_pattern_variant_indices(&arm.pattern, &variants)
+            };
             let contributes = matched.iter().any(|index| !covered[*index]);
 
             if fully_covered || matched.is_empty() || !contributes {
@@ -3596,7 +3780,15 @@ impl TypeChecker {
 
     fn match_subject_variants(&self, subject_ty: &ValueType) -> Option<Vec<Type>> {
         match subject_ty {
+            ValueType::Known(Type::Optional(inner)) => {
+                // An optional has two matchable states: the present payload and
+                // the dedicated absence state represented by `None`.
+                Some(vec![inner.as_ref().clone(), Type::Optional(inner.clone())])
+            }
             ValueType::Known(Type::Union(variants)) => Some(variants.clone()),
+            ValueType::Known(Type::Result { success, error }) => {
+                Some(vec![success.as_ref().clone(), error.as_ref().clone()])
+            }
             ValueType::Known(Type::Named(name)) => match self.type_aliases.get(name) {
                 Some(Type::Union(variants)) => Some(variants.clone()),
                 _ => None,
@@ -3641,7 +3833,32 @@ impl TypeChecker {
             | Type::Optional(inner)
             | Type::KeyOf(inner)
             | Type::Set(inner)
+            | Type::BinaryHeap(inner)
+            | Type::BinomialHeap(inner)
+            | Type::UnionFind(inner)
+            | Type::Counter(inner)
+            | Type::Deque(inner)
+            | Type::LinkedList(inner)
+            | Type::DoubleLinkedList(inner)
+            | Type::AvlTree(inner)
+            | Type::RedBlackTree(inner)
+            | Type::SplayTree(inner)
+            | Type::Treap(inner)
+            | Type::SortedSet(inner)
+            | Type::SkipList(inner)
             | Type::Range(inner) => self.mark_type_names_used(inner),
+            Type::Result { success, error } => {
+                self.mark_type_names_used(success);
+                self.mark_type_names_used(error);
+            }
+            Type::SortedMap(key, value) => {
+                self.mark_type_names_used(key);
+                self.mark_type_names_used(value);
+            }
+            Type::Graph(node, weight) => {
+                self.mark_type_names_used(node);
+                self.mark_type_names_used(weight);
+            }
             Type::Tuple(types) | Type::Union(types) => {
                 for ty in types {
                     self.mark_type_names_used(ty);
@@ -3704,6 +3921,7 @@ impl TypeChecker {
             | Type::F32
             | Type::F64
             | Type::F128
+            | Type::Decimal
             | Type::Bool
             | Type::Char
             | Type::Regex
@@ -3712,7 +3930,19 @@ impl TypeChecker {
             | Type::Unknown
             | Type::Never
             | Type::Lit(_)
-            | Type::TypeQuery(_) => {}
+            | Type::TypeQuery(_)
+            | Type::FenwickTree
+            | Type::BubbleSort
+            | Type::SegmentTree
+            | Type::SegmentTreeLazy
+            | Type::SparseTable
+            | Type::BitSet
+            | Type::Trie
+            | Type::BloomFilter
+            | Type::SuffixTree
+            | Type::Lca
+            | Type::Hld
+            | Type::Centroid => {}
         }
     }
 
@@ -3937,6 +4167,7 @@ impl TypeChecker {
             "parseInt" => is_integer_type(target),
             // `f128` has no native parse, so it falls back to the default path.
             "parseFloat" | "Number" => matches!(target, Type::F32 | Type::F64),
+            "parseDecimal" => matches!(target, Type::Decimal),
             _ => false,
         };
         // A wrong arity is reported by the default path, which owns that error.
@@ -4011,7 +4242,7 @@ impl TypeChecker {
                 expr.span,
             )
         } else {
-            self.check_expr_inner(expr)
+            self.check_expr_inner(expr, expected)
         };
         if let (
             Expr {
@@ -4211,14 +4442,19 @@ impl TypeChecker {
         ValueType::Known(function)
     }
 
-    fn check_expr_inner(&mut self, expr: &Expr) -> ValueType {
+    fn check_expr_inner(&mut self, expr: &Expr, expected: Option<&Type>) -> ValueType {
         self.span_stack.push(expr.span);
-        let result = self.check_expr_kind(expr);
+        let result = self.check_expr_kind(expr, expected);
         self.span_stack.pop();
         result
     }
 
-    fn check_expr_kind(&mut self, expr: &Expr) -> ValueType {
+    /// `expected` is the type the surrounding context requires, when it has
+    /// one — the annotation on a binding, a parameter type, a return type. It
+    /// is only consulted by the arms that cannot type themselves without it;
+    /// everything else types bottom-up and is checked against the context by
+    /// the caller.
+    fn check_expr_kind(&mut self, expr: &Expr, expected: Option<&Type>) -> ValueType {
         // `styleText(...)` and `styleText.a.b(...)` are recognized by shape and
         // always produce a `string`; intercept before the generic call paths.
         if let Some(styled) = self.check_style_text(expr) {
@@ -4286,7 +4522,7 @@ impl TypeChecker {
                 for arg in args.iter().skip(params.len()) {
                     self.check_expr(arg);
                 }
-                ValueType::Known(ret)
+                ValueType::Known(self.resolve_type_annotation(&ret))
             }
             ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => {
                 if let ExprKind::TemplateLit(parts) = expr.kind() {
@@ -4329,25 +4565,24 @@ impl TypeChecker {
                 ValueType::Known(Type::Str)
             }
             ExprKind::RegexLit { flags, .. } => {
-                if let Err(message) = regex_runtime_pattern_with_context("", flags, "RegExp") {
+                if let Err(message) = regex_runtime_pattern_with_context("", flags, "Regex") {
                     self.error("E0309", message, None);
                 }
                 ValueType::Known(Type::Regex)
             }
-            ExprKind::NewRegex { pattern, flags } => {
-                self.check_new_regex(pattern, flags.as_deref());
-                ValueType::Known(Type::Regex)
+            ExprKind::NewSet { ty, initial } => {
+                self.check_new_set(ty.as_ref(), initial.as_deref(), expected)
             }
-            ExprKind::NewSet { ty, initial } => self.check_new_set(ty.as_ref(), initial.as_deref()),
             ExprKind::NewMap {
                 key,
                 value,
                 initial,
-            } => self.check_new_map(key.as_ref(), value.as_ref(), initial.as_deref()),
+            } => self.check_new_map(key.as_ref(), value.as_ref(), initial.as_deref(), expected),
             ExprKind::IntLit(value) if *value < 0 => ValueType::NegativeIntegerLiteral,
             ExprKind::IntLit(_) => ValueType::IntegerLiteral,
             ExprKind::UIntLit(_) => ValueType::UnsignedIntegerLiteral,
             ExprKind::FloatLit(_) => ValueType::FloatLiteral,
+            ExprKind::DecimalLit(_) => ValueType::Known(Type::Decimal),
             ExprKind::BoolLit(_) => ValueType::Known(Type::Bool),
             ExprKind::Null => {
                 self.error(
@@ -4357,6 +4592,7 @@ impl TypeChecker {
                 );
                 ValueType::Error
             }
+            ExprKind::None => ValueType::Null,
             ExprKind::ObjectLit(fields) => ValueType::Object(
                 fields
                     .iter()
@@ -4696,10 +4932,59 @@ impl TypeChecker {
                     }
                 }
             }
+            ExprKind::Try(inner) => {
+                let actual = self.check_expr(inner);
+                match actual {
+                    ValueType::Known(Type::Result { success, error }) => {
+                        let Some(expected) = self.expected_return.as_ref() else {
+                            self.error(
+                                "result-try-outside-function",
+                                "`?` can only be used inside a function returning `Result`"
+                                    .to_string(),
+                                expression_subject(inner),
+                            );
+                            return ValueType::Error;
+                        };
+                        let Type::Result {
+                            error: expected_error,
+                            ..
+                        } = expected
+                        else {
+                            self.error(
+                                "result-try-return-type",
+                                "`?` requires the enclosing function to return `Result<T, E>`"
+                                    .to_string(),
+                                expression_subject(inner),
+                            );
+                            return ValueType::Error;
+                        };
+                        if *error != **expected_error {
+                            self.error(
+                                "result-error-type-mismatch",
+                                format!("`?` propagates `{error}`, but the enclosing function returns `{expected_error}` as its error type"),
+                                expression_subject(inner),
+                            );
+                        }
+                        ValueType::Known(*success)
+                    }
+                    ValueType::Error => ValueType::Error,
+                    other => {
+                        self.error(
+                            "result-try-non-result",
+                            format!(
+                                "`?` requires a `Result<T, E>` value, found `{}`",
+                                other.display()
+                            ),
+                            expression_subject(inner),
+                        );
+                        ValueType::Error
+                    }
+                }
+            }
             ExprKind::Not(inner) => {
                 let actual = self.check_expr(inner);
                 // `!opt` tests absence, so an optional operand is accepted.
-                if !is_optional_value(&actual) {
+                if !is_optional_value(&actual) && !is_result_value(&actual) {
                     self.require_bool(&actual, "operand of `!`");
                 }
                 ValueType::Known(Type::Bool)
@@ -4895,11 +5180,13 @@ impl TypeChecker {
                     self.require_bool(&condition, "if condition");
                 }
                 let null_narrow = null_narrowing(cond);
+                let result_narrow = result_narrowing(cond);
                 let typeof_narrow = typeof_narrowing(cond);
                 let discriminant_narrow = discriminant_narrowing(cond);
                 self.check_narrowed_block(
                     then_block,
                     null_narrow.as_ref(),
+                    result_narrow.as_ref(),
                     typeof_narrow.as_ref(),
                     discriminant_narrow.as_ref(),
                     true,
@@ -4908,12 +5195,31 @@ impl TypeChecker {
                     self.check_narrowed_block(
                         block,
                         null_narrow.as_ref(),
+                        result_narrow.as_ref(),
                         typeof_narrow.as_ref(),
                         discriminant_narrow.as_ref(),
                         false,
                     );
                 }
                 ValueType::Known(Type::Void)
+            }
+            ExprKind::Loop { body } => {
+                self.invalidate_loop_mutations(body);
+                let value_type = Rc::new(RefCell::new(None));
+                self.control_stack.push(ControlContext::LoopExpr {
+                    value_type: value_type.clone(),
+                });
+                self.branch_depth += 1;
+                self.check_block(body);
+                self.branch_depth -= 1;
+                self.control_stack.pop();
+                let loop_type = value_type.borrow().clone();
+                match loop_type {
+                    Some(ty) => ValueType::Known(ty),
+                    // A loop with no `break` never exits (infinite), and a loop
+                    // whose breaks carry no value yields nothing: both are void.
+                    None => ValueType::Known(Type::Void),
+                }
             }
             ExprKind::TypeAssert { value, ty } => {
                 let source = self.check_expr(value);
@@ -4932,6 +5238,7 @@ impl TypeChecker {
                 self.check_expr(value);
                 ValueType::Known(const_assertion_type(value))
             }
+            ExprKind::Comptime(value) => self.check_expr(value),
             ExprKind::Spread(inner) => self.check_expr(inner),
             ExprKind::Await(inner) => {
                 if self.async_depth == 0 {
@@ -5002,7 +5309,14 @@ impl TypeChecker {
             _ => None,
         };
         match resolved_object_ty.as_ref().map(transparent_type) {
-            Some(Type::Range(elem)) | Some(Type::Array(elem)) | Some(Type::Set(elem)) => {
+            Some(Type::Range(elem))
+            | Some(Type::Array(elem))
+            | Some(Type::Set(elem))
+            | Some(Type::BinaryHeap(elem))
+            | Some(Type::BinomialHeap(elem))
+            | Some(Type::UnionFind(elem))
+            | Some(Type::Counter(elem))
+            | Some(Type::Deque(elem)) => {
                 if !matches!(key_ty, ValueType::Unknown) && !self.is_assignable(elem, &key_ty) {
                     self.error(
                         "E0308",
@@ -5066,9 +5380,52 @@ impl TypeChecker {
         ValueType::Known(Type::Bool)
     }
 
-    /// Type-checks `new Set<T>()` / `new Set([...])`. The element type comes from
-    /// the type argument or is inferred from an array initializer.
-    fn check_new_set(&mut self, ty: Option<&Type>, initial: Option<&Expr>) -> ValueType {
+    /// The collection type a context expects, with a name resolved through the
+    /// type aliases first: `type Counters = Map<string, i32>` has to supply
+    /// its key and value types just as the spelled-out type does.
+    fn expected_collection(&self, expected: &Type) -> Type {
+        match expected {
+            Type::Named(name) => self
+                .type_aliases
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| expected.clone()),
+            _ => expected.clone(),
+        }
+    }
+
+    /// The element type a context expects a `Set` to have, when the context is
+    /// a `Set` at all. `Set()` written without a type argument carries no
+    /// element type of its own, so the annotation is the only source there is.
+    fn expected_set_element(&self, expected: &Type) -> Option<Type> {
+        match transparent_type(&self.expected_collection(expected)) {
+            Type::Set(element) => Some(element.as_ref().clone()),
+            _ => None,
+        }
+    }
+
+    /// The key and value types a context expects a `Map` to have. Same role as
+    /// [`Self::expected_set_element`], for the two-type collection.
+    fn expected_map_entry(&self, expected: &Type) -> Option<(Type, Type)> {
+        match transparent_type(&self.expected_collection(expected)) {
+            Type::Map(key, value) => Some((key.as_ref().clone(), value.as_ref().clone())),
+            _ => None,
+        }
+    }
+
+    /// Type-checks `Set<T>()` / `Set([...])`. The element type comes from the
+    /// type argument, from the type the context expects, or is inferred from
+    /// an array initializer, in that order: an explicit argument is the
+    /// author's word and outranks both, and an annotation is a stated intent
+    /// that outranks what the initializer happens to contain.
+    fn check_new_set(
+        &mut self,
+        ty: Option<&Type>,
+        initial: Option<&Expr>,
+        expected: Option<&Type>,
+    ) -> ValueType {
+        let from_context = expected.and_then(|expected| self.expected_set_element(expected));
+        let ty = ty.or(from_context.as_ref());
         let element = match (ty, initial) {
             (Some(t), Some(init)) => {
                 self.check_expr_as(init, &Type::Array(Box::new(t.clone())));
@@ -5081,7 +5438,7 @@ impl TypeChecker {
                 _ => {
                     self.error(
                         "E0282",
-                        "`new Set(...)` initializer must be an array literal".to_string(),
+                        "`Set(...)` initializer must be an array literal".to_string(),
                         None,
                     );
                     None
@@ -5092,7 +5449,7 @@ impl TypeChecker {
         let Some(element) = element else {
             self.error(
                 "E0282",
-                "cannot infer `Set` element type; add a type argument like `new Set<i32>()`"
+                "cannot infer `Set` element type; add a type argument like `Set<i32>()`"
                     .to_string(),
                 None,
             );
@@ -5111,27 +5468,45 @@ impl TypeChecker {
         ValueType::Known(Type::Set(Box::new(element)))
     }
 
-    /// Type-checks `new Map<K, V>()` / `new Map([[k, v], ...])`. Both type
-    /// arguments are required (they are not inferred from the initializer).
+    /// Type-checks `Map<K, V>()` / `Map([[k, v], ...])`. The two types come
+    /// from the type arguments, from the type the context expects, or are
+    /// inferred from an array-of-pairs initializer, in the same order of
+    /// precedence `Set` uses.
     fn check_new_map(
         &mut self,
         key: Option<&Type>,
         value: Option<&Type>,
         initial: Option<&Expr>,
+        expected: Option<&Type>,
     ) -> ValueType {
-        let (Some(key), Some(value)) = (key, value) else {
+        let from_context = expected.and_then(|expected| self.expected_map_entry(expected));
+        let named = match (key, value) {
+            (Some(key), Some(value)) => Some((key.clone(), value.clone())),
+            _ => from_context,
+        };
+        // Nothing named the types, so the entries have to. The initializer is
+        // checked once here and the pair types read off the result, rather than
+        // checked a second time against the types it just produced: that pass
+        // would register every entry expression twice and double the ordinals
+        // hover reads back.
+        let entries = match (&named, initial) {
+            (Some(named), _) => Some(named.clone()),
+            (None, Some(init)) => {
+                let checked = self.check_expr(init);
+                infer_map_entry_types(&checked)
+            }
+            (None, None) => None,
+        };
+        let Some((key, value)) = entries else {
             self.error(
                 "E0282",
-                "cannot infer `Map` types; add type arguments like `new Map<string, i32>()`"
+                "cannot infer `Map` types; add type arguments like `Map<string, i32>()`"
                     .to_string(),
                 None,
             );
-            if let Some(init) = initial {
-                self.check_expr(init);
-            }
             return ValueType::Error;
         };
-        if !is_collection_key_type(key) {
+        if !is_collection_key_type(&key) {
             self.error(
                 "map-invalid-key",
                 format!("`Map` keys must be a string or a numeric or boolean type, found `{key}`"),
@@ -5139,73 +5514,15 @@ impl TypeChecker {
             );
             return ValueType::Error;
         }
-        if let Some(init) = initial {
-            let entry = Type::Tuple(vec![key.clone(), value.clone()]);
-            self.check_expr_as(init, &Type::Array(Box::new(entry)));
+        // Only the inferring path has checked the initializer already. When
+        // the types were named, the entries still have to answer to them.
+        if named.is_some() {
+            if let Some(init) = initial {
+                let entry = Type::Tuple(vec![key.clone(), value.clone()]);
+                self.check_expr_as(init, &Type::Array(Box::new(entry)));
+            }
         }
-        ValueType::Known(Type::Map(Box::new(key.clone()), Box::new(value.clone())))
-    }
-
-    fn check_new_regex(&mut self, pattern: &Expr, flags: Option<&Expr>) {
-        let pattern_ty = self.check_expr(pattern);
-        if !self.is_assignable(&Type::Str, &pattern_ty) {
-            self.error(
-                "E0308",
-                format!(
-                    "type mismatch for `new RegExp` pattern: expected `string`, found `{}`",
-                    pattern_ty.display()
-                ),
-                expression_subject(pattern),
-            );
-        }
-
-        let flag_literal = if let Some(flags) = flags {
-            let flags_ty = self.check_expr(flags);
-            if !self.is_assignable(&Type::Str, &flags_ty) {
-                self.error(
-                    "E0308",
-                    format!(
-                        "type mismatch for `new RegExp` flags: expected `string`, found `{}`",
-                        flags_ty.display()
-                    ),
-                    expression_subject(flags),
-                );
-            }
-            match flags.kind() {
-                ExprKind::StrLit(value) => Some(value.as_str()),
-                _ => None,
-            }
-        } else {
-            Some("")
-        };
-
-        let Some(flags) = flag_literal else {
-            return;
-        };
-        let pattern_literal = match pattern.kind() {
-            ExprKind::StrLit(value) => Some(value.as_str()),
-            _ => None,
-        };
-        let Some(pattern_literal) = pattern_literal else {
-            if let Err(message) = regex_runtime_pattern_with_context("", flags, "RegExp") {
-                self.error("E0309", message, None);
-            }
-            return;
-        };
-        match regex_runtime_pattern_with_context(pattern_literal, flags, "RegExp") {
-            Ok(compiled_pattern) => {
-                if let Err(error) = Regex::new(&compiled_pattern) {
-                    self.error(
-                        "E0309",
-                        format!(
-                            "`RegExp` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
-                        ),
-                        expression_subject(pattern),
-                    );
-                }
-            }
-            Err(message) => self.error("E0309", message, None),
-        }
+        ValueType::Known(Type::Map(Box::new(key), Box::new(value)))
     }
 
     fn check_binary(&mut self, op: &BinOp, left: &Expr, right: &Expr) -> ValueType {
@@ -5251,7 +5568,45 @@ impl TypeChecker {
                 ValueType::Known(Type::Bool)
             }
             BinOp::Eq | BinOp::Neq => {
-                if !types_overlap(&left_ty, &right_ty) {
+                if matches!(left.kind(), ExprKind::None) || matches!(right.kind(), ExprKind::None) {
+                    let optional = if matches!(left.kind(), ExprKind::None) {
+                        right
+                    } else {
+                        left
+                    };
+                    let help = if let ExprKind::Ident(name) = optional.kind() {
+                        format!(
+                            "use `if ({name})` to test presence or `if (!{name})` to test absence"
+                        )
+                    } else {
+                        "use presence narrowing with `if (value)` or `if (!value)`".to_string()
+                    };
+                    let none = if matches!(left.kind(), ExprKind::None) {
+                        left
+                    } else {
+                        right
+                    };
+                    self.error_at_with_help(
+                        "optional-presence-comparison",
+                        "optional presence cannot be compared with `None`".to_string(),
+                        none.span,
+                        vec![help],
+                    );
+                }
+                if value_type_is_decimal(&left_ty) != value_type_is_decimal(&right_ty) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "cannot compare `decimal` with `{}` without an explicit conversion",
+                            if value_type_is_decimal(&left_ty) {
+                                right_ty.display()
+                            } else {
+                                left_ty.display()
+                            }
+                        ),
+                        expression_subject(right),
+                    );
+                } else if !types_overlap(&left_ty, &right_ty) {
                     self.error(
                         "E0308",
                         format!(
@@ -5403,6 +5758,17 @@ impl TypeChecker {
         args: &[Expr],
         span: Span,
     ) -> ValueType {
+        // Namespace imports rewrite `alg.SkipList<string>()` into a call on the
+        // synthesized binding `__tyrus_ns$alg$SkipList`, so the builtin
+        // algorithm constructors below must also match the bare member name
+        // while diagnostics keep the author's `alg.SkipList` spelling.
+        let callee_short = crate::module_loader::namespace_member_display(callee)
+            .and_then(|display| {
+                display
+                    .rsplit_once('.')
+                    .map(|(_, member)| member.to_owned())
+            })
+            .unwrap_or_else(|| callee.to_owned());
         self.check_call_effects(callee, args, span);
         self.check_file_encoding_argument(callee, args);
         // Built-in conversion and assertion functions, unless shadowed.
@@ -5476,7 +5842,8 @@ impl TypeChecker {
                 }
             }
             self.validate_decorated_call_arguments(callee, args);
-            return ValueType::Known(substitute_generics(&ret, &substitutions));
+            let return_type = substitute_generics(&ret, &substitutions);
+            return ValueType::Known(self.resolve_type_annotation(&return_type));
         }
 
         let ValueType::Known(Type::Function {
@@ -5609,7 +5976,701 @@ impl TypeChecker {
                 }
             }
         }
-        ValueType::Known(*ret)
+        // BinaryHeap<T> / BinomialHeap<T> are generic: thread the type argument
+        // through the return type.
+        let heap_name = if callee_short == "BinaryHeap" {
+            Some("BinaryHeap")
+        } else if callee_short == "BinomialHeap" {
+            Some("BinomialHeap")
+        } else {
+            None
+        };
+        if let Some(heap_name) = heap_name {
+            let element = if type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    format!("`{heap_name}` requires exactly one explicit element type"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            } else {
+                type_args[0].clone()
+            };
+            if !matches!(
+                &element,
+                Type::I8
+                    | Type::I16
+                    | Type::I32
+                    | Type::I64
+                    | Type::I128
+                    | Type::Isize
+                    | Type::U8
+                    | Type::U16
+                    | Type::U32
+                    | Type::U64
+                    | Type::U128
+                    | Type::Usize
+                    | Type::F32
+                    | Type::F64
+                    | Type::F128
+            ) {
+                self.error(
+                    "E0277",
+                    format!("`{heap_name}` element type must be an ordered numeric type, found `{element}`"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            let heap_ty = if heap_name == "BinaryHeap" {
+                Type::BinaryHeap(Box::new(element))
+            } else {
+                Type::BinomialHeap(Box::new(element))
+            };
+            return ValueType::Known(heap_ty);
+        }
+        // UnionFind<T> is generic: thread the type argument and validate unsigned integer.
+        if callee_short == "UnionFind" {
+            let element = if type_args.is_empty() {
+                Type::Usize
+            } else {
+                let element = &type_args[0];
+                if !matches!(
+                    element,
+                    Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128 | Type::Usize
+                ) {
+                    self.error(
+                        "union-find-invalid-element",
+                        format!(
+                            "`UnionFind` element type must be an unsigned integer (u8, u16, u32, u64, u128, usize), found `{element}`"
+                        ),
+                        Some(callee),
+                    );
+                    return ValueType::Error;
+                }
+                element.clone()
+            };
+            return ValueType::Known(Type::UnionFind(Box::new(element)));
+        }
+        // Counter<T> is generic: thread the type argument.
+        if callee_short == "Counter" {
+            let element = if type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    "`Counter` requires exactly one explicit element type".to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            } else {
+                type_args[0].clone()
+            };
+            if !matches!(
+                &element,
+                Type::Bool
+                    | Type::Char
+                    | Type::I8
+                    | Type::I16
+                    | Type::I32
+                    | Type::I64
+                    | Type::I128
+                    | Type::Isize
+                    | Type::U8
+                    | Type::U16
+                    | Type::U32
+                    | Type::U64
+                    | Type::U128
+                    | Type::Usize
+                    | Type::F32
+                    | Type::F64
+                    | Type::F128
+            ) {
+                self.error(
+                    "E0277",
+                    format!(
+                        "`Counter` element type must be a scalar value type, found `{element}`"
+                    ),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            return ValueType::Known(Type::Counter(Box::new(element)));
+        }
+        // Deque<T> is generic: thread the type argument.
+        if callee_short == "Deque" {
+            let element = if type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    "`Deque` requires exactly one explicit element type".to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            } else {
+                type_args[0].clone()
+            };
+            if !matches!(
+                &element,
+                Type::Bool
+                    | Type::Char
+                    | Type::I8
+                    | Type::I16
+                    | Type::I32
+                    | Type::I64
+                    | Type::I128
+                    | Type::Isize
+                    | Type::U8
+                    | Type::U16
+                    | Type::U32
+                    | Type::U64
+                    | Type::U128
+                    | Type::Usize
+                    | Type::F32
+                    | Type::F64
+                    | Type::F128
+            ) {
+                self.error(
+                    "E0277",
+                    format!("`Deque` element type must be a scalar value type, found `{element}`"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            return ValueType::Known(Type::Deque(Box::new(element)));
+        }
+        // FenwickTree is non-generic: it stores `i32` deltas sized by `n`.
+        if callee_short == "FenwickTree" {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`FenwickTree` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(size_arg) = args.first() {
+                let actual = self.check_expr_as(size_arg, &Type::Usize);
+                self.require_assignable(&Type::Usize, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::FenwickTree);
+        }
+        if callee_short == "BubbleSort" {
+            if !type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    "`BubbleSort` does not accept type arguments".to_string(),
+                    Some(callee),
+                );
+            }
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`BubbleSort` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(values) = args.first() {
+                let expected = Type::Array(Box::new(Type::I32));
+                let actual = self.check_expr_as(values, &expected);
+                self.require_assignable(&expected, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::BubbleSort);
+        }
+        // SegmentTree is non-generic: it stores `i32` leaves built from an array.
+        if callee_short == "SegmentTree" {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`SegmentTree` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(data_arg) = args.first() {
+                let expected = Type::Array(Box::new(Type::I32));
+                let actual = self.check_expr_as(data_arg, &expected);
+                self.require_assignable(&expected, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::SegmentTree);
+        }
+        // SparseTable is non-generic: it precomputes an immutable RMQ table
+        // from an array of `i32` values.
+        if callee_short == "SparseTable" {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`SparseTable` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(data_arg) = args.first() {
+                let expected = Type::Array(Box::new(Type::I32));
+                let actual = self.check_expr_as(data_arg, &expected);
+                self.require_assignable(&expected, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::SparseTable);
+        }
+        // SegmentTreeLazy is non-generic: it stores `i32` leaves and pending
+        // `i32` deltas built from an array.
+        if callee_short == "SegmentTreeLazy" {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`SegmentTreeLazy` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(data_arg) = args.first() {
+                let expected = Type::Array(Box::new(Type::I32));
+                let actual = self.check_expr_as(data_arg, &expected);
+                self.require_assignable(&expected, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::SegmentTreeLazy);
+        }
+        // BitSet is non-generic: `BitSet(size)` creates a bit set with capacity
+        // for `size` bits, all cleared.
+        if callee_short == "BitSet" {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`BitSet` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(size_arg) = args.first() {
+                let actual = self.check_expr_as(size_arg, &Type::Usize);
+                self.require_assignable(&Type::Usize, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::BitSet);
+        }
+        // Trie is non-generic: it stores strings and accepts no arguments.
+        if callee_short == "Trie" {
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`Trie` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            return ValueType::Known(Type::Trie);
+        }
+        // BloomFilter is non-generic: `BloomFilter(k, m)` builds a filter with
+        // `k` hash functions over `m` bits, all cleared.
+        if callee_short == "BloomFilter" {
+            if args.len() != 2 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`BloomFilter` expects 2 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(k_arg) = args.first() {
+                let actual = self.check_expr_as(k_arg, &Type::Usize);
+                self.require_assignable(&Type::Usize, &actual, callee, "E0308");
+            }
+            if let Some(m_arg) = args.get(1) {
+                let actual = self.check_expr_as(m_arg, &Type::Usize);
+                self.require_assignable(&Type::Usize, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::BloomFilter);
+        }
+        // suffixTreeUkkonen is non-generic: it builds a SuffixTree from a string.
+        if callee_short == "suffixTreeUkkonen" {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`suffixTreeUkkonen` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(text_arg) = args.first() {
+                let actual = self.check_expr_as(text_arg, &Type::Str);
+                self.require_assignable(&Type::Str, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::SuffixTree);
+        }
+        // lcaBinaryLifting is non-generic: it builds an Lca from an adjacency
+        // list (`adj[v]` holds the neighbors of vertex `v`) and a root vertex.
+        if callee_short == "lcaBinaryLifting" {
+            if args.len() != 2 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`lcaBinaryLifting` expects 2 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(adj_arg) = args.first() {
+                let expected = Type::Array(Box::new(Type::Array(Box::new(Type::Usize))));
+                let actual = self.check_expr_as(adj_arg, &expected);
+                self.require_assignable(&expected, &actual, callee, "E0308");
+            }
+            if let Some(root_arg) = args.get(1) {
+                let actual = self.check_expr_as(root_arg, &Type::Usize);
+                self.require_assignable(&Type::Usize, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::Lca);
+        }
+        // heavyLightDecomposition is non-generic: it builds an Hld from an
+        // adjacency list (`adj[v]` holds the neighbors of vertex `v`) and a
+        // root vertex.
+        if callee_short == "heavyLightDecomposition" {
+            if args.len() != 2 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`heavyLightDecomposition` expects 2 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(adj_arg) = args.first() {
+                let expected = Type::Array(Box::new(Type::Array(Box::new(Type::Usize))));
+                let actual = self.check_expr_as(adj_arg, &expected);
+                self.require_assignable(&expected, &actual, callee, "E0308");
+            }
+            if let Some(root_arg) = args.get(1) {
+                let actual = self.check_expr_as(root_arg, &Type::Usize);
+                self.require_assignable(&Type::Usize, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::Hld);
+        }
+        // centroidDecomposition is non-generic: it builds a Centroid from an
+        // adjacency list (`adj[v]` holds the neighbors of vertex `v`).
+        if callee_short == "centroidDecomposition" {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`centroidDecomposition` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(adj_arg) = args.first() {
+                let expected = Type::Array(Box::new(Type::Array(Box::new(Type::Usize))));
+                let actual = self.check_expr_as(adj_arg, &expected);
+                self.require_assignable(&expected, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::Centroid);
+        }
+        // LinkedList<T> is generic: thread the type argument.
+        if callee_short == "LinkedList" {
+            let element = if type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    "`LinkedList` requires exactly one explicit element type".to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            } else {
+                type_args[0].clone()
+            };
+            if !matches!(
+                &element,
+                Type::Bool
+                    | Type::Char
+                    | Type::I8
+                    | Type::I16
+                    | Type::I32
+                    | Type::I64
+                    | Type::I128
+                    | Type::Isize
+                    | Type::U8
+                    | Type::U16
+                    | Type::U32
+                    | Type::U64
+                    | Type::U128
+                    | Type::Usize
+                    | Type::F32
+                    | Type::F64
+                    | Type::F128
+            ) {
+                self.error(
+                    "E0277",
+                    format!(
+                        "`LinkedList` element type must be a scalar value type, found `{element}`"
+                    ),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`LinkedList` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            return ValueType::Known(Type::LinkedList(Box::new(element)));
+        }
+        // DoubleLinkedList<T> is generic: thread the type argument.
+        if callee_short == "DoubleLinkedList" {
+            let element = if type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    "`DoubleLinkedList` requires exactly one explicit element type".to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            } else {
+                type_args[0].clone()
+            };
+            if !matches!(
+                &element,
+                Type::Bool
+                    | Type::Char
+                    | Type::I8
+                    | Type::I16
+                    | Type::I32
+                    | Type::I64
+                    | Type::I128
+                    | Type::Isize
+                    | Type::U8
+                    | Type::U16
+                    | Type::U32
+                    | Type::U64
+                    | Type::U128
+                    | Type::Usize
+                    | Type::F32
+                    | Type::F64
+                    | Type::F128
+            ) {
+                self.error(
+                    "E0277",
+                    format!(
+                        "`DoubleLinkedList` element type must be a scalar value type, found `{element}`"
+                    ),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`DoubleLinkedList` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            return ValueType::Known(Type::DoubleLinkedList(Box::new(element)));
+        }
+        // AvlTree<T>, RedBlackTree<T>, SplayTree<T> and Treap<T> are generic
+        // ordered sets: thread the element type through the return type.
+        let ordered_tree_name = ["AvlTree", "RedBlackTree", "SplayTree", "Treap"]
+            .into_iter()
+            .find(|name| callee_short == *name);
+        if let Some(name) = ordered_tree_name {
+            let element = if type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    format!("`{name}` requires exactly one explicit element type"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            } else {
+                type_args[0].clone()
+            };
+            if !ordered_tree_element_allowed(&element) {
+                self.error(
+                    "E0277",
+                    format!("`{name}` element type must be an ordered type (numeric, boolean, or string), found `{element}`"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`{name}` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            return ValueType::Known(match name {
+                "AvlTree" => Type::AvlTree(Box::new(element)),
+                "RedBlackTree" => Type::RedBlackTree(Box::new(element)),
+                "SplayTree" => Type::SplayTree(Box::new(element)),
+                _ => Type::Treap(Box::new(element)),
+            });
+        }
+        // SortedSet<T> is a generic ordered set: thread the element type through
+        // the return type.
+        if callee_short == "SortedSet" {
+            let element = if type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    "`SortedSet` requires exactly one explicit element type".to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            } else {
+                type_args[0].clone()
+            };
+            if !ordered_tree_element_allowed(&element) {
+                self.error(
+                    "E0277",
+                    format!("`SortedSet` element type must be an ordered type (numeric, boolean, or string), found `{element}`"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`SortedSet` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            return ValueType::Known(Type::SortedSet(Box::new(element)));
+        }
+        // SkipList<T> is a generic ordered set backed by a probabilistic skip
+        // list: thread the element type through the return type.
+        if callee_short == "SkipList" {
+            let element = if type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    "`SkipList` requires exactly one explicit element type".to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            } else {
+                type_args[0].clone()
+            };
+            if !ordered_tree_element_allowed(&element) {
+                self.error(
+                    "E0277",
+                    format!("`SkipList` element type must be an ordered type (numeric, boolean, or string), found `{element}`"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`SkipList` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            return ValueType::Known(Type::SkipList(Box::new(element)));
+        }
+        // SortedMap<K, V> is a generic ordered map: thread the key and value
+        // types through the return type.
+        if callee_short == "SortedMap" {
+            if type_args.len() < 2 {
+                self.error(
+                    "E0107",
+                    "`SortedMap` requires exactly two explicit type arguments, like `SortedMap<i32, string>()`"
+                        .to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            let key = type_args[0].clone();
+            let value = type_args[1].clone();
+            if !ordered_tree_element_allowed(&key) {
+                self.error(
+                    "E0277",
+                    format!("`SortedMap` key type must be an ordered type (numeric, boolean, or string), found `{key}`"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`SortedMap` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            return ValueType::Known(Type::SortedMap(Box::new(key), Box::new(value)));
+        }
+        // Graph<N, W> is a generic directed, weighted graph: thread the node and
+        // weight types through the return type.
+        if callee_short == "Graph" {
+            if type_args.len() < 2 {
+                self.error(
+                    "E0107",
+                    "`Graph` requires exactly two explicit type arguments, like `Graph<string, i32>()`"
+                        .to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            let node = type_args[0].clone();
+            let weight = type_args[1].clone();
+            if !ordered_tree_element_allowed(&node) {
+                self.error(
+                    "E0277",
+                    format!("`Graph` node type must be an ordered type (numeric, boolean, or string), found `{node}`"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            if !is_numeric_type(&weight) {
+                self.error(
+                    "E0277",
+                    format!("`Graph` weight type must be a numeric type, found `{weight}`"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`Graph` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            return ValueType::Known(Type::Graph(Box::new(node), Box::new(weight)));
+        }
+        let return_type = self.resolve_type_annotation(&ret);
+        ValueType::Known(return_type)
     }
 
     /// The `encoding` argument of `tyrus:fs` reads and writes.
@@ -5726,6 +6787,7 @@ impl TypeChecker {
                 Type::Map(Box::new(key.clone()), Box::new(value.clone())),
             ),
             "get" => (1, 1, Type::Optional(Box::new(value.clone()))),
+            "getOrInsert" => (2, 2, Type::MutRef(Box::new(value.clone()))),
             "has" | "delete" => (1, 1, Type::Bool),
             "keys" => (0, 0, Type::Array(Box::new(key.clone()))),
             "values" => (0, 0, Type::Array(Box::new(value.clone()))),
@@ -5738,7 +6800,7 @@ impl TypeChecker {
                 self.error(
                     "E0599",
                     format!(
-                        "no method named `{method}` for a map; use `set`, `get`, `has`, `delete`, `keys`, `values` or `entries` (iterate entries with `for...of`)"
+                        "no method named `{method}` for a map; use `set`, `get`, `getOrInsert`, `has`, `delete`, `keys`, `values` or `entries` (iterate entries with `for...of`)"
                     ),
                     Some(method),
                 );
@@ -5758,7 +6820,8 @@ impl TypeChecker {
                 Some(method),
             );
         }
-        // The first argument is a key; `set` takes a value as the second.
+        // The first argument is a key; `set` and `getOrInsert` take a value as
+        // the second. `getOrInsert` is checked eagerly but generated lazily.
         for (index, arg) in args.iter().enumerate() {
             let expected = if index == 0 { key } else { value };
             let actual = self.check_expr_as(arg, expected);
@@ -5809,6 +6872,1323 @@ impl TypeChecker {
             self.require_assignable(element, &actual, method, "E0308");
         }
         ValueType::Known(return_type)
+    }
+
+    /// Type-checks a method call on a `UnionFind<T>`: `find`, `union`,
+    /// `connected`, and `setCount`.
+    fn check_union_find_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "find" => (1, 1, element.clone()),
+            "union" | "connected" => (2, 2, Type::Bool),
+            "setCount" => (0, 0, Type::Usize),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `UnionFind<{element}>`; use `find`, `union`, `connected`, or `setCount`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        for arg in args {
+            let actual = self.check_expr_as(arg, element);
+            self.require_assignable(element, &actual, method, "E0308");
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_binary_heap_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "push" => (1, 1, Type::Void),
+            "pop" | "peek" => (0, 0, Type::Optional(Box::new(element.clone()))),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `BinaryHeap<{element}>`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        for arg in args {
+            let actual = self.check_expr_as(arg, element);
+            self.require_assignable(element, &actual, method, "E0308");
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_binomial_heap_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "push" => (1, 1, Type::Void),
+            "pop" | "peek" => (0, 0, Type::Optional(Box::new(element.clone()))),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `BinomialHeap<{element}>`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        for arg in args {
+            let actual = self.check_expr_as(arg, element);
+            self.require_assignable(element, &actual, method, "E0308");
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_counter_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let i32_ty = Type::I32;
+        let (minimum, maximum, return_type) = match method {
+            "add" => (1, 2, Type::Void),
+            "remove" => (1, 2, Type::Void),
+            "count" => (1, 1, Type::I32),
+            "mostCommon" => (
+                1,
+                1,
+                Type::Array(Box::new(Type::Tuple(vec![element.clone(), Type::I32]))),
+            ),
+            "total" => (0, 0, Type::I32),
+            "unique" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `Counter<{element}>`; use `add`, `remove`, `count`, `mostCommon`, `total`, `unique`, `isEmpty`, or `clear`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "add" | "remove" => {
+                if let Some(item_arg) = args.first() {
+                    let actual = self.check_expr_as(item_arg, element);
+                    self.require_assignable(element, &actual, method, "E0308");
+                }
+                if let Some(count_arg) = args.get(1) {
+                    let actual = self.check_expr_as(count_arg, &i32_ty);
+                    self.require_assignable(&i32_ty, &actual, method, "E0308");
+                }
+            }
+            "count" => {
+                if let Some(item_arg) = args.first() {
+                    let actual = self.check_expr_as(item_arg, element);
+                    self.require_assignable(element, &actual, method, "E0308");
+                }
+            }
+            "mostCommon" => {
+                if let Some(k_arg) = args.first() {
+                    let actual = self.check_expr_as(k_arg, &Type::Usize);
+                    self.require_assignable(&Type::Usize, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_deque_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "pushFront" | "pushBack" => (1, 1, Type::Void),
+            "popFront" | "popBack" => (0, 0, Type::Optional(Box::new(element.clone()))),
+            "peekFront" | "peekBack" => (0, 0, Type::Optional(Box::new(element.clone()))),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `Deque<{element}>`; use `pushFront`, `pushBack`, `popFront`, `popBack`, `peekFront`, `peekBack`, `len`, `isEmpty`, or `clear`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "pushFront" | "pushBack" => {
+                if let Some(item_arg) = args.first() {
+                    let actual = self.check_expr_as(item_arg, element);
+                    self.require_assignable(element, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_fenwick_tree_method(
+        &mut self,
+        _object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let usize_ty = Type::Usize;
+        let (minimum, maximum, return_type) = match method {
+            "add" => (2, 2, Type::Void),
+            "sum" => (1, 1, Type::I32),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `FenwickTree`; use `add`, `sum`, `len`, or `isEmpty`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "add" => {
+                if let Some(index_arg) = args.first() {
+                    let actual = self.check_expr_as(index_arg, &usize_ty);
+                    self.require_assignable(&usize_ty, &actual, method, "E0308");
+                }
+                if let Some(delta_arg) = args.get(1) {
+                    let actual = self.check_expr_as(delta_arg, &Type::I32);
+                    self.require_assignable(&Type::I32, &actual, method, "E0308");
+                }
+            }
+            "sum" => {
+                if let Some(index_arg) = args.first() {
+                    let actual = self.check_expr_as(index_arg, &usize_ty);
+                    self.require_assignable(&usize_ty, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_bubble_sort_method(&mut self, method: &str, args: &[Expr]) -> ValueType {
+        let return_type = match method {
+            "step" | "done" | "swapped" => Type::Bool,
+            "run" | "values" => Type::Array(Box::new(Type::I32)),
+            "left" | "right" | "pass" | "comparisons" | "swaps" => Type::Usize,
+            "reset" => Type::Void,
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `BubbleSort`; use `step`, `run`, `values`, `done`, `left`, `right`, `swapped`, `pass`, `comparisons`, `swaps`, or `reset`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if !args.is_empty() {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects 0 arguments, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_segment_tree_method(
+        &mut self,
+        _object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let usize_ty = Type::Usize;
+        let (minimum, maximum, return_type) = match method {
+            "update" => (2, 2, Type::Void),
+            "query" => (2, 2, Type::I32),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `SegmentTree`; use `update`, `query`, `len`, or `isEmpty`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "update" => {
+                if let Some(index_arg) = args.first() {
+                    let actual = self.check_expr_as(index_arg, &usize_ty);
+                    self.require_assignable(&usize_ty, &actual, method, "E0308");
+                }
+                if let Some(value_arg) = args.get(1) {
+                    let actual = self.check_expr_as(value_arg, &Type::I32);
+                    self.require_assignable(&Type::I32, &actual, method, "E0308");
+                }
+            }
+            "query" => {
+                for arg in args {
+                    let actual = self.check_expr_as(arg, &usize_ty);
+                    self.require_assignable(&usize_ty, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_segment_tree_lazy_method(
+        &mut self,
+        _object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let usize_ty = Type::Usize;
+        let (minimum, maximum, return_type) = match method {
+            "updateRange" => (3, 3, Type::Void),
+            "query" => (2, 2, Type::I32),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `SegmentTreeLazy`; use `updateRange`, `query`, `len`, or `isEmpty`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "updateRange" => {
+                for arg in args.iter().take(2) {
+                    let actual = self.check_expr_as(arg, &usize_ty);
+                    self.require_assignable(&usize_ty, &actual, method, "E0308");
+                }
+                if let Some(delta_arg) = args.get(2) {
+                    let actual = self.check_expr_as(delta_arg, &Type::I32);
+                    self.require_assignable(&Type::I32, &actual, method, "E0308");
+                }
+            }
+            "query" => {
+                for arg in args {
+                    let actual = self.check_expr_as(arg, &usize_ty);
+                    self.require_assignable(&usize_ty, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_sparse_table_method(
+        &mut self,
+        _object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let usize_ty = Type::Usize;
+        let (minimum, maximum, return_type) = match method {
+            "query" => (2, 2, Type::I32),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `SparseTable`; use `query`, `len`, or `isEmpty`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        if method == "query" {
+            for arg in args {
+                let actual = self.check_expr_as(arg, &usize_ty);
+                self.require_assignable(&usize_ty, &actual, method, "E0308");
+            }
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_bit_set_method(&mut self, _object: &Expr, method: &str, args: &[Expr]) -> ValueType {
+        let usize_ty = Type::Usize;
+        let (minimum, maximum, return_type) = match method {
+            "set" => (1, 2, Type::Void),
+            "flip" => (1, 1, Type::Void),
+            "clear" => (0, 0, Type::Void),
+            "get" => (1, 1, Type::Bool),
+            "count" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "isSubset" | "isSuperset" => (1, 1, Type::Bool),
+            "union" | "intersection" | "difference" => (1, 1, Type::BitSet),
+            "complement" => (0, 0, Type::BitSet),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `BitSet`; use `set`, `flip`, `clear`, `get`, `count`, `isEmpty`, `isSubset`, `isSuperset`, `union`, `intersection`, `difference`, or `complement`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "set" => {
+                if let Some(index_arg) = args.first() {
+                    let actual = self.check_expr_as(index_arg, &usize_ty);
+                    self.require_assignable(&usize_ty, &actual, method, "E0308");
+                }
+                if let Some(value_arg) = args.get(1) {
+                    let actual = self.check_expr_as(value_arg, &Type::Bool);
+                    self.require_assignable(&Type::Bool, &actual, method, "E0308");
+                }
+            }
+            "flip" | "get" => {
+                if let Some(index_arg) = args.first() {
+                    let actual = self.check_expr_as(index_arg, &usize_ty);
+                    self.require_assignable(&usize_ty, &actual, method, "E0308");
+                }
+            }
+            "isSubset" | "isSuperset" | "union" | "intersection" | "difference" => {
+                if let Some(other_arg) = args.first() {
+                    let actual = self.check_expr_as(other_arg, &Type::BitSet);
+                    self.require_assignable(&Type::BitSet, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_trie_method(&mut self, _object: &Expr, method: &str, args: &[Expr]) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "insert" => (1, 1, Type::Void),
+            "search" | "startsWith" => (1, 1, Type::Bool),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `Trie`; use `insert`, `search`, `startsWith`, `len`, `isEmpty`, or `clear`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "insert" | "search" | "startsWith" => {
+                if let Some(word_arg) = args.first() {
+                    let actual = self.check_expr_as(word_arg, &Type::Str);
+                    self.require_assignable(&Type::Str, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_suffix_tree_method(
+        &mut self,
+        _object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "getSuffixArray" => (0, 0, Type::Array(Box::new(Type::Usize))),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `SuffixTree`; use `getSuffixArray`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_lca_method(&mut self, _object: &Expr, method: &str, args: &[Expr]) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "query" => (2, 2, Type::Usize),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `Lca`; use `query`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        for arg in args.iter().take(maximum) {
+            let actual = self.check_expr_as(arg, &Type::Usize);
+            self.require_assignable(&Type::Usize, &actual, method, "E0308");
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_hld_method(&mut self, _object: &Expr, method: &str, args: &[Expr]) -> ValueType {
+        let range_type = Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize])));
+        let (minimum, maximum, return_type, arg_types) = match method {
+            "queryPath" => (2, 2, range_type, vec![Type::Usize, Type::Usize]),
+            "position" => (1, 1, Type::Usize, vec![Type::Usize]),
+            "head" => (1, 1, Type::Usize, vec![Type::Usize]),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `Hld`; use `queryPath`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        for (arg, expected) in args.iter().zip(arg_types.iter()) {
+            let actual = self.check_expr_as(arg, expected);
+            self.require_assignable(expected, &actual, method, "E0308");
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_centroid_method(&mut self, _object: &Expr, method: &str, args: &[Expr]) -> ValueType {
+        let parent_type = Type::Optional(Box::new(Type::Usize));
+        let (minimum, maximum, return_type, arg_types) = match method {
+            "parentOf" => (1, 1, parent_type, vec![Type::Usize]),
+            "depth" => (1, 1, Type::Usize, vec![Type::Usize]),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `Centroid`; use `parentOf`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        for (arg, expected) in args.iter().zip(arg_types.iter()) {
+            let actual = self.check_expr_as(arg, expected);
+            self.require_assignable(expected, &actual, method, "E0308");
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_bloom_filter_method(
+        &mut self,
+        _object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type, arg_types) = match method {
+            "insert" => (1, 1, Type::Void, vec![Type::Str]),
+            "contains" => (1, 1, Type::Bool, vec![Type::Str]),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `BloomFilter`; use `insert` or `contains`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        for (arg, expected) in args.iter().zip(arg_types.iter()) {
+            let actual = self.check_expr_as(arg, expected);
+            self.require_assignable(expected, &actual, method, "E0308");
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_linked_list_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "pushFront" | "pushBack" => (1, 1, Type::Void),
+            "popFront" | "popBack" | "front" | "back" => {
+                (0, 0, Type::Optional(Box::new(element.clone())))
+            }
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `LinkedList<{element}>`; use `pushFront`, `pushBack`, `popFront`, `popBack`, `front`, `back`, `len`, `isEmpty`, or `clear`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "pushFront" | "pushBack" => {
+                if let Some(item_arg) = args.first() {
+                    let actual = self.check_expr_as(item_arg, element);
+                    self.require_assignable(element, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_double_linked_list_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "pushFront" | "pushBack" => (1, 1, Type::Void),
+            "popFront" | "popBack" | "front" | "back" => {
+                (0, 0, Type::Optional(Box::new(element.clone())))
+            }
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `DoubleLinkedList<{element}>`; use `pushFront`, `pushBack`, `popFront`, `popBack`, `front`, `back`, `len`, `isEmpty`, or `clear`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "pushFront" | "pushBack" => {
+                if let Some(item_arg) = args.first() {
+                    let actual = self.check_expr_as(item_arg, element);
+                    self.require_assignable(element, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_ordered_tree_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        type_name: &str,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "insert" => (1, 1, Type::Void),
+            "contains" => (1, 1, Type::Bool),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `{type_name}<{element}>`; use `insert`, `contains`, `len`, or `isEmpty`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        if method == "insert" || method == "contains" {
+            if let Some(item_arg) = args.first() {
+                let actual = self.check_expr_as(item_arg, element);
+                self.require_assignable(element, &actual, method, "E0308");
+            }
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_sorted_set_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "insert" | "remove" | "contains" => (1, 1, Type::Bool),
+            "min" | "max" => (0, 0, Type::Optional(Box::new(element.clone()))),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `SortedSet<{element}>`; use `insert`, `remove`, `contains`, `min`, `max`, `len`, `isEmpty`, or `clear`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        if method == "insert" || method == "remove" || method == "contains" {
+            if let Some(item_arg) = args.first() {
+                let actual = self.check_expr_as(item_arg, element);
+                self.require_assignable(element, &actual, method, "E0308");
+            }
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_skip_list_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "insert" | "remove" | "contains" => (1, 1, Type::Bool),
+            "min" | "max" => (0, 0, Type::Optional(Box::new(element.clone()))),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `SkipList<{element}>`; use `insert`, `remove`, `contains`, `min`, `max`, `len`, `isEmpty`, or `clear`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        if method == "insert" || method == "remove" || method == "contains" {
+            if let Some(item_arg) = args.first() {
+                let actual = self.check_expr_as(item_arg, element);
+                self.require_assignable(element, &actual, method, "E0308");
+            }
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_sorted_map_method(
+        &mut self,
+        _object: &Expr,
+        key: &Type,
+        value: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "set" => (2, 2, Type::Void),
+            "get" => (1, 1, Type::Optional(Box::new(value.clone()))),
+            "has" | "delete" => (1, 1, Type::Bool),
+            "min" | "max" => (0, 0, Type::Optional(Box::new(key.clone()))),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `SortedMap<{key}, {value}>`; use `set`, `get`, `has`, `delete`, `min`, `max`, `len`, `isEmpty`, or `clear`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        if method == "set" {
+            if let Some(key_arg) = args.first() {
+                let actual = self.check_expr_as(key_arg, key);
+                self.require_assignable(key, &actual, method, "E0308");
+            }
+            if let Some(value_arg) = args.get(1) {
+                let actual = self.check_expr_as(value_arg, value);
+                self.require_assignable(value, &actual, method, "E0308");
+            }
+        } else if method == "get" || method == "has" || method == "delete" {
+            if let Some(key_arg) = args.first() {
+                let actual = self.check_expr_as(key_arg, key);
+                self.require_assignable(key, &actual, method, "E0308");
+            }
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_graph_method(
+        &mut self,
+        _object: &Expr,
+        node: &Type,
+        weight: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "addEdge" => (3, 3, Type::Void),
+            "addNode" => (1, 1, Type::Void),
+            "removeNode" | "hasNode" => (1, 1, Type::Bool),
+            "removeEdge" | "hasEdge" => (2, 2, Type::Bool),
+            "edge" => (2, 2, Type::Optional(Box::new(weight.clone()))),
+            "neighbors" => (1, 1, Type::Array(Box::new(node.clone()))),
+            "degree" => (1, 1, Type::Usize),
+            "nodeCount" | "edgeCount" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "nodes" => (0, 0, Type::Array(Box::new(node.clone()))),
+            "edges" => (
+                0,
+                0,
+                Type::Array(Box::new(Type::Tuple(vec![
+                    node.clone(),
+                    node.clone(),
+                    weight.clone(),
+                ]))),
+            ),
+            "reverse" => (
+                0,
+                0,
+                Type::Graph(Box::new(node.clone()), Box::new(weight.clone())),
+            ),
+            "toDot" | "toString" => (0, 0, Type::Str),
+            "mapEdges" => {
+                let callback = match args.first() {
+                    Some(callback) => callback,
+                    None => {
+                        self.error(
+                            "E0061",
+                            format!(
+                                "`{method}` expects 1 argument, but {} were provided",
+                                args.len()
+                            ),
+                            Some(method),
+                        );
+                        return ValueType::Error;
+                    }
+                };
+                let new_weight = self
+                    .check_array_callback(callback, &[weight.clone()], &Type::Infer, method)
+                    .unwrap_or(weight.clone());
+                if !is_numeric_type(&new_weight) {
+                    self.error(
+                        "E0277",
+                        format!("`{method}` callback must return a numeric weight type, found `{new_weight}`"),
+                        Some(method),
+                    );
+                    return ValueType::Error;
+                }
+                (
+                    1,
+                    1,
+                    Type::Graph(Box::new(node.clone()), Box::new(new_weight)),
+                )
+            }
+            "mapNodes" => {
+                let callback = match args.first() {
+                    Some(callback) => callback,
+                    None => {
+                        self.error(
+                            "E0061",
+                            format!(
+                                "`{method}` expects 1 argument, but {} were provided",
+                                args.len()
+                            ),
+                            Some(method),
+                        );
+                        return ValueType::Error;
+                    }
+                };
+                let new_node = self
+                    .check_array_callback(callback, &[node.clone()], &Type::Infer, method)
+                    .unwrap_or(node.clone());
+                if !ordered_tree_element_allowed(&new_node) {
+                    self.error(
+                        "E0277",
+                        format!("`{method}` callback must return an ordered node type, found `{new_node}`"),
+                        Some(method),
+                    );
+                    return ValueType::Error;
+                }
+                (
+                    1,
+                    1,
+                    Type::Graph(Box::new(new_node), Box::new(weight.clone())),
+                )
+            }
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `Graph<{node}, {weight}>`; use `addEdge`, `addNode`, `removeNode`, `removeEdge`, `hasNode`, `hasEdge`, `edge`, `neighbors`, `degree`, `nodeCount`, `edgeCount`, `isEmpty`, `nodes`, `edges`, `reverse`, `mapEdges`, `mapNodes`, `toDot`, or `toString`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "addEdge" => {
+                for (index, arg) in args.iter().enumerate() {
+                    let expected = if index < 2 { node } else { weight };
+                    let actual = self.check_expr_as(arg, expected);
+                    self.require_assignable(expected, &actual, method, "E0308");
+                }
+            }
+            "addNode" | "removeNode" | "hasNode" | "neighbors" | "degree" => {
+                if let Some(arg) = args.first() {
+                    let actual = self.check_expr_as(arg, node);
+                    self.require_assignable(node, &actual, method, "E0308");
+                }
+            }
+            "removeEdge" | "hasEdge" | "edge" => {
+                for arg in args.iter().take(2) {
+                    let actual = self.check_expr_as(arg, node);
+                    self.require_assignable(node, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_algorithm_static_method(
+        &mut self,
+        type_name: &str,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        if method != "fromArray" {
+            self.error(
+                "E0599",
+                format!("no static method named `{method}` on `{type_name}`; use `fromArray`"),
+                Some(method),
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        }
+        if args.len() != 1 {
+            self.error(
+                "E0061",
+                format!(
+                    "`{type_name}.fromArray` expects 1 argument, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        let source = args.first();
+        let source_ty = source.map(|arg| self.check_expr(arg));
+        // Array literals surface as `ValueType::Array`, declared arrays as
+        // `Known(Type::Array(_))`; `value_type_to_type` normalizes both so
+        // `[1, 2, 3]` and `xs: usize[]` are treated alike.
+        let source_as_type = source_ty.as_ref().and_then(value_type_to_type);
+        let array_element = source_as_type.as_ref().and_then(|ty| match ty {
+            Type::Array(element) => Some(element.as_ref().clone()),
+            _ => None,
+        });
+        if let Some(ty) = &source_ty {
+            if !matches!(value_type_to_type(ty), Some(Type::Array(_))) {
+                self.error(
+                    "E0277",
+                    format!("`{type_name}.fromArray` requires an array argument"),
+                    expression_subject(source.as_ref().unwrap()).or(Some(method)),
+                );
+            }
+        }
+        match type_name {
+            "BitSet" => {
+                if let Some(element) = &array_element {
+                    self.require_assignable(
+                        &Type::Usize,
+                        &ValueType::Known(element.clone()),
+                        method,
+                        "E0308",
+                    );
+                }
+                ValueType::Known(Type::BitSet)
+            }
+            "LinkedList" => {
+                let element = array_element.unwrap_or(Type::Unknown);
+                if element == Type::Unknown {
+                    self.error(
+                        "E0282",
+                        "cannot infer element type of `LinkedList.fromArray`; the array argument must have a settled element type"
+                            .to_string(),
+                        source.and_then(expression_subject),
+                    );
+                }
+                ValueType::Known(Type::LinkedList(Box::new(element)))
+            }
+            "DoubleLinkedList" => {
+                let element = array_element.unwrap_or(Type::Unknown);
+                if element == Type::Unknown {
+                    self.error(
+                        "E0282",
+                        "cannot infer element type of `DoubleLinkedList.fromArray`; the array argument must have a settled element type"
+                            .to_string(),
+                        source.and_then(expression_subject),
+                    );
+                }
+                ValueType::Known(Type::DoubleLinkedList(Box::new(element)))
+            }
+            _ => ValueType::Error,
+        }
     }
 
     fn check_range_method(
@@ -6102,6 +8482,13 @@ impl TypeChecker {
         {
             return self.check_promise_static_method(method, type_args, args);
         }
+        if !optional {
+            if let ExprKind::Ident(name) = object.kind() {
+                if matches!(name.as_str(), "BitSet" | "LinkedList" | "DoubleLinkedList") {
+                    return self.check_algorithm_static_method(name, method, args);
+                }
+            }
+        }
         if !optional
             && matches!(object.kind(), ExprKind::Ident(name) if name == "HttpError")
             && !self.has_symbol("HttpError")
@@ -6333,6 +8720,125 @@ impl TypeChecker {
             let result = self.check_set_method(object, &element, method, args);
             return optional_value_type(result, optional_receiver);
         }
+        if let ValueType::Known(Type::BinaryHeap(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_binary_heap_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::BinomialHeap(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_binomial_heap_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::UnionFind(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_union_find_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::Counter(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_counter_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::Deque(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_deque_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::FenwickTree) = &object_ty {
+            let result = self.check_fenwick_tree_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::BubbleSort) = &object_ty {
+            let result = self.check_bubble_sort_method(method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::SegmentTree) = &object_ty {
+            let result = self.check_segment_tree_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::SparseTable) = &object_ty {
+            let result = self.check_sparse_table_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::SegmentTreeLazy) = &object_ty {
+            let result = self.check_segment_tree_lazy_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::BitSet) = &object_ty {
+            let result = self.check_bit_set_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::Trie) = &object_ty {
+            let result = self.check_trie_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::SuffixTree) = &object_ty {
+            let result = self.check_suffix_tree_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::Lca) = &object_ty {
+            let result = self.check_lca_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::Hld) = &object_ty {
+            let result = self.check_hld_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::Centroid) = &object_ty {
+            let result = self.check_centroid_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::BloomFilter) = &object_ty {
+            let result = self.check_bloom_filter_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::LinkedList(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_linked_list_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::DoubleLinkedList(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_double_linked_list_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(ty) = &object_ty {
+            let (element, type_name) = match ty {
+                Type::AvlTree(element) => (Some(element.as_ref().clone()), "AvlTree"),
+                Type::RedBlackTree(element) => (Some(element.as_ref().clone()), "RedBlackTree"),
+                Type::SplayTree(element) => (Some(element.as_ref().clone()), "SplayTree"),
+                Type::Treap(element) => (Some(element.as_ref().clone()), "Treap"),
+                _ => (None, ""),
+            };
+            if let Some(element) = element {
+                let result =
+                    self.check_ordered_tree_method(object, &element, type_name, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+        }
+        if let ValueType::Known(Type::SortedSet(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_sorted_set_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::SkipList(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_skip_list_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::SortedMap(key, value)) = &object_ty {
+            let key = key.as_ref().clone();
+            let value = value.as_ref().clone();
+            let result = self.check_sorted_map_method(object, &key, &value, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::Graph(node, weight)) = &object_ty {
+            let node = node.as_ref().clone();
+            let weight = weight.as_ref().clone();
+            let result = self.check_graph_method(object, &node, &weight, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
         if let ValueType::Known(Type::Range(element)) = &object_ty {
             let element = element.as_ref().clone();
             let result = self.check_range_method(object, &element, method, args);
@@ -6379,6 +8885,27 @@ impl TypeChecker {
                 let result = self.check_functional_array_method(object, element, method, args);
                 return optional_value_type(result, optional_receiver);
             }
+            if matches!(method, "sortBy" | "sortedBy") {
+                let mutates = method == "sortBy";
+                if mutates && readonly_receiver {
+                    self.error_at(
+                        "E2540",
+                        format!("cannot call mutating method `{method}` on readonly array"),
+                        object.span,
+                    );
+                }
+                if mutates
+                    && matches!(object.kind(), ExprKind::Ident(name) if self.lookup(name).is_some_and(|symbol| !symbol.mutable))
+                {
+                    self.error_at(
+                        "E0384",
+                        format!("cannot call mutating method `{method}` on immutable array"),
+                        object.span,
+                    );
+                }
+                let result = self.check_array_keyed_sort(element, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
             if method == "count" {
                 let result = self.check_array_count(element, args);
                 return optional_value_type(result, optional_receiver);
@@ -6386,6 +8913,33 @@ impl TypeChecker {
             let (minimum, maximum, return_type, mutates) = match method {
                 "push" | "unshift" => (0, usize::MAX, Type::Usize, true),
                 "pop" | "shift" => (0, 0, Type::Optional(Box::new(element.clone())), true),
+                "first" | "last" => (0, 0, Type::Optional(Box::new(element.clone())), false),
+                "sum" | "product" => {
+                    if !is_numeric_type(element) {
+                        self.error(
+                            "E0277",
+                            format!("array method `{method}` requires a numeric element type, found `{element}`"),
+                            Some(method),
+                        );
+                    }
+                    (0, 0, element.clone(), false)
+                }
+                "avg" => {
+                    if !is_numeric_type(element) {
+                        self.error(
+                            "E0277",
+                            format!("array method `avg` requires a numeric element type, found `{element}`"),
+                            Some(method),
+                        );
+                    }
+                    let average_type = if matches!(transparent_type(element), Type::F128) {
+                        Type::F128
+                    } else {
+                        Type::F64
+                    };
+                    (0, 0, Type::Optional(Box::new(average_type)), false)
+                }
+                "rotate" => (1, 1, Type::Array(Box::new(element.clone())), true),
                 "splice" => (1, usize::MAX, Type::Array(Box::new(element.clone())), true),
                 "reverse" => (0, 0, Type::Array(Box::new(element.clone())), true),
                 "at" => (1, 1, Type::Optional(Box::new(element.clone())), false),
@@ -6474,7 +9028,7 @@ impl TypeChecker {
                     "includes" | "indexOf" | "lastIndexOf" | "fill" => {
                         (index == 0).then(|| element.clone())
                     }
-                    "at" | "copyWithin" => Some(Type::I64),
+                    "at" | "copyWithin" | "rotate" => Some(Type::I64),
                     "concat" => None,
                     "with" => (index == 1).then(|| element.clone()),
                     "join" => Some(Type::Str),
@@ -6689,7 +9243,7 @@ impl TypeChecker {
                 _ => {
                     self.error(
                         "E0599",
-                        format!("no method named `{method}` for type `RegExp`"),
+                        format!("no method named `{method}` for type `Regex`"),
                         Some(method),
                     );
                     for arg in args {
@@ -6751,11 +9305,16 @@ impl TypeChecker {
                 }
                 return ValueType::Error;
             };
-            if args.len() != expected.len() {
+            let minimum = expected
+                .iter()
+                .rposition(|parameter| !matches!(parameter, Type::Optional(_)))
+                .map_or(0, |index| index + 1);
+            if args.len() < minimum || args.len() > expected.len() {
                 self.error(
                     "E0061",
                     format!(
-                        "method `{method}` expects {} argument(s), but {} were provided",
+                        "method `{method}` expects {} to {} argument(s), but {} were provided",
+                        minimum,
                         expected.len(),
                         args.len()
                     ),
@@ -6806,11 +9365,16 @@ impl TypeChecker {
                 }
                 return ValueType::Error;
             };
-            if args.len() != expected.len() {
+            let minimum = expected
+                .iter()
+                .rposition(|parameter| !matches!(parameter, Type::Optional(_)))
+                .map_or(0, |index| index + 1);
+            if args.len() < minimum || args.len() > expected.len() {
                 self.error(
                     "E0061",
                     format!(
-                        "method `{method}` expects {} argument(s), but {} were provided",
+                        "method `{method}` expects {} to {} argument(s), but {} were provided",
+                        minimum,
                         expected.len(),
                         args.len()
                     ),
@@ -6821,6 +9385,182 @@ impl TypeChecker {
                 self.check_expr(arg);
             }
             return optional_value_type(ValueType::Known(Type::Void), optional_receiver);
+        }
+        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "TcpStream") {
+            let expected = match method {
+                "read" => Some(vec![Type::U32, Type::Optional(Box::new(Type::U64))]),
+                "write" => Some(vec![
+                    Type::Array(Box::new(Type::U8)),
+                    Type::Optional(Box::new(Type::U64)),
+                ]),
+                "shutdown" => Some(Vec::new()),
+                "localAddress" => Some(Vec::new()),
+                "peerAddress" => Some(Vec::new()),
+                "close" => Some(Vec::new()),
+                _ => None,
+            };
+            let Some(expected) = expected else {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for type `TcpStream`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            };
+            let minimum = expected
+                .iter()
+                .rposition(|parameter| !matches!(parameter, Type::Optional(_)))
+                .map_or(0, |index| index + 1);
+            if args.len() < minimum || args.len() > expected.len() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "method `{method}` expects {} to {} argument(s), but {} were provided",
+                        minimum,
+                        expected.len(),
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for (index, arg) in args.iter().enumerate() {
+                let actual = self.check_expr(arg);
+                if let Some(expected) = expected.get(index) {
+                    self.require_assignable(expected, &actual, method, "E0308");
+                }
+            }
+            let result = match method {
+                "read" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Array(Box::new(Type::U8))],
+                },
+                "write" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::U64],
+                },
+                "shutdown" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Void],
+                },
+                "localAddress" | "peerAddress" => Type::Str,
+                _ => Type::Void,
+            };
+            return optional_value_type(ValueType::Known(result), optional_receiver);
+        }
+        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "TcpListener") {
+            let expected = match method {
+                "accept" => Some(vec![Type::Optional(Box::new(Type::U64))]),
+                "localAddress" => Some(Vec::<Type>::new()),
+                "close" => Some(Vec::<Type>::new()),
+                _ => None,
+            };
+            let Some(expected) = expected else {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for type `TcpListener`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            };
+            let minimum = expected
+                .iter()
+                .rposition(|parameter| !matches!(parameter, Type::Optional(_)))
+                .map_or(0, |index| index + 1);
+            if args.len() < minimum || args.len() > expected.len() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "method `{method}` expects {} to {} argument(s), but {} were provided",
+                        minimum,
+                        expected.len(),
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            let result = match method {
+                "accept" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Named("TcpStream".to_string())],
+                },
+                "localAddress" => Type::Str,
+                _ => Type::Void,
+            };
+            return optional_value_type(ValueType::Known(result), optional_receiver);
+        }
+        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "UdpSocket") {
+            let expected = match method {
+                "sendTo" => Some(vec![
+                    Type::Array(Box::new(Type::U8)),
+                    Type::Str,
+                    Type::Optional(Box::new(Type::U64)),
+                ]),
+                "receiveFrom" => Some(vec![Type::U32, Type::Optional(Box::new(Type::U64))]),
+                "setBroadcast" => Some(vec![Type::Bool]),
+                "setTtl" => Some(vec![Type::U32]),
+                "localAddress" => Some(Vec::new()),
+                "close" => Some(Vec::new()),
+                _ => None,
+            };
+            let Some(expected) = expected else {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for type `UdpSocket`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            };
+            let minimum = expected
+                .iter()
+                .rposition(|parameter| !matches!(parameter, Type::Optional(_)))
+                .map_or(0, |index| index + 1);
+            if args.len() < minimum || args.len() > expected.len() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "method `{method}` expects {} to {} argument(s), but {} were provided",
+                        minimum,
+                        expected.len(),
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for (index, arg) in args.iter().enumerate() {
+                let actual = self.check_expr(arg);
+                if let Some(expected) = expected.get(index) {
+                    self.require_assignable(expected, &actual, method, "E0308");
+                }
+            }
+            let result = match method {
+                "sendTo" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::U64],
+                },
+                "receiveFrom" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Named("UdpPacket".to_string())],
+                },
+                "setBroadcast" | "setTtl" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Void],
+                },
+                "localAddress" => Type::Str,
+                _ => Type::Void,
+            };
+            return optional_value_type(ValueType::Known(result), optional_receiver);
         }
         if let Some(reply_result) =
             self.check_http_reply_method(&object_ty, method, args, optional_receiver)
@@ -6845,6 +9585,91 @@ impl TypeChecker {
             ValueType::Known(Type::Named(name)) => self
                 .interfaces
                 .get(name)
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::BinaryHeap(_)) => self
+                .interfaces
+                .get("BinaryHeap")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::BinomialHeap(_)) => self
+                .interfaces
+                .get("BinomialHeap")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::UnionFind(_)) => self
+                .interfaces
+                .get("UnionFind")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::Counter(_)) => self
+                .interfaces
+                .get("Counter")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::Deque(_)) => self
+                .interfaces
+                .get("Deque")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::FenwickTree) => self
+                .interfaces
+                .get("FenwickTree")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::BubbleSort) => self
+                .interfaces
+                .get("BubbleSort")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::SegmentTree) => self
+                .interfaces
+                .get("SegmentTree")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::SparseTable) => self
+                .interfaces
+                .get("SparseTable")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::SegmentTreeLazy) => self
+                .interfaces
+                .get("SegmentTreeLazy")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::BitSet) => self
+                .interfaces
+                .get("BitSet")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::LinkedList(_)) => self
+                .interfaces
+                .get("LinkedList")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::DoubleLinkedList(_)) => self
+                .interfaces
+                .get("DoubleLinkedList")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::AvlTree(_)) => self
+                .interfaces
+                .get("AvlTree")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::RedBlackTree(_)) => self
+                .interfaces
+                .get("RedBlackTree")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::SplayTree(_)) => self
+                .interfaces
+                .get("SplayTree")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::Treap(_)) => self
+                .interfaces
+                .get("Treap")
                 .and_then(|fields| fields.iter().find(|field| field.name == method))
                 .map(|field| field.ty.clone()),
             ValueType::Known(Type::Object(fields)) => fields
@@ -7057,7 +9882,7 @@ impl TypeChecker {
                 self.error(
                     "crypto-jwt-claim-field-unsupported",
                     format!(
-                        "JWT claim field `{}` uses unsupported type `{}`; supported fields are `string`, `boolean`, finite `f32`/`f64`, and `i32`/`i64`/`u32`/`u64`",
+                        "JWT claim field `{}` uses unsupported type `{}`; supported fields are `string`, `boolean`, `decimal`, finite `f32`/`f64`, and `i32`/`i64`/`u32`/`u64`",
                         field.name, field_type
                     ),
                     Some(method),
@@ -7070,6 +9895,7 @@ impl TypeChecker {
         &mut self,
         statements: &[Stmt],
         null_narrowing: Option<&(String, bool)>,
+        result_narrowing: Option<&ResultNarrowing>,
         typeof_narrowing: Option<&(String, String, bool)>,
         discriminant_narrowing: Option<&DiscriminantNarrowing>,
         then_branch: bool,
@@ -7087,6 +9913,31 @@ impl TypeChecker {
                             },
                         );
                     }
+                }
+            }
+        }
+        if let Some(narrowing) = result_narrowing {
+            if narrowing.success_in_then == then_branch {
+                if let Some(symbol) = self.lookup(&narrowing.name).cloned() {
+                    if let ValueType::Known(Type::Result { success, .. }) = symbol.ty {
+                        self.declare(
+                            &narrowing.name,
+                            Symbol {
+                                ty: ValueType::Known(*success),
+                                ..symbol
+                            },
+                        );
+                    }
+                }
+            } else if let Some(symbol) = self.lookup(&narrowing.name).cloned() {
+                if let ValueType::Known(Type::Result { error, .. }) = symbol.ty {
+                    self.declare(
+                        &narrowing.name,
+                        Symbol {
+                            ty: ValueType::Known(*error),
+                            ..symbol
+                        },
+                    );
                 }
             }
         }
@@ -7194,13 +10045,15 @@ impl TypeChecker {
     }
 
     /// Built-in conversion helpers: `String(x)` renders any primitive to a
-    /// string; `Number`/`parseFloat` parse to `f64?` and `parseInt` to `i64?`
+    /// string; `Number`/`parseFloat` parse to `f64?`, `parseInt` to `i64?`, and
+    /// `parseDecimal` to `decimal?`
     /// (`null` when the text does not parse).
     fn check_conversion_builtin(&mut self, callee: &str, args: &[Expr]) -> Option<ValueType> {
         let (arity, arg_ty, ret): (usize, Option<Type>, Type) = match callee {
             "String" => (1, None, Type::Str),
             "Number" | "parseFloat" => (1, Some(Type::Str), Type::Optional(Box::new(Type::F64))),
             "parseInt" => (1, Some(Type::Str), Type::Optional(Box::new(Type::I64))),
+            "parseDecimal" => (1, Some(Type::Str), Type::Optional(Box::new(Type::Decimal))),
             _ => return None,
         };
         if args.len() != arity {
@@ -7838,8 +10691,22 @@ impl TypeChecker {
         let Some((min, max)) = integer_type_bounds(&expected) else {
             return;
         };
-        let Some(literal) = const_int_value(value) else {
+        let Some(constant) = integer_constant_value(value) else {
             return;
+        };
+        let literal = match constant {
+            Ok(value) => value,
+            Err(()) => {
+                self.error_at_with_help(
+                    "E0706",
+                    format!("integer constant expression overflows `{expected}`"),
+                    value.span,
+                    vec![format!(
+                        "keep the operation within the bounds of `{expected}`"
+                    )],
+                );
+                return;
+            }
         };
         if literal >= min && max.is_none_or(|max| literal <= max) {
             return;
@@ -7848,19 +10715,32 @@ impl TypeChecker {
             Some(max) => format!("values from {min} to {max}"),
             None => format!("values from {min} up"),
         };
-        let subject = narrowest_integer_type_for(literal, &expected).unwrap_or_default();
-        self.error_at_with_subject(
+        let value_kind = if is_integer_literal(value) {
+            "integer literal"
+        } else {
+            "integer constant result"
+        };
+        let mut help = Vec::new();
+        if let Some(wider) = narrowest_integer_type_for(literal, &expected) {
+            help.push(format!(
+                "the narrowest type that holds this value is `{wider}`; widen the type or change the value to fit"
+            ));
+        } else {
+            help.push(format!("keep the value within the bounds of `{expected}`"));
+        }
+        self.error_at_with_help(
             "E0706",
-            format!(
-                "integer literal `{literal}` does not fit in `{expected}`, which holds {bounds}"
-            ),
+            format!("{value_kind} `{literal}` does not fit in `{expected}`, which holds {bounds}"),
             value.span,
-            subject.to_string(),
+            help,
         );
     }
 
     fn require_bool(&mut self, actual: &ValueType, context: &str) {
-        if !self.is_assignable(&Type::Bool, actual) {
+        if !self.is_assignable(&Type::Bool, actual)
+            && !is_optional_value(actual)
+            && !is_result_value(actual)
+        {
             self.error(
                 "E0308",
                 format!(
@@ -8312,10 +11192,11 @@ impl TypeChecker {
             );
             return ValueType::Error;
         }
-        self.error(
+        self.error_at_with_subject(
             "E0425",
             format!("use of undeclared identifier `{name}`"),
-            Some(name),
+            self.current_span().unwrap_or(Span::DUMMY),
+            name.to_string(),
         );
         ValueType::Error
     }
@@ -8380,6 +11261,35 @@ impl TypeChecker {
             },
             _ => false,
         };
+        let decimal_source = matches!(
+            &converted,
+            ValueType::Known(ty) if matches!(transparent_type(ty), Type::Decimal)
+        );
+        let float_source = matches!(
+            &converted,
+            ValueType::Known(ty) if is_float_type(transparent_type(ty))
+        );
+        let decimal_target = match transparent_type(target) {
+            Type::Decimal => true,
+            Type::Optional(inner) => matches!(transparent_type(inner), Type::Decimal),
+            _ => false,
+        };
+        let float_target = match transparent_type(target) {
+            Type::Optional(inner) => is_float_type(transparent_type(inner)),
+            ty => is_float_type(ty),
+        };
+        if (decimal_source && float_target) || (float_source && decimal_target) {
+            self.error_at(
+                "E0605",
+                format!(
+                    "cannot convert `{}` to `{}` with `as`: conversions between `decimal` and binary floating-point types are not supported",
+                    source.display(),
+                    target
+                ),
+                value.span,
+            );
+            return;
+        }
         // A `char` is a code point, so it converts to and from integers, and it
         // renders as a one-character `string`. Going *into* a `char` is checked:
         // not every integer is a Unicode scalar value, so `u32 as char` aborts on
@@ -8462,6 +11372,10 @@ impl TypeChecker {
             | Type::Ref(inner)
             | Type::MutRef(inner)
             | Type::KeyOf(inner) => self.collect_unknown_type_names(inner, missing),
+            Type::Result { success, error } => {
+                self.collect_unknown_type_names(success, missing);
+                self.collect_unknown_type_names(error, missing);
+            }
             Type::Tuple(items) | Type::Union(items) => {
                 for item in items {
                     self.collect_unknown_type_names(item, missing);
@@ -8569,7 +11483,9 @@ impl TypeChecker {
             }
             return match actual {
                 ValueType::Error | ValueType::Unknown => true,
-                ValueType::Known(Type::Named(actual)) => actual == name,
+                ValueType::Known(Type::Named(actual)) => {
+                    actual == name || crate::builtin_interfaces::interface_extends(actual, name)
+                }
                 ValueType::Known(Type::Object(fields)) => self
                     .interfaces
                     .get(name)
@@ -8758,7 +11674,15 @@ impl TypeChecker {
         }
         if matches!(
             transparent_value_type(&object_ty),
-            Some(Type::Map(_, _) | Type::Set(_))
+            Some(
+                Type::Map(_, _)
+                    | Type::Set(_)
+                    | Type::BinaryHeap(_)
+                    | Type::BinomialHeap(_)
+                    | Type::UnionFind(_)
+                    | Type::Counter(_)
+                    | Type::Deque(_)
+            )
         ) && field == "size"
         {
             return ValueType::Known(Type::Usize);
@@ -8767,13 +11691,37 @@ impl TypeChecker {
             self.error(
                     "E0609",
                     format!(
-                        "no property `{field}` on a map; use `size`, or the `get`/`set`/`has`/`delete`/`keys`/`values`/`entries` methods"
+                        "no property `{field}` on a map; use `size`, or the `get`/`set`/`getOrInsert`/`has`/`delete`/`keys`/`values`/`entries` methods"
                     ),
                     Some(field),
                 );
             return ValueType::Error;
         }
-        if let Some(Type::Set(_)) = transparent_value_type(&object_ty) {
+        if let Some(
+            Type::Set(_)
+            | Type::BinaryHeap(_)
+            | Type::BinomialHeap(_)
+            | Type::UnionFind(_)
+            | Type::Counter(_)
+            | Type::Deque(_)
+            | Type::LinkedList(_)
+            | Type::DoubleLinkedList(_)
+            | Type::AvlTree(_)
+            | Type::RedBlackTree(_)
+            | Type::SplayTree(_)
+            | Type::Treap(_)
+            | Type::SortedSet(_)
+            | Type::SkipList(_)
+            | Type::SortedMap(_, _)
+            | Type::Graph(_, _)
+            | Type::FenwickTree
+            | Type::BubbleSort
+            | Type::SegmentTree
+            | Type::SegmentTreeLazy
+            | Type::SparseTable
+            | Type::BitSet,
+        ) = transparent_value_type(&object_ty)
+        {
             self.error(
                     "E0609",
                     format!(
@@ -8805,7 +11753,7 @@ impl TypeChecker {
                 _ => {
                     self.error(
                         "E0609",
-                        format!("no property `{field}` on type `RegExp`"),
+                        format!("no property `{field}` on type `Regex`"),
                         Some(field),
                     );
                     return ValueType::Error;
@@ -10170,9 +13118,15 @@ impl TypeChecker {
             .copied()
     }
 
-    fn declare_match_bindings(&mut self, pattern: &MatchPattern, subject_ty: &ValueType) {
+    fn declare_match_bindings(
+        &mut self,
+        pattern: &MatchPattern,
+        subject_ty: &ValueType,
+        arm_index: usize,
+    ) {
         // Resolve union types for discriminated narrowing
         let resolved_ty = match subject_ty {
+            ValueType::Known(Type::Optional(inner)) => ValueType::Known(inner.as_ref().clone()),
             ValueType::Known(Type::Union(variants)) => ValueType::Union(
                 variants
                     .iter()
@@ -10182,6 +13136,13 @@ impl TypeChecker {
                     })
                     .collect(),
             ),
+            ValueType::Known(Type::Result { success, error }) => {
+                let variant = if arm_index == 0 { success } else { error };
+                match self.resolve_object_type(variant) {
+                    Some(fields) => ValueType::Object(fields),
+                    None => ValueType::Known((**variant).clone()),
+                }
+            }
             ValueType::Known(Type::Named(name)) => {
                 // Look up type alias to see if it resolves to a union
                 match self.type_aliases.get(name) {
@@ -11464,7 +14425,8 @@ fn first_await_in_statement(statement: &Stmt) -> Option<Span> {
                 })
             })
             .or_else(|| default.as_deref().and_then(first_await_in_block)),
-        StmtKind::Break | StmtKind::Continue => None,
+        StmtKind::Break(value) => value.as_ref().and_then(first_await_in_expr),
+        StmtKind::Continue => None,
     }
 }
 
@@ -11477,9 +14439,6 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         ExprKind::Await(_) => Some(expression.span),
         ExprKind::CallValue { callee, args, .. } => {
             first_await_in_expr(callee).or_else(|| args.iter().find_map(first_await_in_expr))
-        }
-        ExprKind::NewRegex { pattern, flags } => {
-            first_await_in_expr(pattern).or_else(|| flags.as_deref().and_then(first_await_in_expr))
         }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             initial.as_deref().and_then(first_await_in_expr)
@@ -11522,9 +14481,11 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         | ExprKind::PostfixDecr(inner)
         | ExprKind::Unwrap(inner)
         | ExprKind::Typeof(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => first_await_in_expr(inner),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => first_await_in_expr(inner),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -11544,14 +14505,17 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         } => first_await_in_expr(cond)
             .or_else(|| first_await_in_block(then_block))
             .or_else(|| else_block.as_deref().and_then(first_await_in_block)),
+        ExprKind::Loop { body } => first_await_in_block(body),
         ExprKind::ArrowFn { .. }
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => None,
@@ -11563,8 +14527,6 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
         ExprKind::Await(dependency) => Some(dependency),
         ExprKind::CallValue { callee, args, .. } => first_await_dependency_in_expr(callee)
             .or_else(|| args.iter().find_map(first_await_dependency_in_expr)),
-        ExprKind::NewRegex { pattern, flags } => first_await_dependency_in_expr(pattern)
-            .or_else(|| flags.as_deref().and_then(first_await_dependency_in_expr)),
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             initial.as_deref().and_then(first_await_dependency_in_expr)
         }
@@ -11614,7 +14576,9 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
         | ExprKind::Typeof(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => first_await_dependency_in_expr(inner),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => first_await_dependency_in_expr(inner),
+        ExprKind::Try(inner) => first_await_dependency_in_expr(inner),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -11627,14 +14591,17 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
             .or_else(|| args.iter().find_map(first_await_dependency_in_expr)),
         ExprKind::FnCall { args, .. } => args.iter().find_map(first_await_dependency_in_expr),
         ExprKind::If { cond, .. } => first_await_dependency_in_expr(cond),
-        ExprKind::ArrowFn { .. }
+        ExprKind::Loop { .. }
+        | ExprKind::ArrowFn { .. }
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => None,
@@ -11770,6 +14737,36 @@ fn native_function_type(name: &str) -> Option<Type> {
             params: Vec::new(),
             ret: Box::new(Type::Named("HttpRouter".to_string())),
         }),
+        "__tyrus_algorithm_suffix_array" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Array(Box::new(Type::Usize))),
+        }),
+        "__tyrus_algorithm_suffix_tree_new" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::SuffixTree),
+        }),
+        "__tyrus_algorithm_lca_new" => Some(Type::Function {
+            params: vec![
+                Type::Array(Box::new(Type::Array(Box::new(Type::Usize)))),
+                Type::Usize,
+            ],
+            ret: Box::new(Type::Lca),
+        }),
+        "__tyrus_algorithm_hld_new" => Some(Type::Function {
+            params: vec![
+                Type::Array(Box::new(Type::Array(Box::new(Type::Usize)))),
+                Type::Usize,
+            ],
+            ret: Box::new(Type::Hld),
+        }),
+        "__tyrus_algorithm_centroid_new" => Some(Type::Function {
+            params: vec![Type::Array(Box::new(Type::Array(Box::new(Type::Usize))))],
+            ret: Box::new(Type::Centroid),
+        }),
+        "__tyrus_algorithm_bloom_filter_new" => Some(Type::Function {
+            params: vec![Type::Usize, Type::Usize],
+            ret: Box::new(Type::BloomFilter),
+        }),
         _ => None,
     }
 }
@@ -11784,6 +14781,15 @@ fn native_optional_trailing_param_count(callee: &str) -> usize {
         "approxEqual" => 1,
         "__tyrus_fs_readdir" | "__tyrus_fs_rm" | "__tyrus_fs_cp" => 1,
         "__tyrus_fs_search" => 1,
+        "tcpConnect" | "tcpListen" | "__tyrus_net_tcpConnect" | "__tyrus_net_tcpListen" => 1,
+        "resolve"
+        | "reverseLookup"
+        | "__tyrus_net_resolve"
+        | "__tyrus_net_reverseLookup"
+        | "ping"
+        | "traceroute"
+        | "__tyrus_net_ping"
+        | "__tyrus_net_traceroute" => 1,
         _ => 0,
     }
 }
@@ -11897,6 +14903,31 @@ fn tuple_positions(ty: &ValueType) -> Option<&[Type]> {
     }
 }
 
+/// Whether `AvlTree<T>`, `RedBlackTree<T>`, `SplayTree<T>` and `Treap<T>` can
+/// order an element type: numeric scalars, booleans, and strings.
+fn ordered_tree_element_allowed(element: &Type) -> bool {
+    matches!(
+        element,
+        Type::Bool
+            | Type::I8
+            | Type::I16
+            | Type::I32
+            | Type::I64
+            | Type::I128
+            | Type::Isize
+            | Type::U8
+            | Type::U16
+            | Type::U32
+            | Type::U64
+            | Type::U128
+            | Type::Usize
+            | Type::F32
+            | Type::F64
+            | Type::F128
+            | Type::Str
+    )
+}
+
 fn sequence_receiver(ty: &Type) -> Option<SequenceReceiver> {
     let (inner, readonly) = match ty {
         Type::Readonly(inner) => (inner.as_ref(), true),
@@ -11937,7 +14968,28 @@ fn deep_readonly(ty: Type) -> Type {
         | Type::Tuple(_)
         | Type::Object(_)
         | Type::Map(_, _)
-        | Type::Set(_) => Type::Readonly(Box::new(ty)),
+        | Type::Set(_)
+        | Type::BinaryHeap(_)
+        | Type::BinomialHeap(_)
+        | Type::UnionFind(_)
+        | Type::Counter(_)
+        | Type::Deque(_)
+        | Type::LinkedList(_)
+        | Type::DoubleLinkedList(_)
+        | Type::AvlTree(_)
+        | Type::RedBlackTree(_)
+        | Type::SplayTree(_)
+        | Type::Treap(_)
+        | Type::SortedSet(_)
+        | Type::SkipList(_)
+        | Type::SortedMap(_, _)
+        | Type::Graph(_, _)
+        | Type::FenwickTree
+        | Type::BubbleSort
+        | Type::SegmentTree
+        | Type::SegmentTreeLazy
+        | Type::SparseTable
+        | Type::BitSet => Type::Readonly(Box::new(ty)),
         other => other,
     }
 }
@@ -11970,8 +15022,10 @@ fn is_const_assertion_value(expr: &Expr) -> bool {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
-        | ExprKind::Null => true,
+        | ExprKind::Null
+        | ExprKind::None => true,
         ExprKind::ArrayLit(values) => values.iter().all(|value| match value {
             Expr {
                 kind: ExprKind::Spread(inner),
@@ -11994,8 +15048,10 @@ pub fn const_assertion_type(expr: &Expr) -> Type {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
-        | ExprKind::Null => Type::Lit(Box::new(expr.clone())),
+        | ExprKind::Null
+        | ExprKind::None => Type::Lit(Box::new(expr.clone())),
         // `as const` on an array literal produces a fixed-length tuple: each
         // position keeps its own literal type, matching TypeScript.
         ExprKind::ArrayLit(values) => {
@@ -12044,7 +15100,7 @@ fn literal_value_type(expr: &Expr) -> ValueType {
         ExprKind::UIntLit(_) => ValueType::UnsignedIntegerLiteral,
         ExprKind::FloatLit(_) => ValueType::FloatLiteral,
         ExprKind::BoolLit(_) => ValueType::Known(Type::Bool),
-        ExprKind::Null => ValueType::Null,
+        ExprKind::Null | ExprKind::None => ValueType::Null,
         _ => ValueType::Unknown,
     }
 }
@@ -12328,7 +15384,7 @@ fn http_reply_send_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
                     .unwrap_or(0)
         }
         StmtKind::Return(None)
-        | StmtKind::Break
+        | StmtKind::Break(_)
         | StmtKind::Continue
         | StmtKind::VarDecl { .. }
         | StmtKind::ArrayDestructure { .. }
@@ -12420,7 +15476,7 @@ fn http_reply_status_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize 
                     .unwrap_or(0)
         }
         StmtKind::Return(None)
-        | StmtKind::Break
+        | StmtKind::Break(_)
         | StmtKind::Continue
         | StmtKind::VarDecl { .. }
         | StmtKind::ArrayDestructure { .. }
@@ -12597,6 +15653,74 @@ fn const_int_value(expr: &Expr) -> Option<i128> {
     }
 }
 
+/// Statically evaluate an integer expression when it consists only of integer
+/// literals, fixed-width integer bounds, and overflow-checkable arithmetic.
+/// `None` means that the expression depends on runtime state or cannot be
+/// represented by the signed evaluator (such as a valid `u128` literal);
+/// `Err` means an operation on representable values overflowed `i128` before
+/// it could be checked against its contextual integer type.
+fn integer_constant_value(expr: &Expr) -> Option<Result<i128, ()>> {
+    match expr.kind() {
+        ExprKind::IntLit(value) => Some(Ok(*value)),
+        ExprKind::UIntLit(value) => i128::try_from(*value).ok().map(Ok),
+        ExprKind::Neg(inner) => integer_constant_value(inner)
+            .map(|value| value.and_then(|value| value.checked_neg().ok_or(()))),
+        ExprKind::BitNot(inner) => {
+            integer_constant_value(inner).map(|value| value.map(|value| !value))
+        }
+        ExprKind::FieldAccess { object, field } => {
+            let ExprKind::Ident(type_name) = object.kind() else {
+                return None;
+            };
+            let ty = numeric_constant_type(type_name, field)?;
+            let (min, max) = integer_type_bounds(&ty)?;
+            match field.as_str() {
+                "MIN" => Some(Ok(min)),
+                "MAX" => max.map(Ok),
+                _ => None,
+            }
+        }
+        ExprKind::BinOp { op, left, right } => {
+            let left = integer_constant_value(left)?;
+            let right = integer_constant_value(right)?;
+            Some(left.and_then(|left| {
+                right.and_then(|right| {
+                    let value = match op {
+                        BinOp::Add => left.checked_add(right),
+                        BinOp::Sub => left.checked_sub(right),
+                        BinOp::Mul => left.checked_mul(right),
+                        BinOp::Div => left.checked_div(right),
+                        BinOp::Mod => left.checked_rem(right),
+                        BinOp::Pow => u32::try_from(right)
+                            .ok()
+                            .and_then(|power| left.checked_pow(power)),
+                        BinOp::BitAnd => Some(left & right),
+                        BinOp::BitOr => Some(left | right),
+                        BinOp::BitXor => Some(left ^ right),
+                        BinOp::Shl => u32::try_from(right)
+                            .ok()
+                            .and_then(|shift| left.checked_shl(shift)),
+                        BinOp::Shr => u32::try_from(right)
+                            .ok()
+                            .and_then(|shift| left.checked_shr(shift)),
+                        _ => return Err(()),
+                    };
+                    value.ok_or(())
+                })
+            }))
+        }
+        ExprKind::TypeAssert { value, .. } | ExprKind::ConstAssert(value) => {
+            integer_constant_value(value)
+        }
+        _ => None,
+    }
+}
+
+fn is_integer_literal(expr: &Expr) -> bool {
+    matches!(expr.kind(), ExprKind::IntLit(_) | ExprKind::UIntLit(_))
+        || matches!(expr.kind(), ExprKind::Neg(inner) if matches!(inner.kind(), ExprKind::IntLit(_)))
+}
+
 fn value_type_to_type(value: &ValueType) -> Option<Type> {
     match value {
         ValueType::Known(ty) => Some(ty.clone()),
@@ -12691,6 +15815,16 @@ fn literal_expr_matches(expected: &Expr, actual: &Expr) -> bool {
                 ..
             },
         ) => true,
+        (
+            Expr {
+                kind: ExprKind::None,
+                ..
+            },
+            Expr {
+                kind: ExprKind::None,
+                ..
+            },
+        ) => true,
         _ => false,
     }
 }
@@ -12703,7 +15837,7 @@ fn literal_underlying_type(lit_expr: &Expr) -> Option<Type> {
         ExprKind::UIntLit(_) => Some(Type::U128),
         ExprKind::FloatLit(_) => Some(Type::F64),
         ExprKind::BoolLit(_) => Some(Type::Bool),
-        ExprKind::Null => Some(Type::Never),
+        ExprKind::Null | ExprKind::None => Some(Type::Never),
         _ => None,
     }
 }
@@ -12764,7 +15898,8 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
         }
         ValueType::FloatLiteral => {
             !matches!(literal_target_type(expected), Type::Lit(_))
-                && is_float_type(literal_target_type(expected))
+                && (is_float_type(literal_target_type(expected))
+                    || matches!(literal_target_type(expected), Type::Decimal))
         }
         ValueType::Null => {
             matches!(expected, Type::Optional(_))
@@ -12853,6 +15988,20 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                         false
                     }
                 }
+                // A `Graph` parameter is generic over its node type, so an
+                // expected `Graph(Infer, i32)` accepts any `Graph<N, i32>`
+                // handle (path algorithms share index-based results) but
+                // rejects weights that do not fit the `i32` distance type.
+                Type::Graph(expected_node, expected_weight) => match actual {
+                    Type::Graph(actual_node, actual_weight) => {
+                        is_assignable(expected_node, &ValueType::Known((**actual_node).clone()))
+                            && is_assignable(
+                                expected_weight,
+                                &ValueType::Known((**actual_weight).clone()),
+                            )
+                    }
+                    _ => false,
+                },
                 _ => {
                     transparent_type(expected) == transparent_type(actual)
                         || is_lit_assignable_to(actual, expected)
@@ -13058,6 +16207,7 @@ fn jwt_claim_field_type_supported(ty: &Type) -> bool {
             | Type::Bool
             | Type::F32
             | Type::F64
+            | Type::Decimal
             | Type::I32
             | Type::I64
             | Type::U32
@@ -13083,6 +16233,10 @@ fn substitute_generics(ty: &Type, substitutions: &HashMap<String, Type>) -> Type
         Type::Optional(inner) => {
             Type::Optional(Box::new(substitute_generics(inner, substitutions)))
         }
+        Type::Result { success, error } => Type::Result {
+            success: Box::new(substitute_generics(success, substitutions)),
+            error: Box::new(substitute_generics(error, substitutions)),
+        },
         Type::Function { params, ret } => Type::Function {
             params: params
                 .iter()
@@ -13114,6 +16268,46 @@ fn infer_array_element_type(values: &[ValueType]) -> Option<Type> {
         .iter()
         .all(|value| is_assignable(&inferred, value))
         .then_some(inferred)
+}
+
+/// The key and value types of `Map([[k, v], ...])`, read off the already
+/// checked initializer. Every entry has to be a pair, and the keys and the
+/// values each have to agree on a single type — the same rule an array
+/// literal's elements answer to, applied to the two halves separately.
+fn infer_map_entry_types(entries: &ValueType) -> Option<(Type, Type)> {
+    // An initializer that already has a type (a binding, not a literal) names
+    // the pair directly.
+    let entries = match entries {
+        ValueType::Array(entries) => entries,
+        ValueType::Known(Type::Array(entry)) => match transparent_type(entry) {
+            Type::Tuple(pair) if pair.len() == 2 => {
+                return Some((pair[0].clone(), pair[1].clone()));
+            }
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let mut keys = Vec::with_capacity(entries.len());
+    let mut values = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let (key, value) = match entry {
+            ValueType::Array(pair) if pair.len() == 2 => (pair[0].clone(), pair[1].clone()),
+            ValueType::Known(ty) => match transparent_type(ty) {
+                Type::Tuple(pair) if pair.len() == 2 => (
+                    ValueType::Known(pair[0].clone()),
+                    ValueType::Known(pair[1].clone()),
+                ),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        keys.push(key);
+        values.push(value);
+    }
+    Some((
+        infer_array_element_type(&keys)?,
+        infer_array_element_type(&values)?,
+    ))
 }
 
 fn infer_callback_return(values: &[ValueType]) -> Option<Type> {
@@ -13178,6 +16372,10 @@ fn is_optional_value(ty: &ValueType) -> bool {
     matches!(ty, ValueType::Known(Type::Optional(_)))
 }
 
+fn is_result_value(ty: &ValueType) -> bool {
+    matches!(ty, ValueType::Known(Type::Result { .. }))
+}
+
 fn binop_display_name(op: &BinOp) -> &'static str {
     match op {
         BinOp::Add => "+",
@@ -13205,7 +16403,11 @@ fn binop_display_name(op: &BinOp) -> &'static str {
 }
 
 fn is_numeric_type(ty: &Type) -> bool {
-    is_integer_type(ty) || is_float_type(ty)
+    is_integer_type(ty) || is_float_type(ty) || matches!(ty, Type::Decimal)
+}
+
+fn value_type_is_decimal(value: &ValueType) -> bool {
+    matches!(value, ValueType::Known(ty) if matches!(transparent_type(ty), Type::Decimal))
 }
 
 /// Named types the compiler provides rather than the program declaring them.
@@ -13217,6 +16419,7 @@ fn is_builtin_type_name(name: &str) -> bool {
         "Promise"
             | "Tuple"
             | "Optional"
+            | "Result"
             | "Range"
             | "Error"
             | "AggregateError"
@@ -13273,7 +16476,9 @@ fn is_float_type(ty: &Type) -> bool {
 /// hash by content (string) or by raw bytes (numbers and booleans).
 fn is_collection_key_type(ty: &Type) -> bool {
     let ty = transparent_type(ty);
-    matches!(ty, Type::Str | Type::Bool | Type::Char) || is_integer_type(ty) || is_float_type(ty)
+    matches!(ty, Type::Str | Type::Bool | Type::Char | Type::Decimal)
+        || is_integer_type(ty)
+        || is_float_type(ty)
 }
 
 /// Whether a value can be rendered to a string with `.toString()`: any numeric
@@ -13293,6 +16498,7 @@ fn is_stringifiable_scalar(value: &ValueType) -> bool {
             matches!(ty, Type::Str | Type::Bool | Type::Char)
                 || is_integer_type(ty)
                 || is_float_type(ty)
+                || matches!(ty, Type::Decimal)
         }
         None => false,
     }
@@ -13322,6 +16528,7 @@ fn numeric_constant_type(type_name: &str, field: &str) -> Option<Type> {
         "f32" => Some(Type::F32),
         "f64" => Some(Type::F64),
         "f128" => Some(Type::F128),
+        "decimal" => Some(Type::Decimal),
         _ => None,
     }
 }
@@ -13883,6 +17090,7 @@ const ARRAY_MUTATING_METHODS: &[&str] = &[
     "splice",
     "sort",
     "reverse",
+    "rotate",
     "fill",
     "copyWithin",
 ];
@@ -13915,7 +17123,7 @@ fn array_method_len_delta(method: &str, args: &[Expr]) -> Option<i64> {
             }
         }
         "pop" | "shift" => Some(-1),
-        "sort" | "reverse" | "fill" | "copyWithin" => Some(0),
+        "sort" | "sortBy" | "reverse" | "rotate" | "fill" | "copyWithin" => Some(0),
         _ => None,
     }
 }
@@ -14081,13 +17289,17 @@ fn walk_stmt_mutations(statement: &Stmt, names: &mut HashSet<String>) {
             ..
         }
         | Stmt {
-            kind: StmtKind::Break,
-            ..
-        }
-        | Stmt {
             kind: StmtKind::Continue,
             ..
         } => {}
+        Stmt {
+            kind: StmtKind::Break(value),
+            ..
+        } => {
+            if let Some(value) = value {
+                walk_expr_mutations(value, names);
+            }
+        }
     }
 }
 
@@ -14145,8 +17357,10 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         | ExprKind::Unwrap(inner)
         | ExprKind::Typeof(inner)
         | ExprKind::Await(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
         | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner)
         | ExprKind::PrefixIncr(inner)
         | ExprKind::PrefixDecr(inner)
         | ExprKind::PostfixIncr(inner)
@@ -14183,12 +17397,6 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         ExprKind::FnCall { args, .. } => {
             args.iter().for_each(|arg| walk_expr_mutations(arg, names))
         }
-        ExprKind::NewRegex { pattern, flags } => {
-            walk_expr_mutations(pattern, names);
-            if let Some(flags) = flags {
-                walk_expr_mutations(flags, names);
-            }
-        }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
                 walk_expr_mutations(initial, names);
@@ -14206,6 +17414,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
                 walk_block_mutations(else_block, names);
             }
         }
+        ExprKind::Loop { body } => walk_block_mutations(body, names),
         ExprKind::In { key, object } => {
             walk_expr_mutations(key, names);
             walk_expr_mutations(object, names);
@@ -14226,8 +17435,10 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Topic
         | ExprKind::Ident(_)
         | ExprKind::Borrow { .. } => {}
@@ -14334,6 +17545,23 @@ fn null_narrowing(condition: &Expr) -> Option<(String, bool)> {
     match op {
         BinOp::Neq => Some((name, true)),
         BinOp::Eq => Some((name, false)),
+        _ => None,
+    }
+}
+
+fn result_narrowing(condition: &Expr) -> Option<ResultNarrowing> {
+    match condition.kind() {
+        ExprKind::Ident(name) => Some(ResultNarrowing {
+            name: name.clone(),
+            success_in_then: true,
+        }),
+        ExprKind::Not(inner) => match inner.kind() {
+            ExprKind::Ident(name) => Some(ResultNarrowing {
+                name: name.clone(),
+                success_in_then: false,
+            }),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -14451,6 +17679,9 @@ fn is_narrowing_literal(expr: &Expr) -> bool {
         } | Expr {
             kind: ExprKind::Null,
             ..
+        } | Expr {
+            kind: ExprKind::None,
+            ..
         }
     )
 }
@@ -14536,8 +17767,8 @@ fn match_variant_literal(variant: &Type, literal: &Expr) -> bool {
             matches!(literal.kind(), ExprKind::IntLit(_) | ExprKind::UIntLit(_))
         }
         Type::F32 | Type::F64 | Type::F128 => matches!(literal.kind(), ExprKind::FloatLit(_)),
-        Type::Never => matches!(literal.kind(), ExprKind::Null),
-        Type::Optional(_) => matches!(literal.kind(), ExprKind::Null),
+        Type::Never => matches!(literal.kind(), ExprKind::Null | ExprKind::None),
+        Type::Optional(_) => matches!(literal.kind(), ExprKind::Null | ExprKind::None),
         _ => false,
     }
 }
@@ -14592,6 +17823,10 @@ fn match_pattern_subject(pattern: &MatchPattern) -> Option<String> {
             kind: ExprKind::Null,
             ..
         }) => Some("null".to_string()),
+        MatchPattern::Lit(Expr {
+            kind: ExprKind::None,
+            ..
+        }) => Some("None".to_string()),
         MatchPattern::Wildcard => Some("_".to_string()),
         MatchPattern::Array(_) | MatchPattern::Or(_) => None,
         MatchPattern::Lit(_) => None,
@@ -14643,6 +17878,7 @@ fn type_matches_typeof_name(ty: &Type, type_name: &str) -> bool {
         Type::F32 => type_name == "f32",
         Type::F64 => type_name == "f64",
         Type::F128 => type_name == "f128",
+        Type::Decimal => type_name == "decimal",
         Type::Void => type_name == "void",
         Type::Unknown => type_name == "unknown",
         Type::Never => type_name == "never",
@@ -14677,6 +17913,15 @@ fn stmt_always_returns(statement: &Stmt) -> bool {
         StmtKind::While { cond, body } => {
             matches!(cond.kind(), ExprKind::BoolLit(true)) && !block_has_loop_break(body)
         }
+        // `loop` is the same divergence written without the condition, and has
+        // to be read the same way here. Missing this arm made `loop { return
+        // x; }` fail E0310 while the `while (true)` spelling of the very same
+        // function compiled — a difference the language does not otherwise
+        // admit, since `loop` is specified as equivalent to `while (true)`.
+        StmtKind::Expr(Expr {
+            kind: ExprKind::Loop { body },
+            ..
+        }) => !block_has_loop_break(body),
         // Catching an error and returning a fallback is the idiom this language
         // asks for — a decorated call has to be handled — so a `try` whose body
         // and handler both return does return on every path. A `finally` that
@@ -14727,7 +17972,7 @@ fn block_has_loop_break(body: &[Stmt]) -> bool {
 
 fn stmt_has_loop_break(statement: &Stmt) -> bool {
     match statement.kind() {
-        StmtKind::Break => true,
+        StmtKind::Break(_) => true,
         StmtKind::Expr(Expr {
             kind:
                 ExprKind::If {

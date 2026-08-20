@@ -1,5 +1,5 @@
 ```tyrus
-const email: RegExp = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
+const email: Regex = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
 const result: string[]? = email.exec("hello@example.com");
 
 if (result) {

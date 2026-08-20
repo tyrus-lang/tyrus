@@ -7,12 +7,6 @@ description: Construtores tipados de erro HTTP de tyrus:http.
 
 `HttpError` fornece construtores tipados para falhas HTTP esperadas.
 
-```tyrus
-import { HttpError, HttpStatus } from "tyrus:http";
-
-return reply.error(HttpError.NotFound("User not found"));
-```
-
 ## Construtores
 
 | Construtor | Assinatura |
@@ -26,6 +20,11 @@ return reply.error(HttpError.NotFound("User not found"));
 | `InternalServerError` | `(message: string) => HttpError` |
 | `custom` | `(status: HttpStatus, errorCode: string, message: string) => HttpError` |
 
+<SignatureBlock>const error = HttpError.custom(HttpStatus.TooManyRequests, "rate_limit", "Too many requests");</SignatureBlock>
+
+
 ```tyrus
-const error = HttpError.custom(HttpStatus.TooManyRequests, "rate_limit", "Too many requests");
+import { HttpError, HttpStatus } from "tyrus:http";
+
+return reply.error(HttpError.NotFound("User not found"));
 ```

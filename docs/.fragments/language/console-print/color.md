@@ -1,4 +1,4 @@
 ```tyrus
-console.warn("Deprecated option: --legacy"); // yellow line, in a terminal
-console.error("Connection refused");         // red line, in a terminal
+console.warn("Deprecated option: --legacy"); // yellow color, in a terminal
+console.error("Connection refused"); // red color, in a terminal
 ```

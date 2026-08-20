@@ -233,10 +233,10 @@ fn ordinary_programs_hold_the_invariant() {
             r#"
                 interface User { id: i32 }
                 const main = (): void => {
-                    const users = new Map<string, User>();
+                    const users = Map<string, User>();
                     const user: User = { id: 1 };
                     users.set("a", user);
-                    const names = new Set<string>();
+                    const names = Set<string>();
                     names.add("a");
                     for (const name of names) {
                         console.log(name);

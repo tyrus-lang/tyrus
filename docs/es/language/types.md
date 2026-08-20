@@ -35,6 +35,7 @@ Las interfaces son nominales, así que un literal declara la interfaz que constr
 | `f32` | Valores de punto flotante compactos cuando el tradeoff de precisión es aceptable. | `const ratio: f32 = 0.75;` |
 | `f64` | Cálculos de punto flotante default. | `const total: f64 = 19.99;` |
 | `f128` | Cálculos de punto flotante extendidos y constantes nativas min/max. | `const largest: f128 = f128.MAX;` |
+| `decimal` | Aritmética exacta de base diez con 34 dígitos significativos. | `const total: decimal = 0.1d + 0.2d;` |
 | `char` | Un único carácter Unicode, para recorrer texto carácter a carácter. | `const letter: char = 'A';` |
 | `string` | Texto UTF-8 con ownership. | `const label: string = "tyrus";` |
 | `void` | Funciones que no devuelven valor. | `function log(): void { console.log("ok"); }` |
@@ -53,7 +54,9 @@ Pasar un `i64` donde se espera un `i32` exige conversión explícita de narrowin
 
 <!-- @include: ../../.fragments/language/types/narrowing-example.md -->
 
+::: danger error
 <!-- @include: ../../.fragments/language/types/narrowing-error.md -->
+:::
 
 ## Constantes numéricas
 
@@ -61,12 +64,21 @@ Los tipos numéricos exponen constantes `MIN` y `MAX` mediante sintaxis de propi
 
 <!-- @include: ../../.fragments/language/types/numeric-constants.md -->
 
+## Análisis decimal
+
+`parseDecimal(text)` analiza una cadena decimal completa de base diez y devuelve `decimal?`. Texto no válido, un sufijo `d` o `D`, valores fuera del rango decimal y separadores malformados producen ausencia en lugar de una aproximación de punto flotante binario. Los casts de entero a decimal son exactos; un cast de decimal a entero exige un valor integral y rango suficiente en el destino.
+
+<!-- @include: ../../.fragments/language/types/decimal-parsing.md -->
+
 `MIN` de entero unsigned siempre es cero. `isize` y `usize` tienen el ancho de un puntero en la máquina para la que se compila el programa, así que sus límites no los fija el lenguaje: no exponen `MIN` ni `MAX`, y conviene usar un tipo de ancho fijo cuando el límite en sí importa.
 
 
 ::: warning Un literal entero debe caber en su tipo
 `const byte: u8 = 300;` es un error de compilación (`E0706`) anclado en el literal, nunca un valor que da la vuelta en silencio. El editor ofrece un quick fix que ensancha el tipo al más estrecho que sostiene el valor.
 :::
+Los literales numéricos pueden llevar un sufijo explícito de tipo entero o de punto flotante. El sufijo fija el tipo del literal, participa en la inferencia y es distinto de una conversión explícita con `as`.
+
+<!-- @include: ../../.fragments/language/types/typed-numeric-literals.md -->
 ## Caracteres
 
 Un `char` guarda exactamente un carácter Unicode y nunca se infiere: llega por anotación, y el valor se escribe como un literal de un carácter. Texto de cualquier otra longitud es `string`.
@@ -110,6 +122,28 @@ El unwrap forzado con `value!` es rechazado por el compilador (`E0716`) porque p
 Los tipos opcionales componen con colecciones y retornos de función:
 
 <!-- @include: ../../.fragments/language/types/optional-composition.md -->
+
+## Valores Result
+
+`Result<T, E>` representa un payload de éxito exactamente `T` o un payload de error exactamente `E`. Una función puede retornar cualquiera de los payloads directamente; usa `Ok(value)` o `Err(value)` cuando los tipos de ambos payloads son idénticos. El postfix `?` extrae el payload de éxito y retorna el error desde la función actual cuando es necesario.
+
+```tyrus
+function loadUser(): Result<User, string> {
+    return fetchUser();
+}
+
+function render(): Result<void, string> {
+    const user = loadUser()?;
+    console.log(user.name);
+    return;
+}
+
+function explicit(): Result<string, string> {
+    return Ok("ready");
+}
+```
+
+Los tipos de los payloads deben ser exactos, y los payloads opcionales como `Result<User?, string>` son rechazados. `Result<void, E>` acepta tanto `return;` como `return void;`. Un result se estrecha con `match`; su brazo de éxito es el primero y el brazo de error es el segundo.
 
 ## Tipos de objeto
 

@@ -109,6 +109,38 @@ fn tokenizes_full_numeric_type_set() {
 }
 
 #[test]
+fn tokenizes_typed_numeric_literals_as_single_tokens() {
+    assert_eq!(
+        crate::lexer::lex("42u8 1000i16 3.14f32 2.0f128").unwrap(),
+        vec![
+            Token::TypedUIntLit((42, crate::ast::Type::U8)),
+            Token::TypedIntLit((1000, crate::ast::Type::I16)),
+            Token::TypedFloatLit((
+                crate::ast::FloatLiteral::new(3.14, "3.14"),
+                crate::ast::Type::F32,
+            )),
+            Token::TypedFloatLit((
+                crate::ast::FloatLiteral::new(2.0, "2.0"),
+                crate::ast::Type::F128,
+            )),
+        ]
+    );
+}
+
+#[test]
+fn rejects_unknown_numeric_suffixes() {
+    assert!(crate::lexer::lex("42x").is_err());
+}
+
+#[test]
+fn accepts_u128_literals_above_i128_max() {
+    assert_eq!(
+        crate::lexer::lex("340282366920938463463374607431768211455u128").unwrap(),
+        vec![Token::TypedUIntLit((u128::MAX, crate::ast::Type::U128))]
+    );
+}
+
+#[test]
 fn tokenizes_the_char_type_keyword() {
     let tokens = Token::lexer("char").collect::<Result<Vec<_>, _>>().unwrap();
     assert_eq!(tokens, vec![Token::TyChar]);
@@ -247,4 +279,107 @@ fn reports_invalid_token_range() {
     let error = crate::lexer::lex(source).expect_err("invalid separator should fail lexing");
     let start = source.find("1_000_").unwrap();
     assert_eq!(error.range, start..start + "1_000_".len());
+}
+
+#[test]
+fn tokenizes_multiline_string_with_dedent() {
+    let source = r#"const query = """
+    SELECT id, nome
+    FROM usuarios
+    WHERE ativo = true
+    """;"#;
+    let tokens = crate::lexer::lex(source).unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Token::Const,
+            Token::Ident("query".to_string()),
+            Token::Eq,
+            Token::StringLit("SELECT id, nome\nFROM usuarios\nWHERE ativo = true".to_string()),
+            Token::Semicolon,
+        ]
+    );
+}
+
+#[test]
+fn tokenizes_multiline_string_with_zero_closing_indent() {
+    let source = r#"const x = """
+line1
+    line2
+""";"#;
+    let tokens = crate::lexer::lex(source).unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Token::Const,
+            Token::Ident("x".to_string()),
+            Token::Eq,
+            Token::StringLit("line1\n    line2".to_string()),
+            Token::Semicolon,
+        ]
+    );
+}
+
+#[test]
+fn tokenizes_multiline_string_with_first_line_empty() {
+    let source = r#"const x = """
+    line1
+    line2
+    """;"#;
+    let tokens = crate::lexer::lex(source).unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Token::Const,
+            Token::Ident("x".to_string()),
+            Token::Eq,
+            Token::StringLit("line1\nline2".to_string()),
+            Token::Semicolon,
+        ]
+    );
+}
+
+#[test]
+fn tokenizes_multiline_string_ignoring_tab_indentation() {
+    // Only spaces count as indentation for dedent purposes; a tab-indented
+    // closing delimiter measures as zero margin, so no columns are stripped.
+    let source = "const x = \"\"\"\n\tline1\n\tline2\n\t\"\"\";";
+    let tokens = crate::lexer::lex(source).unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Token::Const,
+            Token::Ident("x".to_string()),
+            Token::Eq,
+            Token::StringLit("\tline1\n\tline2".to_string()),
+            Token::Semicolon,
+        ]
+    );
+}
+
+#[test]
+fn tokenizes_multiline_string_dedent_ignores_trailing_source() {
+    // The dedent margin comes from the closing delimiter's own line, not
+    // from whatever line happens to be last in the file. A differently
+    // indented statement after the string must not skew the margin.
+    let source = r#"function run(): void {
+    const query = """
+        SELECT id
+        FROM usuarios
+        """;
+    console.log(query);
+}"#;
+    let tokens = crate::lexer::lex(source).unwrap();
+    assert!(tokens.contains(&Token::StringLit("SELECT id\nFROM usuarios".to_string())));
+}
+
+#[test]
+fn rejects_unterminated_multiline_string() {
+    let source = r#"const x = """
+    line1
+    line2"#;
+    let error =
+        crate::lexer::lex(source).expect_err("unterminated multiline string should fail lexing");
+    let start = source.find("\"\"\"").unwrap();
+    assert_eq!(error.range, start..source.len());
 }

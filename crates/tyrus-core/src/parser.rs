@@ -112,7 +112,7 @@ const MAX_RECURSION_DEPTH: usize = 32;
 /// Maximum number of tokens the parser accepts, bounding total work and AST
 /// size for a single compilation unit. Generous — a real source file is orders
 /// of magnitude smaller — but finite, so a giant crafted input fails cleanly.
-pub(crate) const MAX_TOKENS: usize = 2_000_000;
+pub const MAX_TOKENS: usize = 2_000_000;
 
 /// The kind of declaration whose name is being parsed. Used to word the generic
 /// "expected <kind> name" error; reserved-keyword diagnostics do not depend on
@@ -182,11 +182,13 @@ fn slice_end(end: Expr, inclusive: bool) -> Expr {
 pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
     Some(match token {
         Token::Const => "const",
+        Token::Comptime => "comptime",
         Token::Let => "let",
         Token::If => "if",
         Token::Else => "else",
         Token::Return => "return",
         Token::While => "while",
+        Token::Loop => "loop",
         Token::For => "for",
         Token::Of => "of",
         Token::In => "in",
@@ -215,6 +217,7 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::As => "as",
         Token::Extends => "extends",
         Token::Null => "null",
+        Token::None => "None",
         Token::TyI8 => "i8",
         Token::TyI16 => "i16",
         Token::TyI32 => "i32",
@@ -230,6 +233,7 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::TyF32 => "f32",
         Token::TyF64 => "f64",
         Token::TyF128 => "f128",
+        Token::TyDecimal => "decimal",
         Token::TyChar => "char",
         Token::TyBool => "boolean",
         Token::TyString => "string",
@@ -237,7 +241,6 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::TyUnknown => "unknown",
         Token::TyNever => "never",
         Token::Readonly => "readonly",
-        Token::New => "new",
         Token::True => "true",
         Token::False => "false",
         Token::And => "and",
@@ -535,7 +538,6 @@ impl Parser {
                 | Token::Plus
                 | Token::Tilde
                 | Token::Await
-                | Token::New
                 | Token::Ampersand
                 | Token::StringLit(_)
                 | Token::RegexLit(_)
@@ -547,10 +549,12 @@ impl Parser {
                 | Token::True
                 | Token::False
                 | Token::Null
+                | Token::None
                 | Token::Percent
                 | Token::Typeof
                 | Token::Function
                 | Token::Async
+                | Token::Comptime
                 | Token::LBrace
                 | Token::LBracket
                 | Token::LParen
@@ -570,6 +574,7 @@ impl Parser {
                 | Token::TyF32
                 | Token::TyF64
                 | Token::TyF128
+                | Token::TyDecimal
                 | Token::If
         )
     }
@@ -1047,6 +1052,7 @@ impl Parser {
             Some(Token::TyF32) => Ok(Type::F32),
             Some(Token::TyF64) => Ok(Type::F64),
             Some(Token::TyF128) => Ok(Type::F128),
+            Some(Token::TyDecimal) => Ok(Type::Decimal),
             Some(Token::TyChar) => Ok(Type::Char),
             Some(Token::TyBool) => Ok(Type::Bool),
             Some(Token::TyString) => Ok(Type::Str),
@@ -1083,7 +1089,7 @@ impl Parser {
                     let args = self.parse_type_arguments()?;
                     return Ok(Type::Apply { name, args });
                 }
-                if name == "RegExp" {
+                if name == "Regex" {
                     Ok(Type::Regex)
                 } else if self
                     .type_parameter_scopes
@@ -1256,6 +1262,7 @@ impl Parser {
                         | Some(Token::Const)
                         | Some(Token::Let)
                         | Some(Token::Async)
+                        | Some(Token::Comptime)
                 ) {
                     let item = self.parse_item()?;
                     let name = match &item {
@@ -1291,6 +1298,7 @@ impl Parser {
                     items.push(Item::FnDecl {
                         name: local.clone(),
                         is_async: false,
+                        is_comptime: false,
                         type_params,
                         params,
                         ret_type,
@@ -1796,11 +1804,19 @@ impl Parser {
                 span: self.finish_span(__stmt_start),
             });
         }
-        // [async] function name<T>(params): RetType { body }
-        if matches!(self.peek(), Some(Token::Async) | Some(Token::Function)) {
+        // [async|comptime] function name<T>(params): RetType { body }
+        let comptime_function = matches!(
+            (self.peek(), self.peek2()),
+            (Some(Token::Comptime), Some(Token::Function))
+        );
+        if matches!(self.peek(), Some(Token::Async) | Some(Token::Function)) || comptime_function {
             let is_async = matches!(self.peek(), Some(Token::Async));
+            let is_comptime = matches!(self.peek(), Some(Token::Comptime));
             if matches!(self.peek(), Some(Token::Async)) {
                 self.advance(); // consume async
+            }
+            if matches!(self.peek(), Some(Token::Comptime)) {
+                self.advance(); // consume comptime
             }
             if matches!(self.peek(), Some(Token::Function)) {
                 self.advance(); // consume function
@@ -1810,6 +1826,7 @@ impl Parser {
                 return Ok(Item::FnDecl {
                     name,
                     is_async,
+                    is_comptime,
                     type_params,
                     params,
                     ret_type,
@@ -1823,9 +1840,20 @@ impl Parser {
         // const name: Type = expr;                      ← variable declaration
         // const [a, b] = expr;                          ← array destructure
         // const { x, y } = expr;                        ← object destructure
+        let is_comptime = matches!(self.peek(), Some(Token::Comptime));
+        if is_comptime {
+            self.advance();
+        }
         if matches!(self.peek(), Some(Token::Const) | Some(Token::Let)) {
             let mutable = matches!(self.peek(), Some(Token::Let));
             self.advance();
+
+            if is_comptime && mutable {
+                return Err(
+                    "`comptime` may only qualify `function` or a `const` arrow function"
+                        .to_string(),
+                );
+            }
 
             // Array destructure: const [a, b] = expr;
             if matches!(self.peek(), Some(Token::LBracket)) {
@@ -1846,6 +1874,7 @@ impl Parser {
                 return Ok(Item::FnDecl {
                     name,
                     is_async: false,
+                    is_comptime,
                     type_params,
                     params,
                     ret_type,
@@ -1878,6 +1907,7 @@ impl Parser {
                     return Ok(Item::FnDecl {
                         name,
                         is_async,
+                        is_comptime,
                         type_params,
                         params,
                         ret_type,
@@ -1892,6 +1922,7 @@ impl Parser {
                 return Ok(Item::FnDecl {
                     name,
                     is_async,
+                    is_comptime,
                     type_params,
                     params,
                     ret_type,
@@ -1899,6 +1930,10 @@ impl Parser {
                     body,
                     span: self.finish_span(__stmt_start),
                 });
+            }
+
+            if is_comptime {
+                return Err("`comptime const` requires an arrow function initializer".to_string());
             }
 
             // variable declaration
@@ -1916,6 +1951,8 @@ impl Parser {
                 }
                 .spanned(self.finish_span(__stmt_start)),
             ));
+        } else if is_comptime {
+            return Err("expected `function` or `const` after `comptime`".to_string());
         }
 
         // Everything else is a statement
@@ -2014,8 +2051,18 @@ impl Parser {
         match self.peek() {
             Some(Token::Break) => {
                 self.advance();
+                // `break expr;` carries the value a `loop` evaluates to. The
+                // expression is optional: `break;` alone is the plain exit.
+                let value = if matches!(
+                    self.peek(),
+                    None | Some(Token::Semicolon) | Some(Token::RBrace) | Some(Token::RParen)
+                ) {
+                    None
+                } else {
+                    Some(self.parse_expr()?)
+                };
                 self.skip_semicolon();
-                Ok(StmtKind::Break.spanned(self.finish_span(__stmt_start)))
+                Ok(StmtKind::Break(value).spanned(self.finish_span(__stmt_start)))
             }
 
             Some(Token::Continue) => {
@@ -2250,6 +2297,10 @@ impl Parser {
                     self.peek(),
                     Some(Token::Semicolon) | Some(Token::RBrace) | None
                 ) {
+                    self.skip_semicolon();
+                    Ok(StmtKind::Return(None).spanned(self.finish_span(__stmt_start)))
+                } else if matches!(self.peek(), Some(Token::TyVoid)) {
+                    self.advance();
                     self.skip_semicolon();
                     Ok(StmtKind::Return(None).spanned(self.finish_span(__stmt_start)))
                 } else {
@@ -2768,8 +2819,17 @@ impl Parser {
             return Ok(ExprKind::Await(Box::new(expr)).spanned(self.finish_span(__start)));
         }
 
-        if matches!(self.peek(), Some(Token::New)) {
-            return self.parse_new_expression();
+        // `Set(...)` and `Map(...)` are built-in constructors, written as plain
+        // calls. They used to require `new`, which was the only thing keeping
+        // that keyword alive: `new` exists in tyrus solely as a word reserved
+        // for a future feature, and a reserved word that one built-in still
+        // depends on is not reserved. The type arguments are what distinguishes
+        // a construction from an ordinary call here, so both spellings —
+        // `Set<i32>()` and `Set([1, 2])` — route through the same parse.
+        if matches!(self.peek(), Some(Token::Ident(name)) if name == "Set" || name == "Map")
+            && matches!(self.peek2(), Some(Token::Lt | Token::LParen))
+        {
+            return self.parse_collection_constructor();
         }
 
         // &mut name  or  &name
@@ -2796,35 +2856,13 @@ impl Parser {
         self.parse_postfix()
     }
 
-    fn parse_new_expression(&mut self) -> Result<Expr, String> {
+    fn parse_collection_constructor(&mut self) -> Result<Expr, String> {
         let __start = self.start_span();
-        self.expect(&Token::New)?;
         let constructor = match self.advance() {
             Some(Token::Ident(name)) => name.clone(),
-            other => {
-                return Err(format!(
-                    "Expected constructor name after new, found {}",
-                    found(&other)
-                ))
-            }
+            other => return Err(format!("Expected `Set` or `Map`, found {}", found(&other))),
         };
         match constructor.as_str() {
-            "RegExp" => {
-                self.expect(&Token::LParen)?;
-                let args = self.parse_args()?;
-                if args.is_empty() || args.len() > 2 {
-                    return Err(format!(
-                        "new RegExp expects 1 to 2 argument(s), but {} were provided",
-                        args.len()
-                    ));
-                }
-                let mut args = args.into_iter();
-                Ok(ExprKind::NewRegex {
-                    pattern: Box::new(args.next().unwrap()),
-                    flags: args.next().map(Box::new),
-                }
-                .spanned(self.finish_span(__start)))
-            }
             "Set" => {
                 let type_args = if matches!(self.peek(), Some(Token::Lt)) {
                     self.parse_type_arguments()?
@@ -2832,7 +2870,7 @@ impl Parser {
                     Vec::new()
                 };
                 if type_args.len() > 1 {
-                    return Err("new Set expects at most one type argument".to_string());
+                    return Err("`Set` expects at most one type argument".to_string());
                 }
                 let initial = self.parse_new_collection_arg("Set")?;
                 Ok(ExprKind::NewSet {
@@ -2848,7 +2886,7 @@ impl Parser {
                     Vec::new()
                 };
                 if type_args.len() == 1 || type_args.len() > 2 {
-                    return Err("new Map expects two type arguments `<K, V>`".to_string());
+                    return Err("`Map` expects two type arguments `<K, V>`".to_string());
                 }
                 let initial = self.parse_new_collection_arg("Map")?;
                 let mut type_args = type_args.into_iter();
@@ -2859,11 +2897,13 @@ impl Parser {
                 }
                 .spanned(self.finish_span(__start)))
             }
-            other => Err(format!("unsupported constructor `new {other}`")),
+            other => Err(format!(
+                "internal: `{other}` is not a collection constructor"
+            )),
         }
     }
 
-    /// Parses the optional single array argument of `new Set(...)` / `new
+    /// Parses the optional single array argument of `Set(...)` / `new
     /// Map(...)`, returning the initializer expression when present.
     fn parse_new_collection_arg(&mut self, name: &str) -> Result<Option<Box<Expr>>, String> {
         self.expect(&Token::LParen)?;
@@ -3076,6 +3116,28 @@ impl Parser {
                     }
                     .spanned(self.finish_span(__start));
                 }
+                // expr? propagates a Result error and extracts its success
+                // payload. The existing ternary operator also starts with `?`,
+                // so consume postfix propagation only when the next token
+                // clearly terminates or continues the postfix expression.
+                Some(Token::Question)
+                    if matches!(
+                        self.peek2(),
+                        Some(
+                            Token::Semicolon
+                                | Token::Comma
+                                | Token::RParen
+                                | Token::RBracket
+                                | Token::RBrace
+                                | Token::Dot
+                                | Token::OptChain
+                                | Token::As
+                        ) | None
+                    ) =>
+                {
+                    self.advance();
+                    expr = ExprKind::Try(Box::new(expr)).spanned(self.finish_span(__start));
+                }
                 // expr!  (unwrap nullable). `Bang` immediately followed by
                 // `in` is `not in` instead (`not` lexes to the same token as
                 // `!`), handled by `parse_comparison`; postfix unwrap must not
@@ -3150,6 +3212,28 @@ impl Parser {
                     unreachable!()
                 }
             }
+            Some(Token::TypedIntLit(_)) => {
+                if let Some(Token::TypedIntLit((value, ty))) = self.advance().cloned() {
+                    Ok(ExprKind::TypeAssert {
+                        value: Box::new(ExprKind::IntLit(value).spanned(self.previous_span())),
+                        ty,
+                    }
+                    .spanned(self.finish_span(__start)))
+                } else {
+                    unreachable!()
+                }
+            }
+            Some(Token::TypedUIntLit(_)) => {
+                if let Some(Token::TypedUIntLit((value, ty))) = self.advance().cloned() {
+                    Ok(ExprKind::TypeAssert {
+                        value: Box::new(ExprKind::UIntLit(value).spanned(self.previous_span())),
+                        ty,
+                    }
+                    .spanned(self.finish_span(__start)))
+                } else {
+                    unreachable!()
+                }
+            }
             Some(Token::IntOverflowLit(_)) => {
                 let Some(Token::IntOverflowLit(raw)) = self.peek().cloned() else {
                     unreachable!();
@@ -3169,6 +3253,24 @@ impl Parser {
                     unreachable!()
                 }
             }
+            Some(Token::DecimalLit(_)) => {
+                if let Some(Token::DecimalLit(value)) = self.advance().cloned() {
+                    Ok(ExprKind::DecimalLit(value).spanned(self.finish_span(__start)))
+                } else {
+                    unreachable!()
+                }
+            }
+            Some(Token::TypedFloatLit(_)) => {
+                if let Some(Token::TypedFloatLit((value, ty))) = self.advance().cloned() {
+                    Ok(ExprKind::TypeAssert {
+                        value: Box::new(ExprKind::FloatLit(value).spanned(self.previous_span())),
+                        ty,
+                    }
+                    .spanned(self.finish_span(__start)))
+                } else {
+                    unreachable!()
+                }
+            }
             Some(Token::FloatOverflowLit) => Err("float literal does not fit in f64".to_string()),
             Some(Token::True) => {
                 self.advance();
@@ -3182,6 +3284,10 @@ impl Parser {
                 self.advance();
                 Ok(ExprKind::Null.spanned(self.finish_span(__start)))
             }
+            Some(Token::None) => {
+                self.advance();
+                Ok(ExprKind::None.spanned(self.finish_span(__start)))
+            }
             Some(Token::Percent) => {
                 self.advance();
                 Ok(ExprKind::Topic.spanned(self.finish_span(__start)))
@@ -3191,6 +3297,14 @@ impl Parser {
                 self.advance();
                 let expr = self.parse_unary()?;
                 Ok(ExprKind::Typeof(Box::new(expr)).spanned(self.finish_span(__start)))
+            }
+
+            Some(Token::Comptime) => {
+                self.advance();
+                self.expect(&Token::LParen)?;
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                Ok(ExprKind::Comptime(Box::new(expr)).spanned(self.finish_span(__start)))
             }
 
             // [async] function [name](params): RetType { body }  — function expression
@@ -3449,7 +3563,8 @@ impl Parser {
                 | Token::TyUsize
                 | Token::TyF32
                 | Token::TyF64
-                | Token::TyF128,
+                | Token::TyF128
+                | Token::TyDecimal,
             ) => {
                 let name = match self.advance() {
                     Some(Token::TyI8) => "i8",
@@ -3467,6 +3582,7 @@ impl Parser {
                     Some(Token::TyF32) => "f32",
                     Some(Token::TyF64) => "f64",
                     Some(Token::TyF128) => "f128",
+                    Some(Token::TyDecimal) => "decimal",
                     _ => unreachable!(),
                 };
                 self.parse_expr_from_ident(name.to_string())
@@ -3498,6 +3614,12 @@ impl Parser {
                     else_block,
                 }
                 .spanned(self.finish_span(__start)))
+            }
+
+            Some(Token::Loop) => {
+                self.advance();
+                let body = self.parse_block()?;
+                Ok(ExprKind::Loop { body }.spanned(self.finish_span(__start)))
             }
 
             other => {
@@ -4177,6 +4299,7 @@ impl Parser {
             Some(Token::True) => Ok(ExprKind::BoolLit(true).spanned(self.finish_span(__start))),
             Some(Token::False) => Ok(ExprKind::BoolLit(false).spanned(self.finish_span(__start))),
             Some(Token::Null) => Ok(ExprKind::Null.spanned(self.finish_span(__start))),
+            Some(Token::None) => Ok(ExprKind::None.spanned(self.finish_span(__start))),
             other => Err(format!("Expected literal, found {}", found(&other))),
         }
     }
@@ -4242,7 +4365,8 @@ impl Parser {
                             | Some(Token::FloatLit(_))
                             | Some(Token::True)
                             | Some(Token::False)
-                            | Some(Token::Null) => {
+                            | Some(Token::Null)
+                            | Some(Token::None) => {
                                 let value = self.parse_literal_expr()?;
                                 fields.push(ObjectMatchField {
                                     key,
@@ -4353,7 +4477,8 @@ impl Parser {
                     | ExprKind::FloatLit(_)
                     | ExprKind::StrLit(_)
                     | ExprKind::BoolLit(_)
-                    | ExprKind::Null => Ok(MatchPattern::Lit(expr)),
+                    | ExprKind::Null
+                    | ExprKind::None => Ok(MatchPattern::Lit(expr)),
                     _ => Err(
                         "Expected pattern (wildcard _, binding, destructure, literal, or range)"
                             .to_string(),

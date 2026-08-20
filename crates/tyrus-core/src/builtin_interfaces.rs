@@ -102,6 +102,602 @@ pub fn os_error_fields() -> Vec<Field> {
     ]
 }
 
+pub fn sort_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("originalValues", Type::Array(Box::new(Type::I32))),
+        readonly_field("sortedValues", Type::Array(Box::new(Type::I32))),
+        readonly_field("comparisonCount", Type::Usize),
+        readonly_field("swapCount", Type::Usize),
+    ]
+}
+
+pub fn bubble_sort_info_fields() -> Vec<Field> {
+    let mut fields = sort_info_fields();
+    fields.push(readonly_field("passCount", Type::Usize));
+    fields
+}
+
+pub fn search_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("values", Type::Array(Box::new(Type::I32))),
+        readonly_field("target", Type::I32),
+        readonly_field("index", Type::Optional(Box::new(Type::Usize))),
+        readonly_field("comparisonCount", Type::Usize),
+        readonly_field("probeCount", Type::Usize),
+    ]
+}
+
+pub fn interpolation_search_info_fields() -> Vec<Field> {
+    let mut fields = search_info_fields();
+    fields.push(readonly_field(
+        "estimatedPositions",
+        Type::Array(Box::new(Type::Usize)),
+    ));
+    fields
+}
+
+pub fn exponential_search_info_fields() -> Vec<Field> {
+    let mut fields = search_info_fields();
+    fields.push(readonly_field("rangeExpansions", Type::Usize));
+    fields.push(readonly_field("finalLow", Type::Usize));
+    fields.push(readonly_field("finalHigh", Type::Usize));
+    fields
+}
+
+pub fn selection_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("values", Type::Array(Box::new(Type::I32))),
+        readonly_field("selected", Type::Optional(Box::new(Type::I32))),
+        readonly_field("rank", Type::Usize),
+        readonly_field("comparisonCount", Type::Usize),
+        readonly_field("swapCount", Type::Usize),
+        readonly_field("partitionCount", Type::Usize),
+    ]
+}
+
+pub fn traversal_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("start", Type::Usize),
+        readonly_field("visitOrder", Type::Array(Box::new(Type::Usize))),
+        readonly_field("visitedCount", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+        readonly_field("maxFrontierSize", Type::Usize),
+        readonly_field("maxDepth", Type::Usize),
+    ]
+}
+
+pub fn iddfs_info_fields() -> Vec<Field> {
+    let mut fields = traversal_info_fields();
+    fields.push(readonly_field(
+        "depthLimitsTried",
+        Type::Array(Box::new(Type::Usize)),
+    ));
+    fields.push(readonly_field("iterationCount", Type::Usize));
+    fields
+}
+
+pub fn shortest_path_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("distances", Type::Array(Box::new(Type::I32))),
+        readonly_field(
+            "predecessors",
+            Type::Array(Box::new(Type::Optional(Box::new(Type::Usize)))),
+        ),
+        readonly_field("relaxationCount", Type::Usize),
+        readonly_field("processedVertexCount", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+    ]
+}
+
+pub fn dijkstra_info_fields() -> Vec<Field> {
+    let mut fields = shortest_path_info_fields();
+    fields.push(readonly_field("heapExtractionCount", Type::Usize));
+    fields.push(readonly_field("acceptedRelaxationCount", Type::Usize));
+    fields.push(readonly_field("finalizedVertexCount", Type::Usize));
+    fields
+}
+
+pub fn a_star_info_fields() -> Vec<Field> {
+    let mut fields = shortest_path_info_fields();
+    fields.push(readonly_field("heuristicEvaluationCount", Type::Usize));
+    fields.push(readonly_field("openedVertexCount", Type::Usize));
+    fields.push(readonly_field("closedVertexCount", Type::Usize));
+    fields.push(readonly_field(
+        "finalCost",
+        Type::Optional(Box::new(Type::I32)),
+    ));
+    fields
+}
+
+pub fn bellman_ford_info_fields() -> Vec<Field> {
+    let mut fields = shortest_path_info_fields();
+    fields.push(readonly_field("passCount", Type::Usize));
+    fields.push(readonly_field("negativeCycleDetected", Type::Bool));
+    fields.push(readonly_field(
+        "negativeCycleEdge",
+        Type::Optional(Box::new(Type::Tuple(vec![
+            Type::Usize,
+            Type::Usize,
+            Type::I32,
+        ]))),
+    ));
+    fields
+}
+
+pub fn spfa_info_fields() -> Vec<Field> {
+    let mut fields = shortest_path_info_fields();
+    fields.push(readonly_field("queuePushCount", Type::Usize));
+    fields.push(readonly_field("queuePopCount", Type::Usize));
+    fields.push(readonly_field("maxQueueSize", Type::Usize));
+    fields
+}
+
+pub fn johnson_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "distances",
+            Type::Array(Box::new(Type::Array(Box::new(Type::Optional(Box::new(
+                Type::I32,
+            )))))),
+        ),
+        readonly_field("reweightingCount", Type::Usize),
+        readonly_field("bellmanFordRelaxationCount", Type::Usize),
+        readonly_field("dijkstraExecutionCount", Type::Usize),
+    ]
+}
+
+pub fn floyd_warshall_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "distances",
+            Type::Array(Box::new(Type::Array(Box::new(Type::Optional(Box::new(
+                Type::I32,
+            )))))),
+        ),
+        readonly_field("kPassCount", Type::Usize),
+        readonly_field("distanceUpdateCount", Type::Usize),
+        readonly_field("negativeCycleDetected", Type::Bool),
+    ]
+}
+
+pub fn spanning_tree_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "edges",
+            Type::Array(Box::new(Type::Tuple(vec![
+                Type::Usize,
+                Type::Usize,
+                Type::I32,
+            ]))),
+        ),
+        readonly_field("totalWeight", Type::I32),
+        readonly_field("componentCount", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+        readonly_field("acceptedEdgeCount", Type::Usize),
+    ]
+}
+
+pub fn flow_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("maxFlow", Type::I32),
+        readonly_field("augmentationCount", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+        readonly_field(
+            "flowEdges",
+            Type::Array(Box::new(Type::Tuple(vec![
+                Type::Usize,
+                Type::Usize,
+                Type::I32,
+            ]))),
+        ),
+    ]
+}
+
+pub fn topological_sort_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("order", Type::Array(Box::new(Type::Usize))),
+        readonly_field("processedVertexCount", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+        readonly_field("cycleDetected", Type::Bool),
+    ]
+}
+
+pub fn topological_sort_kahn_info_fields() -> Vec<Field> {
+    let mut fields = topological_sort_info_fields();
+    fields.extend([
+        readonly_field("initialIndegrees", Type::Array(Box::new(Type::Usize))),
+        readonly_field("indegreeDecrementCount", Type::Usize),
+        readonly_field("maxQueueSize", Type::Usize),
+    ]);
+    fields
+}
+
+pub fn topological_sort_dfs_info_fields() -> Vec<Field> {
+    let mut fields = topological_sort_info_fields();
+    fields.extend([
+        readonly_field("finalStates", Type::Array(Box::new(Type::Usize))),
+        readonly_field("maxDepth", Type::Usize),
+        readonly_field(
+            "backEdge",
+            Type::Optional(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize]))),
+        ),
+    ]);
+    fields
+}
+
+pub fn scc_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "components",
+            Type::Array(Box::new(Type::Array(Box::new(Type::Usize)))),
+        ),
+        readonly_field("componentCount", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+        readonly_field("stackOperationCount", Type::Usize),
+    ]
+}
+pub fn tarjan_scc_info_fields() -> Vec<Field> {
+    let mut fields = scc_info_fields();
+    fields.extend([
+        readonly_field("discoveryIndices", Type::Array(Box::new(Type::Usize))),
+        readonly_field("lowLinks", Type::Array(Box::new(Type::Usize))),
+        readonly_field("stackPushCount", Type::Usize),
+        readonly_field("stackPopCount", Type::Usize),
+    ]);
+    fields
+}
+pub fn kosaraju_scc_info_fields() -> Vec<Field> {
+    let mut fields = scc_info_fields();
+    fields.extend([
+        readonly_field("finishingOrder", Type::Array(Box::new(Type::Usize))),
+        readonly_field("firstTraversalEdgeCount", Type::Usize),
+        readonly_field("secondTraversalEdgeCount", Type::Usize),
+    ]);
+    fields
+}
+
+pub fn eulerian_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "path",
+            Type::Optional(Box::new(Type::Array(Box::new(Type::Usize)))),
+        ),
+        readonly_field("usedEdgeCount", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+        readonly_field("isCircuit", Type::Bool),
+    ]
+}
+pub fn fleury_eulerian_info_fields() -> Vec<Field> {
+    let mut fields = eulerian_info_fields();
+    fields.extend([
+        readonly_field("bridgeCheckCount", Type::Usize),
+        readonly_field("avoidedBridgeChoiceCount", Type::Usize),
+    ]);
+    fields
+}
+pub fn hierholzer_eulerian_info_fields() -> Vec<Field> {
+    let mut fields = eulerian_info_fields();
+    fields.extend([
+        readonly_field("stackPushCount", Type::Usize),
+        readonly_field("stackPopCount", Type::Usize),
+        readonly_field("joinedCycleCount", Type::Usize),
+    ]);
+    fields
+}
+
+pub fn connectivity_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("examinedEdgeCount", Type::Usize),
+        readonly_field("discoveryIndices", Type::Array(Box::new(Type::Usize))),
+        readonly_field("lowLinks", Type::Array(Box::new(Type::Usize))),
+        readonly_field("resultCount", Type::Usize),
+    ]
+}
+pub fn find_bridges_info_fields() -> Vec<Field> {
+    let mut fields = connectivity_info_fields();
+    fields.push(readonly_field(
+        "bridges",
+        Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize]))),
+    ));
+    fields
+}
+pub fn find_cut_vertices_info_fields() -> Vec<Field> {
+    let mut fields = connectivity_info_fields();
+    fields.push(readonly_field(
+        "cutVertices",
+        Type::Array(Box::new(Type::Usize)),
+    ));
+    fields
+}
+pub fn biconnected_components_info_fields() -> Vec<Field> {
+    let mut fields = connectivity_info_fields();
+    fields.push(readonly_field(
+        "components",
+        Type::Array(Box::new(Type::Array(Box::new(Type::Tuple(vec![
+            Type::Usize,
+            Type::Usize,
+        ]))))),
+    ));
+    fields
+}
+pub fn matching_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "pairs",
+            Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize]))),
+        ),
+        readonly_field("cardinality", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+    ]
+}
+pub fn string_search_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("text", Type::Str),
+        readonly_field("pattern", Type::Str),
+        readonly_field("matches", Type::Array(Box::new(Type::Usize))),
+        readonly_field("comparisonCount", Type::Usize),
+        readonly_field("shiftCount", Type::Usize),
+    ]
+}
+pub fn kmp_search_info_fields() -> Vec<Field> {
+    let mut fields = string_search_info_fields();
+    fields.extend([
+        readonly_field("prefixTable", Type::Array(Box::new(Type::Usize))),
+        readonly_field("prefixFallbackCount", Type::Usize),
+    ]);
+    fields
+}
+pub fn z_algorithm_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("text", Type::Str),
+        readonly_field("zTable", Type::Array(Box::new(Type::Usize))),
+        readonly_field("comparisonCount", Type::Usize),
+        readonly_field("windowExtensionCount", Type::Usize),
+    ]
+}
+pub fn rabin_karp_info_fields() -> Vec<Field> {
+    let mut fields = string_search_info_fields();
+    fields.extend([
+        readonly_field("windowCount", Type::Usize),
+        readonly_field("hashCollisionCount", Type::Usize),
+        readonly_field("textVerificationCount", Type::Usize),
+    ]);
+    fields
+}
+pub fn boyer_moore_info_fields() -> Vec<Field> {
+    let mut fields = string_search_info_fields();
+    fields.extend([
+        readonly_field(
+            "badCharacterTable",
+            Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize]))),
+        ),
+        readonly_field("appliedShifts", Type::Array(Box::new(Type::Usize))),
+    ]);
+    fields
+}
+pub fn aho_corasick_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("text", Type::Str),
+        readonly_field("patterns", Type::Array(Box::new(Type::Str))),
+        readonly_field(
+            "matches",
+            Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize]))),
+        ),
+        readonly_field("visitedStates", Type::Array(Box::new(Type::Usize))),
+        readonly_field("transitionCount", Type::Usize),
+        readonly_field("failureFollowCount", Type::Usize),
+    ]
+}
+pub fn edit_distance_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("left", Type::Str),
+        readonly_field("right", Type::Str),
+        readonly_field("distance", Type::Usize),
+        readonly_field("rowCount", Type::Usize),
+        readonly_field("columnCount", Type::Usize),
+        readonly_field("evaluatedCellCount", Type::Usize),
+    ]
+}
+pub fn suffix_array_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("text", Type::Str),
+        readonly_field("suffixArray", Type::Array(Box::new(Type::Usize))),
+        readonly_field("sortRoundCount", Type::Usize),
+        readonly_field("comparisonCount", Type::Usize),
+        readonly_field("comparedByteCount", Type::Usize),
+    ]
+}
+pub fn edmonds_blossom_info_fields() -> Vec<Field> {
+    let mut fields = matching_info_fields();
+    fields.extend([
+        readonly_field("blossomContractionCount", Type::Usize),
+        readonly_field("augmentingPathSearchCount", Type::Usize),
+        readonly_field("augmentationCount", Type::Usize),
+    ]);
+    fields
+}
+pub fn hungarian_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "assignments",
+            Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize]))),
+        ),
+        readonly_field("totalCost", Type::I32),
+        readonly_field("potentialAdjustmentCount", Type::Usize),
+        readonly_field("matrixIterationCount", Type::Usize),
+    ]
+}
+
+pub fn edmonds_karp_info_fields() -> Vec<Field> {
+    let mut fields = flow_info_fields();
+    fields.extend([
+        readonly_field("bfsRunCount", Type::Usize),
+        readonly_field("augmentingPathLengths", Type::Array(Box::new(Type::Usize))),
+        readonly_field("maxFrontierSize", Type::Usize),
+    ]);
+    fields
+}
+
+pub fn dinic_info_fields() -> Vec<Field> {
+    let mut fields = flow_info_fields();
+    fields.extend([
+        readonly_field("levelGraphCount", Type::Usize),
+        readonly_field("blockingFlowCount", Type::Usize),
+        readonly_field("currentArcAdvanceCount", Type::Usize),
+    ]);
+    fields
+}
+
+pub fn push_relabel_info_fields() -> Vec<Field> {
+    let mut fields = flow_info_fields();
+    fields.extend([
+        readonly_field("pushCount", Type::Usize),
+        readonly_field("relabelCount", Type::Usize),
+        readonly_field("dischargeCount", Type::Usize),
+        readonly_field("maxHeight", Type::Usize),
+    ]);
+    fields
+}
+
+pub fn min_cut_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("cutValue", Type::I32),
+        readonly_field("sourcePartition", Type::Array(Box::new(Type::Usize))),
+        readonly_field("sinkPartition", Type::Array(Box::new(Type::Usize))),
+        readonly_field(
+            "cutEdges",
+            Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize]))),
+        ),
+        readonly_field(
+            "flowEdges",
+            Type::Array(Box::new(Type::Tuple(vec![
+                Type::Usize,
+                Type::Usize,
+                Type::I32,
+            ]))),
+        ),
+    ]
+}
+
+pub fn min_cost_max_flow_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("maxFlow", Type::I32),
+        readonly_field("minimumCost", Type::I32),
+        readonly_field("augmentationCount", Type::Usize),
+        readonly_field("costRelaxationCount", Type::Usize),
+        readonly_field("cumulativeCosts", Type::Array(Box::new(Type::I32))),
+    ]
+}
+
+pub fn kruskal_info_fields() -> Vec<Field> {
+    let mut fields = spanning_tree_info_fields();
+    fields.push(readonly_field("unionAttemptCount", Type::Usize));
+    fields.push(readonly_field("successfulUnionCount", Type::Usize));
+    fields.push(readonly_field("sortedEdgeExaminationCount", Type::Usize));
+    fields
+}
+
+pub fn prim_info_fields() -> Vec<Field> {
+    let mut fields = spanning_tree_info_fields();
+    fields.push(readonly_field("heapPushCount", Type::Usize));
+    fields.push(readonly_field("heapPopCount", Type::Usize));
+    fields.push(readonly_field("keyUpdateCount", Type::Usize));
+    fields
+}
+
+pub fn boruvka_info_fields() -> Vec<Field> {
+    let mut fields = spanning_tree_info_fields();
+    fields.push(readonly_field("phaseCount", Type::Usize));
+    fields.push(readonly_field(
+        "componentCountsAfterPhase",
+        Type::Array(Box::new(Type::Usize)),
+    ));
+    fields
+}
+
+pub fn steiner_tree_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "edges",
+            Type::Array(Box::new(Type::Tuple(vec![
+                Type::Usize,
+                Type::Usize,
+                Type::I32,
+            ]))),
+        ),
+        readonly_field("totalWeight", Type::I32),
+        readonly_field("terminals", Type::Array(Box::new(Type::Usize))),
+        readonly_field("evaluatedSubsetCount", Type::Usize),
+        readonly_field("vertexCount", Type::Usize),
+        readonly_field("maxTerminalCount", Type::Usize),
+        readonly_field("withinTerminalLimit", Type::Bool),
+    ]
+}
+
+/// Whether one import-required native interface extends another. Native
+/// interfaces have no source `Item::InterfaceDecl`, so their inheritance must
+/// travel with the same shared metadata as their fields.
+pub fn interface_extends(interface: &str, base: &str) -> bool {
+    matches!(
+        (interface, base),
+        ("BubbleSortInfo", "SortInfo")
+            | ("InterpolationSearchInfo", "SearchInfo")
+            | ("ExponentialSearchInfo", "SearchInfo")
+            | ("IddfsInfo", "TraversalInfo")
+            | ("DijkstraInfo", "ShortestPathInfo")
+            | ("AStarInfo", "ShortestPathInfo")
+            | ("BellmanFordInfo", "ShortestPathInfo")
+            | ("SpfaInfo", "ShortestPathInfo")
+            | ("KruskalInfo", "SpanningTreeInfo")
+            | ("PrimInfo", "SpanningTreeInfo")
+            | ("BoruvkaInfo", "SpanningTreeInfo")
+            | ("EdmondsKarpInfo", "FlowInfo")
+            | ("DinicInfo", "FlowInfo")
+            | ("PushRelabelInfo", "FlowInfo")
+            | ("TopologicalSortKahnInfo", "TopologicalSortInfo")
+            | ("TopologicalSortDfsInfo", "TopologicalSortInfo")
+            | ("TarjanSccInfo", "SccInfo")
+            | ("KosarajuSccInfo", "SccInfo")
+            | ("FleuryEulerianInfo", "EulerianInfo")
+            | ("HierholzerEulerianInfo", "EulerianInfo")
+            | ("FindBridgesInfo", "ConnectivityInfo")
+            | ("FindCutVerticesInfo", "ConnectivityInfo")
+            | ("BiconnectedComponentsInfo", "ConnectivityInfo")
+            | ("EdmondsBlossomInfo", "MatchingInfo")
+            | ("KmpSearchInfo", "StringSearchInfo")
+            | ("RabinKarpInfo", "StringSearchInfo")
+            | ("BoyerMooreInfo", "StringSearchInfo")
+    )
+}
+
+pub fn net_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
+pub fn ip_address_fields() -> Vec<Field> {
+    vec![
+        readonly_field("address", Type::Str),
+        readonly_field("family", Type::Str),
+    ]
+}
+
+pub fn socket_address_fields() -> Vec<Field> {
+    vec![
+        readonly_field("ip", Type::Named("IpAddress".to_string())),
+        readonly_field("port", Type::U16),
+    ]
+}
+
+pub fn udp_packet_fields() -> Vec<Field> {
+    vec![
+        field("data", Type::Array(Box::new(Type::U8))),
+        field("address", Type::Str),
+    ]
+}
+
 pub fn temporal_error_fields() -> Vec<Field> {
     vec![
         readonly_field("code", Type::Str),
@@ -409,6 +1005,96 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("BatteryInfo".to_string(), battery_info_fields());
     interfaces.insert("NetworkInterface".to_string(), network_interface_fields());
     interfaces.insert("OsError".to_string(), os_error_fields());
+    interfaces.insert("SortInfo".to_string(), sort_info_fields());
+    interfaces.insert("BubbleSortInfo".to_string(), bubble_sort_info_fields());
+    interfaces.insert("SearchInfo".to_string(), search_info_fields());
+    interfaces.insert(
+        "InterpolationSearchInfo".to_string(),
+        interpolation_search_info_fields(),
+    );
+    interfaces.insert(
+        "ExponentialSearchInfo".to_string(),
+        exponential_search_info_fields(),
+    );
+    interfaces.insert("SelectionInfo".to_string(), selection_info_fields());
+    interfaces.insert("TraversalInfo".to_string(), traversal_info_fields());
+    interfaces.insert("IddfsInfo".to_string(), iddfs_info_fields());
+    interfaces.insert("ShortestPathInfo".to_string(), shortest_path_info_fields());
+    interfaces.insert("DijkstraInfo".to_string(), dijkstra_info_fields());
+    interfaces.insert("AStarInfo".to_string(), a_star_info_fields());
+    interfaces.insert("BellmanFordInfo".to_string(), bellman_ford_info_fields());
+    interfaces.insert("SpfaInfo".to_string(), spfa_info_fields());
+    interfaces.insert("JohnsonInfo".to_string(), johnson_info_fields());
+    interfaces.insert(
+        "FloydWarshallInfo".to_string(),
+        floyd_warshall_info_fields(),
+    );
+    interfaces.insert("SpanningTreeInfo".to_string(), spanning_tree_info_fields());
+    interfaces.insert("FlowInfo".to_string(), flow_info_fields());
+    interfaces.insert(
+        "TopologicalSortInfo".to_string(),
+        topological_sort_info_fields(),
+    );
+    interfaces.insert(
+        "TopologicalSortKahnInfo".to_string(),
+        topological_sort_kahn_info_fields(),
+    );
+    interfaces.insert(
+        "TopologicalSortDfsInfo".to_string(),
+        topological_sort_dfs_info_fields(),
+    );
+    interfaces.insert("SccInfo".to_string(), scc_info_fields());
+    interfaces.insert("TarjanSccInfo".to_string(), tarjan_scc_info_fields());
+    interfaces.insert("KosarajuSccInfo".to_string(), kosaraju_scc_info_fields());
+    interfaces.insert("EulerianInfo".to_string(), eulerian_info_fields());
+    interfaces.insert(
+        "FleuryEulerianInfo".to_string(),
+        fleury_eulerian_info_fields(),
+    );
+    interfaces.insert(
+        "HierholzerEulerianInfo".to_string(),
+        hierholzer_eulerian_info_fields(),
+    );
+    interfaces.insert("ConnectivityInfo".to_string(), connectivity_info_fields());
+    interfaces.insert("FindBridgesInfo".to_string(), find_bridges_info_fields());
+    interfaces.insert(
+        "FindCutVerticesInfo".to_string(),
+        find_cut_vertices_info_fields(),
+    );
+    interfaces.insert(
+        "BiconnectedComponentsInfo".to_string(),
+        biconnected_components_info_fields(),
+    );
+    interfaces.insert("MatchingInfo".to_string(), matching_info_fields());
+    interfaces.insert(
+        "EdmondsBlossomInfo".to_string(),
+        edmonds_blossom_info_fields(),
+    );
+    interfaces.insert("HungarianInfo".to_string(), hungarian_info_fields());
+    interfaces.insert("StringSearchInfo".to_string(), string_search_info_fields());
+    interfaces.insert("KmpSearchInfo".to_string(), kmp_search_info_fields());
+    interfaces.insert("ZAlgorithmInfo".to_string(), z_algorithm_info_fields());
+    interfaces.insert("RabinKarpInfo".to_string(), rabin_karp_info_fields());
+    interfaces.insert("BoyerMooreInfo".to_string(), boyer_moore_info_fields());
+    interfaces.insert("AhoCorasickInfo".to_string(), aho_corasick_info_fields());
+    interfaces.insert("EditDistanceInfo".to_string(), edit_distance_info_fields());
+    interfaces.insert("SuffixArrayInfo".to_string(), suffix_array_info_fields());
+    interfaces.insert("EdmondsKarpInfo".to_string(), edmonds_karp_info_fields());
+    interfaces.insert("DinicInfo".to_string(), dinic_info_fields());
+    interfaces.insert("PushRelabelInfo".to_string(), push_relabel_info_fields());
+    interfaces.insert("MinCutInfo".to_string(), min_cut_info_fields());
+    interfaces.insert(
+        "MinCostMaxFlowInfo".to_string(),
+        min_cost_max_flow_info_fields(),
+    );
+    interfaces.insert("KruskalInfo".to_string(), kruskal_info_fields());
+    interfaces.insert("PrimInfo".to_string(), prim_info_fields());
+    interfaces.insert("BoruvkaInfo".to_string(), boruvka_info_fields());
+    interfaces.insert("SteinerTreeInfo".to_string(), steiner_tree_info_fields());
+    interfaces.insert("NetError".to_string(), net_error_fields());
+    interfaces.insert("IpAddress".to_string(), ip_address_fields());
+    interfaces.insert("SocketAddress".to_string(), socket_address_fields());
+    interfaces.insert("UdpPacket".to_string(), udp_packet_fields());
     interfaces.insert("TemporalError".to_string(), temporal_error_fields());
     interfaces.insert("Instant".to_string(), instant_fields());
     interfaces.insert("ZonedDateTime".to_string(), zoned_date_time_fields());
@@ -434,6 +1120,9 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("DiffResult".to_string(), diff_result_fields());
     interfaces.insert("FSWatcher".to_string(), fs_watcher_fields());
     interfaces.insert("FSWatcherEvent".to_string(), fs_watcher_event_fields());
+    for (name, fields) in crate::algorithm::algorithm_interface_fields() {
+        interfaces.insert(name, fields);
+    }
     interfaces
 }
 

@@ -230,13 +230,13 @@ impl BorrowChecker {
                     ..
                 },
                 Expr {
-                    kind: ExprKind::Null,
+                    kind: ExprKind::Null | ExprKind::None,
                     ..
                 },
             )
             | (
                 Expr {
-                    kind: ExprKind::Null,
+                    kind: ExprKind::Null | ExprKind::None,
                     ..
                 },
                 Expr {
@@ -407,6 +407,7 @@ impl BorrowChecker {
             | ExprKind::Spread(inner)
             | ExprKind::TypeAssert { value: inner, .. }
             | ExprKind::ConstAssert(inner)
+            | ExprKind::Comptime(inner)
             | ExprKind::PrefixIncr(inner)
             | ExprKind::PrefixDecr(inner)
             | ExprKind::PostfixIncr(inner)
@@ -452,12 +453,6 @@ impl BorrowChecker {
                     self.collect_reference_origins(arg, origins);
                 }
             }
-            ExprKind::NewRegex { pattern, flags } => {
-                self.collect_reference_origins(pattern, origins);
-                if let Some(flags) = flags {
-                    self.collect_reference_origins(flags, origins);
-                }
-            }
             ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 if let Some(initial) = initial {
                     self.collect_reference_origins(initial, origins);
@@ -490,14 +485,19 @@ impl BorrowChecker {
             ExprKind::Await(inner) => {
                 self.collect_reference_origins(inner, origins);
             }
-            ExprKind::If { .. } | ExprKind::ArrowFn { .. } => {}
+            ExprKind::Try(inner) => {
+                self.collect_reference_origins(inner, origins);
+            }
+            ExprKind::If { .. } | ExprKind::Loop { .. } | ExprKind::ArrowFn { .. } => {}
             ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::StrLit(_)
             | ExprKind::RegexLit { .. }
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Topic => {}
         }
     }
@@ -917,10 +917,23 @@ impl BorrowChecker {
                 if let Some(e) = expr {
                     self.check_expr_read(e);
                     self.validate_return_references(e);
+                    if let ExprKind::Ident(name) = e.kind() {
+                        let is_result = self.lookup(name).is_some_and(|variable| {
+                            matches!(variable.ty, Type::Result { .. })
+                                || matches!(
+                                    variable.ty,
+                                    Type::Apply { ref name, .. } if name == "Result"
+                                )
+                        });
+                        if is_result {
+                            self.maybe_move(name, &Type::Infer);
+                        }
+                    }
                 }
             }
 
-            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Break(None) | StmtKind::Continue => {}
+            StmtKind::Break(Some(value)) => self.check_expr_read(value),
 
             StmtKind::While { cond, body } => {
                 self.check_expr_read(cond);
@@ -1079,6 +1092,18 @@ impl BorrowChecker {
                     branch_scopes.push(scopes_before_branches.clone());
                 }
                 self.scopes = Self::merge_branch_scopes(&scopes_before_branches, &branch_scopes);
+                if let ExprKind::Ident(name) = expr.kind() {
+                    let is_result = self.lookup(name).is_some_and(|variable| {
+                        matches!(variable.ty, Type::Result { .. })
+                            || matches!(
+                                variable.ty,
+                                Type::Apply { ref name, .. } if name == "Result"
+                            )
+                    });
+                    if is_result {
+                        self.maybe_move(name, &Type::Infer);
+                    }
+                }
             }
             StmtKind::Throw(expr) => {
                 self.check_expr_read(expr);
@@ -1142,7 +1167,7 @@ impl BorrowChecker {
                             // `MIN`/`MAX`: this only says the name is a type, not
                             // a variable. The type checker is what rejects the
                             // access, and it must be the only voice doing it.
-                            "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64" | "f128"
+                            "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64" | "f128" | "decimal"
                         ) && matches!(field.as_str(), "MIN" | "MAX")
                 ) {
                     return;
@@ -1320,12 +1345,6 @@ impl BorrowChecker {
                 }
             }
 
-            ExprKind::NewRegex { pattern, flags } => {
-                self.check_expr_read(pattern);
-                if let Some(flags) = flags {
-                    self.check_expr_read(flags);
-                }
-            }
             ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 if let Some(initial) = initial {
                     self.check_expr_read(initial);
@@ -1369,7 +1388,9 @@ impl BorrowChecker {
                 if !builtin_namespace {
                     self.check_expr_read(object);
                 }
-                // `count`'s implicit condition (`numbers.count(number > 3)`)
+                // Predicate-based array methods accept an implicit condition
+                // (`numbers.count(number > 3)`) that is synthesized as a
+                // callback by the type checker and code generator.
                 // never desugars into a real `ArrowFn` node in this AST — the
                 // type checker only synthesizes one transiently for its own
                 // check — so a free identifier here would otherwise report
@@ -1380,7 +1401,20 @@ impl BorrowChecker {
                 // the sole free variable — or all of them, when there is more
                 // than one and the type checker's own `E1356` already owns
                 // that diagnostic — does not also get flagged here.
-                if method == "count" {
+                if matches!(
+                    method.as_str(),
+                    "count"
+                        | "filter"
+                        | "partition"
+                        | "uniqueBy"
+                        | "groupBy"
+                        | "some"
+                        | "every"
+                        | "find"
+                        | "findLast"
+                        | "findIndex"
+                        | "findLastIndex"
+                ) {
                     if let Some(arg) = args.first() {
                         let free: Vec<String> = expr_referenced_identifiers(arg)
                             .into_iter()
@@ -1472,6 +1506,14 @@ impl BorrowChecker {
                 self.scopes =
                     Self::merge_branch_scopes(&scopes_before_branches, &[then_scopes, else_scopes]);
                 self.refresh_persistent_borrows();
+            }
+
+            ExprKind::Loop { body } => {
+                self.push_scope();
+                for stmt in body {
+                    self.check_stmt(stmt);
+                }
+                self.pop_scope();
             }
 
             ExprKind::ArrowFn {
@@ -1576,12 +1618,18 @@ impl BorrowChecker {
             ExprKind::TypeAssert { value, .. } => {
                 self.check_expr_read(value);
             }
-            ExprKind::ConstAssert(inner) => {
+            ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {
                 self.check_expr_read(inner);
             }
             ExprKind::Await(inner) => {
                 self.check_expr_read(inner);
                 self.validate_no_borrow_across_await();
+            }
+            ExprKind::Try(inner) => {
+                self.check_expr_read(inner);
+                if let ExprKind::Ident(name) = inner.kind() {
+                    self.maybe_move(name, &Type::Infer);
+                }
             }
 
             ExprKind::In { key, object } => {
@@ -1600,8 +1648,10 @@ impl BorrowChecker {
             | ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Topic => {}
         }
     }
@@ -1678,6 +1728,9 @@ fn is_sync_array_method(method: &str) -> bool {
         method,
         "map"
             | "filter"
+            | "partition"
+            | "uniqueBy"
+            | "groupBy"
             | "some"
             | "every"
             | "find"
@@ -1701,7 +1754,9 @@ fn is_sync_array_method(method: &str) -> bool {
 fn switch_clause_falls_through(body: &[Stmt]) -> bool {
     for statement in body {
         let exits = match statement.kind() {
-            StmtKind::Break | StmtKind::Continue | StmtKind::Return(_) | StmtKind::Throw(_) => true,
+            StmtKind::Break(_) | StmtKind::Continue | StmtKind::Return(_) | StmtKind::Throw(_) => {
+                true
+            }
             StmtKind::Expr(Expr {
                 kind:
                     ExprKind::If {
@@ -1800,11 +1855,12 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
             | ExprKind::BitNot(v)
             | ExprKind::Typeof(v)
             | ExprKind::Await(v)
+            | ExprKind::Try(v)
             | ExprKind::Unwrap(v)
             | ExprKind::Spread(v) => expr_refs(v, names),
-            ExprKind::TypeAssert { value, .. } | ExprKind::ConstAssert(value) => {
-                expr_refs(value, names)
-            }
+            ExprKind::TypeAssert { value, .. }
+            | ExprKind::ConstAssert(value)
+            | ExprKind::Comptime(value) => expr_refs(value, names),
             ExprKind::PrefixIncr(v)
             | ExprKind::PrefixDecr(v)
             | ExprKind::PostfixIncr(v)
@@ -1832,12 +1888,6 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
                     expr_refs(arg, names);
                 }
             }
-            ExprKind::NewRegex { pattern, flags } => {
-                expr_refs(pattern, names);
-                if let Some(flags) = flags {
-                    expr_refs(flags, names);
-                }
-            }
             ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 if let Some(initial) = initial {
                     expr_refs(initial, names);
@@ -1856,6 +1906,7 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
                     stmt_refs(block, names);
                 }
             }
+            ExprKind::Loop { body } => stmt_refs(body, names),
             ExprKind::In { key, object } => {
                 expr_refs(key, names);
                 expr_refs(object, names);
@@ -1869,8 +1920,10 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
             | ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Topic => {}
         }
     }
@@ -1922,7 +1975,12 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
                     expr_refs(object, names);
                     stmt_refs(body, names);
                 }
-                StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+                StmtKind::Return(None) | StmtKind::Continue => {}
+                StmtKind::Break(value) => {
+                    if let Some(value) = value {
+                        expr_refs(value, names);
+                    }
+                }
                 StmtKind::ArrayDestructure {
                     bindings, value, ..
                 }

@@ -5,7 +5,7 @@ use tyrus_core::ast::{expr_display, lit_display, ExprKind};
 use tyrus_core::doc_comments::DocComment;
 
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
-    if module == "tyrus:crypto" || module == "tyrus:math" {
+    if module == "tyrus:crypto" || module == "tyrus:math" || module == "tyrus:net" {
         return tyrus_core::module_loader::native_export_info(module, name).map(|(ty, _, _)| ty);
     }
     match (module, name) {
@@ -562,7 +562,45 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![Type::I32],
             ret: Box::new(Type::I32),
         }),
-        _ => None,
+        ("tyrus:algorithm", "suffixArray") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Array(Box::new(Type::Usize))),
+        }),
+        ("tyrus:algorithm", "suffixArrayInfo") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("SuffixArrayInfo".to_string())),
+        }),
+        ("tyrus:algorithm", "SuffixArrayInfo") => Some(Type::Named("SuffixArrayInfo".to_string())),
+        ("tyrus:algorithm", "suffixTreeUkkonen") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("SuffixTree".to_string())),
+        }),
+        ("tyrus:algorithm", "SuffixTree") => Some(Type::Named("SuffixTree".to_string())),
+        ("tyrus:algorithm", "lcaBinaryLifting") => Some(Type::Function {
+            params: vec![
+                Type::Array(Box::new(Type::Array(Box::new(Type::Usize)))),
+                Type::Usize,
+            ],
+            ret: Box::new(Type::Named("Lca".to_string())),
+        }),
+        ("tyrus:algorithm", "Lca") => Some(Type::Named("Lca".to_string())),
+        ("tyrus:algorithm", "heavyLightDecomposition") => Some(Type::Function {
+            params: vec![
+                Type::Array(Box::new(Type::Array(Box::new(Type::Usize)))),
+                Type::Usize,
+            ],
+            ret: Box::new(Type::Named("Hld".to_string())),
+        }),
+        ("tyrus:algorithm", "Hld") => Some(Type::Named("Hld".to_string())),
+        ("tyrus:algorithm", "centroidDecomposition") => Some(Type::Function {
+            params: vec![Type::Array(Box::new(Type::Array(Box::new(Type::Usize))))],
+            ret: Box::new(Type::Named("Centroid".to_string())),
+        }),
+        ("tyrus:algorithm", "Centroid") => Some(Type::Named("Centroid".to_string())),
+        // Fall back to the compiler's native export table (`tyrus-core` is the
+        // single source of truth for native exports; keep only editor-specific
+        // signatures above, e.g. polymorphic marker types).
+        _ => tyrus_core::module_loader::native_export_info(module, name).map(|(ty, _, _)| ty),
     }
 }
 
@@ -578,6 +616,23 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "HttpError") => {
             Some("HttpError.BadRequest(message: string) | HttpError.custom(status: HttpStatus, errorCode: string, message: string)")
         }
+        ("tyrus:net", "udpBind") => Some("(address: string) => Promise<UdpSocket> throws NetError"),
+        ("tyrus:net", "UdpSocket") => Some("type UdpSocket"),
+        ("tyrus:net", "UdpPacket") => Some("type UdpPacket { data: u8[], address: string }"),
+        ("tyrus:net", "ping") => Some("(address: string, timeoutMs?: u64) => Promise<u64> throws NetError"),
+        ("tyrus:net", "traceroute") => Some("(address: string, timeoutMs?: u64) => Promise<string[]> throws NetError"),
+        ("tyrus:net", "supportsIcmp") => Some("() => boolean"),
+        ("tyrus:net", "tcpListen") => Some("(address: string, timeoutMs?: u64) => Promise<TcpListener> throws NetError"),
+        ("tyrus:net", "TcpListener") => Some("type TcpListener"),
+        ("tyrus:net", "tcpConnect") => Some("(address: string, timeoutMs?: u64) => Promise<TcpStream> throws NetError"),
+        ("tyrus:net", "TcpStream") => Some("type TcpStream"),
+        ("tyrus:net", "resolve") => Some("(host: string, timeoutMs?: u64) => Promise<string[]> throws NetError"),
+        ("tyrus:net", "reverseLookup") => Some("(address: string, timeoutMs?: u64) => Promise<string> throws NetError"),
+        ("tyrus:net", "parseIpAddress") => Some("(value: string) => IpAddress?"),
+        ("tyrus:net", "parseSocketAddress") => Some("(value: string) => SocketAddress?"),
+        ("tyrus:net", "NetError") => Some("type NetError { code: string, message: string }"),
+        ("tyrus:net", "IpAddress") => Some("type IpAddress"),
+        ("tyrus:net", "SocketAddress") => Some("type SocketAddress"),
         ("tyrus:utils", "styleText") => {
             Some("styleText(format, text) | styleText.<style>...(text) — ANSI text styling")
         }
@@ -776,7 +831,6 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:math", "randomRange") => Some("(min: f64, max: f64) => f64"),
         ("tyrus:math", "smoothstep") => Some("(edge0: f64, edge1: f64, x: f64) => f64"),
         ("tyrus:math", "roundTo") => Some("(x: f64, decimals: i32) => f64"),
-        ("tyrus:math", "precise") => Some("(a: f64, b: f64) => f64"),
         ("tyrus:math", "mean") => Some("(values: f64[]) => f64"),
         ("tyrus:math", "median") => Some("(values: f64[]) => f64"),
         ("tyrus:math", "mode") => Some("(values: f64[]) => f64"),
@@ -797,6 +851,110 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:math", "powi") => Some("(x: f64, exp: i32) => f64"),
         ("tyrus:math", "toPolar") => Some("(x: f64, y: f64) => [f64, f64]"),
         ("tyrus:math", "toCartesian") => Some("(r: f64, theta: f64) => [f64, f64]"),
+        ("tyrus:algorithm", "suffixArray") => Some(
+            "(text: string) => usize[] — starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)",
+        ),
+        ("tyrus:algorithm", "suffixArrayInfo") => Some(
+            "(text: string) => SuffixArrayInfo — deterministic suffix sorting rounds and comparison metrics",
+        ),
+        ("tyrus:algorithm", "SuffixArrayInfo") => Some("interface SuffixArrayInfo"),
+        ("tyrus:algorithm", "suffixTreeUkkonen") => Some(
+            "(text: string) => SuffixTree — suffix tree over a string built with Ukkonen's linear-time algorithm (getSuffixArray)",
+        ),
+        ("tyrus:algorithm", "SuffixTree") => Some("type SuffixTree"),
+        ("tyrus:algorithm", "lcaBinaryLifting") => Some(
+            "(adj: usize[][], root: usize) => Lca — lowest common ancestor tables built with binary lifting (query)",
+        ),
+        ("tyrus:algorithm", "Lca") => Some("type Lca"),
+        ("tyrus:algorithm", "heavyLightDecomposition") => Some(
+            "(adj: usize[][], root: usize) => Hld — heavy-light decomposition over a tree (queryPath, position, head)",
+        ),
+        ("tyrus:algorithm", "Hld") => Some("type Hld"),
+        ("tyrus:algorithm", "centroidDecomposition") => Some(
+            "(adj: usize[][]) => Centroid — centroid decomposition over a tree (parentOf, depth)",
+        ),
+        ("tyrus:algorithm", "Centroid") => Some("type Centroid"),
+        ("tyrus:algorithm", "bubbleSortInfo") => Some(
+            "(values: i32[]) => BubbleSortInfo — sorted and original snapshots with deterministic Bubble Sort metrics",
+        ),
+        ("tyrus:algorithm", "binarySearchInfo") => Some("(values: i32[], target: i32) => SearchInfo — binary search snapshot and metrics"),
+        ("tyrus:algorithm", "interpolationSearchInfo") => Some("(values: i32[], target: i32) => InterpolationSearchInfo — interpolation probes and estimates"),
+        ("tyrus:algorithm", "exponentialSearchInfo") => Some("(values: i32[], target: i32) => ExponentialSearchInfo — exponential range and binary search metrics"),
+        ("tyrus:algorithm", "quickselectInfo") => Some("(values: i32[], rank: usize) => SelectionInfo — quickselect snapshot and partition metrics"),
+        ("tyrus:algorithm", "SearchInfo") => Some("interface SearchInfo"),
+        ("tyrus:algorithm", "InterpolationSearchInfo") => Some("interface InterpolationSearchInfo extends SearchInfo"),
+        ("tyrus:algorithm", "ExponentialSearchInfo") => Some("interface ExponentialSearchInfo extends SearchInfo"),
+        ("tyrus:algorithm", "SelectionInfo") => Some("interface SelectionInfo"),
+        ("tyrus:algorithm", "bfsInfo") => Some("(adj: usize[][] | Graph, start: usize) => TraversalInfo — breadth-first traversal metrics"),
+        ("tyrus:algorithm", "dfsInfo") => Some("(adj: usize[][] | Graph, start: usize) => TraversalInfo — depth-first traversal metrics"),
+        ("tyrus:algorithm", "iddfsInfo") => Some("(adj: usize[][] | Graph, start: usize, maxDepth: usize) => IddfsInfo — iterative-deepening traversal metrics"),
+        ("tyrus:algorithm", "TraversalInfo") => Some("interface TraversalInfo"),
+        ("tyrus:algorithm", "IddfsInfo") => Some("interface IddfsInfo extends TraversalInfo"),
+        ("tyrus:algorithm", "dijkstraInfo") => Some("(adj: [usize, i32][][] | Graph, start: usize, end: usize) => DijkstraInfo — Dijkstra shortest-path metrics"),
+        ("tyrus:algorithm", "aStarInfo") => Some("(adj: [usize, i32][][] | Graph, start: usize, end: usize, heuristic: i32[]) => AStarInfo — A* shortest-path metrics"),
+        ("tyrus:algorithm", "bellmanFordInfo") => Some("(adj: [usize, i32][][] | Graph, start: usize) => BellmanFordInfo — Bellman-Ford passes, relaxations and negative-cycle evidence"),
+        ("tyrus:algorithm", "spfaInfo") => Some("(adj: [usize, i32][][] | Graph, start: usize) => SpfaInfo — SPFA queue and shortest-path metrics"),
+        ("tyrus:algorithm", "johnsonInfo") => Some("(adj: [usize, i32][][] | Graph) => JohnsonInfo — Johnson all-pairs distances and execution metrics"),
+        ("tyrus:algorithm", "floydWarshallInfo") => Some("(matrix: i32?[][] | Graph) => FloydWarshallInfo — Floyd-Warshall all-pairs distances and update metrics"),
+        ("tyrus:algorithm", "ShortestPathInfo") => Some("interface ShortestPathInfo"),
+        ("tyrus:algorithm", "DijkstraInfo") => Some("interface DijkstraInfo extends ShortestPathInfo"),
+        ("tyrus:algorithm", "AStarInfo") => Some("interface AStarInfo extends ShortestPathInfo"),
+        ("tyrus:algorithm", "BellmanFordInfo") => Some("interface BellmanFordInfo extends ShortestPathInfo"),
+        ("tyrus:algorithm", "SpfaInfo") => Some("interface SpfaInfo extends ShortestPathInfo"),
+        ("tyrus:algorithm", "JohnsonInfo") => Some("interface JohnsonInfo"),
+        ("tyrus:algorithm", "FloydWarshallInfo") => Some("interface FloydWarshallInfo"),
+        ("tyrus:algorithm", "kruskalInfo") => Some("(edges: [usize, usize, i32][], vertexCount: usize) => KruskalInfo — Kruskal construction metrics"),
+        ("tyrus:algorithm", "primInfo") => Some("(adjacency: [usize, i32][][], origin: usize) => PrimInfo — Prim construction metrics"),
+        ("tyrus:algorithm", "boruvkaInfo") => Some("(edges: [usize, usize, i32][], vertexCount: usize) => BoruvkaInfo — Boruvka phase metrics"),
+        ("tyrus:algorithm", "steinerTreeInfo") => Some("(edges: [usize, usize, i32][], vertexCount: usize, terminals: usize[]) => SteinerTreeInfo — Steiner tree result and problem limits"),
+        ("tyrus:algorithm", "SpanningTreeInfo") => Some("interface SpanningTreeInfo"),
+        ("tyrus:algorithm", "KruskalInfo") => Some("interface KruskalInfo extends SpanningTreeInfo"),
+        ("tyrus:algorithm", "edmondsKarpInfo") => Some("(capacity: i32[][], source: usize, sink: usize) => EdmondsKarpInfo — maximum-flow snapshot and BFS metrics"),
+        ("tyrus:algorithm", "dinicInfo") => Some("(capacity: i32[][], source: usize, sink: usize) => DinicInfo — maximum-flow snapshot and level-graph metrics"),
+        ("tyrus:algorithm", "pushRelabelInfo") => Some("(capacity: i32[][], source: usize, sink: usize) => PushRelabelInfo — maximum-flow snapshot and discharge metrics"),
+        ("tyrus:algorithm", "minCutInfo") => Some("(capacity: i32[][], source: usize, sink: usize) => MinCutInfo — cut partitions and flow snapshot"),
+        ("tyrus:algorithm", "minCostMaxFlowInfo") => Some("(edges: [usize, usize, i32, i32][], vertices: usize, source: usize, sink: usize) => MinCostMaxFlowInfo — flow and cost metrics"),
+        ("tyrus:algorithm", "FlowInfo") => Some("interface FlowInfo"),
+        ("tyrus:algorithm", "EdmondsKarpInfo") => Some("interface EdmondsKarpInfo extends FlowInfo"),
+        ("tyrus:algorithm", "DinicInfo") => Some("interface DinicInfo extends FlowInfo"),
+        ("tyrus:algorithm", "PushRelabelInfo") => Some("interface PushRelabelInfo extends FlowInfo"),
+        ("tyrus:algorithm", "MinCutInfo") => Some("interface MinCutInfo"),
+        ("tyrus:algorithm", "MinCostMaxFlowInfo") => Some("interface MinCostMaxFlowInfo"),
+        ("tyrus:algorithm", "fleuryEulerianInfo") => Some("(adj: usize[][] | Graph) => FleuryEulerianInfo — Eulerian path and bridge-choice metrics"),
+        ("tyrus:algorithm", "hierholzerEulerianInfo") => Some("(adj: usize[][] | Graph) => HierholzerEulerianInfo — Eulerian path and stack metrics"),
+        ("tyrus:algorithm", "EulerianInfo") => Some("interface EulerianInfo"),
+        ("tyrus:algorithm", "FleuryEulerianInfo") => Some("interface FleuryEulerianInfo extends EulerianInfo"),
+        ("tyrus:algorithm", "HierholzerEulerianInfo") => Some("interface HierholzerEulerianInfo extends EulerianInfo"),
+        ("tyrus:algorithm", "PrimInfo") => Some("interface PrimInfo extends SpanningTreeInfo"),
+        ("tyrus:algorithm", "BoruvkaInfo") => Some("interface BoruvkaInfo extends SpanningTreeInfo"),
+        ("tyrus:algorithm", "SteinerTreeInfo") => Some("interface SteinerTreeInfo"),
+        ("tyrus:algorithm", "SortInfo") => Some("interface SortInfo"),
+        ("tyrus:algorithm", "BubbleSortInfo") => Some("interface BubbleSortInfo extends SortInfo"),
+        ("tyrus:algorithm", "findBridgesInfo") => Some("(adj: usize[][] | Graph) => FindBridgesInfo — bridge result and low-link metrics"),
+        ("tyrus:algorithm", "findCutVerticesInfo") => Some("(adj: usize[][] | Graph) => FindCutVerticesInfo — articulation result and low-link metrics"),
+        ("tyrus:algorithm", "biconnectedComponentsInfo") => Some("(adj: usize[][] | Graph) => BiconnectedComponentsInfo — component result and low-link metrics"),
+        ("tyrus:algorithm", "ConnectivityInfo") => Some("interface ConnectivityInfo"),
+        ("tyrus:algorithm", "FindBridgesInfo") => Some("interface FindBridgesInfo extends ConnectivityInfo"),
+        ("tyrus:algorithm", "FindCutVerticesInfo") => Some("interface FindCutVerticesInfo extends ConnectivityInfo"),
+        ("tyrus:algorithm", "BiconnectedComponentsInfo") => Some("interface BiconnectedComponentsInfo extends ConnectivityInfo"),
+        ("tyrus:algorithm", "edmondsBlossomInfo") => Some("(adj: usize[][] | Graph) => EdmondsBlossomInfo — matching and augmenting-path metrics"),
+        ("tyrus:algorithm", "hungarianInfo") => Some("(costMatrix: i32[][]) => HungarianInfo — assignment and matrix metrics"),
+        ("tyrus:algorithm", "MatchingInfo") => Some("interface MatchingInfo"),
+        ("tyrus:algorithm", "EdmondsBlossomInfo") => Some("interface EdmondsBlossomInfo extends MatchingInfo"),
+        ("tyrus:algorithm", "HungarianInfo") => Some("interface HungarianInfo"),
+        ("tyrus:algorithm", "kmpSearchInfo") => Some("(text: string, pattern: string) => KmpSearchInfo — prefix-function search metrics"),
+        ("tyrus:algorithm", "StringSearchInfo") => Some("interface StringSearchInfo"),
+        ("tyrus:algorithm", "KmpSearchInfo") => Some("interface KmpSearchInfo extends StringSearchInfo"),
+        ("tyrus:algorithm", "zAlgorithmInfo") => Some("(input: string) => ZAlgorithmInfo — Z-table construction metrics"),
+        ("tyrus:algorithm", "ZAlgorithmInfo") => Some("interface ZAlgorithmInfo"),
+        ("tyrus:algorithm", "rabinKarpInfo") => Some("(text: string, pattern: string) => RabinKarpInfo — rolling-hash search metrics"),
+        ("tyrus:algorithm", "RabinKarpInfo") => Some("interface RabinKarpInfo extends StringSearchInfo"),
+        ("tyrus:algorithm", "boyerMooreInfo") => Some("(text: string, pattern: string) => BoyerMooreInfo — bad-character search metrics"),
+        ("tyrus:algorithm", "BoyerMooreInfo") => Some("interface BoyerMooreInfo extends StringSearchInfo"),
+        ("tyrus:algorithm", "ahoCorasickInfo") => Some("(text: string, patterns: string[]) => AhoCorasickInfo — multi-pattern automaton metrics"),
+        ("tyrus:algorithm", "AhoCorasickInfo") => Some("interface AhoCorasickInfo"),
+        ("tyrus:algorithm", "levenshteinInfo") => Some("(left: string, right: string) => EditDistanceInfo — edit-distance metrics"),
+        ("tyrus:algorithm", "EditDistanceInfo") => Some("interface EditDistanceInfo"),
         _ => None,
     }
 }
@@ -809,6 +967,18 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:http", "HttpStatus") => &[][..],
         ("tyrus:http", "HttpReply") => &[][..],
         ("tyrus:http", "HttpError") => &[][..],
+        ("tyrus:net", "udpBind") => &["address"][..],
+        ("tyrus:net", "ping" | "traceroute") => &["address", "timeoutMs"][..],
+        ("tyrus:net", "supportsIcmp") => &[][..],
+        ("tyrus:net", "tcpListen" | "tcpConnect") => &["address", "timeoutMs"][..],
+        ("tyrus:net", "resolve") => &["host", "timeoutMs"][..],
+        ("tyrus:net", "reverseLookup") => &["address", "timeoutMs"][..],
+        ("tyrus:net", "parseIpAddress" | "parseSocketAddress") => &["value"][..],
+        (
+            "tyrus:net",
+            "UdpSocket" | "UdpPacket" | "TcpListener" | "TcpStream" | "NetError" | "IpAddress"
+            | "SocketAddress",
+        ) => &[][..],
         ("tyrus:utils", "styleText") => &[][..],
         ("tyrus:utils", "figlet") => &["text", "font"][..],
         (
@@ -890,7 +1060,6 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:math", "clampMin" | "clampMax") => &["value", "limit"][..],
         ("tyrus:math", "remap") => &["value", "inMin", "inMax", "outMin", "outMax"][..],
         ("tyrus:math", "roundTo") => &["x", "decimals"][..],
-        ("tyrus:math", "precise") => &["a", "b"][..],
         ("tyrus:math", "mean" | "median" | "mode" | "variance" | "stdDev") => &["values"][..],
         ("tyrus:math", "percentile") => &["p", "values"][..],
         ("tyrus:math", "factorial") => &["n"][..],
@@ -901,6 +1070,77 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:math", "powi") => &["x", "exp"][..],
         ("tyrus:math", "toPolar") => &["x", "y"][..],
         ("tyrus:math", "toCartesian") => &["r", "theta"][..],
+        ("tyrus:algorithm", "suffixArray") => &["text"][..],
+        ("tyrus:algorithm", "suffixArrayInfo") => &["text"][..],
+        ("tyrus:algorithm", "SuffixArrayInfo") => &[][..],
+        ("tyrus:algorithm", "suffixTreeUkkonen") => &["text"][..],
+        ("tyrus:algorithm", "SuffixTree") => &[][..],
+        ("tyrus:algorithm", "lcaBinaryLifting") => &["adj", "root"][..],
+        ("tyrus:algorithm", "Lca") => &[][..],
+        ("tyrus:algorithm", "heavyLightDecomposition") => &["adj", "root"][..],
+        ("tyrus:algorithm", "Hld") => &[][..],
+        ("tyrus:algorithm", "centroidDecomposition") => &["adj"][..],
+        ("tyrus:algorithm", "Centroid") => &[][..],
+        ("tyrus:algorithm", "bubbleSortInfo") => &["values"][..],
+        (
+            "tyrus:algorithm",
+            "binarySearchInfo" | "interpolationSearchInfo" | "exponentialSearchInfo",
+        ) => &["values", "target"][..],
+        ("tyrus:algorithm", "quickselectInfo") => &["values", "rank"][..],
+        ("tyrus:algorithm", "bfsInfo" | "dfsInfo") => &["adj", "start"][..],
+        ("tyrus:algorithm", "iddfsInfo") => &["adj", "start", "maxDepth"][..],
+        ("tyrus:algorithm", "dijkstraInfo") => &["adj", "start", "end"][..],
+        ("tyrus:algorithm", "aStarInfo") => &["adj", "start", "end", "heuristic"][..],
+        ("tyrus:algorithm", "bellmanFordInfo" | "spfaInfo") => &["adj", "start"][..],
+        ("tyrus:algorithm", "johnsonInfo") => &["adj"][..],
+        ("tyrus:algorithm", "floydWarshallInfo") => &["matrix"][..],
+        ("tyrus:algorithm", "kruskalInfo" | "boruvkaInfo") => &["edges", "vertexCount"][..],
+        ("tyrus:algorithm", "primInfo") => &["adjacency", "origin"][..],
+        ("tyrus:algorithm", "steinerTreeInfo") => &["edges", "vertexCount", "terminals"][..],
+        ("tyrus:algorithm", "edmondsKarpInfo" | "dinicInfo" | "pushRelabelInfo" | "minCutInfo") => {
+            &["capacity", "source", "sink"][..]
+        }
+        ("tyrus:algorithm", "minCostMaxFlowInfo") => &["edges", "vertices", "source", "sink"][..],
+        ("tyrus:algorithm", "fleuryEulerianInfo" | "hierholzerEulerianInfo") => &["adj"][..],
+        (
+            "tyrus:algorithm",
+            "findBridgesInfo" | "findCutVerticesInfo" | "biconnectedComponentsInfo",
+        ) => &["adj"][..],
+        ("tyrus:algorithm", "edmondsBlossomInfo") => &["adj"][..],
+        ("tyrus:algorithm", "hungarianInfo") => &["costMatrix"][..],
+        ("tyrus:algorithm", "kmpSearchInfo" | "rabinKarpInfo" | "boyerMooreInfo") => {
+            &["text", "pattern"][..]
+        }
+        ("tyrus:algorithm", "zAlgorithmInfo") => &["input"][..],
+        ("tyrus:algorithm", "ahoCorasickInfo") => &["text", "patterns"][..],
+        ("tyrus:algorithm", "levenshteinInfo") => &["left", "right"][..],
+        (
+            "tyrus:algorithm",
+            "ShortestPathInfo" | "DijkstraInfo" | "AStarInfo" | "BellmanFordInfo" | "SpfaInfo"
+            | "JohnsonInfo" | "FloydWarshallInfo" | "SpanningTreeInfo" | "KruskalInfo" | "PrimInfo"
+            | "BoruvkaInfo" | "SteinerTreeInfo",
+        ) => &[][..],
+        (
+            "tyrus:algorithm",
+            "SortInfo"
+            | "BubbleSortInfo"
+            | "SearchInfo"
+            | "InterpolationSearchInfo"
+            | "ExponentialSearchInfo"
+            | "SelectionInfo"
+            | "TraversalInfo"
+            | "IddfsInfo"
+            | "EulerianInfo"
+            | "FleuryEulerianInfo"
+            | "HierholzerEulerianInfo"
+            | "StringSearchInfo"
+            | "KmpSearchInfo"
+            | "ZAlgorithmInfo"
+            | "RabinKarpInfo"
+            | "BoyerMooreInfo"
+            | "AhoCorasickInfo"
+            | "EditDistanceInfo",
+        ) => &[][..],
         _ => return None,
     };
     Some(
@@ -1026,6 +1266,31 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             "const port: i64 = {local}({{ message: \"Port?\", default: 3000, min: 1, max: 65535 }});"
         )),
         ("tyrus:math", "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU") => Some(format!("const value: f64 = {local};")),
+        ("tyrus:algorithm", "suffixArray") => Some("const indices: usize[] = suffixArray(\"banana\");".to_string()),
+        ("tyrus:algorithm", "suffixArrayInfo") => Some("const info: SuffixArrayInfo = suffixArrayInfo(\"banana\");".to_string()),
+        ("tyrus:algorithm", "suffixTreeUkkonen") => Some("const tree: SuffixTree = suffixTreeUkkonen(\"banana\");".to_string()),
+        ("tyrus:algorithm", "lcaBinaryLifting") => Some("const lca: Lca = lcaBinaryLifting([[1], [0, 2], [1]], 0);".to_string()),
+        ("tyrus:algorithm", "heavyLightDecomposition") => Some("const hld: Hld = heavyLightDecomposition([[1], [0, 2], [1]], 0);".to_string()),
+        ("tyrus:algorithm", "centroidDecomposition") => Some("const ct: Centroid = centroidDecomposition([[1], [0, 2], [1]]);".to_string()),
+        ("tyrus:algorithm", "bubbleSortInfo") => Some("const info: BubbleSortInfo = bubbleSortInfo([4, 1, 3, 2]);".to_string()),
+        ("tyrus:algorithm", "dijkstraInfo") => Some("const info: DijkstraInfo = dijkstraInfo([[[1, 2]], []], 0, 1);".to_string()),
+        ("tyrus:algorithm", "aStarInfo") => Some("const info: AStarInfo = aStarInfo([[[1, 2]], []], 0, 1, [2, 0]);".to_string()),
+        ("tyrus:algorithm", "bellmanFordInfo") => Some("const info: BellmanFordInfo = bellmanFordInfo([[[1, 2]], []], 0);".to_string()),
+        ("tyrus:algorithm", "spfaInfo") => Some("const info: SpfaInfo = spfaInfo([[[1, 2]], []], 0);".to_string()),
+        ("tyrus:algorithm", "johnsonInfo") => Some("const info: JohnsonInfo = johnsonInfo([[[1, 2]], []]);".to_string()),
+        ("tyrus:algorithm", "floydWarshallInfo") => Some("const info: FloydWarshallInfo = floydWarshallInfo([[0, 2], [2, 0]]);".to_string()),
+        ("tyrus:algorithm", "kruskalInfo") => Some("const info: KruskalInfo = kruskalInfo([[0, 1, 2]], 2);".to_string()),
+        ("tyrus:algorithm", "primInfo") => Some("const info: PrimInfo = primInfo([[[1, 2]], [[0, 2]]], 0);".to_string()),
+        ("tyrus:algorithm", "boruvkaInfo") => Some("const info: BoruvkaInfo = boruvkaInfo([[0, 1, 2]], 2);".to_string()),
+        ("tyrus:algorithm", "steinerTreeInfo") => Some("const info: SteinerTreeInfo = steinerTreeInfo([[0, 1, 2]], 2, [0, 1]);".to_string()),
+        ("tyrus:algorithm", "fleuryEulerianInfo") => Some("const info: FleuryEulerianInfo = fleuryEulerianInfo([[1, 2], [0, 2], [0, 1]]);".to_string()),
+        ("tyrus:algorithm", "hierholzerEulerianInfo") => Some("const info: HierholzerEulerianInfo = hierholzerEulerianInfo([[1, 2], [0, 2], [0, 1]]);".to_string()),
+        ("tyrus:algorithm", "kmpSearchInfo") => Some("const info: KmpSearchInfo = kmpSearchInfo(\"ababa\", \"aba\");".to_string()),
+        ("tyrus:algorithm", "zAlgorithmInfo") => Some("const info: ZAlgorithmInfo = zAlgorithmInfo(\"aabcaabxaaaz\");".to_string()),
+        ("tyrus:algorithm", "rabinKarpInfo") => Some("const info: RabinKarpInfo = rabinKarpInfo(\"ababa\", \"aba\");".to_string()),
+        ("tyrus:algorithm", "boyerMooreInfo") => Some("const info: BoyerMooreInfo = boyerMooreInfo(\"ababa\", \"aba\");".to_string()),
+        ("tyrus:algorithm", "ahoCorasickInfo") => Some("const info: AhoCorasickInfo = ahoCorasickInfo(\"ababa\", [\"aba\", \"ba\"]);".to_string()),
+        ("tyrus:algorithm", "levenshteinInfo") => Some("const info: EditDistanceInfo = levenshteinInfo(\"kitten\", \"sitting\");".to_string()),
         _ => None,
     }
 }
@@ -1239,11 +1504,12 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::U128
                 | Type::Usize => "0".to_string(),
                 Type::F32 | Type::F64 | Type::F128 => "0.0".to_string(),
+                Type::Decimal => "0d".to_string(),
                 Type::Bool => "false".to_string(),
                 Type::Char => "'a'".to_string(),
                 Type::Regex => "/pattern/".to_string(),
                 Type::Str => "\"text\"".to_string(),
-                Type::Optional(_) => "null".to_string(),
+                Type::Optional(_) => "None".to_string(),
                 Type::Ref(_) => format!("&{param_name}"),
                 Type::MutRef(_) => format!("&mut {param_name}"),
                 Type::Function { .. } => "callback".to_string(),
@@ -1264,7 +1530,7 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 }
                 Type::Readonly(_) => param_name,
                 Type::Object(_) => "{{\"key\": value}}".to_string(),
-                Type::Union(_) => param_name,
+                Type::Union(_) | Type::Result { .. } => param_name,
                 Type::Unknown => param_name,
                 Type::Never => param_name,
                 Type::Lit(e) => lit_display(e),
@@ -1276,6 +1542,33 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::InferVar(_)
                 | Type::Map(_, _)
                 | Type::Set(_)
+                | Type::BinaryHeap(_)
+                | Type::BinomialHeap(_)
+                | Type::UnionFind(_)
+                | Type::Counter(_)
+                | Type::Deque(_)
+                | Type::FenwickTree
+                | Type::BubbleSort
+                | Type::SegmentTree
+                | Type::SparseTable
+                | Type::SegmentTreeLazy
+                | Type::BitSet
+                | Type::Trie
+                | Type::BloomFilter
+                | Type::SuffixTree
+                | Type::Lca
+                | Type::Hld
+                | Type::Centroid
+                | Type::LinkedList(_)
+                | Type::DoubleLinkedList(_)
+                | Type::AvlTree(_)
+                | Type::RedBlackTree(_)
+                | Type::SplayTree(_)
+                | Type::Treap(_)
+                | Type::SortedSet(_)
+                | Type::SkipList(_)
+                | Type::SortedMap(_, _)
+                | Type::Graph(_, _)
                 | Type::Range(_) => param_name,
             }
         })
@@ -1422,7 +1715,6 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:math", "randomRange"),
         ("tyrus:math", "smoothstep"),
         ("tyrus:math", "roundTo"),
-        ("tyrus:math", "precise"),
         ("tyrus:math", "mean"),
         ("tyrus:math", "median"),
         ("tyrus:math", "mode"),
@@ -1492,6 +1784,73 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:os", "accessibleColorContrast"),
         ("tyrus:os", "SystemCapability"),
         ("tyrus:os", "hasCapability"),
+        ("tyrus:algorithm", "suffixArray"),
+        ("tyrus:algorithm", "suffixArrayInfo"),
+        ("tyrus:algorithm", "SuffixArrayInfo"),
+        ("tyrus:algorithm", "suffixTreeUkkonen"),
+        ("tyrus:algorithm", "SuffixTree"),
+        ("tyrus:algorithm", "lcaBinaryLifting"),
+        ("tyrus:algorithm", "Lca"),
+        ("tyrus:algorithm", "heavyLightDecomposition"),
+        ("tyrus:algorithm", "Hld"),
+        ("tyrus:algorithm", "centroidDecomposition"),
+        ("tyrus:algorithm", "Centroid"),
+        ("tyrus:algorithm", "bubbleSortInfo"),
+        ("tyrus:algorithm", "binarySearchInfo"),
+        ("tyrus:algorithm", "interpolationSearchInfo"),
+        ("tyrus:algorithm", "exponentialSearchInfo"),
+        ("tyrus:algorithm", "quickselectInfo"),
+        ("tyrus:algorithm", "SearchInfo"),
+        ("tyrus:algorithm", "InterpolationSearchInfo"),
+        ("tyrus:algorithm", "ExponentialSearchInfo"),
+        ("tyrus:algorithm", "SelectionInfo"),
+        ("tyrus:algorithm", "bfsInfo"),
+        ("tyrus:algorithm", "dfsInfo"),
+        ("tyrus:algorithm", "iddfsInfo"),
+        ("tyrus:algorithm", "TraversalInfo"),
+        ("tyrus:algorithm", "IddfsInfo"),
+        ("tyrus:algorithm", "SortInfo"),
+        ("tyrus:algorithm", "BubbleSortInfo"),
+        ("tyrus:algorithm", "dijkstraInfo"),
+        ("tyrus:algorithm", "aStarInfo"),
+        ("tyrus:algorithm", "bellmanFordInfo"),
+        ("tyrus:algorithm", "spfaInfo"),
+        ("tyrus:algorithm", "johnsonInfo"),
+        ("tyrus:algorithm", "floydWarshallInfo"),
+        ("tyrus:algorithm", "ShortestPathInfo"),
+        ("tyrus:algorithm", "DijkstraInfo"),
+        ("tyrus:algorithm", "AStarInfo"),
+        ("tyrus:algorithm", "BellmanFordInfo"),
+        ("tyrus:algorithm", "SpfaInfo"),
+        ("tyrus:algorithm", "JohnsonInfo"),
+        ("tyrus:algorithm", "FloydWarshallInfo"),
+        ("tyrus:algorithm", "kruskalInfo"),
+        ("tyrus:algorithm", "primInfo"),
+        ("tyrus:algorithm", "boruvkaInfo"),
+        ("tyrus:algorithm", "steinerTreeInfo"),
+        ("tyrus:algorithm", "SpanningTreeInfo"),
+        ("tyrus:algorithm", "KruskalInfo"),
+        ("tyrus:algorithm", "PrimInfo"),
+        ("tyrus:algorithm", "BoruvkaInfo"),
+        ("tyrus:algorithm", "SteinerTreeInfo"),
+        ("tyrus:algorithm", "fleuryEulerianInfo"),
+        ("tyrus:algorithm", "hierholzerEulerianInfo"),
+        ("tyrus:algorithm", "EulerianInfo"),
+        ("tyrus:algorithm", "FleuryEulerianInfo"),
+        ("tyrus:algorithm", "HierholzerEulerianInfo"),
+        ("tyrus:algorithm", "kmpSearchInfo"),
+        ("tyrus:algorithm", "zAlgorithmInfo"),
+        ("tyrus:algorithm", "rabinKarpInfo"),
+        ("tyrus:algorithm", "StringSearchInfo"),
+        ("tyrus:algorithm", "KmpSearchInfo"),
+        ("tyrus:algorithm", "ZAlgorithmInfo"),
+        ("tyrus:algorithm", "RabinKarpInfo"),
+        ("tyrus:algorithm", "boyerMooreInfo"),
+        ("tyrus:algorithm", "BoyerMooreInfo"),
+        ("tyrus:algorithm", "ahoCorasickInfo"),
+        ("tyrus:algorithm", "AhoCorasickInfo"),
+        ("tyrus:algorithm", "levenshteinInfo"),
+        ("tyrus:algorithm", "EditDistanceInfo"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -1502,6 +1861,43 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             }
             ("tyrus:os", "EOL") => SymbolKind::Variable,
             ("tyrus:http", "HttpReply") | ("tyrus:http", "HttpError") => SymbolKind::TypeAlias,
+            ("tyrus:algorithm", "SuffixTree") => SymbolKind::TypeAlias,
+            ("tyrus:algorithm", "Lca") => SymbolKind::TypeAlias,
+            ("tyrus:algorithm", "Hld") => SymbolKind::TypeAlias,
+            ("tyrus:algorithm", "Centroid") => SymbolKind::TypeAlias,
+            ("tyrus:algorithm", "SortInfo" | "BubbleSortInfo") => SymbolKind::Interface,
+            (
+                "tyrus:algorithm",
+                "SearchInfo"
+                | "InterpolationSearchInfo"
+                | "ExponentialSearchInfo"
+                | "SelectionInfo"
+                | "TraversalInfo"
+                | "IddfsInfo"
+                | "ShortestPathInfo"
+                | "DijkstraInfo"
+                | "AStarInfo"
+                | "BellmanFordInfo"
+                | "SpfaInfo"
+                | "JohnsonInfo"
+                | "FloydWarshallInfo"
+                | "SpanningTreeInfo"
+                | "KruskalInfo"
+                | "PrimInfo"
+                | "BoruvkaInfo"
+                | "SteinerTreeInfo"
+                | "EulerianInfo"
+                | "FleuryEulerianInfo"
+                | "HierholzerEulerianInfo"
+                | "StringSearchInfo"
+                | "KmpSearchInfo"
+                | "ZAlgorithmInfo"
+                | "RabinKarpInfo"
+                | "BoyerMooreInfo"
+                | "AhoCorasickInfo"
+                | "EditDistanceInfo"
+                | "SuffixArrayInfo",
+            ) => SymbolKind::Interface,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias
             }
