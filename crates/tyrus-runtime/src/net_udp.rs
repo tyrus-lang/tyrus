@@ -1,9 +1,9 @@
 //! Async UDP sockets and capability-gated network probes.
 
+use crate::abi::TyrusArray;
 use crate::executor::executor;
 use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
-use crate::types::TyrusArray;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::{
     atomic::{AtomicBool, Ordering},

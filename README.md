@@ -1758,7 +1758,7 @@ interface UserMethods at AgedUser {
 }
 
 const ageText = (user: AgedUser): string => user.age.toString();
-interface UserText at AgedUser { ageText; }
+interface UserText at AgedUser { ageText }
 
 const user: AgedUser = { id: 1, name: "Ada", age: 21, active: true };
 console.log(user.isAdult()); // true

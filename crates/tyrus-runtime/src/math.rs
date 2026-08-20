@@ -4,7 +4,7 @@
 //! integer helpers so the codegen can emit direct `extern "C"` calls without
 //! depending on libm or any extra runtime allocation.
 
-use crate::types::TyrusArray;
+use crate::abi::TyrusArray;
 
 /// Returns the absolute value of `x`.
 #[no_mangle]
@@ -266,6 +266,7 @@ pub extern "C" fn tyrus_math_lcm(a: u32, b: u32) -> u32 {
 
 /// Returns a random `f64` in the half-open interval `[min, max)`.
 /// Panics if `min` is not strictly less than `max`.
+#[cfg(feature = "os-entropy")]
 #[no_mangle]
 pub extern "C" fn tyrus_math_random_range(min: f64, max: f64) -> f64 {
     if !(min < max) {
@@ -274,6 +275,48 @@ pub extern "C" fn tyrus_math_random_range(min: f64, max: f64) -> f64 {
     use rand::RngExt;
     let mut rng = rand::rng();
     rng.random_range(min..max)
+}
+
+/// Returns a random `f64` in the half-open interval `[min, max)`.
+/// Panics if `min` is not strictly less than `max`.
+///
+/// The only function in this module that cannot be shared as-is.
+/// `wasm32-unknown-unknown` runs with no host imports, by design, to keep the
+/// playground's sandbox closed — so there is no clock, no `getrandom`/WASI
+/// entropy and no OS randomness. Reaching for `std::time::SystemTime` here
+/// traps the whole module, because `std` has no clock backend on this target.
+///
+/// This uses a xorshift64 PRNG seeded from the only varying sources available
+/// without I/O: a call counter and the stack address of a local. It is
+/// deterministic across separate runs of the same binary and is NOT
+/// cryptographically secure — never use it for tokens, keys or nonces.
+#[cfg(not(feature = "os-entropy"))]
+#[no_mangle]
+pub extern "C" fn tyrus_math_random_range(min: f64, max: f64) -> f64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    if !(min < max) {
+        unsafe { crate::tyrus_panic(c"randomRange: min must be less than max".as_ptr()) }
+    }
+
+    static CALL_COUNTER: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+
+    let stack_marker: u8 = 0;
+    let address_bits = &stack_marker as *const u8 as usize as u64;
+
+    let counter = CALL_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut state =
+        counter ^ address_bits ^ 0xD1B5_4A32_D192_ED03u64.wrapping_mul(counter.wrapping_add(1));
+    if state == 0 {
+        state = 0x9E37_79B9_7F4A_7C15;
+    }
+
+    state ^= state << 13;
+    state ^= state >> 7;
+    state ^= state << 17;
+
+    let uniform = (state as f64) / (u64::MAX as f64);
+    min + uniform * (max - min)
 }
 
 /// Smooth Hermite interpolation between `edge0` and `edge1` for `x`.

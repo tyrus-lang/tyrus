@@ -2539,6 +2539,75 @@ fn exposes_native_module_signatures() {
         .any(|export| export.name == "HttpError" && export.kind == SymbolKind::TypeAlias));
 }
 
+// `add_import_diagnostics` treats a `tyrus:` import's object type as a usable
+// type name only when the type checker also receives its interface fields —
+// giving it just `import_types` (a bare `Type::Named("Duration")`) leaves
+// `check_type_name` with no interface to find, so the editor raised a
+// spurious E0412 on code the CLI compiles cleanly (`tyrus check` resolves
+// these fields through the same `native_export_info` data).
+#[test]
+fn temporal_object_annotation_needs_interface_fields_to_avoid_e0412() {
+    let source = r#"
+        import { Duration } from "tyrus:temporal";
+
+        const oneDay: Duration = {
+            years: 0,
+            months: 0,
+            weeks: 0,
+            days: 1,
+            hours: 0,
+            minutes: 0,
+            seconds: 0,
+            milliseconds: 0,
+            microseconds: 0,
+            nanoseconds: 0,
+        };
+    "#;
+    let import_types: HashMap<String, Type> =
+        HashMap::from([("Duration".to_string(), Type::Named("Duration".to_string()))]);
+
+    let (_, fields, _) =
+        tyrus_core::module_loader::native_export_info("tyrus:temporal", "Duration")
+            .expect("tyrus:temporal should export `Duration`");
+    let fields = fields.expect("`Duration` should carry interface fields");
+
+    // Without the fields (the pre-fix state), the annotation is unresolved.
+    let without_fields = tyrus_core::analysis::analyze_with_imports(
+        source,
+        &import_types,
+        &HashMap::new(),
+        &HashMap::new(),
+    );
+    assert!(
+        without_fields
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0412"
+                && diagnostic.message.contains("Duration")),
+        "expected E0412 without interface fields: {:#?}",
+        without_fields.diagnostics
+    );
+
+    // With the fields wired in (what the fix in add_import_diagnostics does
+    // for every `tyrus:` object export), the annotation resolves cleanly.
+    let import_interfaces: HashMap<String, Vec<Field>> =
+        HashMap::from([("Duration".to_string(), fields)]);
+    let with_fields = tyrus_core::analysis::analyze_with_imports(
+        source,
+        &import_types,
+        &import_interfaces,
+        &HashMap::new(),
+    );
+    assert!(
+        !with_fields
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0412"),
+        "unexpected E0412 with interface fields: {:#?}",
+        with_fields.diagnostics
+    );
+}
+
 #[test]
 fn indexes_native_exports_for_auto_import() {
     let exports = native_exports();

@@ -34,9 +34,19 @@ pub(super) enum AsyncLocalStorage {
 }
 
 impl<'ctx> Codegen<'ctx> {
-    pub fn new(context: &'ctx Context, module_name: &str, _optimize: bool) -> Self {
+    pub fn new(
+        context: &'ctx Context,
+        module_name: &str,
+        _optimize: bool,
+        target: CompileTarget,
+    ) -> Self {
         let module = context.create_module(module_name);
-        module.set_triple(&TargetMachine::get_default_triple());
+        let triple = if target.triple().is_empty() {
+            TargetMachine::get_default_triple()
+        } else {
+            inkwell::targets::TargetTriple::create(target.triple())
+        };
+        module.set_triple(&triple);
 
         let mut interfaces = tyrus_core::builtin_interfaces::builtin_interfaces();
         for interface in tyrus_core::cli::option_interfaces() {
@@ -108,6 +118,7 @@ impl<'ctx> Codegen<'ctx> {
             env_validation_mode: false,
             validation_target_path: Vec::new(),
             topic_values: Vec::new(),
+            target,
         }
     }
 
@@ -2121,11 +2132,76 @@ impl<'ctx> Codegen<'ctx> {
     // ── LLVM type helpers ─────────────────────────────────────────────────────
 
     pub(super) fn usize_type(&self) -> IntType<'ctx> {
-        // The current backend already targets the host process and uses a
-        // 64-bit pointer ABI in generated layouts. Keep the pointer-sized
-        // integer behind one helper so target-data based sizing can replace it
-        // without touching every array/string path.
-        self.context.i64_type()
+        match self.target {
+            CompileTarget::Wasm => self.context.i32_type(),
+            CompileTarget::Native => self.context.i64_type(),
+        }
+    }
+
+    /// Truncate an `i64` value (the width LLVM's `sizeof` always returns) to
+    /// the target's pointer-sized integer (`usize_type`). On x86_64 this is a
+    /// no-op; on wasm32 it truncates to `i32`.
+    pub(super) fn truncate_to_usize(&self, val: IntValue<'ctx>) -> IntValue<'ctx> {
+        let target = self.usize_type();
+        if val.get_type() == target {
+            val
+        } else {
+            self.builder
+                .build_int_truncate(val, target, "usize.trunc")
+                .unwrap()
+        }
+    }
+
+    /// Widen a pointer-sized integer (`usize_type`) to `i64`, the width the
+    /// rest of codegen does index and length arithmetic in. Inverse of
+    /// [`Self::truncate_to_usize`]: a no-op on x86_64, a zero-extend on wasm32.
+    ///
+    /// Lengths and capacities are stored pointer-sized inside the array struct,
+    /// so every read has to come back through here before being combined with
+    /// an `i64` index or constant — otherwise the emitted IR mixes widths and
+    /// fails verification (which is what happened to every functional array
+    /// method on the wasm target).
+    pub(super) fn extend_to_i64(&self, val: IntValue<'ctx>) -> IntValue<'ctx> {
+        let target = self.context.i64_type();
+        if val.get_type() == target {
+            val
+        } else {
+            self.builder
+                .build_int_z_extend(val, target, "usize.zext")
+                .unwrap()
+        }
+    }
+
+    /// Declare `malloc` with the correct `size_t` width for the current
+    /// compilation target and truncate `size` to match.
+    pub(super) fn declare_malloc(
+        &self,
+        size: IntValue<'ctx>,
+    ) -> (FunctionValue<'ctx>, IntValue<'ctx>) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let f = self.declare_libc_fn("malloc", &[self.usize_type().into()], Some(pointer.into()));
+        (f, self.truncate_to_usize(size))
+    }
+
+    /// Declare `calloc` with the correct `size_t` width for the current
+    /// compilation target and truncate both arguments to match.
+    pub(super) fn declare_calloc(
+        &self,
+        nmemb: IntValue<'ctx>,
+        size: IntValue<'ctx>,
+    ) -> (FunctionValue<'ctx>, IntValue<'ctx>, IntValue<'ctx>) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let usize_type = self.usize_type();
+        let f = self.declare_libc_fn(
+            "calloc",
+            &[usize_type.into(), usize_type.into()],
+            Some(pointer.into()),
+        );
+        (
+            f,
+            self.truncate_to_usize(nmemb),
+            self.truncate_to_usize(size),
+        )
     }
 
     pub(super) fn heap_alloc(
@@ -2133,12 +2209,10 @@ impl<'ctx> Codegen<'ctx> {
         ty: BasicTypeEnum<'ctx>,
         name: &str,
     ) -> Result<PointerValue<'ctx>, String> {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let size = ty
             .size_of()
             .ok_or_else(|| format!("error: `{name}` has no native allocation size"))?;
-        let malloc =
-            self.declare_libc_fn("malloc", &[self.usize_type().into()], Some(pointer.into()));
+        let (malloc, size) = self.declare_malloc(size);
         Ok(self
             .builder
             .build_call(malloc, &[size.into()], name)
@@ -2568,6 +2642,21 @@ impl<'ctx> Codegen<'ctx> {
         cleanup_name: Option<&str>,
         cleanup_globals: &[String],
     ) -> Result<Module<'ctx>, String> {
+        // On wasm32, pre-declare libc allocator functions with the correct
+        // `size_t` (i32) signature before any other code has a chance to
+        // declare them with a hard-coded i64_type. On native, the default
+        // i64_type matches x86_64's size_t, so no pre-declaration is needed.
+        if self.target == CompileTarget::Wasm {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let size_param = self.usize_type().into();
+            self.declare_libc_fn("malloc", &[size_param], Some(pointer.into()));
+            self.declare_libc_fn(
+                "realloc",
+                &[pointer.into(), size_param],
+                Some(pointer.into()),
+            );
+            self.declare_libc_fn("free", &[pointer.into()], None);
+        }
         // Resolve generic applications and `keyof` in every annotation up front,
         // matching the type checker, so the backend only sees concrete types.
         let mut program = program.clone();
@@ -14219,24 +14308,13 @@ impl<'ctx> Codegen<'ctx> {
             Some(pointer.into()),
         );
         let frame = if let Some(frame_type) = frame_type {
-            let calloc = self.declare_libc_fn(
-                "calloc",
-                &[
-                    self.context.i64_type().into(),
-                    self.context.i64_type().into(),
-                ],
-                Some(pointer.into()),
+            let (calloc, nmemb, size) = self.declare_calloc(
+                self.context.i64_type().const_int(1, false),
+                frame_type.size_of().unwrap(),
             );
             let frame = self
                 .builder
-                .build_call(
-                    calloc,
-                    &[
-                        self.context.i64_type().const_int(1, false).into(),
-                        frame_type.size_of().unwrap().into(),
-                    ],
-                    "async.frame",
-                )
+                .build_call(calloc, &[nmemb.into(), size.into()], "async.frame")
                 .unwrap()
                 .try_as_basic_value()
                 .basic()
@@ -15667,7 +15745,8 @@ impl<'ctx> Codegen<'ctx> {
                     &[
                         pointer.into(),
                         pointer.into(),
-                        self.usize_type().into(),
+                        // `u64` on both targets, like every array element size.
+                        self.context.i64_type().into(),
                         pointer.into(),
                     ],
                     Some(self.context.i32_type().into()),
@@ -16471,9 +16550,18 @@ impl<'ctx> Codegen<'ctx> {
                 let element_size = self.llvm_type(element).size_of().ok_or_else(|| {
                     format!("error: async array element `{element}` must be sized")
                 })?;
+                // The runtime takes this width as `u64` on both targets, not
+                // `usize`: element sizes travel at a fixed width so the array
+                // helpers keep one signature everywhere. Declaring it as
+                // `usize` made the call pass an `i64` into an `i32` parameter
+                // on wasm, which LLVM rejects.
                 let drop_contents = self.declare_libc_fn(
                     "tyrus_array_drop_owned_contents",
-                    &[pointer.into(), self.usize_type().into(), pointer.into()],
+                    &[
+                        pointer.into(),
+                        self.context.i64_type().into(),
+                        pointer.into(),
+                    ],
                     None,
                 );
                 self.builder

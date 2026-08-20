@@ -2086,10 +2086,17 @@ impl<'ctx> Codegen<'ctx> {
         body: &[Stmt],
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
-        let i64_type = self.context.i64_type();
-        let index_slot = self.builder.build_alloca(i64_type, "forof_index").unwrap();
+        // Must match `length`'s width, not be hardcoded to i64: on the wasm32
+        // target `length` (extracted from the array struct above) is i32, and
+        // an i64 index here would make `forof_has_next`'s ICmp compare operands
+        // of different widths — invalid LLVM IR, rejected at verification.
+        let index_type = length.get_type();
+        let index_slot = self
+            .builder
+            .build_alloca(index_type, "forof_index")
+            .unwrap();
         self.builder
-            .build_store(index_slot, i64_type.const_zero())
+            .build_store(index_slot, index_type.const_zero())
             .unwrap();
 
         let cond_bb = self.context.append_basic_block(fn_val, "forof.cond");
@@ -2102,7 +2109,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(cond_bb);
         let index = self
             .builder
-            .build_load(i64_type, index_slot, "forof_index_value")
+            .build_load(index_type, index_slot, "forof_index_value")
             .unwrap()
             .into_int_value();
         let has_next = self
@@ -2117,7 +2124,7 @@ impl<'ctx> Codegen<'ctx> {
         self.push_scope();
         let current_index = self
             .builder
-            .build_load(i64_type, index_slot, "forof_current_index")
+            .build_load(index_type, index_slot, "forof_current_index")
             .unwrap()
             .into_int_value();
         let element_slot = unsafe {
@@ -2148,12 +2155,12 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(update_bb);
         let index = self
             .builder
-            .build_load(i64_type, index_slot, "forof_update_index")
+            .build_load(index_type, index_slot, "forof_update_index")
             .unwrap()
             .into_int_value();
         let next = self
             .builder
-            .build_int_add(index, i64_type.const_int(1, false), "forof_next_index")
+            .build_int_add(index, index_type.const_int(1, false), "forof_next_index")
             .unwrap();
         self.builder.build_store(index_slot, next).unwrap();
         self.builder.build_unconditional_branch(cond_bb).unwrap();
@@ -4084,9 +4091,12 @@ impl<'ctx> Codegen<'ctx> {
                     .builder
                     .build_extract_value(issues, 1, "throw.validation.issues.len")
                     .unwrap();
+                // The runtime takes the count as `usize`, which is narrower than
+                // the extracted `i64` on wasm.
+                let count = self.truncate_to_usize(count.into_int_value());
                 let describe = self.declare_libc_fn(
                     "tyrus_validation_error_describe",
-                    &[ptr_ty.into(), ptr_ty.into(), self.context.i64_type().into()],
+                    &[ptr_ty.into(), ptr_ty.into(), self.usize_type().into()],
                     Some(ptr_ty.into()),
                 );
                 self.builder

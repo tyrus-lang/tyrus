@@ -85,7 +85,7 @@
       "patterns": [
         {
           "name": "string.regexp.tyr",
-          "match": "(?<![A-Za-z0-9_\\]\\)])/(?:\\\\.|\\[[^\\]\\r\\n]*(?:\\\\.[^\\]\\r\\n]*)*\\]|[^/\\\\\\r\\n])+/[A-Za-z]*"
+          "match": "(?<=(?:^|[=(,:\\[!&|?{};+\\-*/%<>~^]|\\b(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await|and|or|not)\\b)\\s*)/(?:\\\\.|\\[[^\\]\\r\\n]*(?:\\\\.[^\\]\\r\\n]*)*\\]|[^/\\\\\\r\\n])+/[A-Za-z]*"
         }
       ]
     },
@@ -174,7 +174,26 @@
     "parameters": {
       "patterns": [
         {
-          "comment": "A parameter-list `(` is never immediately preceded by an identifier, `)` or `]` — those spell a call or index (`callee(`, `)(`, `](`). Consuming that `(` here (without scoping it) rejects call arguments like `console.log(x, y)` while still coloring an arrow-function parameter. The lookbehind is a single fixed-width negative class, which Oniguruma (VS Code's engine) accepts; a variable-length lookbehind would silently invalidate the whole grammar. Only the first parameter is colored by TextMate; the LSP semantic tokens color every parameter (including named-function ones) precisely once attached.",
+          "comment": "`function name(` is unambiguous — unlike a bare call, the `(` here is guaranteed to open a parameter list, so a variable-length lookbehind (Oniguruma supports it; VS Code's engine, confirmed via npm run check) can single out this case and color every parameter, not just the first.",
+          "name": "meta.parameters.tyr",
+          "begin": "(?<=\\bfunction\\s+[A-Za-z_][A-Za-z0-9_]*(?:<[^<>]*>)?\\s*)\\(",
+          "beginCaptures": { "0": { "name": "punctuation.definition.parameters.begin.tyr" } },
+          "end": "\\)",
+          "endCaptures": { "0": { "name": "punctuation.definition.parameters.end.tyr" } },
+          "patterns": [
+            { "include": "#comments" },
+            { "include": "#strings" },
+            {
+              "name": "variable.parameter.tyr",
+              "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b(?=\\s*\\??\\s*(?::|,|\\)))"
+            },
+            { "include": "#type-annotations" },
+            { "include": "#types" },
+            { "name": "punctuation.separator.parameter.tyr", "match": "," }
+          ]
+        },
+        {
+          "comment": "A parameter-list `(` is never immediately preceded by an identifier, `)` or `]` — those spell a call or index (`callee(`, `)(`, `](`). Consuming that `(` here (without scoping it) rejects call arguments like `console.log(x, y)` while still coloring an arrow-function parameter. The lookbehind is a single fixed-width negative class, which Oniguruma (VS Code's engine) accepts. Only the first parameter is colored by TextMate; the LSP semantic tokens color every parameter (including named-function ones) precisely once attached.",
           "match": "(?<![A-Za-z0-9_)\\]])\\(\\s*(?:\\.\\.\\.\\s*)?([A-Za-z_][A-Za-z0-9_]*)(?:\\?)?(?=\\s*(?::|=|,))",
           "captures": { "1": { "name": "variable.parameter.tyr" } }
         },
@@ -318,7 +337,7 @@
         { "name": "storage.modifier.borrow.tyr", "match": "(?<=&)\\bmut\\b" },
         { "name": "keyword.operator.expression.tyr", "match": "\\b(?:new|typeof)\\b" },
         { "comment": "GENERATED from RESERVED_FUTURE in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — do not edit the `match` by hand. Words reserved for future language features; not usable as identifiers but valid as member/property names, so the `(?<!\\.)` skips member access after `.`.", "name": "keyword.other.reserved.tyr", "match": "(?<!\\.)\\b(?:abstract|asserts|class|constructor|debugger|declare|delete|get|implements|infer|instanceof|intrinsic|is|keyof|module|namespace|new|out|override|package|private|protected|public|require|satisfies|set|static|super|this|unique|var|when|with|yield)\\b" },
-        { "comment": "GENERATED from ACTIVE_KEYWORDS in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — catches any active keyword not already given a specific scope above, so a newly active keyword is never left unstyled.", "name": "keyword.other.tyr", "match": "\\b(?:at|await|comptime)\\b" }
+        { "comment": "GENERATED from ACTIVE_KEYWORDS in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — catches any active keyword not already given a specific scope above, so a newly active keyword is never left unstyled.", "name": "keyword.other.tyr", "match": "\\b(?:at|comptime)\\b" }
       ]
     },
     "constants": {

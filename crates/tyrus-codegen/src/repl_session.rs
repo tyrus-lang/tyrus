@@ -24,6 +24,7 @@ use std::collections::HashSet;
 use std::ffi::CString;
 use std::mem::forget;
 
+use super::CompileTarget;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
 use llvm_sys::error::{LLVMDisposeErrorMessage, LLVMErrorRef, LLVMGetErrorMessage};
@@ -168,7 +169,7 @@ impl ReplJitSession {
             let cleanup_name = format!("__tyrus_repl_cleanup_{}", self.next_cleanup_id);
             self.next_cleanup_id += 1;
             let new_globals = collect_new_globals(program, &self.known_symbols);
-            let codegen = Codegen::new(&context, project_name, false);
+            let codegen = Codegen::new(&context, project_name, false, CompileTarget::Native);
             let module = codegen.codegen_and_verify_with_repl_cleanup(
                 program,
                 Some(&cleanup_name),

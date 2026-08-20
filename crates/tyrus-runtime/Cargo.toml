@@ -10,6 +10,11 @@ description = "Native runtime services for Tyrus programs."
 crate-type = ["rlib", "staticlib"]
 
 [features]
+default = ["os-entropy"]
+# Randomness backed by the operating system. The WASM runtime reuses this
+# crate's pure modules but has no entropy source, so it compiles them with the
+# feature off and gets the deterministic fallback instead.
+os-entropy = []
 fuzzing = []
 benchmarking = []
 

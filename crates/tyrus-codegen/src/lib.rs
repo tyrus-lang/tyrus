@@ -25,6 +25,25 @@ use std::path::Path;
 use tyrus_core::ast::*;
 use tyrus_core::env::EnvSchema;
 
+/// Compilation target for the Tyrus compiler.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompileTarget {
+    /// Compile for the host platform (default).
+    Native,
+    /// Compile to WebAssembly (wasm32-unknown-unknown).
+    Wasm,
+}
+
+impl CompileTarget {
+    /// LLVM target triple for this compilation target.
+    pub fn triple(self) -> &'static str {
+        match self {
+            CompileTarget::Native => "", // empty = host default
+            CompileTarget::Wasm => "wasm32-unknown-unknown",
+        }
+    }
+}
+
 mod arrays;
 mod cli;
 mod core;
@@ -266,6 +285,9 @@ pub struct Codegen<'ctx> {
     validation_depth: usize,
     /// Pipeline topic values. The innermost value is used by `%`.
     topic_values: Vec<(BasicValueEnum<'ctx>, Type)>,
+    /// Compilation target (native or wasm32). Controls `usize_type()` and
+    /// pointer-sized integer widths in generated layouts.
+    target: CompileTarget,
 }
 
 #[derive(Clone)]
@@ -415,8 +437,28 @@ pub fn compile_with_env_options(
     env_schema: Option<&EnvSchema>,
     sealed_env: Option<&SealedEnvMetadata>,
 ) -> Result<(), String> {
+    compile_with_env_options_and_target(
+        program,
+        project_name,
+        output_path,
+        optimize,
+        env_schema,
+        sealed_env,
+        CompileTarget::Native,
+    )
+}
+
+pub fn compile_with_env_options_and_target(
+    program: &Program,
+    project_name: &str,
+    output_path: &str,
+    optimize: bool,
+    env_schema: Option<&EnvSchema>,
+    sealed_env: Option<&SealedEnvMetadata>,
+    target: CompileTarget,
+) -> Result<(), String> {
     let context = Context::create();
-    let mut codegen = Codegen::new(&context, project_name, optimize);
+    let mut codegen = Codegen::new(&context, project_name, optimize, target);
     if let Some(schema) = env_schema {
         if let Some(sealed) = sealed_env {
             codegen.set_sealed_env_schema(schema, sealed);
@@ -431,7 +473,7 @@ pub fn compile_with_env_options(
 /// This is the entry point for the REPL's JIT mode.
 pub fn jit_run(program: &Program, project_name: &str) -> Result<String, String> {
     let context = Context::create();
-    let codegen = Codegen::new(&context, project_name, false);
+    let codegen = Codegen::new(&context, project_name, false, CompileTarget::Native);
     codegen.jit_and_run(program)
 }
 

@@ -1,0 +1,111 @@
+//! Layouts and helpers that both runtime targets must agree on, byte for byte.
+//!
+//! These live apart from the rest of `types` because the WASM runtime shares
+//! this file verbatim. Generated code loads and stores at fixed offsets, so a
+//! second declaration of `TyrusArray` in the other crate is a silent ABI break
+//! waiting to happen — there is only one now.
+
+use std::ffi::{c_char, c_void, CStr};
+
+/// A `string[]` as it crosses the ABI: a borrowed pointer array plus its bounds.
+#[repr(C)]
+pub struct TyrusStringArray {
+    pub data: *const *const c_char,
+    pub length: usize,
+    pub capacity: usize,
+}
+
+/// Dynamic array handle shared with generated code through a raw pointer.
+///
+/// `length` and `capacity` are `usize`, which is 64-bit natively and 32-bit on
+/// `wasm32`. Codegen accounts for the difference; this declaration must not.
+#[repr(C)]
+pub struct TyrusArray {
+    pub data: *mut u8,
+    pub length: usize,
+    pub capacity: usize,
+}
+
+/// Read a C string into an owned `String`, rejecting null and invalid UTF-8.
+pub(crate) fn text(value: *const c_char) -> Result<String, ()> {
+    if value.is_null() {
+        return Err(());
+    }
+    unsafe { CStr::from_ptr(value) }
+        .to_str()
+        .map(str::to_owned)
+        .map_err(|_| ())
+}
+
+// ── Layouts the sandbox stubs need ───────────────────────────────────────────
+//
+// A stub that reports "unavailable" still has to accept exactly what generated
+// code passes and return exactly what it expects. These layouts used to be
+// declared only in the native modules that implement them — modules that pull in
+// axum, tokio, sysinfo and friends and so cannot build for wasm — which left the
+// wasm side inventing its own signatures. They live here so both targets read
+// one definition, and the implementation stays where it was.
+
+/// Filled by `tyrus_os_user_info`.
+#[repr(C)]
+pub struct UserInfo {
+    pub username: *mut c_char,
+    pub homedir: *mut c_char,
+    pub shell: *mut c_char,
+}
+
+/// A pending `tyrus:os` error, moved out by `tyrus_os_take_error`.
+#[repr(C)]
+pub struct OsErrorTaken {
+    pub code: *mut c_char,
+    pub message: *mut c_char,
+}
+
+/// A pending `tyrus:fs` error, moved out by `tyrus_fs_take_error`.
+#[repr(C)]
+pub struct FsErrorTaken {
+    pub code: *mut c_char,
+    pub message: *mut c_char,
+}
+
+/// Optional fields of `notify`, each a boxed `string?`.
+#[repr(C)]
+pub struct NotifyOptionsFfi {
+    pub icon: *mut c_char,
+    pub urgency: *mut c_char,
+    pub timeout: *mut c_char,
+}
+
+/// One sRGB colour, matching the language's `Color` interface.
+#[repr(C)]
+pub struct ColorFfi {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+/// Filled by `tyrus_process_memory_usage`.
+#[repr(C)]
+pub struct MemoryUsage {
+    pub rss: u64,
+}
+
+/// Filled by `tyrus_process_cpu_usage`.
+#[repr(C)]
+pub struct CpuUsage {
+    pub user: u64,
+    pub system: u64,
+}
+
+/// Destructor for a value a promise owns; null when the value needs none.
+pub type TyrusPromiseDrop = Option<unsafe extern "C" fn(*mut c_void)>;
+
+/// Resumes one generated async frame.
+// Reached through the crate root so the alias resolves against whichever
+// definition the target provides: the real handles natively, the opaque
+// stand-ins below on wasm.
+pub type TyrusAsyncPoll =
+    unsafe extern "C" fn(*mut c_void, *mut crate::TyrusPromise, *mut crate::TyrusAsyncTask) -> i32;
+
+/// Tears down a generated async frame; null when it owns nothing.
+pub type TyrusAsyncDropFrame = Option<unsafe extern "C" fn(*mut c_void)>;

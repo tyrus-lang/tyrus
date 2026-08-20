@@ -11,10 +11,17 @@ impl<'ctx> Codegen<'ctx> {
         self.context.ptr_type(inkwell::AddressSpace::default())
     }
 
-    /// Byte size of `ty`'s native representation.
+    /// Byte size of `ty`'s native representation, as a `usize`.
+    ///
+    /// `size_of` always yields an `i64`, but the runtime takes these as `usize`
+    /// — 32-bit on `wasm32`. Narrowing here rather than at each call site is
+    /// what keeps `Map` and `Set` from emitting a call whose argument is wider
+    /// than the parameter, which LLVM rejects outright: `Set` did not compile
+    /// for wasm at all.
     fn type_size(&self, ty: &Type) -> Result<IntValue<'ctx>, String> {
         self.llvm_type(ty)
             .size_of()
+            .map(|size| self.truncate_to_usize(size))
             .ok_or_else(|| format!("error: collection element type `{ty}` has no native size"))
     }
 
@@ -256,7 +263,6 @@ impl<'ctx> Codegen<'ctx> {
         value_ty: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let usize_type = self.usize_type();
-        let ptr = self.collection_ptr_type();
         let keys = self
             .emit_collection_array(handle, "tyrus_map_keys", key_ty)
             .into_struct_value();
@@ -290,7 +296,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_int_mul(entry_size, length, "entries_bytes")
             .unwrap();
-        let malloc = self.declare_libc_fn("malloc", &[usize_type.into()], Some(ptr.into()));
+        let (malloc, alloc_size) = self.declare_malloc(alloc_size);
         let data = self
             .build_call_ptr(malloc, &[alloc_size.into()], "entries_data")
             .into_pointer_value();

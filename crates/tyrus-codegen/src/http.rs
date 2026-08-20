@@ -2150,7 +2150,8 @@ impl<'ctx> Codegen<'ctx> {
             .build_extract_value(response, 1, "response_body")
             .unwrap()
             .into_pointer_value();
-        let strlen = self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
+        let strlen =
+            self.declare_libc_fn("strlen", &[ptr_type.into()], Some(self.usize_type().into()));
         let body_length = self
             .builder
             .build_call(strlen, &[body.into()], "body_length")

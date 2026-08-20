@@ -382,6 +382,16 @@ impl Backend {
                     {
                         import_enums.insert(import.name.clone(), enum_info);
                     }
+                    // A native module's exported object type (e.g. temporal's
+                    // `Duration`, `PlainDate`) carries field info the type
+                    // checker needs to recognize the name in annotations —
+                    // without it, `check_type_name` sees no interface/alias
+                    // for the name and raises a spurious E0412.
+                    if let Some((_, Some(fields), _)) =
+                        tyrus_core::module_loader::native_export_info(source, imported)
+                    {
+                        import_interfaces.insert(import.name.clone(), fields);
+                    }
                 } else {
                     analysis.diagnostics.push(AnalysisDiagnostic {
                         code: "E0432".to_string(),

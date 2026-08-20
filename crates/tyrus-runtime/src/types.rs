@@ -33,20 +33,6 @@ pub struct HttpError {
 }
 
 #[repr(C)]
-pub struct TyrusStringArray {
-    pub data: *const *const c_char,
-    pub length: usize,
-    pub capacity: usize,
-}
-
-#[repr(C)]
-pub struct TyrusArray {
-    pub data: *mut u8,
-    pub length: usize,
-    pub capacity: usize,
-}
-
-#[repr(C)]
 pub struct CorsOptions {
     pub origin: TyrusStringArray,
     pub methods: TyrusStringArray,
@@ -69,14 +55,4 @@ pub type HttpPreHandler = unsafe extern "C" fn(*const HttpRequest, *mut HttpResp
 pub struct HttpRouter {
     pub(super) router: Router,
     pub(super) cors: Option<CorsLayer>,
-}
-
-pub(super) fn text(value: *const c_char) -> Result<String, ()> {
-    if value.is_null() {
-        return Err(());
-    }
-    unsafe { CStr::from_ptr(value) }
-        .to_str()
-        .map(str::to_owned)
-        .map_err(|_| ())
 }

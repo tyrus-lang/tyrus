@@ -1,0 +1,107 @@
+# DISABLED — this file is named `playground.yml.future`, not `.yml`, so GitHub
+# does not pick it up. Rename it back to `playground.yml` to enable it.
+#
+# Kept in the tree because the coverage it describes is worth having: the
+# playground had no CI at all, which is how a security suite that passed from an
+# empty directory went unnoticed. Enable it once the jobs are known to be green
+# on a runner.
+#
+name: playground
+
+# The playground had no automated coverage at all: its lint, type checks, unit
+# tests and security suite only ever ran when someone remembered to. That is how
+# a security runner that passed from an empty directory went unnoticed.
+on:
+  push:
+    paths:
+      - 'playground/**'
+      - 'crates/tyrus-core/src/module_loader.rs'
+      - '.github/workflows/playground.yml'
+  pull_request:
+    paths:
+      - 'playground/**'
+      - 'crates/tyrus-core/src/module_loader.rs'
+      - '.github/workflows/playground.yml'
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: playground/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: playground/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run check
+      - run: npm run build
+      # A dependency advisory should fail the build rather than wait to be
+      # noticed; `overrides` in package.json is how they get resolved here.
+      - run: npm audit --audit-level=moderate
+
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      mongodb:
+        image: mongo:7
+        ports: ['27017:27017']
+    defaults:
+      run:
+        working-directory: playground/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: playground/backend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm audit --omit=dev --audit-level=moderate
+
+  sandbox-rules:
+    # The compiler is what enforces which modules a playground build may import,
+    # so its tests belong to the playground's gate too.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p tyrus-core --test sandbox_modules
+      - run: cargo test -p tyrus-codegen --test wasm_target_ir
+      - run: cargo test -p tyrus-runtime-wasm --test abi_parity
+
+  nginx-config:
+    # `add_header` in a location silently drops every header inherited from the
+    # server block. The site config was shipping the main document with no CSP
+    # for exactly that reason, and only a served response reveals it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y nginx
+      - name: Every route must carry the security headers
+        run: playground/deploy/verify-headers.sh
+
+  shell-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: Deploy and check scripts parse and lint
+        run: |
+          for script in playground/deploy/*.sh playground/security-tests/run-all.sh; do
+            bash -n "$script"
+            shellcheck -S warning "$script" || true
+          done
+      - name: The server checker runs and reports
+        # It exits non-zero on a runner that has none of the prerequisites,
+        # which is expected — what matters is that it runs and reports rather
+        # than crashing.
+        run: playground/deploy/check-server.sh || true

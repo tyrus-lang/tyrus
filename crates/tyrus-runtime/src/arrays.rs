@@ -97,9 +97,10 @@ pub type TyrusArrayDropElement = Option<unsafe extern "C" fn(*mut c_void)>;
 pub unsafe extern "C" fn tyrus_array_clone_owned(
     source: *const TyrusArray,
     output: *mut TyrusArray,
-    element_size: usize,
+    element_size: u64,
     clone_element: TyrusArrayCloneElement,
 ) -> i32 {
+    let element_size = element_size as usize;
     let (Some(source), Some(output), Some(clone_element)) =
         (source.as_ref(), output.as_mut(), clone_element)
     else {
@@ -151,9 +152,10 @@ pub unsafe extern "C" fn tyrus_array_clone_owned(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_own_elements(
     array: *mut TyrusArray,
-    element_size: usize,
+    element_size: u64,
     clone_element: TyrusArrayCloneElement,
 ) -> i32 {
+    let element_size = element_size as usize;
     let (Some(array), Some(clone_element)) = (array.as_mut(), clone_element) else {
         return -1;
     };
@@ -175,9 +177,10 @@ pub unsafe extern "C" fn tyrus_array_own_elements(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_drop_owned_contents(
     array: *mut TyrusArray,
-    element_size: usize,
+    element_size: u64,
     drop_element: TyrusArrayDropElement,
 ) {
+    let element_size = element_size as usize;
     let (Some(array), Some(drop_element)) = (array.as_mut(), drop_element) else {
         return;
     };
@@ -258,8 +261,9 @@ pub unsafe extern "C" fn tyrus_array_reserve(
 pub unsafe extern "C" fn tyrus_array_push(
     array: *mut TyrusArray,
     value: *const u8,
-    element_size: usize,
+    element_size: u64,
 ) -> i64 {
+    let element_size = element_size as usize;
     let (Some(array), Some(length)) = (array.as_mut(), array.as_ref().map(|array| array.length))
     else {
         return -1;
@@ -276,8 +280,9 @@ pub unsafe extern "C" fn tyrus_array_push(
 pub unsafe extern "C" fn tyrus_array_unshift(
     array: *mut TyrusArray,
     value: *const u8,
-    element_size: usize,
+    element_size: u64,
 ) -> i64 {
+    let element_size = element_size as usize;
     let Some(array) = array.as_mut() else {
         return -1;
     };
@@ -352,7 +357,8 @@ pub unsafe extern "C" fn tyrus_array_unshift_owned_string(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_array_pop(array: *mut TyrusArray, element_size: usize) -> *mut u8 {
+pub unsafe extern "C" fn tyrus_array_pop(array: *mut TyrusArray, element_size: u64) -> *mut u8 {
+    let element_size = element_size as usize;
     let Some(array) = array.as_mut() else {
         return std::ptr::null_mut();
     };
@@ -370,7 +376,8 @@ pub unsafe extern "C" fn tyrus_array_pop(array: *mut TyrusArray, element_size: u
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_array_shift(array: *mut TyrusArray, element_size: usize) -> *mut u8 {
+pub unsafe extern "C" fn tyrus_array_shift(array: *mut TyrusArray, element_size: u64) -> *mut u8 {
+    let element_size = element_size as usize;
     let Some(array) = array.as_mut() else {
         return std::ptr::null_mut();
     };
@@ -442,10 +449,11 @@ unsafe fn float_unique_key(element: *const u8, kind: i32) -> Option<u64> {
 pub unsafe extern "C" fn tyrus_array_index_of(
     array: *const TyrusArray,
     value: *const u8,
-    element_size: usize,
+    element_size: u64,
     kind: i32,
     reverse: bool,
 ) -> i64 {
+    let element_size = element_size as usize;
     let Some(array) = array.as_ref() else {
         return -1;
     };
@@ -481,9 +489,10 @@ pub unsafe extern "C" fn tyrus_array_index_of(
 pub unsafe extern "C" fn tyrus_array_count_equal(
     array: *const TyrusArray,
     value: *const u8,
-    element_size: usize,
+    element_size: u64,
     kind: i32,
 ) -> i64 {
+    let element_size = element_size as usize;
     let Some(array) = array.as_ref() else {
         return -1;
     };
@@ -516,9 +525,10 @@ pub unsafe extern "C" fn tyrus_array_count_equal(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_unique(
     array: *const TyrusArray,
-    element_size: usize,
+    element_size: u64,
     kind: i32,
 ) -> i64 {
+    let element_size = element_size as usize;
     let Some(array) = array.as_ref() else {
         return 0;
     };
@@ -566,9 +576,10 @@ pub unsafe extern "C" fn tyrus_array_unique(
 pub unsafe extern "C" fn tyrus_array_unique_values(
     array: *const TyrusArray,
     output: *mut TyrusArray,
-    element_size: usize,
+    element_size: u64,
     kind: i32,
 ) -> i32 {
+    let element_size = element_size as usize;
     let (Some(array), Some(output)) = (array.as_ref(), output.as_mut()) else {
         return -1;
     };
@@ -611,7 +622,7 @@ pub unsafe extern "C" fn tyrus_array_unique_values(
                 tyrus_array_push_owned_string(output, text)
             }
         } else {
-            tyrus_array_push(output, source, element_size)
+            tyrus_array_push(output, source, element_size as u64)
         };
         if status < 0 {
             if kind == STRING_ELEMENT {
@@ -626,7 +637,8 @@ pub unsafe extern "C" fn tyrus_array_unique_values(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_array_reverse(array: *mut TyrusArray, element_size: usize) -> i32 {
+pub unsafe extern "C" fn tyrus_array_reverse(array: *mut TyrusArray, element_size: u64) -> i32 {
+    let element_size = element_size as usize;
     let Some(array) = array.as_mut() else {
         return -1;
     };
@@ -688,9 +700,10 @@ pub unsafe extern "C" fn tyrus_array_slice(
     array: *const TyrusArray,
     start: i64,
     end: i64,
-    element_size: usize,
+    element_size: u64,
     output: *mut TyrusArray,
 ) -> i32 {
+    let element_size = element_size as usize;
     copy_array_range(array, start, end, element_size, output)
 }
 
@@ -733,9 +746,10 @@ pub unsafe extern "C" fn tyrus_array_slice_owned_strings(
 pub unsafe extern "C" fn tyrus_array_concat(
     left: *const TyrusArray,
     right: *const TyrusArray,
-    element_size: usize,
+    element_size: u64,
     output: *mut TyrusArray,
 ) -> i32 {
+    let element_size = element_size as usize;
     let (Some(left), Some(right), Some(output)) = (left.as_ref(), right.as_ref(), output.as_mut())
     else {
         return -1;
@@ -840,8 +854,9 @@ pub unsafe extern "C" fn tyrus_array_fill(
     value: *const u8,
     start: i64,
     end: i64,
-    element_size: usize,
+    element_size: u64,
 ) -> i32 {
+    let element_size = element_size as usize;
     let Some(array) = array.as_mut() else {
         return -1;
     };
@@ -898,8 +913,9 @@ pub unsafe extern "C" fn tyrus_array_copy_within(
     target: i64,
     start: i64,
     end: i64,
-    element_size: usize,
+    element_size: u64,
 ) -> i32 {
+    let element_size = element_size as usize;
     let Some(array) = array.as_mut() else {
         return -1;
     };
@@ -974,10 +990,12 @@ pub unsafe extern "C" fn tyrus_array_splice(
     start: i64,
     delete_count: i64,
     inserted: *const u8,
-    insert_count: usize,
-    element_size: usize,
+    insert_count: u64,
+    element_size: u64,
     removed: *mut TyrusArray,
 ) -> i32 {
+    let insert_count = insert_count as usize;
+    let element_size = element_size as usize;
     let (Some(array), Some(removed)) = (array.as_mut(), removed.as_mut()) else {
         return -1;
     };
@@ -1054,9 +1072,10 @@ pub unsafe extern "C" fn tyrus_array_splice_owned_strings(
     start: i64,
     delete_count: i64,
     inserted: *const *const c_char,
-    insert_count: usize,
+    insert_count: u64,
     removed: *mut TyrusArray,
 ) -> i32 {
+    let insert_count = insert_count as usize;
     let (Some(array), Some(removed)) = (array.as_mut(), removed.as_mut()) else {
         return -1;
     };
@@ -1160,9 +1179,10 @@ pub unsafe extern "C" fn tyrus_array_with(
     array: *const TyrusArray,
     index: i64,
     value: *const u8,
-    element_size: usize,
+    element_size: u64,
     output: *mut TyrusArray,
 ) -> i32 {
+    let element_size = element_size as usize;
     let Some(array_ref) = array.as_ref() else {
         return -1;
     };
@@ -1243,8 +1263,9 @@ pub unsafe extern "C" fn tyrus_array_with_owned_strings(
 pub unsafe extern "C" fn tyrus_array_at(
     array: *const TyrusArray,
     index: i64,
-    element_size: usize,
+    element_size: u64,
 ) -> *mut u8 {
+    let element_size = element_size as usize;
     let Some(array) = array.as_ref() else {
         return std::ptr::null_mut();
     };
@@ -1342,7 +1363,12 @@ mod tests {
         };
         unsafe {
             assert_eq!(
-                tyrus_array_unique_values(&input, &mut output, std::mem::size_of::<i32>(), 0),
+                tyrus_array_unique_values(
+                    &input,
+                    &mut output,
+                    std::mem::size_of::<i32>() as u64,
+                    0
+                ),
                 0
             );
             let result = std::slice::from_raw_parts(output.data.cast::<i32>(), output.length);
@@ -1371,11 +1397,11 @@ mod tests {
         };
         unsafe {
             assert_eq!(
-                tyrus_array_unique(&array(&duplicate), size, STRING_ELEMENT),
+                tyrus_array_unique(&array(&duplicate), size as u64, STRING_ELEMENT),
                 0
             );
             assert_eq!(
-                tyrus_array_unique(&array(&distinct), size, STRING_ELEMENT),
+                tyrus_array_unique(&array(&distinct), size as u64, STRING_ELEMENT),
                 1
             );
         }
@@ -1398,7 +1424,7 @@ mod tests {
         assert_ne!(0.0_f64.to_bits(), (-0.0_f64).to_bits());
         unsafe {
             assert_eq!(
-                tyrus_array_unique(&array(&signed_zeros), size, F64_ELEMENT),
+                tyrus_array_unique(&array(&signed_zeros), size as u64, F64_ELEMENT),
                 0,
                 "`0.0` and `-0.0` are one number, so the array is not unique"
             );
@@ -1415,7 +1441,7 @@ mod tests {
         assert_eq!(f64::NAN.to_bits(), f64::NAN.to_bits());
         unsafe {
             assert_eq!(
-                tyrus_array_unique(&array(&nans), size, F64_ELEMENT),
+                tyrus_array_unique(&array(&nans), size as u64, F64_ELEMENT),
                 1,
                 "no two `NaN`s are equal, so the array is unique"
             );
@@ -1430,11 +1456,11 @@ mod tests {
         // And the ordinary case still works.
         unsafe {
             assert_eq!(
-                tyrus_array_unique(&array(&vec![1.5, 2.5]), size, F64_ELEMENT),
+                tyrus_array_unique(&array(&vec![1.5, 2.5]), size as u64, F64_ELEMENT),
                 1
             );
             assert_eq!(
-                tyrus_array_unique(&array(&vec![1.5, 1.5]), size, F64_ELEMENT),
+                tyrus_array_unique(&array(&vec![1.5, 1.5]), size as u64, F64_ELEMENT),
                 0
             );
         }
@@ -1462,8 +1488,8 @@ mod tests {
         };
         let size = std::mem::size_of::<i64>();
         unsafe {
-            assert_eq!(tyrus_array_unique(&unique, size, 0), 1);
-            assert_eq!(tyrus_array_unique(&duplicate, size, 0), 0);
+            assert_eq!(tyrus_array_unique(&unique, size as u64, 0), 1);
+            assert_eq!(tyrus_array_unique(&duplicate, size as u64, 0), 0);
         }
     }
 
@@ -1483,11 +1509,11 @@ mod tests {
         };
         unsafe {
             assert_eq!(
-                tyrus_array_unique(&unique_array, std::mem::size_of::<i32>(), 0),
+                tyrus_array_unique(&unique_array, std::mem::size_of::<i32>() as u64, 0),
                 1
             );
             assert_eq!(
-                tyrus_array_unique(&duplicate_array, std::mem::size_of::<i32>(), 0),
+                tyrus_array_unique(&duplicate_array, std::mem::size_of::<i32>() as u64, 0),
                 0
             );
         }
@@ -1512,11 +1538,19 @@ mod tests {
         };
         unsafe {
             assert_eq!(
-                tyrus_array_unique(&unique_array, std::mem::size_of::<*const c_char>(), 1),
+                tyrus_array_unique(
+                    &unique_array,
+                    std::mem::size_of::<*const c_char>() as u64,
+                    1
+                ),
                 1
             );
             assert_eq!(
-                tyrus_array_unique(&duplicate_array, std::mem::size_of::<*const c_char>(), 1),
+                tyrus_array_unique(
+                    &duplicate_array,
+                    std::mem::size_of::<*const c_char>() as u64,
+                    1
+                ),
                 0
             );
         }
@@ -1599,8 +1633,8 @@ mod tests {
                 2
             );
             assert_eq!(tyrus_array_push_owned_string(&mut array, last.as_ptr()), 3);
-            let popped = tyrus_array_pop(&mut array, std::mem::size_of::<*mut c_char>());
-            let shifted = tyrus_array_shift(&mut array, std::mem::size_of::<*mut c_char>());
+            let popped = tyrus_array_pop(&mut array, std::mem::size_of::<*mut c_char>() as u64);
+            let shifted = tyrus_array_shift(&mut array, std::mem::size_of::<*mut c_char>() as u64);
             assert!(!popped.is_null());
             assert!(!shifted.is_null());
             let popped_string = *popped.cast::<*mut c_char>();
@@ -1615,7 +1649,9 @@ mod tests {
             free(popped.cast());
             free(shifted.cast());
             tyrus_array_drop_string_contents(&mut array);
-            assert!(tyrus_array_pop(&mut array, std::mem::size_of::<*mut c_char>()).is_null());
+            assert!(
+                tyrus_array_pop(&mut array, std::mem::size_of::<*mut c_char>() as u64).is_null()
+            );
             assert!(tyrus_array_shift(std::ptr::null_mut(), 1).is_null());
         }
     }
@@ -1637,7 +1673,7 @@ mod tests {
             let first_pointer = before[0];
             let last_pointer = before[1];
             assert_eq!(
-                tyrus_array_reverse(&mut array, std::mem::size_of::<*mut c_char>()),
+                tyrus_array_reverse(&mut array, std::mem::size_of::<*mut c_char>() as u64),
                 0
             );
             let after =
@@ -1716,7 +1752,7 @@ mod tests {
                     1,
                     1,
                     insertion.as_ptr(),
-                    insertion.len(),
+                    insertion.len() as u64,
                     &mut removed,
                 ),
                 0
@@ -1754,7 +1790,7 @@ mod tests {
                     tyrus_array_push(
                         &mut array,
                         (&value as *const i32).cast(),
-                        std::mem::size_of::<i32>(),
+                        std::mem::size_of::<i32>() as u64,
                     ) > 0
                 );
             }
@@ -1765,8 +1801,8 @@ mod tests {
                     -3,
                     2,
                     inserted.as_ptr().cast(),
-                    inserted.len(),
-                    std::mem::size_of::<i32>(),
+                    inserted.len() as u64,
+                    std::mem::size_of::<i32>() as u64,
                     &mut removed,
                 ),
                 0
@@ -1792,7 +1828,7 @@ mod tests {
                     i64::MAX,
                     std::ptr::null(),
                     0,
-                    std::mem::size_of::<i32>(),
+                    std::mem::size_of::<i32>() as u64,
                     &mut removed,
                 ),
                 0
@@ -1820,11 +1856,21 @@ mod tests {
         let missing = 9;
         unsafe {
             assert_eq!(
-                tyrus_array_count_equal(&array(&values), (&target as *const i32).cast(), size, 0),
+                tyrus_array_count_equal(
+                    &array(&values),
+                    (&target as *const i32).cast(),
+                    size as u64,
+                    0
+                ),
                 3
             );
             assert_eq!(
-                tyrus_array_count_equal(&array(&values), (&missing as *const i32).cast(), size, 0),
+                tyrus_array_count_equal(
+                    &array(&values),
+                    (&missing as *const i32).cast(),
+                    size as u64,
+                    0
+                ),
                 0
             );
         }
@@ -1842,7 +1888,7 @@ mod tests {
         let size = std::mem::size_of::<i32>();
         unsafe {
             assert_eq!(
-                tyrus_array_count_equal(&array, (&target as *const i32).cast(), size, 0),
+                tyrus_array_count_equal(&array, (&target as *const i32).cast(), size as u64, 0),
                 0
             );
         }
@@ -1878,7 +1924,7 @@ mod tests {
                 tyrus_array_count_equal(
                     &string_array,
                     (&needle_ptr as *const *const c_char).cast(),
-                    string_size,
+                    string_size as u64,
                     STRING_ELEMENT
                 ),
                 2,
@@ -1888,7 +1934,7 @@ mod tests {
                 tyrus_array_count_equal(
                     &float_array,
                     (&zero as *const f64).cast(),
-                    float_size,
+                    float_size as u64,
                     F64_ELEMENT
                 ),
                 2,
