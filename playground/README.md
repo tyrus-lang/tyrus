@@ -60,6 +60,44 @@ This starts:
 - `Ctrl+Enter` to run code
 - Status bar with execution state
 
+## Sandbox (production)
+
+Compilation runs inside [nsjail](https://github.com/google/nsjail). Without it the backend logs a warning and falls back to plain `ulimit`, which is enough for local development and not enough for a public deployment.
+
+nsjail is not packaged by Debian or Ubuntu, so it has to be built:
+
+```bash
+sudo apt install -y protobuf-compiler libprotobuf-dev libnl-route-3-dev \
+    autoconf bison flex gcc g++ libtool make pkg-config
+git clone --recursive --depth 1 https://github.com/google/nsjail /tmp/nsjail
+make -C /tmp/nsjail -j"$(nproc)"
+sudo install -m 0755 /tmp/nsjail/nsjail /usr/bin/nsjail
+```
+
+The `--recursive` matters: nsjail builds against the `kafel` submodule and fails without it.
+
+### Cgroup delegation
+
+The jail's memory and pid limits need a cgroup subtree it may write to. Creating one under `/sys/fs/cgroup` requires privilege, so a backend that does not run as root must be given a delegated subtree and pointed at it with `NSJAIL_CGROUP_MOUNT`.
+
+Under systemd, add `Delegate=yes` to the service unit and set the variable to the service's own cgroup path. For a user session the delegated path is `/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service`. Without it nsjail fails to start with `Couldn't initialize cgroup 2 user namespace`.
+
+### What the jail is verified to do
+
+Checked by compiling through it, not by reading the flags:
+
+| Property | Result |
+| --- | --- |
+| Identity inside the jail | `uid 65534` (nobody) |
+| Writes outside the project | refused — the host filesystem is mounted read-only |
+| `/etc/shadow` | permission denied |
+| Network | one loopback interface, no DNS resolution |
+| Wall-clock runaway | stopped at `--time_limit` (5s) |
+| Fork bomb | contained by `--cgroup_pids_max` |
+| Memory | capped at 256 MB, enforced because swap is denied |
+
+A compile peaks near 84 MB resident; the ceilings above leave room without being generous.
+
 ## Backend
 
 - TypeScript + Fastify REST API
@@ -112,6 +150,19 @@ MONGO_URI=mongodb://localhost:27017
 DB_NAME=tyrus_playground
 PLAYGROUND_ADMIN_TOKEN=your-secret-token
 PORT=3001
+
+# Path to the compiler. Defaults to `tyrus` on PATH, which may be an older
+# installed copy than the one being deployed.
+TYRUS_BIN=/usr/local/bin/tyrus
+
+# Sandbox. Without NSJAIL_BIN present the backend degrades to ulimit-only
+# isolation and says so in the log. NSJAIL_CGROUP_MOUNT is required whenever
+# the backend does not run as root — see "Sandbox (production)" above.
+NSJAIL_BIN=/usr/bin/nsjail
+NSJAIL_CGROUP_MOUNT=/sys/fs/cgroup/system.slice/tyrus-playground.service
+
+# Origin used to build share links. Defaults to the request's own host.
+PLAYGROUND_ORIGIN=https://playground.tyruslang.org
 ```
 
 ## Testing

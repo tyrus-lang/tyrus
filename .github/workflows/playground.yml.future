@@ -1,3 +1,11 @@
+# DISABLED — this file is named `playground.yml.future`, not `.yml`, so GitHub
+# does not pick it up. Rename it back to `playground.yml` to enable it.
+#
+# Kept in the tree because the coverage it describes is worth having: the
+# playground had no CI at all, which is how a security suite that passed from an
+# empty directory went unnoticed. Enable it once the jobs are known to be green
+# on a runner.
+#
 name: playground
 
 # The playground had no automated coverage at all: its lint, type checks, unit

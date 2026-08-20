@@ -134,6 +134,11 @@ export function buildSandboxCommand(options: {
   tmpDir: string;
   tyrusBin: string;
   nsjailBin: string;
+  /// cgroup v2 subtree the jail may create groups under. Required wherever the
+  /// backend does not run as root: creating a cgroup under `/sys/fs/cgroup`
+  /// needs privilege, while systemd delegates a writable subtree per service
+  /// (`Delegate=yes`) or per user session.
+  cgroupMount?: string;
 }): string {
   const build = `${options.tyrusBin} build --compile-target wasm --sandbox`;
   // `ulimit -v` bounds address space, which Rust and LLVM reserve far more of
@@ -149,33 +154,68 @@ export function buildSandboxCommand(options: {
     ].join(" && ");
   }
 
-  // Words of one command line, joined with spaces...
+  // Words of one command line, joined with spaces.
+  //
+  // Every flag here was verified against nsjail 3.4 by compiling through it.
+  // The previous set was written without one ever running, and none of it held
+  // up: `--timeout`, `--memory`, `--cpus`, `--pids` and `-w` are not nsjail
+  // options at all (it answers "Couldn't parse cmdline options" and runs
+  // nothing), and `-N` is `--disable_clone_newnet` — it *grants* the jail the
+  // host's network rather than taking it away.
   const nsjail = [
     options.nsjailBin,
+    // Run the command once, as a subprocess.
     "-Mo",
-    "-N",
-    "--disable_proc",
+    // Network isolation is nsjail's default; naming a flag for it is what
+    // turned it off. A compile needs no network, and untrusted code being
+    // compiled must not reach one.
+    //
+    // The host filesystem is mounted read-only and the project is the only
+    // writable path. Mounting the pieces individually (`-R /usr -R /lib ...`)
+    // was tried and rejected: the toolchain the compiler shells out to — llc
+    // and wasm-ld — then failed to resolve, and enumerating every transitive
+    // dependency of an external toolchain is a maintenance trap.
+    "--chroot /",
     "--user 65534",
     "--group 65534",
-    "--timeout 5",
-    // The bound that actually constrains memory, unlike the ulimit above.
-    "--memory 256",
-    "--cpus 1",
-    "--pids 32",
-    `-R ${options.tmpDir}:/work`,
-    "-w /work",
+    // The cgroup limits below address the v1 layout unless this is passed, and
+    // on a host with pure cgroup v2 (current Debian/Ubuntu) the jail then fails
+    // to start: "mkdir('/sys/fs/cgroup/memory/NSJAIL/...') failed".
+    "--detect_cgroupv2",
+    ...(options.cgroupMount ? [`--cgroupv2_mount ${options.cgroupMount}`] : []),
+    // Wall clock, then CPU seconds: a compile that spins is stopped even if it
+    // sleeps its way under the wall-clock budget.
+    "--time_limit 5",
+    "--rlimit_cpu 5",
+    // Bytes. A compile peaks near 84 MB resident, measured across hello-world,
+    // regex and the timezone database.
+    `--cgroup_mem_max ${256 * 1024 * 1024}`,
+    // Without this the limit above is not a limit: a process that exceeds it
+    // is pushed to swap rather than killed, and 700 MB allocated cleanly under
+    // a 256 MB cap. Denying swap is what makes the ceiling real.
+    "--cgroup_mem_swap_max 0",
+    "--cgroup_pids_max 64",
+    "--max_cpus 1",
+    // nsjail's default RLIMIT_FSIZE is 1 MB, which the linker hits while
+    // writing the module: a hello-world (22 KB) and a temporal program
+    // (605 KB) linked fine, while one using regex (1.19 MB) died with
+    // "failed to open ...: File too large" — reported as an LLVM crash, not as
+    // a limit. 16 MB clears any module the 8 KB source cap can produce.
+    "--rlimit_fsize 16",
+    // Bind the project at the same path inside the jail, and work there. A
+    // different mount point needs a directory to exist under a read-only root,
+    // which fails.
+    `-B ${options.tmpDir}`,
+    `--cwd ${options.tmpDir}`,
     "--",
     build,
   ].join(" ");
 
-  // ...and separate commands, joined with `&&`. `ulimit -u` is deliberately
-  // absent: it caps processes per user and nsjail must fork, so a tight value
-  // stops the jail from starting rather than containing anything.
-  return [
-    "ulimit -t 5",
-    `ulimit -v ${addressSpaceKb}`,
-    `exec ${nsjail}`,
-  ].join(" && ");
+  // No outer `ulimit` on this path. nsjail sets RLIMIT_AS and RLIMIT_CPU
+  // itself, and a shell that has already lowered the hard limit makes that
+  // fail outright: "setrlimit(RLIMIT_AS, 4294967296): Operation not
+  // permitted", and the jail never starts. Every limit here is nsjail's.
+  return `exec ${nsjail}`;
 }
 
 async function compileTyrusCode(code: string, log: FastifyBaseLogger): Promise<Buffer> {
@@ -210,13 +250,14 @@ async function compileTyrusCode(code: string, log: FastifyBaseLogger): Promise<B
           tmpDir,
           tyrusBin: getTyrusBin(),
           nsjailBin: getNsjailBin(),
+          cgroupMount: process.env.NSJAIL_CGROUP_MOUNT,
         });
 
         execFile(
           "bash",
           ["-c", command],
-          // nsjail bind-mounts the project at /work and chdirs there itself;
-          // the fallback path runs the compiler directly and needs the cwd.
+          // nsjail binds the project and chdirs into it via --cwd; the
+          // fallback path runs the compiler directly and needs the cwd.
           {
             ...(useNsjail ? {} : { cwd: tmpDir }),
             timeout: COMPILE_TIMEOUT_MS,

@@ -395,20 +395,21 @@ describe("sandbox command construction", () => {
     nsjailBin: "/usr/bin/nsjail",
   };
 
-  it("separates the ulimit calls from the jail with &&", () => {
-    // Joining everything with spaces produced a single `ulimit` invocation:
-    // no limit applied, nsjail never executed, compiler never executed. Every
-    // valid program failed, and only because nsjail was absent in development
-    // did anyone see the playground work at all.
+  it("hands every limit to nsjail rather than to an outer shell", () => {
+    // An outer `ulimit -v` lowers the hard limit, and nsjail then cannot set
+    // its own RLIMIT_AS: "setrlimit(RLIMIT_AS, 4294967296): Operation not
+    // permitted", and the jail never starts.
     const command = buildSandboxCommand(options);
 
-    expect(command).toMatch(/^ulimit -t 5 && ulimit -v \d+ && exec \/usr\/bin\/nsjail /);
-    expect(command).not.toMatch(/ulimit -\w+ [^&]*ulimit/);
+    expect(command).toMatch(/^exec \/usr\/bin\/nsjail /);
+    expect(command).not.toContain("ulimit");
   });
 
   it("is a command bash parses as the pipeline it looks like", () => {
-    // Runs the real shell against a harmless stand-in: if the structure is
-    // wrong, the final program does not execute and nothing is printed.
+    // The elements were once joined with spaces throughout, which bash reads
+    // as a single `ulimit` invocation: no limit applied, nsjail never
+    // executed, compiler never executed. Running the real shell against a
+    // harmless stand-in catches that.
     const command = buildSandboxCommand({
       ...options,
       nsjailBin: "/bin/echo",
@@ -417,21 +418,46 @@ describe("sandbox command construction", () => {
     const output = execFileSync("bash", ["-c", command], { encoding: "utf-8" });
 
     expect(output).toContain("-Mo");
-    expect(output).toContain("--memory 256");
-    expect(output).toContain("/tmp/tyrus-playground-abc:/work");
+    expect(output).toContain("--cgroup_mem_max");
+    expect(output).toContain("--cwd /tmp/tyrus-playground-abc");
   });
 
-  it("gives the compiler enough address space to start", () => {
-    // 256 MB was not enough: the compiler died spawning its parser thread
-    // (EAGAIN) before reading a single line of source, so the jail rejected
-    // every program including a bare console.log.
-    const limit = Number(/ulimit -v (\d+)/.exec(buildSandboxCommand(options))?.[1]);
+  it("uses only flags nsjail actually accepts", () => {
+    // `--timeout`, `--memory`, `--cpus`, `--pids` and `-w` are not nsjail
+    // options. It answers "Couldn't parse cmdline options" and compiles
+    // nothing, so a plausible-looking name is worse than no limit at all.
+    const command = buildSandboxCommand(options);
 
-    expect(limit).toBeGreaterThanOrEqual(512 * 1024);
+    for (const invented of ["--timeout ", "--memory ", "--cpus ", "--pids ", " -w "]) {
+      expect(command).not.toContain(invented);
+    }
+    for (const real of ["--time_limit ", "--cgroup_mem_max ", "--max_cpus ", "--cgroup_pids_max ", "--cwd "]) {
+      expect(command).toContain(real);
+    }
   });
 
-  it("does not cap processes per user, which would stop the jail forking", () => {
-    expect(buildSandboxCommand(options)).not.toContain("ulimit -u");
+  it("does not hand the jail the host network", () => {
+    // `-N` is `--disable_clone_newnet`: "Don't use CLONE_NEWNET. Enable global
+    // networking inside the jail." It was passed believing it isolated the
+    // network, and did the opposite — verified: with it, the jail resolved
+    // DNS and saw 7 host interfaces; without it, one loopback and no network.
+    expect(buildSandboxCommand(options)).not.toMatch(/(^|\s)-N(\s|$)/);
+    expect(buildSandboxCommand(options)).not.toContain("--disable_clone_newnet");
+  });
+
+  it("denies swap, without which the memory ceiling is not a ceiling", () => {
+    // With `--cgroup_mem_max` alone, a process over the limit is pushed to
+    // swap instead of killed: 700 MB allocated cleanly under a 256 MB cap.
+    expect(buildSandboxCommand(options)).toContain("--cgroup_mem_swap_max 0");
+  });
+
+  it("allows a module larger than nsjail's default file size limit", () => {
+    // RLIMIT_FSIZE defaults to 1 MB. A hello-world (22 KB) and a temporal
+    // program (605 KB) linked fine while one using regex (1.19 MB) died with
+    // "failed to open ...: File too large", surfaced as an LLVM crash dump.
+    const megabytes = Number(/--rlimit_fsize (\d+)/.exec(buildSandboxCommand(options))?.[1]);
+
+    expect(megabytes).toBeGreaterThanOrEqual(8);
   });
 
   it("runs the compiler directly when nsjail is unavailable", () => {
