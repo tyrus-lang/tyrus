@@ -1,6 +1,3 @@
-// Tokenizes Tyrus for Monaco using the real generated TextMate grammar
-// (public/grammars/tyrus.tmLanguage.json, synced by scripts/editors) via
-// vscode-textmate + vscode-oniguruma, so colors match VS Code exactly.
 import { Registry, INITIAL, type IRawGrammar, type IRawTheme, type IOnigLib } from 'vscode-textmate';
 import { loadWASM, createOnigScanner, createOnigString } from 'vscode-oniguruma';
 import onigWasmUrl from 'vscode-oniguruma/release/onig.wasm?url';
@@ -13,8 +10,6 @@ const THEME_URLS: Record<ThemeName, string> = {
     light: '/themes/light-plus.json',
 };
 
-// Bit layout of vscode-textmate's encoded token metadata (StackElementMetadata),
-// copied from node_modules/vscode-textmate/release/main.js: getForeground/getFontStyle.
 const FONT_STYLE_MASK = 30720; // bits 11-14
 const FONT_STYLE_OFFSET = 11;
 const FOREGROUND_MASK = 16744448; // bits 15-23
@@ -59,7 +54,6 @@ function loadThemeJson(themeName: ThemeName): Promise<VSCodeThemeJson> {
     return fetch(THEME_URLS[themeName]).then((response) => response.json());
 }
 
-// Converts the VS Code theme JSON shape to vscode-textmate's tmTheme shape.
 function toRawTheme(vsCodeTheme: VSCodeThemeJson): IRawTheme {
     const colors = vsCodeTheme.colors ?? {};
     const defaultSetting = {
@@ -104,8 +98,6 @@ function buildThemeRules(colorMap: string[], defaultForeground: string): monaco.
     return rules;
 }
 
-// A fresh Registry/Grammar per theme, so toggling dark/light never
-// invalidates a `ruleStack` produced under the other theme.
 export async function buildForTheme(themeName: ThemeName): Promise<BuiltTheme> {
     const [onigLib, rawGrammar, rawTheme] = await Promise.all([
         loadOnigLib(),

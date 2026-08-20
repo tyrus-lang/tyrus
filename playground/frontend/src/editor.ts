@@ -2,8 +2,6 @@ import * as monaco from 'monaco-editor/editor/editor.api';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import { buildForTheme, type BuiltTheme } from './tyrus-textmate.js';
 
-// No dedicated Tyrus language service — only the base editor worker is
-// needed. Highlighting comes from tyrus-textmate.ts's TextMate tokenizer.
 globalThis.MonacoEnvironment = {
     getWorker() {
         return new EditorWorker();

@@ -1,10 +1,9 @@
-// No in-worker timeout: exports.main() runs synchronously, so a runaway
-// `while (true) {}` can't be interrupted from in here. The real timeout is
-// src/worker.ts terminating this Worker from the outside.
 import type { WorkerRequest, WorkerResponse, ExecResult } from './protocol.js';
 
+const WASM_PAGE_BYTES = 64 * 1024;
 const WASM_MEMORY_PAGES_INITIAL = 4; // 256 KB
 const WASM_MEMORY_PAGES_MAXIMUM = 128; // 8 MB
+const MEMORY_LIMIT_MB = (WASM_MEMORY_PAGES_MAXIMUM * WASM_PAGE_BYTES) / (1024 * 1024);
 
 interface TyrusWasmExports {
     memory?: WebAssembly.Memory;
@@ -22,6 +21,26 @@ function readWasmString(memory: WebAssembly.Memory, ptr: number, len: number): s
 
 function postResponse(response: WorkerResponse): void {
     self.postMessage(response);
+}
+
+function describeTrap(err: unknown, stderrText: string): string {
+    if (stderrText) {
+        return stderrText.startsWith('out of memory')
+            ? `${stderrText} (the playground allows ${MEMORY_LIMIT_MB} MB per run)`
+            : stderrText;
+    }
+
+    const raw = err instanceof Error ? err.message : String(err);
+
+    if (err instanceof RangeError || /call stack/i.test(raw)) {
+        return 'Stack overflow: the program recursed too deeply before returning.';
+    }
+
+    if (/unreachable/i.test(raw)) {
+        return 'The program stopped unexpectedly (WASM trap).';
+    }
+
+    return 'Runtime error: ' + raw;
 }
 
 async function handleRun(id: number, request: WorkerRequest & { type: 'run' }): Promise<void> {
@@ -85,26 +104,30 @@ async function handleRun(id: number, request: WorkerRequest & { type: 'run' }): 
         };
         postResponse({ id, result: execResult });
     } catch (err) {
-        let errorMsg = 'Runtime error: ' + (err instanceof Error ? err.message : String(err));
-
-        // Try to capture the Tyrus panic message from stderr before the
-        // WASM trap discarded it.
+        let stderrText = '';
         try {
             if (exports.tyrus_playground_stderr_len && exports.tyrus_playground_stderr_ptr) {
                 const stderrLen = exports.tyrus_playground_stderr_len();
                 if (stderrLen > 0) {
-                    const stderrText = readWasmString(wasmMemory, exports.tyrus_playground_stderr_ptr(), stderrLen).trim();
-                    if (stderrText) {
-                        errorMsg = stderrText;
-                    }
+                    stderrText = readWasmString(wasmMemory, exports.tyrus_playground_stderr_ptr(), stderrLen).trim();
+                }
+            }
+        } catch {}
+
+        let stdout = '';
+        try {
+            if (exports.tyrus_playground_stdout_len && exports.tyrus_playground_stdout_ptr) {
+                const len = exports.tyrus_playground_stdout_len();
+                if (len > 0) {
+                    stdout = readWasmString(wasmMemory, exports.tyrus_playground_stdout_ptr(), len);
                 }
             }
         } catch {}
 
         const execResult: ExecResult = {
-            stdout: '',
+            stdout,
             stderr: '',
-            error: errorMsg,
+            error: describeTrap(err, stderrText),
             exitCode: 1,
         };
         postResponse({ id, result: execResult });

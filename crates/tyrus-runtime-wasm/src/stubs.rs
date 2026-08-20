@@ -36,12 +36,14 @@ impl ByteSink for OutputTarget {
 }
 
 /// Writer that appends to a fixed-size memory buffer, tracking bytes written.
+#[cfg(target_arch = "wasm32")]
 struct BufWriter {
     ptr: *mut u8,
     capacity: usize,
     pos: usize,
 }
 
+#[cfg(target_arch = "wasm32")]
 impl ByteSink for BufWriter {
     #[inline]
     unsafe fn write_slice(&mut self, bytes: &[u8]) {
@@ -55,6 +57,7 @@ impl ByteSink for BufWriter {
 }
 
 /// Write an i64 as a decimal string to any sink. Returns bytes written.
+#[cfg(target_arch = "wasm32")]
 unsafe fn emit_i64(sink: &mut impl ByteSink, mut val: i64) -> i32 {
     let mut buf = [0u8; 24];
     let mut pos = 24;
@@ -83,6 +86,7 @@ unsafe fn emit_i64(sink: &mut impl ByteSink, mut val: i64) -> i32 {
 }
 
 /// Write a u64 as a decimal string to any sink. Returns bytes written.
+#[cfg(target_arch = "wasm32")]
 unsafe fn emit_u64(sink: &mut impl ByteSink, mut val: u64) -> i32 {
     let mut buf = [0u8; 24];
     let mut pos = 24;
@@ -107,6 +111,7 @@ unsafe fn emit_u64(sink: &mut impl ByteSink, mut val: u64) -> i32 {
 /// # Safety
 /// `format` must be a valid NUL-terminated C string; `varargs` must point to
 /// the stack-passed variadic arguments matching the format specifiers.
+#[cfg(target_arch = "wasm32")]
 unsafe fn format_into(
     sink: &mut impl ByteSink,
     format: *const c_char,
@@ -221,6 +226,7 @@ unsafe fn format_into(
 ///
 /// # Safety
 /// `format` must be a valid NUL-terminated C string.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn printf(format: *const c_char, varargs: *const c_void) -> i32 {
     let mut sink = OutputTarget::Stdout;
@@ -232,6 +238,7 @@ pub unsafe extern "C" fn printf(format: *const c_char, varargs: *const c_void) -
 ///
 /// # Safety
 /// `format` must be a valid NUL-terminated C string.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn fprintf(
     _stream: *mut c_void,
@@ -248,6 +255,7 @@ pub unsafe extern "C" fn fprintf(
 ///
 /// # Safety
 /// `format` must be a valid NUL-terminated C string.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn dprintf(fd: i32, format: *const c_char, varargs: *const c_void) -> i32 {
     let mut sink = if fd == 2 {
@@ -263,6 +271,7 @@ pub unsafe extern "C" fn dprintf(fd: i32, format: *const c_char, varargs: *const
 ///
 /// # Safety
 /// `buf` must be writable, `format` must be valid.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn sprintf(
     buf: *mut c_char,
@@ -289,6 +298,7 @@ pub unsafe extern "C" fn sprintf(
 ///
 /// # Safety
 /// `format` must be a valid NUL-terminated C string.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn snprintf(
     buf: *mut c_char,
@@ -323,6 +333,7 @@ pub unsafe extern "C" fn snprintf(
 ///
 /// # Safety
 /// `s` must be a valid NUL-terminated C string.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn puts(s: *const c_char) -> i32 {
     if !s.is_null() {
@@ -340,6 +351,7 @@ pub unsafe extern "C" fn puts(s: *const c_char) -> i32 {
 
 /// Minimal putchar for WASM sandbox.
 /// Writes the character to the stdout capture buffer.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn putchar(c: i32) -> i32 {
     let byte = (c & 0xFF) as u8;
@@ -351,6 +363,7 @@ pub unsafe extern "C" fn putchar(c: i32) -> i32 {
 ///
 /// # Safety
 /// `size` must be a valid allocation size.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
     use std::alloc::{alloc, Layout};
@@ -365,6 +378,7 @@ pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
 /// A real `dealloc` requires the original `Layout`, which C's `free` never
 /// receives; using a wrong layout corrupts dlmalloc's heap metadata, causing
 /// traps on subsequent allocations.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn free(_ptr: *mut c_void) {}
 
@@ -375,6 +389,7 @@ pub unsafe extern "C" fn free(_ptr: *mut c_void) {}
 ///
 /// # Safety
 /// `ptr` must be null or a previously returned allocation.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
     use std::alloc::{alloc, Layout};
@@ -396,6 +411,7 @@ pub unsafe extern "C" fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
 ///
 /// # Safety
 /// `nmemb` and `size` must be valid.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn calloc(nmemb: usize, size: usize) -> *mut c_void {
     use std::alloc::{alloc_zeroed, Layout};
@@ -408,6 +424,7 @@ pub unsafe extern "C" fn calloc(nmemb: usize, size: usize) -> *mut c_void {
 ///
 /// # Safety
 /// `s` must be a valid NUL-terminated C string.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strdup(s: *const c_char) -> *mut c_char {
     if s.is_null() {
@@ -429,6 +446,7 @@ pub unsafe extern "C" fn strdup(s: *const c_char) -> *mut c_char {
 ///
 /// # Safety
 /// Both `a` and `b` must be valid NUL-terminated C strings.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strcmp(a: *const c_char, b: *const c_char) -> i32 {
     if a.is_null() || b.is_null() {
@@ -452,6 +470,7 @@ pub unsafe extern "C" fn strcmp(a: *const c_char, b: *const c_char) -> i32 {
 ///
 /// # Safety
 /// Both `a` and `b` must be valid NUL-terminated C strings.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> i32 {
     if a.is_null() || b.is_null() {
@@ -474,6 +493,7 @@ pub unsafe extern "C" fn strncmp(a: *const c_char, b: *const c_char, n: usize) -
 ///
 /// # Safety
 /// `s` must be a valid NUL-terminated C string.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strlen(s: *const c_char) -> usize {
     if s.is_null() {
@@ -490,6 +510,7 @@ pub unsafe extern "C" fn strlen(s: *const c_char) -> usize {
 ///
 /// # Safety
 /// `src` must be a valid NUL-terminated C string, `dst` must be writable.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strcpy(dst: *mut c_char, src: *const c_char) -> *mut c_char {
     if dst.is_null() || src.is_null() {
@@ -511,6 +532,7 @@ pub unsafe extern "C" fn strcpy(dst: *mut c_char, src: *const c_char) -> *mut c_
 ///
 /// # Safety
 /// `src` must be a valid NUL-terminated C string, `dst` must be writable and NUL-terminated.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strcat(dst: *mut c_char, src: *const c_char) -> *mut c_char {
     if dst.is_null() || src.is_null() {
@@ -536,6 +558,7 @@ pub unsafe extern "C" fn strcat(dst: *mut c_char, src: *const c_char) -> *mut c_
 ///
 /// # Safety
 /// `src` must be a valid NUL-terminated C string, `dst` must be writable and NUL-terminated.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strncat(dst: *mut c_char, src: *const c_char, n: usize) -> *mut c_char {
     if dst.is_null() || src.is_null() {
@@ -561,6 +584,7 @@ pub unsafe extern "C" fn strncat(dst: *mut c_char, src: *const c_char, n: usize)
 ///
 /// # Safety
 /// `src` must be a valid NUL-terminated C string, `dst` must be writable with `n` bytes.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strncpy(dst: *mut c_char, src: *const c_char, n: usize) -> *mut c_char {
     if dst.is_null() || src.is_null() {
@@ -586,6 +610,7 @@ pub unsafe extern "C" fn strncpy(dst: *mut c_char, src: *const c_char, n: usize)
 ///
 /// # Safety
 /// `dst` and `src` must be valid for `n` bytes.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
     core::ptr::copy_nonoverlapping(src as *const u8, dst as *mut u8, n);
@@ -596,6 +621,7 @@ pub unsafe extern "C" fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) 
 ///
 /// # Safety
 /// `dst` and `src` must be valid for `n` bytes.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn memmove(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
     core::ptr::copy(src as *const u8, dst as *mut u8, n);
@@ -606,6 +632,7 @@ pub unsafe extern "C" fn memmove(dst: *mut c_void, src: *const c_void, n: usize)
 ///
 /// # Safety
 /// `dst` must be valid for `n` bytes.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn memset(dst: *mut c_void, c: i32, n: usize) -> *mut c_void {
     core::ptr::write_bytes(dst as *mut u8, c as u8, n);
@@ -616,6 +643,7 @@ pub unsafe extern "C" fn memset(dst: *mut c_void, c: i32, n: usize) -> *mut c_vo
 ///
 /// # Safety
 /// Both `a` and `b` must be valid for `n` bytes.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
     let a = a as *const u8;
@@ -631,12 +659,14 @@ pub unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, n: usize) ->
 }
 
 /// Minimal abs for WASM sandbox.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub extern "C" fn abs(x: i32) -> i32 {
     x.abs()
 }
 
 /// Minimal labs for WASM sandbox.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub extern "C" fn labs(x: i64) -> i64 {
     x.abs()
@@ -646,6 +676,7 @@ pub extern "C" fn labs(x: i64) -> i64 {
 ///
 /// # Safety
 /// `stream` is ignored.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn fflush(_stream: *mut c_void) -> i32 {
     0
@@ -655,6 +686,7 @@ pub unsafe extern "C" fn fflush(_stream: *mut c_void) -> i32 {
 ///
 /// # Safety
 /// `msg` must be a valid NUL-terminated C string or null.
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn perror(msg: *const c_char) {
     if !msg.is_null() && *msg != 0 {
@@ -673,6 +705,7 @@ pub unsafe extern "C" fn perror(msg: *const c_char) {
 ///
 /// # Safety
 /// `code` is the exit code (ignored — trap is unconditional).
+#[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn exit(_code: i32) -> ! {
     crate::panic::tyrus_panic(c"exit() called in WASM sandbox".as_ptr());

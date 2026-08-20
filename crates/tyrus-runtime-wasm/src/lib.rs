@@ -10,9 +10,16 @@
     reason = "exported functions form an internal compiler/runtime C ABI"
 )]
 
+// wasm32 only: dlmalloc backs this allocator and is meant for the WASM/no-std
+// target, so installing it as the global allocator on the host segfaults the
+// process before `main` — which silently made every `cargo test` in this crate
+// unrunnable (not even `--list` worked). On the host the system allocator is
+// used instead, so the tests exercise the same code with a working heap.
+#[cfg(target_arch = "wasm32")]
 #[global_allocator]
-static ALLOC: dlmalloc::GlobalDlmalloc = dlmalloc::GlobalDlmalloc;
+static ALLOC: alloc::OomReporting = alloc::OomReporting;
 
+pub mod alloc;
 pub mod arrays;
 pub mod chars;
 pub mod closure;

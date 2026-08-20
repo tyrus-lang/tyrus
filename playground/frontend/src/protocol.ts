@@ -1,6 +1,3 @@
-// Message contract between the main thread (src/worker.ts) and the
-// sandboxed Worker executing untrusted WASM (src/worker-runtime.ts).
-
 export interface ExecResult {
     stdout: string;
     stderr: string;
@@ -11,7 +8,6 @@ export interface ExecResult {
 export interface RunRequest {
     id: number;
     type: 'run';
-    // Exactly one of these is set.
     stream?: ReadableStream<Uint8Array>;
     binary?: Uint8Array<ArrayBuffer>;
 }

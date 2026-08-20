@@ -1,5 +1,3 @@
-// A Promise rejection alone can't stop a runaway WASM guest (worker-runtime.ts
-// runs it synchronously) — only terminating the Worker thread can, see respawn().
 import type { WorkerRequest, WorkerResponse, ExecResult, InitRequest, RunRequest } from './protocol.js';
 
 const DEFAULT_TIMEOUT_MS = 10000;
@@ -67,8 +65,6 @@ export function init(): TyrusWorkerHandle {
 
     spawn();
 
-    // Cast needed because the overloaded signature (RunRequest -> ExecResult,
-    // InitRequest -> {ready:true}) can't be expressed by one implementation.
     const postMessage = ((msg: Omit<RunRequest, 'id'> | Omit<InitRequest, 'id'>, transfer: Transferable[], timeoutMs?: number) => {
         const effectiveTimeout = timeoutMs || DEFAULT_TIMEOUT_MS;
 
@@ -76,9 +72,7 @@ export function init(): TyrusWorkerHandle {
             const id = ++messageId;
             const timer = setTimeout(() => {
                 delete pending[id];
-                // Terminate and replace the underlying Worker so the next
-                // run starts clean instead of racing a runaway one still
-                // executing in the background.
+                
                 respawn();
                 reject(new Error('Execution timed out after ' + (effectiveTimeout / 1000) + ' seconds.'));
             }, effectiveTimeout);

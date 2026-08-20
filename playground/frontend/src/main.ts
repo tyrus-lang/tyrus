@@ -1,4 +1,3 @@
-import '../css/styles.css';
 import * as TyrusEditor from './editor.js';
 import * as TyrusExamples from './examples.js';
 import * as TyrusWorker from './worker.js';
@@ -73,35 +72,53 @@ interface CompileDiagnostic {
     message: string;
 }
 
-function parseCompileError(response: Response): Promise<Error> {
-    return response
-        .json()
-        .then((data: { diagnostics?: CompileDiagnostic[]; error?: string }) => {
-            if (Array.isArray(data.diagnostics) && data.diagnostics.length) {
-                return new Error(data.diagnostics.map((d) => (d.code ? d.code + ': ' : '') + d.message).join('\n'));
-            }
-            return new Error(data.error || 'Compilation failed');
-        })
-        .catch(() => new Error('Compilation failed'));
+type OutputKind = 'stdout' | 'info' | 'error';
+
+function outputLine(text: string, kind: OutputKind = 'stdout'): HTMLDivElement {
+    const line = document.createElement('div');
+    line.className = kind === 'stdout' ? 'output-line' : `output-line ${kind}`;
+    line.textContent = text;
+    return line;
+}
+
+function setOutput(...lines: HTMLDivElement[]): void {
+    $('output').replaceChildren(...lines);
+}
+
+function appendOutput(line: HTMLDivElement): void {
+    $('output').appendChild(line);
+}
+
+async function parseCompileError(response: Response): Promise<Error> {
+    try {
+        const data: { diagnostics?: CompileDiagnostic[]; error?: string } = await response.json();
+
+        if (Array.isArray(data.diagnostics) && data.diagnostics.length) {
+            return new Error(data.diagnostics.map((d) => (d.code ? d.code + ': ' : '') + d.message).join('\n'));
+        }
+
+        return new Error(data.error || 'Compilation failed');
+    } catch {
+        return new Error('Compilation failed');
+    }
 }
 
 function runCode(): void {
     if (isRunning || !editor || !worker) return;
 
     const code = editor.getValue();
-    const output = $<HTMLDivElement>('output');
     const runBtn = $<HTMLButtonElement>('run-btn');
     const activeWorker = worker;
 
     if (!code.trim()) {
-        output.innerHTML = '<div class="output-line info">No code to run.</div>';
+        setOutput(outputLine('No code to run.', 'info'));
         return;
     }
 
     isRunning = true;
     runBtn.disabled = false;
     runBtn.textContent = '⏹ Cancel';
-    output.innerHTML = '<div class="output-line info">Compiling...</div>';
+    setOutput(outputLine('Compiling...', 'info'));
     setStatus('Compiling...', 'running');
 
     fetch('/api/playground/compile', {
@@ -118,13 +135,11 @@ function runCode(): void {
             return response;
         })
         .then((response) => {
-            if (!isRunning) return null; // cancelled while compiling
+            if (!isRunning) return null;
 
-            output.innerHTML = '<div class="output-line info">Running...</div>';
+            setOutput(outputLine('Running...', 'info'));
             setStatus('Running...', 'running');
 
-            // Transfer the stream so the Worker can WebAssembly.compileStreaming()
-            // it directly, instead of the Worker making its own network request.
             const stream = response.body;
             if (!stream) {
                 throw new Error('Compile response had no body');
@@ -134,26 +149,26 @@ function runCode(): void {
         .then((execResult) => {
             if (!execResult) return;
 
-            let html = '';
+            const lines: HTMLDivElement[] = [];
             if (execResult.stdout) {
-                html += '<div class="output-line">' + escapeHtml(execResult.stdout) + '</div>';
+                lines.push(outputLine(execResult.stdout));
             }
             if (execResult.stderr) {
-                html += '<div class="output-line error">' + escapeHtml(execResult.stderr) + '</div>';
+                lines.push(outputLine(execResult.stderr, 'error'));
             }
             if (execResult.error) {
-                html += '<div class="output-line error">Error: ' + escapeHtml(execResult.error) + '</div>';
+                lines.push(outputLine('Error: ' + execResult.error, 'error'));
             }
-            if (!html) {
-                html = '<div class="output-line info">(no output)</div>';
+            if (lines.length === 0) {
+                lines.push(outputLine('(no output)', 'info'));
             }
 
-            output.innerHTML = html;
+            setOutput(...lines);
             setStatus('Done', '');
         })
         .catch((err: Error) => {
-            if (!isRunning) return; // already reported by cancelRun()
-            output.innerHTML = '<div class="output-line error">' + escapeHtml(err.message) + '</div>';
+            if (!isRunning) return;
+            setOutput(outputLine(err.message, 'error'));
             setStatus('Error', 'error');
         })
         .finally(() => {
@@ -170,7 +185,7 @@ function cancelRun(): void {
     const runBtn = $<HTMLButtonElement>('run-btn');
     runBtn.disabled = false;
     runBtn.textContent = '▶ Run';
-    $('output').innerHTML += '<div class="output-line info">Execution cancelled.</div>';
+    appendOutput(outputLine('Execution cancelled.', 'info'));
     setStatus('Cancelled', 'error');
 }
 
@@ -209,8 +224,7 @@ function loadSharedCode(shortId: string): void {
             setStatus('Ready', '');
         })
         .catch((err: Error) => {
-            const output = $('output');
-            output.innerHTML = '<div class="output-line error">Failed to load shared code: ' + escapeHtml(err.message) + '</div>';
+            setOutput(outputLine('Failed to load shared code: ' + err.message, 'error'));
             setStatus('Error', 'error');
         });
 }
@@ -219,35 +233,40 @@ function showShareModal(url: string | null, error: string | null): void {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
 
+    const modal = document.createElement('div');
+    modal.className = 'modal';
+
+    const heading = document.createElement('h2');
+    heading.textContent = 'Share Code';
+    modal.appendChild(heading);
+
     if (error) {
-        overlay.innerHTML =
-            '<div class="modal">' +
-            '<h2>Share Code</h2>' +
-            '<p class="modal-error">' + escapeHtml(error) + '</p>' +
-            '<div class="actions">' +
-            '<button class="close-btn">Close</button>' +
-            '</div>' +
-            '</div>';
+        const message = document.createElement('p');
+        message.className = 'modal-error';
+        message.textContent = error;
+        modal.appendChild(message);
     } else {
-        overlay.innerHTML =
-            '<div class="modal">' +
-            '<h2>Share Code</h2>' +
-            '<input type="text" value="' + escapeHtml(url ?? '') + '" readonly id="share-url">' +
-            '<div class="actions">' +
-            '<button class="close-btn">Close</button>' +
-            '<button class="copy-btn">Copy URL</button>' +
-            '</div>' +
-            '</div>';
+        const field = document.createElement('input');
+        field.type = 'text';
+        field.readOnly = true;
+        field.id = 'share-url';
+        field.value = url ?? '';
+        modal.appendChild(field);
     }
 
-    document.body.appendChild(overlay);
+    const actions = document.createElement('div');
+    actions.className = 'actions';
 
-    overlay.querySelector('.close-btn')?.addEventListener('click', () => {
-        overlay.remove();
-    });
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'close-btn';
+    closeBtn.textContent = 'Close';
+    closeBtn.addEventListener('click', () => overlay.remove());
+    actions.appendChild(closeBtn);
 
-    const copyBtn = overlay.querySelector<HTMLButtonElement>('.copy-btn');
-    if (copyBtn && url) {
+    if (url) {
+        const copyBtn = document.createElement('button');
+        copyBtn.className = 'copy-btn';
+        copyBtn.textContent = 'Copy URL';
         copyBtn.addEventListener('click', () => {
             navigator.clipboard.writeText(url).then(() => {
                 copyBtn.textContent = 'Copied!';
@@ -256,7 +275,12 @@ function showShareModal(url: string | null, error: string | null): void {
                 }, 2000);
             });
         });
+        actions.appendChild(copyBtn);
     }
+
+    modal.appendChild(actions);
+    overlay.appendChild(modal);
+    document.body.appendChild(overlay);
 
     overlay.addEventListener('click', (e) => {
         if (e.target === overlay) overlay.remove();
@@ -264,7 +288,7 @@ function showShareModal(url: string | null, error: string | null): void {
 }
 
 function clearOutput(): void {
-    $('output').innerHTML = '';
+    $('output').replaceChildren();
     setStatus('Ready', '');
 }
 
@@ -281,12 +305,6 @@ function setStatus(text: string, state: string): void {
     const el = $('status');
     el.textContent = text;
     el.className = 'status' + (state ? ' ' + state : '');
-}
-
-function escapeHtml(str: string): string {
-    const div = document.createElement('div');
-    div.textContent = str;
-    return div.innerHTML;
 }
 
 function initResizeHandle(): void {

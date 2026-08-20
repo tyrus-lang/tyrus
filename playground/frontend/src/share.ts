@@ -89,9 +89,6 @@ async function compressCode(code: string): Promise<CompressedCode> {
             offset += chunk.length;
         }
 
-        // Chunked instead of String.fromCharCode(...result): spreading the
-        // whole array as call arguments risks "too many function arguments"
-        // on engines with a lower argument-count ceiling than V8's.
         const CHUNK_SIZE = 8192;
         let binaryStr = '';
         for (let chunkStart = 0; chunkStart < result.length; chunkStart += CHUNK_SIZE) {
