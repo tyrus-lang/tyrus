@@ -1,6 +1,6 @@
 //! Map operations for WASM runtime.
 
-use crate::types::{realloc, text, TyrusMap};
+use crate::types::{alloc_bytes, text, TyrusMap};
 use std::ffi::c_char;
 use std::ptr;
 
@@ -160,7 +160,7 @@ pub unsafe extern "C" fn tyrus_map_keys(
     let data = if byte_len == 0 {
         ptr::null_mut()
     } else {
-        let buf = realloc(ptr::null_mut(), byte_len).cast::<u8>();
+        let buf = alloc_bytes(byte_len).cast::<u8>();
         if buf.is_null() {
             return;
         }
@@ -195,7 +195,7 @@ pub unsafe extern "C" fn tyrus_map_values(
     let data = if byte_len == 0 {
         ptr::null_mut()
     } else {
-        let buf = realloc(ptr::null_mut(), byte_len).cast::<u8>();
+        let buf = alloc_bytes(byte_len).cast::<u8>();
         if buf.is_null() {
             return;
         }

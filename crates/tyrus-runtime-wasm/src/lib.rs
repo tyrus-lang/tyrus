@@ -19,7 +19,6 @@
 // `use super::*` resolves these. Mirroring the imports here is what lets the
 // same source compile in both crates.
 use std::ffi::{c_char, c_void, CStr, CString};
-use std::ptr;
 
 #[cfg(target_arch = "wasm32")]
 #[global_allocator]

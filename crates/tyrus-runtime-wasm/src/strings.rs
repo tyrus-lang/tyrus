@@ -1,6 +1,6 @@
 //! String operations for WASM runtime.
 
-use crate::types::{alloc_c_string, realloc, text, TyrusArray};
+use crate::types::{alloc_bytes, alloc_c_string, text, TyrusArray};
 use std::ffi::c_char;
 use std::ptr;
 use tyrus_validators::{char_byte_offset, char_count, char_index_at_byte, normalize_char_index};
@@ -495,7 +495,7 @@ pub unsafe extern "C" fn tyrus_string_split(
     let Some(bytes) = count.checked_mul(elem_size) else {
         return set_empty();
     };
-    let data = realloc(ptr::null_mut(), bytes).cast::<*mut c_char>();
+    let data = alloc_bytes(bytes).cast::<*mut c_char>();
     if data.is_null() {
         return set_empty();
     }
@@ -536,7 +536,7 @@ pub unsafe extern "C" fn tyrus_string_chars(s: *const c_char, out_array: *mut Ty
     let Some(bytes) = count.checked_mul(elem_size) else {
         return set_empty();
     };
-    let data = realloc(ptr::null_mut(), bytes).cast::<u32>();
+    let data = alloc_bytes(bytes).cast::<u32>();
     if data.is_null() {
         return set_empty();
     }

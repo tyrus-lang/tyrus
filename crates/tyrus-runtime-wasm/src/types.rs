@@ -36,30 +36,17 @@ pub(crate) unsafe fn text(value: *const c_char) -> Result<String, ()> {
         .map_err(|_| ())
 }
 
-/// Allocate or reallocate `size` bytes via the global allocator.
+/// Allocate `size` bytes via the global allocator, returning null on failure.
 ///
-/// # Safety
-/// `ptr` must be null (fresh allocation) or a previously-returned allocation
-/// from `realloc`.
-pub(crate) unsafe fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
-    if ptr.is_null() {
-        let layout = Layout::from_size_align_unchecked(size.max(1), 1);
-        std::alloc::alloc(layout).cast()
-    } else {
-        let layout = Layout::from_size_align_unchecked(1, 1);
-        std::alloc::realloc(ptr.cast(), layout, size).cast()
-    }
-}
-
-/// Free a previously-allocated pointer.
-///
-/// # Safety
-/// `ptr` must be null or a previously-returned allocation from `realloc`.
-pub(crate) unsafe fn free(ptr: *mut c_void) {
-    if !ptr.is_null() {
-        let layout = Layout::from_size_align_unchecked(1, 1);
-        std::alloc::dealloc(ptr.cast(), layout);
-    }
+/// Replaces a former `realloc`/`free` pair that both passed `Layout(1, 1)` to
+/// `std::alloc` for blocks allocated with a real size. Rust requires the layout
+/// handed to `realloc`/`dealloc` to be the one the block was allocated with, so
+/// those paths were undefined behavior. Neither was reachable — every caller
+/// allocated fresh and released through the C `free` shim — so the fix is to
+/// drop them rather than repair a growth path nothing asks for.
+pub(crate) unsafe fn alloc_bytes(size: usize) -> *mut c_void {
+    let layout = Layout::from_size_align_unchecked(size.max(1), 1);
+    std::alloc::alloc(layout).cast()
 }
 
 /// Copy a Rust string into a freshly allocated C string.
