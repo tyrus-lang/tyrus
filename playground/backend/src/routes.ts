@@ -94,7 +94,12 @@ const FORBIDDEN_MODULES = [
   "tyrus:os",
   "tyrus:tasks",
 ];
-const DEGRADED_MEMORY_LIMIT_BYTES = 768 * 1024 * 1024; // 768 MB virtual (ulimit -v counts thread stacks; nsjail is required for tight limits in production)
+// Address-space ceiling for a compile, used by both paths. `ulimit -v` counts
+// reserved virtual memory, not memory in use: a compile touches about 84 MB
+// resident but needs at least 512 MB of address space to start at all, so this
+// is a backstop against runaway growth rather than a tight bound. nsjail's
+// --memory is what actually constrains memory in production.
+const DEGRADED_MEMORY_LIMIT_BYTES = 768 * 1024 * 1024;
 
 let nsjailAvailable: boolean | null = null;
 
@@ -113,6 +118,64 @@ async function detectNsjail(log: FastifyBaseLogger): Promise<boolean> {
     );
   }
   return nsjailAvailable;
+}
+
+/// The shell command that compiles one project, for either sandbox path.
+///
+/// Exported so a test can assert on the string itself. That is not ceremony:
+/// this command was once assembled by joining every element with a space,
+/// producing `ulimit -t 5 ulimit -v 786432 exec nsjail ...` — one `ulimit`
+/// invocation as far as bash is concerned. No limit applied, nsjail never ran,
+/// the compiler never ran, and every request failed with a missing artifact.
+/// Nothing in the type system or the linter can catch that; a test on the
+/// assembled string can.
+export function buildSandboxCommand(options: {
+  useNsjail: boolean;
+  tmpDir: string;
+  tyrusBin: string;
+  nsjailBin: string;
+}): string {
+  const build = `${options.tyrusBin} build --compile-target wasm --sandbox`;
+  // `ulimit -v` bounds address space, which Rust and LLVM reserve far more of
+  // than they use — 256 MB was not enough for the compiler to spawn its parser
+  // thread. A compile touches about 84 MB resident.
+  const addressSpaceKb = DEGRADED_MEMORY_LIMIT_BYTES / 1024;
+
+  if (!options.useNsjail) {
+    return [
+      `ulimit -v ${addressSpaceKb}`,
+      "ulimit -t 10",
+      `exec ${build}`,
+    ].join(" && ");
+  }
+
+  // Words of one command line, joined with spaces...
+  const nsjail = [
+    options.nsjailBin,
+    "-Mo",
+    "-N",
+    "--disable_proc",
+    "--user 65534",
+    "--group 65534",
+    "--timeout 5",
+    // The bound that actually constrains memory, unlike the ulimit above.
+    "--memory 256",
+    "--cpus 1",
+    "--pids 32",
+    `-R ${options.tmpDir}:/work`,
+    "-w /work",
+    "--",
+    build,
+  ].join(" ");
+
+  // ...and separate commands, joined with `&&`. `ulimit -u` is deliberately
+  // absent: it caps processes per user and nsjail must fork, so a tight value
+  // stops the jail from starting rather than containing anything.
+  return [
+    "ulimit -t 5",
+    `ulimit -v ${addressSpaceKb}`,
+    `exec ${nsjail}`,
+  ].join(" && ");
 }
 
 async function compileTyrusCode(code: string, log: FastifyBaseLogger): Promise<Buffer> {
@@ -142,92 +205,31 @@ async function compileTyrusCode(code: string, log: FastifyBaseLogger): Promise<B
 
     const result = await new Promise<{ ok: boolean; stdout: string; stderr: string }>(
       (resolve) => {
-        if (useNsjail) {
-          // Every element here is one *word* of a single command line, so they
-          // are joined with spaces — except the leading `ulimit` calls, which
-          // are separate commands and need `&&`. Joining the whole array with
-          // spaces (as this once did) produced
-          //   `ulimit -t 5 ulimit -v 262144 ulimit -u 1 exec nsjail ...`
-          // which bash reads as one `ulimit` invocation: no limit was applied,
-          // nsjail never ran, the compiler never ran, and the request failed
-          // with "Compiled WASM file not found" for every valid program. The
-          // fallback path below was the only one that ever worked.
-          //
-          // nsjail applies the real limits (--timeout/--memory/--cpus/--pids);
-          // the ulimits are a second layer in case nsjail itself is
-          // misconfigured. `ulimit -u` is deliberately absent: it caps
-          // processes per *user*, and nsjail needs to fork, so a tight value
-          // makes the jail fail to start rather than contain anything.
-          const nsjailArgs = [
-            getNsjailBin(),
-            "-Mo",
-            "-N",
-            "--disable_proc",
-            "--user 65534",
-            "--group 65534",
-            "--timeout 5",
-            "--memory 128",
-            "--cpus 1",
-            "--pids 32",
-            `-R ${tmpDir}:/work`,
-            "-w /work",
-            "--",
-            `${getTyrusBin()} build --compile-target wasm --sandbox`,
-          ].join(" ");
-          const nsjailCmd = [
-            "ulimit -t 5",
-            "ulimit -v 262144",
-            `exec ${nsjailArgs}`,
-          ].join(" && ");
+        const command = buildSandboxCommand({
+          useNsjail,
+          tmpDir,
+          tyrusBin: getTyrusBin(),
+          nsjailBin: getNsjailBin(),
+        });
 
-          execFile(
-            "bash",
-            ["-c", nsjailCmd],
-            { timeout: COMPILE_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
-            (error, stdout, stderr) => {
-              if (error) {
-                resolve({
-                  ok: false,
-                  stdout: stdout?.toString() || "",
-                  stderr: stderr?.toString() || error.message,
-                });
-              } else {
-                resolve({
-                  ok: true,
-                  stdout: stdout?.toString() || "",
-                  stderr: stderr?.toString() || "",
-                });
-              }
-            }
-          );
-        } else {
-          const wrappedCmd = [
-            `ulimit -v $(( ${DEGRADED_MEMORY_LIMIT_BYTES} / 1024 ))`,
-            `ulimit -t 10`,
-            `exec ${getTyrusBin()} build --compile-target wasm --sandbox`,
-          ].join(" && ");
-
-          execFile(
-            "bash",
-            ["-c", wrappedCmd],
-            { cwd: tmpDir, timeout: COMPILE_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
-            (error, stdout, stderr) => {
-              if (error) {
-                resolve({
-                  ok: false,
-                  stdout: stdout?.toString() || "",
-                  stderr: stderr?.toString() || error.message,
-                });
-              } else {
-                resolve({
-                  ok: true,
-                  stdout: stdout?.toString() || "",
-                  stderr: stderr?.toString() || "",
-                });
-              }
-            }
-          );
-        }
+        execFile(
+          "bash",
+          ["-c", command],
+          // nsjail bind-mounts the project at /work and chdirs there itself;
+          // the fallback path runs the compiler directly and needs the cwd.
+          {
+            ...(useNsjail ? {} : { cwd: tmpDir }),
+            timeout: COMPILE_TIMEOUT_MS,
+            maxBuffer: 1024 * 1024,
+          },
+          (error, stdout, stderr) => {
+            resolve({
+              ok: !error,
+              stdout: stdout?.toString() || "",
+              stderr: stderr?.toString() || (error ? error.message : ""),
+            });
+          }
+        );
       }
     );
 

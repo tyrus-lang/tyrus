@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import Fastify from "fastify";
 import mongodb from "@fastify/mongodb";
 import cors from "@fastify/cors";
-import { playgroundRoutes } from "./routes.js";
+import { playgroundRoutes, buildSandboxCommand } from "./routes.js";
+import { execFileSync } from "node:child_process";
 
 let app: ReturnType<typeof Fastify>;
 let mongoUri: string;
@@ -383,5 +384,60 @@ describe("share URL", () => {
     expect(response.statusCode).toBe(201);
     expect(response.json().url).toContain("playground.example.test");
     expect(response.json().url).not.toContain("tyruslang.org");
+  });
+});
+
+describe("sandbox command construction", () => {
+  const options = {
+    useNsjail: true,
+    tmpDir: "/tmp/tyrus-playground-abc",
+    tyrusBin: "/usr/local/bin/tyrus",
+    nsjailBin: "/usr/bin/nsjail",
+  };
+
+  it("separates the ulimit calls from the jail with &&", () => {
+    // Joining everything with spaces produced a single `ulimit` invocation:
+    // no limit applied, nsjail never executed, compiler never executed. Every
+    // valid program failed, and only because nsjail was absent in development
+    // did anyone see the playground work at all.
+    const command = buildSandboxCommand(options);
+
+    expect(command).toMatch(/^ulimit -t 5 && ulimit -v \d+ && exec \/usr\/bin\/nsjail /);
+    expect(command).not.toMatch(/ulimit -\w+ [^&]*ulimit/);
+  });
+
+  it("is a command bash parses as the pipeline it looks like", () => {
+    // Runs the real shell against a harmless stand-in: if the structure is
+    // wrong, the final program does not execute and nothing is printed.
+    const command = buildSandboxCommand({
+      ...options,
+      nsjailBin: "/bin/echo",
+      tyrusBin: "unused",
+    });
+    const output = execFileSync("bash", ["-c", command], { encoding: "utf-8" });
+
+    expect(output).toContain("-Mo");
+    expect(output).toContain("--memory 256");
+    expect(output).toContain("/tmp/tyrus-playground-abc:/work");
+  });
+
+  it("gives the compiler enough address space to start", () => {
+    // 256 MB was not enough: the compiler died spawning its parser thread
+    // (EAGAIN) before reading a single line of source, so the jail rejected
+    // every program including a bare console.log.
+    const limit = Number(/ulimit -v (\d+)/.exec(buildSandboxCommand(options))?.[1]);
+
+    expect(limit).toBeGreaterThanOrEqual(512 * 1024);
+  });
+
+  it("does not cap processes per user, which would stop the jail forking", () => {
+    expect(buildSandboxCommand(options)).not.toContain("ulimit -u");
+  });
+
+  it("runs the compiler directly when nsjail is unavailable", () => {
+    const command = buildSandboxCommand({ ...options, useNsjail: false });
+
+    expect(command).toContain("exec /usr/local/bin/tyrus build --compile-target wasm --sandbox");
+    expect(command).not.toContain("nsjail");
   });
 });
