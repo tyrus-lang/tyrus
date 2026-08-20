@@ -2832,6 +2832,13 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
     assert!(native_exports()
         .iter()
         .any(|export| { export.name == "BoyerMooreInfo" && export.kind == SymbolKind::Interface }));
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "ahoCorasickInfo"),
+        Some("(text: string, patterns: string[]) => AhoCorasickInfo — multi-pattern automaton metrics")
+    );
+    assert!(native_exports().iter().any(|export| {
+        export.name == "AhoCorasickInfo" && export.kind == SymbolKind::Interface
+    }));
 }
 
 #[test]

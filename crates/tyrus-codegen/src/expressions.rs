@@ -6630,6 +6630,12 @@ impl<'ctx> Codegen<'ctx> {
                     tyrus_core::algorithm::BOYER_MOORE_INFO_TARGET => {
                         return self.emit_boyer_moore_info_call(args)
                     }
+                    tyrus_core::algorithm::AHO_CORASICK_INFO_TARGET => {
+                        return self.emit_aho_corasick_info_call(args)
+                    }
+                    tyrus_core::algorithm::LEVENSHTEIN_INFO_TARGET => {
+                        return self.emit_levenshtein_info_call(args)
+                    }
                     _ => {}
                 }
                 if let Some(result) = self.emit_cli_prompt(callee, args) {

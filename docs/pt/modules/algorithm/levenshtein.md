@@ -14,4 +14,10 @@ const distance: usize = levenshtein("kitten", "sitting");
 console.log(distance); // 3
 ```
 
+## Resultado de estudo
+
+<!-- @include: ../../../.fragments/modules/algorithm/levenshtein/study-result.md -->
+
+O resultado de estudo mantém a linha incremental usada pelo cálculo e informa suas dimensões e células avaliadas sem retornar uma matriz quadrática.
+
 O algoritmo executa em O(nm) e usa espaço auxiliar O(m).

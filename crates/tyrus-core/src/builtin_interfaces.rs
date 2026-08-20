@@ -475,6 +475,29 @@ pub fn boyer_moore_info_fields() -> Vec<Field> {
     ]);
     fields
 }
+pub fn aho_corasick_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("text", Type::Str),
+        readonly_field("patterns", Type::Array(Box::new(Type::Str))),
+        readonly_field(
+            "matches",
+            Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize]))),
+        ),
+        readonly_field("visitedStates", Type::Array(Box::new(Type::Usize))),
+        readonly_field("transitionCount", Type::Usize),
+        readonly_field("failureFollowCount", Type::Usize),
+    ]
+}
+pub fn edit_distance_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("left", Type::Str),
+        readonly_field("right", Type::Str),
+        readonly_field("distance", Type::Usize),
+        readonly_field("rowCount", Type::Usize),
+        readonly_field("columnCount", Type::Usize),
+        readonly_field("evaluatedCellCount", Type::Usize),
+    ]
+}
 pub fn edmonds_blossom_info_fields() -> Vec<Field> {
     let mut fields = matching_info_fields();
     fields.extend([
@@ -1044,6 +1067,8 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("ZAlgorithmInfo".to_string(), z_algorithm_info_fields());
     interfaces.insert("RabinKarpInfo".to_string(), rabin_karp_info_fields());
     interfaces.insert("BoyerMooreInfo".to_string(), boyer_moore_info_fields());
+    interfaces.insert("AhoCorasickInfo".to_string(), aho_corasick_info_fields());
+    interfaces.insert("EditDistanceInfo".to_string(), edit_distance_info_fields());
     interfaces.insert("EdmondsKarpInfo".to_string(), edmonds_karp_info_fields());
     interfaces.insert("DinicInfo".to_string(), dinic_info_fields());
     interfaces.insert("PushRelabelInfo".to_string(), push_relabel_info_fields());

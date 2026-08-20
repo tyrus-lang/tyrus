@@ -46,6 +46,24 @@ pub struct TyrusBoyerMooreInfo {
     pub bad_character_table: TyrusArray,
     pub applied_shifts: TyrusArray,
 }
+#[repr(C)]
+pub struct TyrusAhoCorasickInfo {
+    pub text: *mut c_char,
+    pub patterns: TyrusArray,
+    pub matches: TyrusArray,
+    pub visited_states: TyrusArray,
+    pub transition_count: usize,
+    pub failure_follow_count: usize,
+}
+#[repr(C)]
+pub struct TyrusEditDistanceInfo {
+    pub left: *mut c_char,
+    pub right: *mut c_char,
+    pub distance: usize,
+    pub row_count: usize,
+    pub column_count: usize,
+    pub evaluated_cell_count: usize,
+}
 
 use crate::TyrusArray;
 
@@ -99,6 +117,37 @@ unsafe fn write_pair_array(output: *mut TyrusArray, values: Vec<(usize, usize)>)
             capacity: values.capacity(),
         };
         std::mem::forget(values);
+        result
+    };
+}
+
+unsafe fn clone_string_array(output: *mut TyrusArray, values: &[*const c_char]) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    let mut copies = values
+        .iter()
+        .map(|value| {
+            if value.is_null() {
+                ptr::null_mut()
+            } else {
+                strdup(*value)
+            }
+        })
+        .collect::<Vec<*mut c_char>>();
+    *output = if copies.is_empty() {
+        TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        }
+    } else {
+        let result = TyrusArray {
+            data: copies.as_mut_ptr().cast(),
+            length: copies.len(),
+            capacity: copies.capacity(),
+        };
+        std::mem::forget(copies);
         result
     };
 }
@@ -330,6 +379,74 @@ fn aho_corasick(text: &[u8], patterns: &[Vec<u8>]) -> Vec<(usize, usize)> {
     matches
 }
 
+fn aho_corasick_info(
+    text: &[u8],
+    patterns: &[Vec<u8>],
+) -> (Vec<(usize, usize)>, Vec<usize>, usize, usize) {
+    let mut transitions = vec![HashMap::new()];
+    let mut outputs = vec![Vec::new()];
+    let mut lengths = Vec::with_capacity(patterns.len());
+    for (pattern_index, pattern) in patterns.iter().enumerate() {
+        lengths.push(pattern.len());
+        if pattern.is_empty() {
+            continue;
+        }
+        let mut node = 0;
+        for &byte in pattern {
+            let next = if let Some(&next) = transitions[node].get(&byte) {
+                next
+            } else {
+                let next = transitions.len();
+                transitions[node].insert(byte, next);
+                transitions.push(HashMap::new());
+                outputs.push(Vec::new());
+                next
+            };
+            node = next;
+        }
+        outputs[node].push(pattern_index);
+    }
+    let mut failure = vec![0; transitions.len()];
+    let mut queue = VecDeque::new();
+    for &child in transitions[0].values() {
+        queue.push_back(child);
+    }
+    while let Some(node) = queue.pop_front() {
+        let edges = transitions[node].clone();
+        for (byte, child) in edges {
+            let mut fallback = failure[node];
+            while fallback != 0 && !transitions[fallback].contains_key(&byte) {
+                fallback = failure[fallback];
+            }
+            if let Some(&next) = transitions[fallback].get(&byte) {
+                failure[child] = next;
+            }
+            let inherited = outputs[failure[child]].clone();
+            outputs[child].extend(inherited);
+            queue.push_back(child);
+        }
+    }
+    let mut node = 0;
+    let mut matches = Vec::new();
+    let mut visited_states = Vec::with_capacity(text.len());
+    let mut failure_follow_count = 0;
+    for (index, &byte) in text.iter().enumerate() {
+        while node != 0 && !transitions[node].contains_key(&byte) {
+            node = failure[node];
+            failure_follow_count += 1;
+        }
+        node = transitions[node].get(&byte).copied().unwrap_or(0);
+        visited_states.push(node);
+        for &pattern_index in &outputs[node] {
+            if lengths[pattern_index] > 0 {
+                matches.push((index, pattern_index));
+            }
+        }
+    }
+    matches.sort_unstable();
+    (matches, visited_states, text.len(), failure_follow_count)
+}
+
 fn levenshtein(a: &[u8], b: &[u8]) -> usize {
     let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, &left) in a.iter().enumerate() {
@@ -346,6 +463,26 @@ fn levenshtein(a: &[u8], b: &[u8]) -> usize {
         }
     }
     row[b.len()]
+}
+
+fn levenshtein_info(a: &[u8], b: &[u8]) -> (usize, usize) {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    let mut evaluated = 0;
+    for (i, &left) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, &right) in b.iter().enumerate() {
+            let old = row[j + 1];
+            evaluated += 1;
+            row[j + 1] = if left == right {
+                diagonal
+            } else {
+                1 + row[j].min(old).min(diagonal)
+            };
+            diagonal = old;
+        }
+    }
+    (row[b.len()], evaluated)
 }
 
 unsafe fn string_parts(data: *const c_char, length: usize) -> Option<&'static [u8]> {
@@ -601,8 +738,11 @@ pub unsafe extern "C" fn tyrus_algorithm_aho_corasick(
     if patterns.length > 0 && patterns.data.is_null() {
         return;
     }
-    let pointers =
-        std::slice::from_raw_parts(patterns.data.cast::<*const c_char>(), patterns.length);
+    let pointers = if patterns.length == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(patterns.data.cast::<*const c_char>(), patterns.length)
+    };
     let pattern_values = pointers
         .iter()
         .map(|pattern| {
@@ -614,6 +754,66 @@ pub unsafe extern "C" fn tyrus_algorithm_aho_corasick(
         })
         .collect::<Vec<_>>();
     write_pair_array(output, aho_corasick(text, &pattern_values));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_aho_corasick_info(
+    text: *const c_char,
+    text_len: usize,
+    patterns: *const TyrusArray,
+    output: *mut TyrusAhoCorasickInfo,
+) {
+    let (Some(text_bytes), Some(patterns), Some(output)) =
+        (bytes(text, text_len), patterns.as_ref(), output.as_mut())
+    else {
+        return;
+    };
+    if patterns.length > 0 && patterns.data.is_null() {
+        return;
+    }
+    let pointers = if patterns.length == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(patterns.data.cast::<*const c_char>(), patterns.length)
+    };
+    let pattern_values = pointers
+        .iter()
+        .map(|pattern| {
+            if pattern.is_null() {
+                Vec::new()
+            } else {
+                std::ffi::CStr::from_ptr(*pattern).to_bytes().to_vec()
+            }
+        })
+        .collect::<Vec<_>>();
+    let (matches, visited_states, transition_count, failure_follow_count) =
+        aho_corasick_info(text_bytes, &pattern_values);
+    let mut patterns_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut matches_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut states_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    clone_string_array(&mut patterns_out, pointers);
+    write_pair_array(&mut matches_out, matches);
+    write_usize_array(&mut states_out, visited_states);
+    *output = TyrusAhoCorasickInfo {
+        text: strdup(text),
+        patterns: patterns_out,
+        matches: matches_out,
+        visited_states: states_out,
+        transition_count,
+        failure_follow_count,
+    };
 }
 
 #[no_mangle]
@@ -633,6 +833,32 @@ pub unsafe extern "C" fn tyrus_algorithm_levenshtein(
     };
     *output = levenshtein(a, b);
     1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_levenshtein_info(
+    left: *const c_char,
+    left_len: usize,
+    right: *const c_char,
+    right_len: usize,
+    output: *mut TyrusEditDistanceInfo,
+) {
+    let (Some(left_bytes), Some(right_bytes), Some(output)) = (
+        bytes(left, left_len),
+        bytes(right, right_len),
+        output.as_mut(),
+    ) else {
+        return;
+    };
+    let (distance, evaluated_cell_count) = levenshtein_info(left_bytes, right_bytes);
+    *output = TyrusEditDistanceInfo {
+        left: strdup(left),
+        right: strdup(right),
+        distance,
+        row_count: left_len + 1,
+        column_count: right_len + 1,
+        evaluated_cell_count,
+    };
 }
 
 #[cfg(test)]
@@ -663,9 +889,24 @@ mod tests {
     }
 
     #[test]
+    fn aho_corasick_info_records_states_transitions_and_failures() {
+        let (matches, states, transitions, failures) =
+            aho_corasick_info(b"ababa", &[b"aba".to_vec(), b"ba".to_vec()]);
+        assert_eq!(matches, vec![(2, 0), (2, 1), (4, 0), (4, 1)]);
+        assert_eq!(states, vec![1, 2, 3, 2, 3]);
+        assert_eq!(transitions, 5);
+        assert_eq!(failures, 2);
+    }
+
+    #[test]
     fn levenshtein_covers_empty_and_unicode_bytes() {
         assert_eq!(levenshtein(b"kitten", b"sitting"), 3);
         assert_eq!(levenshtein(b"", b"abc"), 3);
         assert_eq!(levenshtein("café".as_bytes(), "cafe".as_bytes()), 2);
+    }
+
+    #[test]
+    fn levenshtein_info_reports_matrix_shape_without_retaining_it() {
+        assert_eq!(levenshtein_info(b"kitten", b"sitting"), (3, 42));
     }
 }

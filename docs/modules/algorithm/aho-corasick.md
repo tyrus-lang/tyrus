@@ -14,4 +14,10 @@ const matches: [usize, usize][] = ahoCorasick("ababa", ["aba", "ba"]);
 console.log(matches[0][0], matches[0][1]); // 2 0
 ```
 
+## Study result
+
+<!-- @include: ../../.fragments/modules/algorithm/aho-corasick/study-result.md -->
+
+The study result stores one automaton state per input byte. Its additional storage is O(n + p), where `n` is the text length and `p` is the total pattern length.
+
 The automaton runs in O(text length + total pattern length + number of matches) time and uses O(total pattern length) auxiliary space.

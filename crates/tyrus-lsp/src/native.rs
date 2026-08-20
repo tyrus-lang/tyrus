@@ -937,6 +937,10 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "RabinKarpInfo") => Some("interface RabinKarpInfo extends StringSearchInfo"),
         ("tyrus:algorithm", "boyerMooreInfo") => Some("(text: string, pattern: string) => BoyerMooreInfo — bad-character search metrics"),
         ("tyrus:algorithm", "BoyerMooreInfo") => Some("interface BoyerMooreInfo extends StringSearchInfo"),
+        ("tyrus:algorithm", "ahoCorasickInfo") => Some("(text: string, patterns: string[]) => AhoCorasickInfo — multi-pattern automaton metrics"),
+        ("tyrus:algorithm", "AhoCorasickInfo") => Some("interface AhoCorasickInfo"),
+        ("tyrus:algorithm", "levenshteinInfo") => Some("(left: string, right: string) => EditDistanceInfo — edit-distance metrics"),
+        ("tyrus:algorithm", "EditDistanceInfo") => Some("interface EditDistanceInfo"),
         _ => None,
     }
 }
@@ -1089,6 +1093,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "edmondsBlossomInfo") => &["adj"][..],
         ("tyrus:algorithm", "hungarianInfo") => &["costMatrix"][..],
         ("tyrus:algorithm", "boyerMooreInfo") => &["text", "pattern"][..],
+        ("tyrus:algorithm", "ahoCorasickInfo") => &["text", "patterns"][..],
+        ("tyrus:algorithm", "levenshteinInfo") => &["left", "right"][..],
         (
             "tyrus:algorithm",
             "ShortestPathInfo" | "DijkstraInfo" | "AStarInfo" | "BellmanFordInfo" | "SpfaInfo"
@@ -1108,7 +1114,9 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             | "EulerianInfo"
             | "FleuryEulerianInfo"
             | "HierholzerEulerianInfo"
-            | "BoyerMooreInfo",
+            | "BoyerMooreInfo"
+            | "AhoCorasickInfo"
+            | "EditDistanceInfo",
         ) => &[][..],
         _ => return None,
     };
@@ -1254,6 +1262,8 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:algorithm", "fleuryEulerianInfo") => Some("const info: FleuryEulerianInfo = fleuryEulerianInfo([[1, 2], [0, 2], [0, 1]]);".to_string()),
         ("tyrus:algorithm", "hierholzerEulerianInfo") => Some("const info: HierholzerEulerianInfo = hierholzerEulerianInfo([[1, 2], [0, 2], [0, 1]]);".to_string()),
         ("tyrus:algorithm", "boyerMooreInfo") => Some("const info: BoyerMooreInfo = boyerMooreInfo(\"ababa\", \"aba\");".to_string()),
+        ("tyrus:algorithm", "ahoCorasickInfo") => Some("const info: AhoCorasickInfo = ahoCorasickInfo(\"ababa\", [\"aba\", \"ba\"]);".to_string()),
+        ("tyrus:algorithm", "levenshteinInfo") => Some("const info: EditDistanceInfo = levenshteinInfo(\"kitten\", \"sitting\");".to_string()),
         _ => None,
     }
 }
@@ -1801,6 +1811,10 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "HierholzerEulerianInfo"),
         ("tyrus:algorithm", "boyerMooreInfo"),
         ("tyrus:algorithm", "BoyerMooreInfo"),
+        ("tyrus:algorithm", "ahoCorasickInfo"),
+        ("tyrus:algorithm", "AhoCorasickInfo"),
+        ("tyrus:algorithm", "levenshteinInfo"),
+        ("tyrus:algorithm", "EditDistanceInfo"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -1839,7 +1853,9 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 | "EulerianInfo"
                 | "FleuryEulerianInfo"
                 | "HierholzerEulerianInfo"
-                | "BoyerMooreInfo",
+                | "BoyerMooreInfo"
+                | "AhoCorasickInfo"
+                | "EditDistanceInfo",
             ) => SymbolKind::Interface,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias
