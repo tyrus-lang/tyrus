@@ -1513,6 +1513,12 @@ async function main(): Promise<void> {
         !build.status.success(),
         "expected a compile error for a non-async task passed to `spawn`"
     );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-spawn-non-async") || stderr.contains("tasks-spawn-non-async"),
+        "expected `tasks-spawn-non-async` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
 }
 
 #[test]
@@ -1524,7 +1530,7 @@ async function main(): Promise<void> {
     const handle = spawn(async (): Promise<i32> => {
         return 42;
     });
-    handle.abort();
+    handle.cancel();
 }
 "#,
     );
@@ -1540,6 +1546,166 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
     );
+}
+
+#[test]
+fn join_handle_abort_cancels_the_task_before_it_completes() {
+    let project = AsyncProject::new(
+        r#"import { spawn, sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const handle = spawn(async (): Promise<i32> => {
+        await sleep(2000);
+        return 42;
+    });
+    handle.abort();
+    try {
+        const value = await handle.join();
+        console.log(value);
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let started = std::time::Instant::now();
+    let output = project.run();
+    let elapsed = started.elapsed();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Aborted by caller\n"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_millis(1000),
+        "abort() did not cancel the 2s sleep before it completed: took {elapsed:?}"
+    );
+}
+
+#[test]
+fn rejects_awaiting_spawn_directly_without_holding_the_join_handle() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const value = await spawn(async (): Promise<i32> => {
+        return 42;
+    });
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for `await spawn(...)` directly"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-await-spawn-immediately")
+            || stderr.contains("tasks-await-spawn-immediately"),
+        "expected `tasks-await-spawn-immediately` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn rejects_awaiting_spawn_join_chained_in_the_same_expression() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const value = await spawn(async (): Promise<i32> => {
+        return 42;
+    }).join();
+    console.log(value);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for `await spawn(...).join()` chained in one expression"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-await-spawn-immediately")
+            || stderr.contains("tasks-await-spawn-immediately"),
+        "expected `tasks-await-spawn-immediately` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn rejects_a_discarded_join_handle_the_same_way_as_a_discarded_promise() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    spawn(async (): Promise<i32> => {
+        return 42;
+    });
+    console.log("done");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for a discarded `JoinHandle<T>`"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("async-unused-promise") || stderr.contains("async-unused-promise"),
+        "expected `async-unused-promise` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn spawn_propagates_a_thrown_task_error_through_join() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const handle = spawn(async (): Promise<i32> throws string => {
+        throw "task failed";
+    });
+    try {
+        const value = await handle.join();
+        console.log(value);
+    } catch (error: string) {
+        console.log(error);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "task failed\n");
 }
 
 #[test]

@@ -3626,6 +3626,20 @@ impl TypeChecker {
                             expr.span,
                         );
                     }
+                    // A discarded `JoinHandle<T>` has the same failure shape as
+                    // a discarded `Promise<T>`, plus one more: the caller also
+                    // loses the only way to observe whether the spawned task
+                    // panicked or its Promise rejected, since that only
+                    // surfaces through `handle.join()`.
+                    if matches!(value, ValueType::Known(ref ty) if join_handle_payload(ty).is_some())
+                    {
+                        self.error_at(
+                            "async-unused-promise",
+                            "unused `JoinHandle<T>` may let asynchronous work outlive the program boundary, and its result or rejection will never be observed"
+                                .to_string(),
+                            expr.span,
+                        );
+                    }
                 }
             }
             StmtKind::Switch {
@@ -5263,7 +5277,35 @@ impl TypeChecker {
                         Some("await"),
                     );
                 }
+                let awaits_spawn_directly = self.is_spawn_task_call(inner);
+                let awaits_spawn_join_chain = matches!(
+                    inner.kind(),
+                    ExprKind::MethodCall { object, method, .. }
+                        if method == "join" && self.is_spawn_task_call(object)
+                );
                 let actual = self.check_expr(inner);
+                if awaits_spawn_directly {
+                    self.error_at_with_help(
+                        "tasks-await-spawn-immediately",
+                        "awaiting `spawn(...)` directly defeats the purpose of running it in the background".to_string(),
+                        inner.span,
+                        vec!["call the task function directly instead of `spawn(...)`, or store the `JoinHandle` and `await` its `.join()` later".to_string()],
+                    );
+                    return ValueType::Error;
+                }
+                if awaits_spawn_join_chain {
+                    self.error_at_with_help(
+                        "tasks-await-spawn-immediately",
+                        "awaiting `spawn(...).join()` in the same expression defeats the purpose of running it in the background".to_string(),
+                        inner.span,
+                        vec!["store the `JoinHandle` in a variable, do other work, then `await` its `.join()`".to_string()],
+                    );
+                    // Falls through to the normal unwrapping below instead of
+                    // returning early: `actual` here is `Promise<T>` (the
+                    // `.join()` call's own return type), and `await` still
+                    // has to peel it down to `T`, exactly as it would for any
+                    // other `Promise<T>` — the diagnostic just rides along.
+                }
                 match actual {
                     ValueType::Known(ty) => match promise_payload(&ty) {
                         Some(payload) => ValueType::Known(payload.clone()),
@@ -5815,6 +5857,32 @@ impl TypeChecker {
                     ),
                     Some(callee),
                 );
+            }
+            if is_spawn_shaped(&type_params, &params, &ret) {
+                if let Some(task) = args.first() {
+                    if let ExprKind::ArrowFn {
+                        is_async: false, ..
+                    } = task.kind()
+                    {
+                        // Checked without the raw generic parameter type: it
+                        // still contains the unsubstituted `Type::Generic("T")`
+                        // placeholder at this point (substitution happens
+                        // further down, after this early return), and letting
+                        // that leak into `check_expr_with_expected` produces
+                        // confusing cascading errors ("cannot find type `T`")
+                        // instead of just this one clear diagnostic.
+                        self.check_expr_with_expected(task, None);
+                        self.error_at_with_help(
+                            "tasks-spawn-non-async",
+                            "the task passed to `spawn` must be an `async` function".to_string(),
+                            task.span,
+                            vec![
+                                "mark the function `async`, e.g. `async () => { ... }`".to_string()
+                            ],
+                        );
+                        return ValueType::Error;
+                    }
+                }
             }
             // `check_expr` refuses arrow-fn literals outright (they are
             // checked contextually); a native generic function whose
@@ -8510,6 +8578,7 @@ impl TypeChecker {
         }
         match method {
             "join" => ValueType::Known(promise_of(payload.clone())),
+            "abort" => ValueType::Known(Type::Void),
             _ => {
                 self.error(
                     "E0599",
@@ -10327,6 +10396,26 @@ impl TypeChecker {
             }
         }
         true
+    }
+
+    /// Whether `expr` is a call to a `spawn`-shaped generic function (see
+    /// `is_spawn_shaped`) — used to flag `await spawn(...)` and `await
+    /// spawn(...).join()` as `tasks-await-spawn-immediately`. A read-only
+    /// `lookup`, not `read_symbol`: this only peeks at the callee's type to
+    /// classify the call shape, and must not report an unrelated
+    /// undeclared-identifier error as a side effect if the name happens not
+    /// to resolve.
+    fn is_spawn_task_call(&self, expr: &Expr) -> bool {
+        let ExprKind::FnCall { callee, .. } = expr.kind() else {
+            return false;
+        };
+        self.lookup(callee).is_some_and(|symbol| {
+            matches!(
+                &symbol.ty,
+                ValueType::Known(Type::GenericFunction { type_params, params, ret })
+                    if is_spawn_shaped(type_params, params, ret)
+            )
+        })
     }
 
     /// The single type `expr` throws, for `assertThrows`. Reports the reason
@@ -14959,6 +15048,49 @@ fn join_handle_payload(ty: &Type) -> Option<&Type> {
         Type::Apply { name, args } if name == "JoinHandle" && args.len() == 1 => args.first(),
         _ => None,
     }
+}
+
+/// Whether `(type_params, params, ret)` has exactly `spawn`'s shape:
+/// `<T>(task: () => Promise<T>): JoinHandle<T>`. There is no symbol-table
+/// provenance linking a call site back to the specific native `tyrus:tasks`
+/// export it imported (`Symbol` only carries a `ValueType`, not an import
+/// source) — and an aliased import (`import { spawn as launch }`) means the
+/// callee name at the call site is not reliably `"spawn"` either — so a
+/// structural match on the generic function's signature is what identifies
+/// "this call is spawning a task" for the `tasks-spawn-non-async` and
+/// `tasks-await-spawn-immediately` diagnostics below.
+fn is_spawn_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
+    let [crate::ast::TypeParam {
+        name: type_param, ..
+    }] = type_params
+    else {
+        return false;
+    };
+    let [Type::Function {
+        params: task_params,
+        ret: task_ret,
+    }] = params
+    else {
+        return false;
+    };
+    if !task_params.is_empty() {
+        return false;
+    }
+    let task_returns_promise_of_t = matches!(
+        task_ret.as_ref(),
+        Type::Apply { name, args }
+            if name == "Promise"
+                && args.len() == 1
+                && matches!(&args[0], Type::Generic(name) if name == type_param)
+    );
+    let returns_join_handle_of_t = matches!(
+        ret,
+        Type::Apply { name, args }
+            if name == "JoinHandle"
+                && args.len() == 1
+                && matches!(&args[0], Type::Generic(name) if name == type_param)
+    );
+    task_returns_promise_of_t && returns_join_handle_of_t
 }
 
 fn function_return_type(value: ValueType) -> Option<Type> {

@@ -1542,18 +1542,41 @@ impl<'ctx> Codegen<'ctx> {
         if name != "JoinHandle" || handle_args.len() != 1 {
             return None;
         }
-        if method != "join" {
+        if !matches!(method, "join" | "abort") {
             return Some(Err(format!("error: unknown JoinHandle method `{method}`")));
         }
         if !args.is_empty() {
             return Some(Err(format!(
-                "error: `JoinHandle.join` expects 0 arguments, found {}",
+                "error: `JoinHandle.{method}` expects 0 arguments, found {}",
                 args.len()
             )));
         }
         Some((|| {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let source = self.emit_expr(object)?.into_pointer_value();
+            if method == "abort" {
+                // Reuses the cooperative-cancellation primitive `cancel`
+                // already built for `tyrus:tasks` in Fase 2 instead of a
+                // second cancellation mechanism: `JoinHandle<T>` is the same
+                // `*mut TyrusPromise` a plain `Promise<T>` is, so the exact
+                // same `tyrus_tasks_cancel` runtime call applies. Unlike
+                // `.join()`, `abort()` does not consume the handle — the
+                // caller keeps `handle` and may still `await handle.join()`
+                // afterward to observe the cancellation, mirroring how
+                // `cancel(promise, reason)` never frees `promise` either.
+                let reason = self
+                    .const_string_abi("Aborted by caller", "join_handle.abort.reason")
+                    .into_struct_value();
+                let cancel = self.declare_libc_fn(
+                    "tyrus_tasks_cancel",
+                    &[pointer.into(), self.string_abi_type()],
+                    Some(self.context.i32_type().into()),
+                );
+                self.builder
+                    .build_call(cancel, &[source.into(), reason.into()], "join_handle.abort")
+                    .unwrap();
+                return Ok(self.context.i32_type().const_zero().into());
+            }
             let retain = self.declare_libc_fn(
                 "tyrus_promise_retain",
                 &[pointer.into()],

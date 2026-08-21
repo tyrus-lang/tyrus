@@ -688,20 +688,26 @@ pub(super) fn promise_completion_items(payload: &Type) -> Vec<CompletionItem> {
 }
 
 pub(super) fn join_handle_completion_items(payload: &Type) -> Vec<CompletionItem> {
-    [(
-        "join",
-        format!("() => Promise<{payload}>"),
-        "join()",
-    )]
+    [
+        (
+            "join",
+            format!("() => Promise<{payload}>"),
+            "join()",
+            "Resolves to the task's result once it completes. Does not consume the handle: `abort()` may still be called, or `join()` awaited again.",
+        ),
+        (
+            "abort",
+            "() => void".to_string(),
+            "abort()",
+            "Cooperatively cancels the task, reusing `tyrus:tasks.cancel`'s mechanism. Does not consume the handle — `join()` afterward observes the cancellation through its rejection.",
+        ),
+    ]
     .into_iter()
-    .map(|(label, detail, insert_text)| CompletionItem {
+    .map(|(label, detail, insert_text, documentation)| CompletionItem {
         label: label.to_string(),
         kind: Some(CompletionItemKind::METHOD),
         detail: Some(detail),
-        documentation: Some(Documentation::String(
-            "Retained handle to a task started by `spawn`. Resolves to the task's `Promise<T>` once awaited."
-                .to_string(),
-        )),
+        documentation: Some(Documentation::String(documentation.to_string())),
         insert_text: Some(insert_text.to_string()),
         insert_text_format: Some(InsertTextFormat::SNIPPET),
         sort_text: Some(format!("0_join_handle_instance_{label}")),

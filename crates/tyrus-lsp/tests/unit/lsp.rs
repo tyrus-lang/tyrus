@@ -2482,11 +2482,13 @@ fn tasks_spawn_native_metadata_exposes_generic_join_handle_signature() {
 }
 
 #[test]
-fn join_handle_completion_exposes_join_returning_the_awaited_payload() {
+fn join_handle_completion_exposes_join_and_abort() {
     let items = crate::completion::join_handle_completion_items(&Type::I32);
-    assert_eq!(items.len(), 1);
+    assert_eq!(items.len(), 2);
     assert_eq!(items[0].label, "join");
     assert_eq!(items[0].detail.as_deref(), Some("() => Promise<i32>"));
+    assert_eq!(items[1].label, "abort");
+    assert_eq!(items[1].detail.as_deref(), Some("() => void"));
 }
 
 #[test]
