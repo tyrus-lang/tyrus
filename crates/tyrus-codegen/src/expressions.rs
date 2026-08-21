@@ -2837,6 +2837,210 @@ impl<'ctx> Codegen<'ctx> {
                             .build_load(pair_type, out, "channel.pair.value")
                             .map_err(|error| error.to_string())?);
                     }
+                    "__tyrus_tasks_joinAll" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let Some(values) = args.first() else {
+                            return Err("error: `joinAll` expects an array".to_string());
+                        };
+                        let payload = type_args.first().cloned().or_else(|| {
+                            let Type::Array(element) = self.expr_type_hint(values)? else {
+                                return None;
+                            };
+                            crate::core::join_handle_payload(&element).cloned()
+                        });
+                        let payload = payload.ok_or_else(|| {
+                            "error: cannot infer `joinAll` payload type".to_string()
+                        })?;
+                        let (element_size, _) = self.type_layout(&payload);
+                        if element_size == 0 {
+                            return Err(format!(
+                                "error: `joinAll` payload `{payload}` has no native size"
+                            ));
+                        }
+                        if !payload.is_copy() && !self.async_owned_value_supported(&payload) {
+                            return Err(format!(
+                                "error: `joinAll` payload `{payload}` is not supported by native code generation"
+                            ));
+                        }
+                        let array = self.emit_expr(values)?.into_struct_value();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "join_all.inputs.data")
+                            .unwrap();
+                        let len = self
+                            .builder
+                            .build_extract_value(array, 1, "join_all.inputs.len")
+                            .unwrap();
+                        let drop_array = self.emit_promise_all_array_drop(&payload)?;
+                        let combinator = self.declare_libc_fn(
+                            "tyrus_promise_all_typed",
+                            &[
+                                pointer.into(),
+                                self.usize_type().into(),
+                                self.usize_type().into(),
+                                pointer.into(),
+                            ],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                combinator,
+                                &[
+                                    data.into(),
+                                    len.into(),
+                                    self.usize_type()
+                                        .const_int(element_size as u64, false)
+                                        .into(),
+                                    drop_array.as_global_value().as_pointer_value().into(),
+                                ],
+                                "tasks.join_all",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        if let ExprKind::ArrayLit(elements) = values.kind() {
+                            let promise_free =
+                                self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+                            for (index, element) in elements.iter().enumerate() {
+                                let is_owned_ident = matches!(element.kind(), ExprKind::Ident(_))
+                                    && self
+                                        .expr_type_hint(element)
+                                        .map(|ty| self.resolve_type(&ty))
+                                        .is_some_and(|ty| {
+                                            matches!(
+                                                transparent_codegen_type(&ty),
+                                                Type::Apply { name, args }
+                                                    if name == "JoinHandle" && args.len() == 1
+                                            )
+                                        });
+                                if !self.owned_join_handle_expression(element) && !is_owned_ident {
+                                    continue;
+                                }
+                                let element_pointer = unsafe {
+                                    self.builder
+                                        .build_gep(
+                                            pointer,
+                                            data.into_pointer_value(),
+                                            &[self.usize_type().const_int(index as u64, false)],
+                                            "join_all.input.owned",
+                                        )
+                                        .unwrap()
+                                };
+                                let promise = self
+                                    .builder
+                                    .build_load(pointer, element_pointer, "join_all.input.release")
+                                    .unwrap();
+                                self.builder
+                                    .build_call(promise_free, &[promise.into()], "")
+                                    .unwrap();
+                            }
+                            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                            self.builder.build_call(free, &[data.into()], "").unwrap();
+                        }
+                        return Ok(result);
+                    }
+                    "__tyrus_tasks_race" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let Some(values) = args.first() else {
+                            return Err("error: `race` expects an array".to_string());
+                        };
+                        let array = self.emit_expr(values)?.into_struct_value();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "tasks.race.inputs.data")
+                            .unwrap();
+                        let len = self
+                            .builder
+                            .build_extract_value(array, 1, "tasks.race.inputs.len")
+                            .unwrap();
+                        let combinator = self.declare_libc_fn(
+                            "tyrus_tasks_race",
+                            &[pointer.into(), self.usize_type().into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(combinator, &[data.into(), len.into()], "tasks.race")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        if let ExprKind::ArrayLit(elements) = values.kind() {
+                            let promise_free =
+                                self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+                            for (index, element) in elements.iter().enumerate() {
+                                let is_owned_ident = matches!(element.kind(), ExprKind::Ident(_))
+                                    && self
+                                        .expr_type_hint(element)
+                                        .map(|ty| self.resolve_type(&ty))
+                                        .is_some_and(|ty| {
+                                            matches!(
+                                                transparent_codegen_type(&ty),
+                                                Type::Apply { name, args }
+                                                    if name == "JoinHandle" && args.len() == 1
+                                            )
+                                        });
+                                if !self.owned_join_handle_expression(element) && !is_owned_ident {
+                                    continue;
+                                }
+                                let element_pointer = unsafe {
+                                    self.builder
+                                        .build_gep(
+                                            pointer,
+                                            data.into_pointer_value(),
+                                            &[self.usize_type().const_int(index as u64, false)],
+                                            "tasks.race.input.owned",
+                                        )
+                                        .unwrap()
+                                };
+                                let promise = self
+                                    .builder
+                                    .build_load(
+                                        pointer,
+                                        element_pointer,
+                                        "tasks.race.input.release",
+                                    )
+                                    .unwrap();
+                                self.builder
+                                    .build_call(promise_free, &[promise.into()], "")
+                                    .unwrap();
+                            }
+                            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                            self.builder.build_call(free, &[data.into()], "").unwrap();
+                        }
+                        return Ok(result);
+                    }
+                    "__tyrus_tasks_timeout" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `timeout` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let ms = self.emit_expr_as(&args[0], &Type::U64)?;
+                        let task = self.emit_expr(&args[1])?;
+                        let combinator = self.declare_libc_fn(
+                            "tyrus_tasks_timeout",
+                            &[self.context.i64_type().into(), pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(combinator, &[ms.into(), task.into()], "tasks.timeout")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        if self.owned_promise_expression(&args[1]) {
+                            let free =
+                                self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+                            self.builder.build_call(free, &[task.into()], "").unwrap();
+                        }
+                        return Ok(result);
+                    }
                     "__tyrus_net_resolve" => {
                         if !(args.len() == 1 || args.len() == 2) {
                             return Err(format!(
@@ -12011,6 +12215,70 @@ impl<'ctx> Codegen<'ctx> {
                                     args: vec![payload.clone()],
                                 },
                             ])
+                        })
+                })
+                .or_else(|| {
+                    (callee == tyrus_core::tasks::JOIN_ALL_TARGET)
+                        .then(|| {
+                            type_args.first().cloned().or_else(|| {
+                                args.first()
+                                    .and_then(|handles| self.expr_type_hint(handles))
+                                    .and_then(|iterable| {
+                                        match transparent_codegen_type(&iterable) {
+                                            Type::Array(element) => {
+                                                crate::core::join_handle_payload(element).cloned()
+                                            }
+                                            _ => None,
+                                        }
+                                    })
+                            })
+                        })
+                        .flatten()
+                        .map(|payload| Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![Type::Array(Box::new(payload))],
+                        })
+                })
+                .or_else(|| {
+                    (callee == tyrus_core::tasks::RACE_TARGET)
+                        .then(|| {
+                            type_args.first().cloned().or_else(|| {
+                                args.first()
+                                    .and_then(|handles| self.expr_type_hint(handles))
+                                    .and_then(|iterable| {
+                                        match transparent_codegen_type(&iterable) {
+                                            Type::Array(element) => {
+                                                crate::core::join_handle_payload(element).cloned()
+                                            }
+                                            _ => None,
+                                        }
+                                    })
+                            })
+                        })
+                        .flatten()
+                        .map(|payload| Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![payload],
+                        })
+                })
+                .or_else(|| {
+                    (callee == tyrus_core::tasks::TIMEOUT_TARGET)
+                        .then(|| {
+                            type_args.first().cloned().or_else(|| {
+                                args.get(1)
+                                    .and_then(|task| self.expr_type_hint(task))
+                                    .and_then(|promise| {
+                                        crate::core::promise_payload_type(transparent_codegen_type(
+                                            &promise,
+                                        ))
+                                        .cloned()
+                                    })
+                            })
+                        })
+                        .flatten()
+                        .map(|payload| Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![payload],
                         })
                 })
                 .or_else(|| self.algorithm_constructor_type(callee, type_args))

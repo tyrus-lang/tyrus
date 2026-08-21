@@ -6,6 +6,9 @@ pub const CANCEL_TARGET: &str = "__tyrus_tasks_cancel";
 pub const SLEEP_TARGET: &str = "__tyrus_tasks_sleep";
 pub const SPAWN_TARGET: &str = "__tyrus_tasks_spawn";
 pub const CHANNEL_TARGET: &str = "__tyrus_tasks_channel";
+pub const JOIN_ALL_TARGET: &str = "__tyrus_tasks_joinAll";
+pub const RACE_TARGET: &str = "__tyrus_tasks_race";
+pub const TIMEOUT_TARGET: &str = "__tyrus_tasks_timeout";
 
 pub fn cancel_type() -> Type {
     Type::GenericFunction {
@@ -49,6 +52,60 @@ pub fn spawn_type() -> Type {
         }],
         ret: Box::new(Type::Apply {
             name: "JoinHandle".to_string(),
+            args: vec![Type::Generic("T".to_string())],
+        }),
+    }
+}
+
+pub fn join_all_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Array(Box::new(Type::Apply {
+            name: "JoinHandle".to_string(),
+            args: vec![Type::Generic("T".to_string())],
+        }))],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Array(Box::new(Type::Generic("T".to_string())))],
+        }),
+    }
+}
+
+pub fn race_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Array(Box::new(Type::Apply {
+            name: "JoinHandle".to_string(),
+            args: vec![Type::Generic("T".to_string())],
+        }))],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Generic("T".to_string())],
+        }),
+    }
+}
+
+pub fn timeout_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![
+            Type::U64,
+            Type::Apply {
+                name: "Promise".to_string(),
+                args: vec![Type::Generic("T".to_string())],
+            },
+        ],
+        ret: Box::new(Type::Apply {
+            name: "Promise".to_string(),
             args: vec![Type::Generic("T".to_string())],
         }),
     }

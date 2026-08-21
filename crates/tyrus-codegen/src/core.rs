@@ -16705,8 +16705,15 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Array(_) | Type::Optional(_) | Type::Named(_) | Type::Object(_) => {
                 let drop_payload = self.emit_async_object_payload_drop(value_type).unwrap();
+                // `_owned`, not the plain `tyrus_promise_fulfill`: a task
+                // cancelled at the exact moment it settles (`race`/`timeout`
+                // cancelling the loser right as it finishes, confirmed with
+                // valgrind) makes `fulfill` a no-op — the promise is no
+                // longer `Pending` — and the box built just above it would
+                // otherwise never be freed. `_owned` frees it itself whenever
+                // the transition does not go through.
                 let fulfill = self.declare_libc_fn(
-                    "tyrus_promise_fulfill",
+                    "tyrus_promise_fulfill_owned",
                     &[pointer.into(), pointer.into(), pointer.into()],
                     Some(self.context.i32_type().into()),
                 );
@@ -16730,7 +16737,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
         let fulfill = self.declare_libc_fn(
-            "tyrus_promise_fulfill",
+            "tyrus_promise_fulfill_owned",
             &[pointer.into(), pointer.into(), pointer.into()],
             Some(self.context.i32_type().into()),
         );
@@ -18776,6 +18783,13 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
 pub(crate) fn promise_payload_type(ty: &Type) -> Option<&Type> {
     match ty {
         Type::Apply { name, args } if name == "Promise" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+pub(crate) fn join_handle_payload(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Apply { name, args } if name == "JoinHandle" && args.len() == 1 => args.first(),
         _ => None,
     }
 }

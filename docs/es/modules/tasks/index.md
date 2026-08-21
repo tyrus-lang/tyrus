@@ -30,3 +30,21 @@ Importa utilidades de tareas async desde `tyrus:tasks`.
 `channel<T>(capacity?: usize): [Sender<T>, Receiver<T>]` crea un canal tipado y retorna sus dos extremos propios (owned). `Sender<T>.send(value: T): Promise<void>` y `Receiver<T>.recv(): Promise<T?>` mueven valores entre tareas concurrentes; `trySend`/`tryRecv` son sus contrapartes sin espera, y `Receiver<T>.close(): void` cierra el canal. Al igual que `Promise<T>` y `JoinHandle<T>`, `Sender<T>`/`Receiver<T>` son tipos nativos y nunca necesitan importarse.
 
 <!-- @include: ../../../.fragments/modules/tasks/channel.md -->
+
+## `joinAll`
+
+`joinAll<T>(handles: JoinHandle<T>[]): Promise<T[]>` espera a que cada handle de un array se asiente, resolviéndose a sus resultados en el mismo orden en que se pasaron los handles, o rechazándose con el primer rechazo que observa.
+
+<!-- @include: ../../../.fragments/modules/tasks/join-all.md -->
+
+## `race`
+
+`race<T>(handles: JoinHandle<T>[]): Promise<T>` resuelve o rechaza con el handle que se asienta primero, cancelando cooperativamente todos los demás a través del mismo mecanismo de `cancel`/`JoinHandle<T>.abort()`.
+
+<!-- @include: ../../../.fragments/modules/tasks/race.md -->
+
+## `timeout`
+
+`timeout<T>(ms: u64, task: Promise<T>): Promise<T>` corre `task` contra un plazo de `ms` milisegundos — adoptando el resultado de `task` si se asienta primero, o rechazándose y cancelando `task` cooperativamente si el plazo se agota primero.
+
+<!-- @include: ../../../.fragments/modules/tasks/timeout.md -->

@@ -5989,6 +5989,26 @@ impl TypeChecker {
                     }
                 }
             }
+            if is_join_handle_array_consuming_shaped(&type_params, &params) {
+                if let Some(ExprKind::ArrayLit(elements)) = args.first().map(Expr::kind) {
+                    for element in elements {
+                        let ExprKind::Ident(name) = element.kind() else {
+                            continue;
+                        };
+                        if self.is_join_handle_consumed(name) {
+                            self.error_at(
+                                "tasks-join-handle-already-consumed",
+                                format!(
+                                    "`{name}` was already consumed by an earlier `.join()`, `joinAll`, or `race`; a `JoinHandle<T>` can only be consumed once"
+                                ),
+                                element.span,
+                            );
+                        } else {
+                            self.mark_join_handle_consumed(name);
+                        }
+                    }
+                }
+            }
             let return_type = substitute_generics(&ret, &substitutions);
             return ValueType::Known(self.resolve_type_annotation(&return_type));
         }
@@ -15341,6 +15361,34 @@ fn is_channel_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret
                         if name == "Receiver" && args.len() == 1
                             && matches!(&args[0], Type::Generic(n) if n == type_param)
                 )
+    )
+}
+
+/// Whether `(type_params, params)` takes exactly one `JoinHandle<T>[]`
+/// argument — the shared shape of `joinAll<T>` and `race<T>`. Both consume
+/// every handle in that array (mirroring `.join()`'s own single-consumption
+/// rule), so this identifies the call structurally, the same reason
+/// `is_channel_shaped` does: no symbol-table provenance ties a call back to
+/// the specific native export it came from at this point.
+fn is_join_handle_array_consuming_shaped(
+    type_params: &[crate::ast::TypeParam],
+    params: &[Type],
+) -> bool {
+    let [crate::ast::TypeParam {
+        name: type_param, ..
+    }] = type_params
+    else {
+        return false;
+    };
+    matches!(
+        params,
+        [Type::Array(element)]
+            if matches!(
+                element.as_ref(),
+                Type::Apply { name, args }
+                    if name == "JoinHandle" && args.len() == 1
+                        && matches!(&args[0], Type::Generic(n) if n == type_param)
+            )
     )
 }
 

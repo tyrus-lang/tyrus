@@ -112,6 +112,7 @@ mod structure;
 mod style;
 mod suffix_array;
 mod suffix_tree;
+mod task_combinators;
 mod temporal;
 mod treap;
 mod trie;

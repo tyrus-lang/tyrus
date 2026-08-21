@@ -66,6 +66,9 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     sleep: 'sleep',
     spawn: 'spawn',
     channel: 'channel',
+    joinAll: 'joinAll',
+    race: 'race',
+    timeout: 'timeout',
     math: 'tyrus:math',
     algorithmTypes: 'Types',
     algorithmAlgorithms: 'Algorithms',
@@ -218,6 +221,9 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     sleep: 'sleep',
     spawn: 'spawn',
     channel: 'channel',
+    joinAll: 'joinAll',
+    race: 'race',
+    timeout: 'timeout',
     math: 'tyrus:math',
     algorithmTypes: 'Tipos',
     algorithmAlgorithms: 'Algoritmos',
@@ -370,6 +376,9 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     sleep: 'sleep',
     spawn: 'spawn',
     channel: 'channel',
+    joinAll: 'joinAll',
+    race: 'race',
+    timeout: 'timeout',
     math: 'tyrus:math',
     algorithmTypes: 'Tipos',
     algorithmAlgorithms: 'Algoritmos',
@@ -819,7 +828,10 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.cancel, link: withLocale('/modules/tasks/cancel') },
             { text: t.sleep, link: withLocale('/modules/tasks/sleep') },
             { text: t.spawn, link: withLocale('/modules/tasks/spawn') },
-            { text: t.channel, link: withLocale('/modules/tasks/channel') }
+            { text: t.channel, link: withLocale('/modules/tasks/channel') },
+            { text: t.joinAll, link: withLocale('/modules/tasks/join-all') },
+            { text: t.race, link: withLocale('/modules/tasks/race') },
+            { text: t.timeout, link: withLocale('/modules/tasks/timeout') }
           ]
         },
         {

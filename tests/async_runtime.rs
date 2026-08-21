@@ -3967,3 +3967,228 @@ export async function main(): Promise<void> {
         "expected `channel-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
+
+#[test]
+fn join_all_resolves_every_handle_in_order() {
+    let project = AsyncProject::new(
+        r#"import { spawn, joinAll } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const first = spawn(async (): Promise<i32> => { return 10; });
+    const second = spawn(async (): Promise<i32> => { return 20; });
+    const third = spawn(async (): Promise<i32> => { return 30; });
+    const results: i32[] = await joinAll([first, second, third]);
+    console.log(results[0], results[1], results[2]);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "10 20 30\n");
+}
+
+#[test]
+fn join_all_propagates_the_first_rejection() {
+    let project = AsyncProject::new(
+        r#"import { spawn, joinAll } from "tyrus:tasks";
+
+async function failing(): Promise<i32> throws Error {
+    const error: Error = { message: "task failed" };
+    throw error;
+}
+
+async function main(): Promise<void> {
+    const ok = spawn(async (): Promise<i32> => { return 1; });
+    const bad = spawn(async (): Promise<i32> throws Error => await failing());
+    try {
+        const results: i32[] = await joinAll([ok, bad]);
+        console.log("unexpected", results.length);
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "task failed\n");
+}
+
+#[test]
+fn race_resolves_to_the_first_settled_handle_and_cancels_the_rest() {
+    let project = AsyncProject::new(
+        r#"import { spawn, race, sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const fast = spawn(async (): Promise<i32> => {
+        await sleep(10);
+        return 1;
+    });
+    const slow = spawn(async (): Promise<i32> => {
+        await sleep(500);
+        return 2;
+    });
+    const winner: i32 = await race([fast, slow]);
+    console.log(winner);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let start = std::time::Instant::now();
+    let output = project.run();
+    let elapsed = start.elapsed();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "1\n");
+    assert!(
+        elapsed < std::time::Duration::from_millis(300),
+        "expected the process to exit shortly after the fast handle won, not wait for the slow one: {elapsed:?}"
+    );
+}
+
+#[test]
+fn race_rejects_reusing_a_handle_already_consumed_by_the_race() {
+    let project = AsyncProject::new(
+        r#"import { spawn, race } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const first = spawn(async (): Promise<i32> => { return 1; });
+    const second = spawn(async (): Promise<i32> => { return 2; });
+    const winner: i32 = await race([first, second]);
+    const again: i32 = await first.join();
+    console.log(winner, again);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for reusing a handle already consumed by `race`"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-join-handle-already-consumed")
+            || stderr.contains("tasks-join-handle-already-consumed"),
+        "expected `tasks-join-handle-already-consumed` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn timeout_rejects_when_the_task_does_not_settle_in_time_and_resolves_otherwise() {
+    let project = AsyncProject::new(
+        r#"import { timeout, sleep } from "tyrus:tasks";
+
+async function slowTask(): Promise<i32> {
+    await sleep(300);
+    return 42;
+}
+
+async function fastTask(): Promise<i32> {
+    await sleep(5);
+    return 7;
+}
+
+async function main(): Promise<void> {
+    try {
+        const value: i32 = await timeout(50, slowTask());
+        console.log("unexpected", value);
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+
+    const value: i32 = await timeout(500, fastTask());
+    console.log(value);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Timed out before the task completed\n7\n"
+    );
+}
+
+#[test]
+fn timeout_propagates_a_thrown_error_from_the_task() {
+    let project = AsyncProject::new(
+        r#"import { timeout } from "tyrus:tasks";
+
+async function failingTask(): Promise<i32> throws Error {
+    const error: Error = { message: "boom" };
+    throw error;
+}
+
+async function main(): Promise<void> {
+    try {
+        const value: i32 = await timeout(500, failingTask());
+        console.log("unexpected", value);
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "boom\n");
+}
