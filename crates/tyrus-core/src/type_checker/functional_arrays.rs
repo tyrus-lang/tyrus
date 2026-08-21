@@ -462,9 +462,7 @@ impl TypeChecker {
         method: &str,
         args: &[Expr],
     ) -> Option<Type> {
-        let Some(argument) = args.first() else {
-            return None;
-        };
+        let argument = args.first()?;
         if !matches!(argument.kind(), ExprKind::StrLit(_)) {
             let callback = self
                 .implicit_array_predicate(argument)

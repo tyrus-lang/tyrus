@@ -31,7 +31,7 @@ fn unique_benchmark(c: &mut Criterion) {
                     let status = tyrus_array_unique_values(
                         black_box(input),
                         &mut output,
-                        std::mem::size_of::<i32>(),
+                        std::mem::size_of::<i32>() as u64,
                         0,
                     );
                     assert_eq!(status, 0);

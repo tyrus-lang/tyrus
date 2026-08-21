@@ -178,8 +178,8 @@ pub struct AlgorithmErrorTaken {
 /// (the error is still consumed either way).
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_take_error(out: *mut AlgorithmErrorTaken) {
-    LAST_ALGORITHM_ERROR.with(|slot| match slot.take() {
-        Some((code, message)) => {
+    LAST_ALGORITHM_ERROR.with(|slot| {
+        if let Some((code, message)) = slot.take() {
             if !out.is_null() {
                 unsafe {
                     (*out).code = TyrusString::literal(code);
@@ -187,7 +187,6 @@ pub unsafe extern "C" fn tyrus_algorithm_take_error(out: *mut AlgorithmErrorTake
                 }
             }
         }
-        None => {}
     })
 }
 
@@ -1181,7 +1180,7 @@ unsafe fn fill_usize_array(output: *mut TyrusArray, values: &[usize]) {
     let data = if values.is_empty() {
         ptr::null_mut()
     } else {
-        unsafe { malloc(values.len() * std::mem::size_of::<usize>()).cast::<u8>() }
+        unsafe { malloc(std::mem::size_of_val(values)).cast::<u8>() }
     };
     if !values.is_empty() && data.is_null() {
         allocation_failed();
@@ -1191,7 +1190,7 @@ unsafe fn fill_usize_array(output: *mut TyrusArray, values: &[usize]) {
             ptr::copy_nonoverlapping(
                 values.as_ptr().cast::<u8>(),
                 data,
-                values.len() * std::mem::size_of::<usize>(),
+                std::mem::size_of_val(values),
             );
         }
     }
@@ -1214,7 +1213,7 @@ unsafe fn fill_i32_array(output: *mut TyrusArray, values: &[i32]) {
     let data = if values.is_empty() {
         ptr::null_mut()
     } else {
-        unsafe { malloc(values.len() * std::mem::size_of::<i32>()).cast::<u8>() }
+        unsafe { malloc(std::mem::size_of_val(values)).cast::<u8>() }
     };
     if !values.is_empty() && data.is_null() {
         allocation_failed();
@@ -1224,7 +1223,7 @@ unsafe fn fill_i32_array(output: *mut TyrusArray, values: &[i32]) {
             ptr::copy_nonoverlapping(
                 values.as_ptr().cast::<u8>(),
                 data,
-                values.len() * std::mem::size_of::<i32>(),
+                std::mem::size_of_val(values),
             );
         }
     }

@@ -750,36 +750,8 @@ fn hungarian(cost: &[Vec<i32>]) -> (i32, Vec<(usize, usize)>) {
     (-v[0], result)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn structure_algorithms_have_expected_shapes() {
-        let dag = vec![vec![1, 2], vec![3], vec![3], vec![]];
-        assert_eq!(topo_kahn(&dag).unwrap().len(), 4);
-        assert_eq!(topo_dfs(&dag).unwrap().len(), 4);
-        let directed = vec![vec![1], vec![2], vec![0, 3], vec![4], vec![3]];
-        assert_eq!(kosaraju(&directed).len(), 2);
-        let cycle = vec![vec![1, 2], vec![0, 2], vec![0, 1]];
-        assert_eq!(euler(&cycle).unwrap().len(), 4);
-        assert_eq!(hungarian(&[vec![4, 1], vec![2, 3]]).0, 3);
-        let storage = [vec![1usize, 2], vec![3], vec![3], vec![]];
-        let rows: Vec<TyrusArray> = storage
-            .iter()
-            .map(|row| TyrusArray {
-                data: row.as_ptr().cast_mut().cast(),
-                length: row.len(),
-                capacity: row.len(),
-            })
-            .collect();
-        let result = unsafe { tyrus_algorithm_topological_sort_kahn(rows.as_ptr(), rows.len()) };
-        assert!(!result.is_null());
-    }
-}
-
 unsafe fn fill_usize(output: *mut TyrusArray, values: &[usize]) {
-    let size = values.len() * std::mem::size_of::<usize>();
+    let size = std::mem::size_of_val(values);
     let data = if size == 0 {
         ptr::null_mut()
     } else {
@@ -1153,7 +1125,7 @@ unsafe fn fill_hierholzer_eulerian_info(
     output: *mut TyrusHierholzerEulerianInfo,
 ) {
     let edges: usize = adj.iter().map(Vec::len).sum::<usize>() / 2;
-    let path = optional_usize(euler(&adj));
+    let path = optional_usize(euler(adj));
     let is_circuit = !path.is_null()
         && unsafe {
             (*path).length > 1
@@ -1538,4 +1510,36 @@ unsafe fn read_adj_i32(data: *const TyrusArray, length: usize) -> Vec<Vec<i32>> 
                 .collect()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn structure_algorithms_have_expected_shapes() {
+        let dag = vec![vec![1, 2], vec![3], vec![3], vec![]];
+        assert_eq!(topo_kahn(&dag).unwrap().len(), 4);
+        assert_eq!(topo_dfs(&dag).unwrap().len(), 4);
+        let directed = vec![vec![1], vec![2], vec![0, 3], vec![4], vec![3]];
+        assert_eq!(kosaraju(&directed).len(), 2);
+        let cycle = vec![vec![1, 2], vec![0, 2], vec![0, 1]];
+        assert_eq!(euler(&cycle).unwrap().len(), 4);
+        assert_eq!(hungarian(&[vec![4, 1], vec![2, 3]]).0, 3);
+        let storage = [vec![1usize, 2], vec![3], vec![3], vec![]];
+        let rows: Vec<TyrusArray> = storage
+            .iter()
+            .map(|row| TyrusArray {
+                data: row.as_ptr().cast_mut().cast(),
+                length: row.len(),
+                capacity: row.len(),
+            })
+            .collect();
+        let result = unsafe { tyrus_algorithm_topological_sort_kahn(rows.as_ptr(), rows.len()) };
+        assert!(!result.is_null());
+        unsafe {
+            libc::free((*result).data.cast());
+            libc::free(result.cast());
+        }
+    }
 }

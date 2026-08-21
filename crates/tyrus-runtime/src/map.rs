@@ -40,7 +40,7 @@ impl TyrusMap {
         } else if self.key_kind == 2 {
             let value = *(key.cast::<f32>());
             let bits = if value == 0.0 { 0 } else { value.to_bits() };
-            Some((bits as u32).to_ne_bytes().to_vec())
+            Some({ bits }.to_ne_bytes().to_vec())
         } else if self.key_kind == 3 {
             let value = *(key.cast::<f64>());
             let bits = if value == 0.0 { 0 } else { value.to_bits() };
@@ -86,7 +86,7 @@ impl TyrusMap {
             let bytes = pick(key);
             let slot = data.add(index * stride);
             if as_strings {
-                let text = String::from_utf8_lossy(&bytes);
+                let text = String::from_utf8_lossy(bytes);
                 std::ptr::write(
                     slot.cast::<TyrusString>(),
                     crate::strings::alloc_string(&text),

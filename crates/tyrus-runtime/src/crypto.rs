@@ -269,7 +269,7 @@ pub unsafe extern "C" fn tyrus_crypto_decode_utf8(data: *const u8, length: usize
         crypto_error!(c"ERR_CRYPTO_INVALID_INPUT", TyrusString::null());
     };
     match decode_utf8(&bytes) {
-        Ok(s) => crate::strings::alloc_string(&s.to_owned()),
+        Ok(s) => crate::strings::alloc_string(s),
         Err(_) => crypto_error!(c"ERR_CRYPTO_INVALID_UTF8", TyrusString::null()),
     }
 }
@@ -680,7 +680,7 @@ pub unsafe extern "C" fn tyrus_crypto_cipher_aes_decrypt_str(
     let Ok(text) = std::str::from_utf8(&plaintext) else {
         crypto_error!(c"ERR_CRYPTO_INVALID_UTF8", TyrusString::null());
     };
-    crate::strings::alloc_string(&text.to_owned())
+    crate::strings::alloc_string(text)
 }
 
 #[no_mangle]

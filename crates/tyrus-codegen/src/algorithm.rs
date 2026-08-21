@@ -812,7 +812,7 @@ impl<'ctx> Codegen<'ctx> {
                     (
                         format!("{name}_graph"),
                         vec![pointer.into(), self.usize_type().into(), pointer.into()],
-                        vec![graph, vertices.into(), output.into()],
+                        vec![graph, vertices, output.into()],
                     )
                 } else {
                     let (data, length) =
@@ -826,13 +826,7 @@ impl<'ctx> Codegen<'ctx> {
                             self.usize_type().into(),
                             pointer.into(),
                         ],
-                        vec![
-                            data,
-                            length,
-                            edge_stride.into(),
-                            vertices.into(),
-                            output.into(),
-                        ],
+                        vec![data, length, edge_stride.into(), vertices, output.into()],
                     )
                 }
             }
@@ -855,7 +849,7 @@ impl<'ctx> Codegen<'ctx> {
                     (
                         format!("{name}_graph"),
                         vec![pointer.into(), self.usize_type().into(), pointer.into()],
-                        vec![graph, origin.into(), output.into()],
+                        vec![graph, origin, output.into()],
                     )
                 } else {
                     let (data, length) =
@@ -874,7 +868,7 @@ impl<'ctx> Codegen<'ctx> {
                             length,
                             self.type_size(&Type::Tuple(vec![Type::Usize, Type::I32]))?
                                 .into(),
-                            origin.into(),
+                            origin,
                             output.into(),
                         ],
                     )
@@ -905,13 +899,7 @@ impl<'ctx> Codegen<'ctx> {
                             self.usize_type().into(),
                             pointer.into(),
                         ],
-                        vec![
-                            graph,
-                            vertices.into(),
-                            terminals,
-                            terminal_count,
-                            output.into(),
-                        ],
+                        vec![graph, vertices, terminals, terminal_count, output.into()],
                     )
                 } else {
                     let (data, length) =
@@ -931,7 +919,7 @@ impl<'ctx> Codegen<'ctx> {
                             data,
                             length,
                             edge_stride.into(),
-                            vertices.into(),
+                            vertices,
                             terminals,
                             terminal_count,
                             output.into(),
@@ -1418,9 +1406,9 @@ impl<'ctx> Codegen<'ctx> {
             let call_args = if graph_input {
                 let graph = self.emit_expr(&args[0])?;
                 vec![
-                    graph.into(),
-                    start.unwrap().into(),
-                    self.emit_expr_as(&args[2], &Type::Usize)?.into(),
+                    graph,
+                    start.unwrap(),
+                    self.emit_expr_as(&args[2], &Type::Usize)?,
                     output.into(),
                 ]
             } else {
@@ -1429,8 +1417,8 @@ impl<'ctx> Codegen<'ctx> {
                 vec![
                     data,
                     length,
-                    start.unwrap().into(),
-                    self.emit_expr_as(&args[2], &Type::Usize)?.into(),
+                    start.unwrap(),
+                    self.emit_expr_as(&args[2], &Type::Usize)?,
                     output.into(),
                 ]
             };
@@ -1475,7 +1463,7 @@ impl<'ctx> Codegen<'ctx> {
         ) {
             let call_result = if graph_input {
                 let graph = self.emit_expr(&args[0])?;
-                let mut call_args = vec![graph.into(), start.unwrap().into(), end.unwrap().into()];
+                let mut call_args = vec![graph, start.unwrap(), end.unwrap()];
                 let params = if target == tyrus_core::algorithm::A_STAR_TARGET {
                     let h_ty = Type::Array(Box::new(Type::I32));
                     let (h_data, h_len) =
@@ -1514,7 +1502,7 @@ impl<'ctx> Codegen<'ctx> {
             } else {
                 let (data, length) =
                     self.emit_path_array_argument(&args[0], &input_ty, "path.adj")?;
-                let mut call_args = vec![data, length, start.unwrap().into(), end.unwrap().into()];
+                let mut call_args = vec![data, length, start.unwrap(), end.unwrap()];
                 let params = if target == tyrus_core::algorithm::A_STAR_TARGET {
                     let h_ty = Type::Array(Box::new(Type::I32));
                     let (h_data, h_len) =
@@ -1594,7 +1582,7 @@ impl<'ctx> Codegen<'ctx> {
             if graph_input {
                 call_args.extend([
                     self.emit_expr(&args[0])?,
-                    start.clone().ok_or("error: missing graph source vertex")?,
+                    start.ok_or("error: missing graph source vertex")?,
                     distances.into(),
                     previous.into(),
                 ]);
@@ -1613,7 +1601,7 @@ impl<'ctx> Codegen<'ctx> {
                     length,
                     self.type_size(&Type::Tuple(vec![Type::Usize, Type::I32]))?
                         .into(),
-                    start.clone().ok_or("error: missing source vertex")?,
+                    start.ok_or("error: missing source vertex")?,
                     distances.into(),
                     previous.into(),
                 ]);
@@ -1715,10 +1703,8 @@ impl<'ctx> Codegen<'ctx> {
             ];
             fn_name = runtime_name.to_string();
         }
-        if graph_input {
-            if is_matrix {
-                call_args.push(output.into());
-            }
+        if graph_input && is_matrix {
+            call_args.push(output.into());
         }
         let fn_val = self.declare_libc_fn(&fn_name, &params, None);
         let metadata_args: Vec<BasicMetadataValueEnum<'ctx>> =
@@ -1849,7 +1835,7 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let function = self.declare_libc_fn(
             runtime_name,
-            &[pointer.into(), query.get_type().into()],
+            &[pointer.into(), query.get_type()],
             Some(pointer.into()),
         );
         let result = self
@@ -1957,7 +1943,7 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let function = self.declare_libc_fn(
             runtime_name,
-            &[pointer.into(), query.get_type().into(), pointer.into()],
+            &[pointer.into(), query.get_type(), pointer.into()],
             Some(self.context.i32_type().into()),
         );
         let status = self
@@ -2102,8 +2088,7 @@ impl<'ctx> Codegen<'ctx> {
                     return self
                         .builder
                         .build_load(self.usize_type(), value_output, "levenshtein.result")
-                        .map_err(|e| e.to_string())
-                        .map(Into::into);
+                        .map_err(|e| e.to_string());
                 }
                 _ => return Err("error: unknown string algorithm".into()),
             };
@@ -2819,7 +2804,7 @@ impl<'ctx> Codegen<'ctx> {
             };
             let mut parameter_types = vec![pointer.into()];
             if let Some(query) = query {
-                parameter_types.push(query.get_type().into());
+                parameter_types.push(query.get_type());
             }
             parameter_types.push(pointer.into());
             let function = self.declare_libc_fn(

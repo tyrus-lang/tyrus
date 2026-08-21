@@ -107,7 +107,7 @@ pub extern "C" fn tyrus_process_uptime() -> u64 {
 /// Field layout mirrors `MemoryInfo` (`crates/tyrus-core/src/type_checker.rs`
 /// built-in interfaces) exactly: codegen allocates a `MemoryInfo`-shaped
 /// struct and passes its address here to fill in place.
-
+///
 /// Fills `out` with the process's resident set size, in bytes. Zeroed if it
 /// cannot be determined.
 ///
@@ -137,7 +137,7 @@ pub unsafe extern "C" fn tyrus_process_memory_usage(out: *mut MemoryUsage) {
 
 /// Field layout mirrors `CpuUsage` (`crates/tyrus-core/src/type_checker.rs`
 /// built-in interfaces) exactly.
-
+///
 /// Fills `out` with cumulative user/system CPU time consumed by this process
 /// since it started, in microseconds. Zeroed on platforms without a cheap
 /// single-read equivalent of POSIX `getrusage` (currently: non-Unix targets).

@@ -5,9 +5,10 @@ use crate::crypto::{
     tyrus_crypto_cipher_aes_decrypt_bytes, tyrus_crypto_cipher_aes_encrypt,
     tyrus_crypto_digest_sha256, tyrus_crypto_hmac_sha256,
 };
-use std::ffi::{c_void, CStr, CString};
+use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use tyrus_string::TyrusString;
 
 static FFI_ALLOCATION_COUNT: AtomicUsize = AtomicUsize::new(0);
 static FFI_ALLOCATION_BYTES: AtomicUsize = AtomicUsize::new(0);
@@ -50,7 +51,7 @@ pub fn sha256(data: &[u8]) -> Vec<u8> {
         capacity: 0,
     };
     unsafe {
-        tyrus_crypto_digest_sha256(data.borrow(), data.len(), &mut output);
+        tyrus_crypto_digest_sha256(data.as_ptr(), data.len(), &mut output);
         take_array(output)
     }
 }
@@ -63,9 +64,9 @@ pub fn hmac_sha256(data: &[u8], key: &[u8]) -> Vec<u8> {
     };
     unsafe {
         tyrus_crypto_hmac_sha256(
-            data.borrow(),
+            data.as_ptr(),
             data.len(),
-            key.borrow(),
+            key.as_ptr(),
             key.len(),
             &mut output,
         );
@@ -93,9 +94,9 @@ pub fn aes_round_trip(data: &[u8], aad: &[u8]) -> Vec<u8> {
     };
     unsafe {
         tyrus_crypto_cipher_aes_encrypt(
-            data.borrow(),
+            data.as_ptr(),
             data.len(),
-            key.borrow(),
+            key.as_ptr(),
             key.len(),
             aad.as_ptr(),
             aad.len(),
@@ -109,7 +110,7 @@ pub fn aes_round_trip(data: &[u8], aad: &[u8]) -> Vec<u8> {
         tyrus_crypto_cipher_aes_decrypt_bytes(
             encrypted.data,
             encrypted.length,
-            key.borrow(),
+            key.as_ptr(),
             key.len(),
             aad.as_ptr(),
             aad.len(),
@@ -156,13 +157,15 @@ pub fn jwt_hs256_round_trip(payload: &str) -> String {
     let secret = TyrusString::literal("0123456789abcdef0123456789abcdef");
     unsafe {
         let token =
-            crate::crypto::tyrus_crypto_jwt_sign(payload.as_ptr(), secret.as_ptr(), ptr::null());
+            crate::crypto::tyrus_crypto_jwt_sign(payload.borrow(), secret.borrow(), ptr::null());
         assert!(!token.is_null());
-        let verified = crate::crypto::tyrus_crypto_jwt_verify(token, secret.as_ptr(), ptr::null());
+        let verified =
+            crate::crypto::tyrus_crypto_jwt_verify(token.borrow(), secret.borrow(), ptr::null());
         assert!(!verified.is_null());
-        let result = unsafe { verified.as_str() }.to_owned();
+        let result = verified.as_str().to_owned();
         token.release();
         verified.release();
+        payload.release();
         result
     }
 }

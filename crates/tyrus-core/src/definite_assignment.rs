@@ -243,11 +243,7 @@ impl Analyzer {
                 // without any break diverges, like `return`.
                 let mut body_state = assigned.clone();
                 let diverged = self.block(&refs(body), &mut body_state, out);
-                if diverged && !loop_has_break(body) {
-                    true
-                } else {
-                    false
-                }
+                diverged && !loop_has_break(body)
             }
             StmtKind::Expr(value) => {
                 self.reads(value, assigned, out);

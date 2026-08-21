@@ -23,7 +23,7 @@ fn fnv1a(bytes: &[u8], offset: u64) -> u64 {
     let mut hash = offset;
     for &byte in bytes {
         hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x1_0000_0001_b3);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     hash
 }

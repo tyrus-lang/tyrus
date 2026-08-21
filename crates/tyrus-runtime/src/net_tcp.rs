@@ -547,6 +547,7 @@ mod tests {
         });
         let address = crate::strings::alloc_string(&address.to_string());
         let connect = unsafe { tyrus_net_tcp_connect(address.borrow(), std::ptr::null()) };
+        unsafe { address.release() };
         unsafe { crate::wait_until_settled(connect) };
         let payload = unsafe { crate::tyrus_promise_await(connect) };
         assert!(!payload.is_null());
@@ -663,6 +664,7 @@ mod tests {
         });
         let address = crate::strings::alloc_string(&address.to_string());
         let connect = unsafe { tyrus_net_tcp_connect(address.borrow(), std::ptr::null()) };
+        unsafe { address.release() };
         unsafe { crate::wait_until_settled(connect) };
         let payload = unsafe { crate::tyrus_promise_await(connect) };
         let handle = unsafe { *(payload.cast::<*mut TcpStreamHandle>()) };
@@ -688,6 +690,7 @@ mod tests {
         });
         let address = crate::strings::alloc_string(&address.to_string());
         let connect = unsafe { tyrus_net_tcp_connect(address.borrow(), std::ptr::null()) };
+        unsafe { address.release() };
         unsafe { crate::wait_until_settled(connect) };
         let payload = unsafe { crate::tyrus_promise_await(connect) };
         let handle = unsafe { *(payload.cast::<*mut TcpStreamHandle>()) };

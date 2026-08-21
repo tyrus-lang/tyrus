@@ -1348,7 +1348,7 @@ mod tests {
 
     #[test]
     fn unique_values_preserves_first_occurrences_and_order() {
-        let values = vec![3_i32, 1, 3, 2, 1];
+        let values = [3_i32, 1, 3, 2, 1];
         let input = TyrusArray {
             data: values.as_ptr() as *mut u8,
             length: values.len(),

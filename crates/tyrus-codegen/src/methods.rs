@@ -900,17 +900,17 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_http_router_method(object, method, args);
         }
 
-        if matches!(&self.expr_type_hint(object), Some(Type::Named(name)) if name == "FSWatcher") {
-            if method == "close" && args.is_empty() {
-                let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-                let watcher = self.emit_expr(object)?.into_pointer_value();
-                let fn_val =
-                    self.declare_libc_fn("tyrus_fs_watcher_close", &[ptr_type.into()], None);
-                self.builder
-                    .build_call(fn_val, &[watcher.into()], "fs_watcher_close")
-                    .unwrap();
-                return Ok(self.context.bool_type().const_zero().into());
-            }
+        if matches!(&self.expr_type_hint(object), Some(Type::Named(name)) if name == "FSWatcher")
+            && method == "close"
+            && args.is_empty()
+        {
+            let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+            let watcher = self.emit_expr(object)?.into_pointer_value();
+            let fn_val = self.declare_libc_fn("tyrus_fs_watcher_close", &[ptr_type.into()], None);
+            self.builder
+                .build_call(fn_val, &[watcher.into()], "fs_watcher_close")
+                .unwrap();
+            return Ok(self.context.bool_type().const_zero().into());
         }
 
         if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "TcpStream")
@@ -2462,7 +2462,7 @@ impl<'ctx> Codegen<'ctx> {
         let i32_type = self.context.i32_type();
         let print = self.declare_libc_fn(
             "tyrus_print_str",
-            &[self.string_abi_type().into(), i32_type.into()],
+            &[self.string_abi_type(), i32_type.into()],
             None,
         );
         let fd = match output {

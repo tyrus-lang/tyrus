@@ -174,7 +174,7 @@ pub extern "C" fn tyrus_math_clz32(x: i32) -> i32 {
 /// When `tolerance` is omitted, uses the machine epsilon multiplied by the
 /// larger absolute value.
 #[no_mangle]
-pub extern "C" fn tyrus_math_approx_equal(a: f64, b: f64, tolerance: *const f64) -> bool {
+pub unsafe extern "C" fn tyrus_math_approx_equal(a: f64, b: f64, tolerance: *const f64) -> bool {
     let tol = if tolerance.is_null() {
         f64::EPSILON * a.abs().max(b.abs())
     } else {
@@ -269,7 +269,7 @@ pub extern "C" fn tyrus_math_lcm(a: u32, b: u32) -> u32 {
 #[cfg(feature = "os-entropy")]
 #[no_mangle]
 pub extern "C" fn tyrus_math_random_range(min: f64, max: f64) -> f64 {
-    if !(min < max) {
+    if min.partial_cmp(&max) != Some(std::cmp::Ordering::Less) {
         unsafe { crate::tyrus_panic(c"randomRange: min must be less than max".as_ptr()) }
     }
     use rand::RngExt;
@@ -295,7 +295,7 @@ pub extern "C" fn tyrus_math_random_range(min: f64, max: f64) -> f64 {
 pub extern "C" fn tyrus_math_random_range(min: f64, max: f64) -> f64 {
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    if !(min < max) {
+    if min.partial_cmp(&max) != Some(std::cmp::Ordering::Less) {
         unsafe { crate::tyrus_panic(c"randomRange: min must be less than max".as_ptr()) }
     }
 
@@ -349,7 +349,7 @@ pub extern "C" fn tyrus_math_round_to(x: f64, decimals: i32) -> f64 {
 /// native call in this codebase that borrows an array's contents (see
 /// `emit_bytes_as_ptr_len` in `tyrus-codegen/src/crypto.rs`).
 #[no_mangle]
-pub extern "C" fn tyrus_math_mean(data: *const f64, length: usize) -> f64 {
+pub unsafe extern "C" fn tyrus_math_mean(data: *const f64, length: usize) -> f64 {
     if length == 0 {
         return 0.0;
     }
@@ -365,7 +365,7 @@ pub extern "C" fn tyrus_math_mean(data: *const f64, length: usize) -> f64 {
 ///
 /// `data` must point to `length` valid, initialized `f64` values.
 #[no_mangle]
-pub extern "C" fn tyrus_math_median(data: *const f64, length: usize) -> f64 {
+pub unsafe extern "C" fn tyrus_math_median(data: *const f64, length: usize) -> f64 {
     if length == 0 {
         return 0.0;
     }
@@ -387,7 +387,7 @@ pub extern "C" fn tyrus_math_median(data: *const f64, length: usize) -> f64 {
 ///
 /// `data` must point to `length` valid, initialized `f64` values.
 #[no_mangle]
-pub extern "C" fn tyrus_math_mode(data: *const f64, length: usize) -> f64 {
+pub unsafe extern "C" fn tyrus_math_mode(data: *const f64, length: usize) -> f64 {
     if length == 0 {
         return 0.0;
     }
@@ -415,7 +415,7 @@ pub extern "C" fn tyrus_math_mode(data: *const f64, length: usize) -> f64 {
 ///
 /// `data` must point to `length` valid, initialized `f64` values.
 #[no_mangle]
-pub extern "C" fn tyrus_math_variance(data: *const f64, length: usize) -> f64 {
+pub unsafe extern "C" fn tyrus_math_variance(data: *const f64, length: usize) -> f64 {
     if length == 0 {
         return 0.0;
     }
@@ -431,8 +431,8 @@ pub extern "C" fn tyrus_math_variance(data: *const f64, length: usize) -> f64 {
 ///
 /// `data` must point to `length` valid, initialized `f64` values.
 #[no_mangle]
-pub extern "C" fn tyrus_math_std_dev(data: *const f64, length: usize) -> f64 {
-    tyrus_math_variance(data, length).sqrt()
+pub unsafe extern "C" fn tyrus_math_std_dev(data: *const f64, length: usize) -> f64 {
+    unsafe { tyrus_math_variance(data, length) }.sqrt()
 }
 
 /// Returns the `p`-th percentile (0-100) of the `length` `f64` values at
@@ -442,7 +442,7 @@ pub extern "C" fn tyrus_math_std_dev(data: *const f64, length: usize) -> f64 {
 ///
 /// `data` must point to `length` valid, initialized `f64` values.
 #[no_mangle]
-pub extern "C" fn tyrus_math_percentile(p: f64, data: *const f64, length: usize) -> f64 {
+pub unsafe extern "C" fn tyrus_math_percentile(p: f64, data: *const f64, length: usize) -> f64 {
     if length == 0 {
         return 0.0;
     }
@@ -518,13 +518,13 @@ pub extern "C" fn tyrus_math_is_prime(n: u64) -> bool {
     if n == 2 {
         return true;
     }
-    if n % 2 == 0 {
+    if n.is_multiple_of(2) {
         return false;
     }
     let limit = (n as f64).sqrt() as u64;
     let mut i = 3;
     while i <= limit {
-        if n % i == 0 {
+        if n.is_multiple_of(i) {
             return false;
         }
         i += 2;
@@ -539,7 +539,7 @@ pub extern "C" fn tyrus_math_next_prime(n: u64) -> u64 {
     if candidate <= 2 {
         return 2;
     }
-    if candidate % 2 == 0 {
+    if candidate.is_multiple_of(2) {
         candidate += 1;
     }
     while !tyrus_math_is_prime(candidate) {
@@ -576,13 +576,13 @@ pub unsafe extern "C" fn tyrus_math_prime_factors(n: u64, out_array: *mut TyrusA
     }
     let mut factors = Vec::new();
     let mut remainder = n;
-    while remainder % 2 == 0 {
+    while remainder.is_multiple_of(2) {
         factors.push(2);
         remainder /= 2;
     }
     let mut divisor = 3;
     while divisor * divisor <= remainder {
-        while remainder % divisor == 0 {
+        while remainder.is_multiple_of(divisor) {
             factors.push(divisor);
             remainder /= divisor;
         }

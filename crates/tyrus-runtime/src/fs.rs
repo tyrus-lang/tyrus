@@ -37,7 +37,7 @@ macro_rules! fs_error {
 /// Field layout mirrors `FsError` (`crates/tyrus-core/src/builtin_interfaces.rs`)
 /// exactly: `code` and `message`, each a pointer into immutable
 /// process-lifetime storage.
-
+///
 /// Consumes the current thread's pending `tyrus:fs` error, if any, filling
 /// `out`. Leaves `out` untouched when nothing is pending.
 #[no_mangle]

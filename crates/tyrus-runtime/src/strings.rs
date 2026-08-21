@@ -215,7 +215,7 @@ pub unsafe extern "C" fn tyrus_parse_i64(text: TyrusString) -> *mut i64 {
     let Ok(text) = self::text(&text) else {
         return std::ptr::null_mut();
     };
-    match leading_number(&text, false).and_then(|prefix| prefix.parse::<i64>().ok()) {
+    match leading_number(text, false).and_then(|prefix| prefix.parse::<i64>().ok()) {
         Some(value) => box_value(value),
         None => std::ptr::null_mut(),
     }
@@ -258,7 +258,7 @@ pub unsafe extern "C" fn tyrus_parse_f32_leading(text: TyrusString) -> *mut f32 
     let Ok(text) = self::text(&text) else {
         return std::ptr::null_mut();
     };
-    match leading_number(&text, true).and_then(|prefix| prefix.parse::<f32>().ok()) {
+    match leading_number(text, true).and_then(|prefix| prefix.parse::<f32>().ok()) {
         Some(value) => box_value(value),
         None => std::ptr::null_mut(),
     }
@@ -282,7 +282,7 @@ pub unsafe extern "C" fn tyrus_parse_f64_leading(text: TyrusString) -> *mut f64 
     let Ok(text) = self::text(&text) else {
         return std::ptr::null_mut();
     };
-    match leading_number(&text, true).and_then(|prefix| prefix.parse::<f64>().ok()) {
+    match leading_number(text, true).and_then(|prefix| prefix.parse::<f64>().ok()) {
         Some(value) => box_value(value),
         None => std::ptr::null_mut(),
     }
@@ -321,7 +321,7 @@ pub unsafe extern "C" fn tyrus_string_includes(s: TyrusString, search: TyrusStri
     let (Ok(text), Ok(search)) = (text(&s), text(&search)) else {
         return 0;
     };
-    i64::from(text.contains(&search))
+    i64::from(text.contains(search))
 }
 
 #[no_mangle]
@@ -329,7 +329,7 @@ pub unsafe extern "C" fn tyrus_string_starts_with(s: TyrusString, search: TyrusS
     let (Ok(text), Ok(search)) = (text(&s), text(&search)) else {
         return 0;
     };
-    i64::from(text.starts_with(&search))
+    i64::from(text.starts_with(search))
 }
 
 #[no_mangle]
@@ -358,10 +358,10 @@ pub unsafe extern "C" fn tyrus_string_search_regex(s: TyrusString, pattern: Tyru
     let (Ok(text), Ok(pattern)) = (text(&s), text(&pattern)) else {
         return -1;
     };
-    let Ok(regex) = regex::Regex::new(&pattern) else {
+    let Ok(regex) = regex::Regex::new(pattern) else {
         return -1;
     };
-    regex.find(&text).map(|m| m.start() as i32).unwrap_or(-1)
+    regex.find(text).map(|m| m.start() as i32).unwrap_or(-1)
 }
 
 #[no_mangle]
@@ -369,10 +369,10 @@ pub unsafe extern "C" fn tyrus_string_matches_regex(s: TyrusString, pattern: Tyr
     let (Ok(text), Ok(pattern)) = (text(&s), text(&pattern)) else {
         return 0;
     };
-    let Ok(regex) = regex::Regex::new(&pattern) else {
+    let Ok(regex) = regex::Regex::new(pattern) else {
         return 0;
     };
-    i64::from(regex.is_match(&text))
+    i64::from(regex.is_match(text))
 }
 
 #[no_mangle]
@@ -384,10 +384,10 @@ pub unsafe extern "C" fn tyrus_regex_exec(
     let (Ok(pattern), Ok(input)) = (text(&pattern), text(&input)) else {
         return 0;
     };
-    let Ok(regex) = regex::Regex::new(&pattern) else {
+    let Ok(regex) = regex::Regex::new(pattern) else {
         return 0;
     };
-    let Some(captures) = regex.captures(&input) else {
+    let Some(captures) = regex.captures(input) else {
         return 0;
     };
     let Some(out) = out.as_mut() else {
@@ -443,7 +443,7 @@ pub unsafe extern "C" fn tyrus_regex_exec_all(
     let (Ok(pattern), Ok(input)) = (text(&pattern), text(&input)) else {
         return 0;
     };
-    let Ok(regex) = regex::Regex::new(&pattern) else {
+    let Ok(regex) = regex::Regex::new(pattern) else {
         return 0;
     };
     let Some(out) = out.as_mut() else {
@@ -452,7 +452,7 @@ pub unsafe extern "C" fn tyrus_regex_exec_all(
     let outer_array_size = std::mem::size_of::<TyrusArray>();
     let element_ptr_size = std::mem::size_of::<TyrusString>();
     let mut match_arrays: Vec<TyrusArray> = Vec::new();
-    for captures in regex.captures_iter(&input) {
+    for captures in regex.captures_iter(input) {
         let count = captures.len();
         let bytes = count.checked_mul(element_ptr_size).unwrap_or(0);
         let data = if bytes > 0 {
@@ -526,7 +526,7 @@ pub unsafe extern "C" fn tyrus_regex_replace(
     else {
         return TyrusString::null();
     };
-    let Ok(regex) = regex::Regex::new(&pattern) else {
+    let Ok(regex) = regex::Regex::new(pattern) else {
         return TyrusString::null();
     };
     alloc_string(&regex.replace(input, replacement))
@@ -550,10 +550,10 @@ pub unsafe extern "C" fn tyrus_regex_split(
     let (Ok(pattern), Ok(input)) = (text(&pattern), text(&input)) else {
         return set_empty(out_array);
     };
-    let Ok(regex) = regex::Regex::new(&pattern) else {
+    let Ok(regex) = regex::Regex::new(pattern) else {
         return set_empty(out_array);
     };
-    let parts: Vec<&str> = regex.split(&input).collect();
+    let parts: Vec<&str> = regex.split(input).collect();
     let count = parts.len();
     if count == 0 {
         return set_empty(out_array);
@@ -631,7 +631,7 @@ pub unsafe extern "C" fn tyrus_regex_get_source(pattern: TyrusString) -> TyrusSt
     let Ok(pattern) = text(&pattern) else {
         return TyrusString::null();
     };
-    let (source, _) = parse_regex_compiled(&pattern);
+    let (source, _) = parse_regex_compiled(pattern);
     alloc_string(source)
 }
 
@@ -640,7 +640,7 @@ pub unsafe extern "C" fn tyrus_regex_get_flags(pattern: TyrusString) -> TyrusStr
     let Ok(pattern) = text(&pattern) else {
         return TyrusString::null();
     };
-    let (_, flags) = parse_regex_compiled(&pattern);
+    let (_, flags) = parse_regex_compiled(pattern);
     alloc_string(flags)
 }
 
@@ -649,7 +649,7 @@ pub unsafe extern "C" fn tyrus_regex_to_string(pattern: TyrusString) -> TyrusStr
     let Ok(pattern) = text(&pattern) else {
         return alloc_string("/(?:)/");
     };
-    let (source, flags) = parse_regex_compiled(&pattern);
+    let (source, flags) = parse_regex_compiled(pattern);
     alloc_string(&format!("/{source}/{flags}"))
 }
 
@@ -659,7 +659,7 @@ pub unsafe extern "C" fn tyrus_regex_has_flag(pattern: TyrusString, flag_byte: i
         return 0;
     };
     let flag = flag_byte as u8 as char;
-    let (_, flags) = parse_regex_compiled(&pattern);
+    let (_, flags) = parse_regex_compiled(pattern);
     i64::from(flags.contains(flag))
 }
 
@@ -695,7 +695,7 @@ pub unsafe extern "C" fn tyrus_string_not_blank(s: TyrusString) -> i64 {
     let Ok(text) = text(&s) else {
         return 0;
     };
-    i64::from(tyrus_validators::is_not_blank(&text))
+    i64::from(tyrus_validators::is_not_blank(text))
 }
 
 #[no_mangle]
@@ -703,7 +703,7 @@ pub unsafe extern "C" fn tyrus_string_is_trimmed(s: TyrusString) -> i64 {
     let Ok(text) = text(&s) else {
         return 0;
     };
-    i64::from(tyrus_validators::is_trimmed(&text))
+    i64::from(tyrus_validators::is_trimmed(text))
 }
 
 #[no_mangle]
@@ -711,7 +711,7 @@ pub unsafe extern "C" fn tyrus_string_is_lowercase(s: TyrusString) -> i64 {
     let Ok(text) = text(&s) else {
         return 0;
     };
-    i64::from(tyrus_validators::is_lowercase(&text))
+    i64::from(tyrus_validators::is_lowercase(text))
 }
 
 #[no_mangle]
@@ -719,7 +719,7 @@ pub unsafe extern "C" fn tyrus_string_is_uppercase(s: TyrusString) -> i64 {
     let Ok(text) = text(&s) else {
         return 0;
     };
-    i64::from(tyrus_validators::is_uppercase(&text))
+    i64::from(tyrus_validators::is_uppercase(text))
 }
 
 #[no_mangle]
@@ -727,7 +727,7 @@ pub unsafe extern "C" fn tyrus_string_is_email(s: TyrusString) -> i64 {
     let Ok(text) = text(&s) else {
         return 0;
     };
-    i64::from(tyrus_validators::is_email(&text))
+    i64::from(tyrus_validators::is_email(text))
 }
 
 #[no_mangle]
@@ -735,7 +735,7 @@ pub unsafe extern "C" fn tyrus_string_is_url(s: TyrusString) -> i64 {
     let Ok(text) = text(&s) else {
         return 0;
     };
-    i64::from(tyrus_validators::is_url(&text))
+    i64::from(tyrus_validators::is_url(text))
 }
 
 #[no_mangle]
@@ -744,7 +744,7 @@ pub unsafe extern "C" fn tyrus_string_is_uuid(s: TyrusString, version: i64) -> i
         return 0;
     };
     let version = (version != 0).then_some(version);
-    i64::from(tyrus_validators::is_uuid(&text, version))
+    i64::from(tyrus_validators::is_uuid(text, version))
 }
 
 #[no_mangle]
@@ -752,7 +752,7 @@ pub unsafe extern "C" fn tyrus_string_is_ip(s: TyrusString) -> i64 {
     let Ok(text) = text(&s) else {
         return 0;
     };
-    i64::from(tyrus_validators::is_ip(&text))
+    i64::from(tyrus_validators::is_ip(text))
 }
 
 #[no_mangle]
@@ -760,7 +760,7 @@ pub unsafe extern "C" fn tyrus_string_is_ipv4(s: TyrusString) -> i64 {
     let Ok(text) = text(&s) else {
         return 0;
     };
-    i64::from(tyrus_validators::is_ipv4(&text))
+    i64::from(tyrus_validators::is_ipv4(text))
 }
 
 #[no_mangle]
@@ -768,7 +768,7 @@ pub unsafe extern "C" fn tyrus_string_is_ipv6(s: TyrusString) -> i64 {
     let Ok(text) = text(&s) else {
         return 0;
     };
-    i64::from(tyrus_validators::is_ipv6(&text))
+    i64::from(tyrus_validators::is_ipv6(text))
 }
 
 #[no_mangle]
@@ -776,7 +776,7 @@ pub unsafe extern "C" fn tyrus_string_is_e164(s: TyrusString) -> i64 {
     let Ok(text) = text(&s) else {
         return 0;
     };
-    i64::from(tyrus_validators::is_e164(&text))
+    i64::from(tyrus_validators::is_e164(text))
 }
 
 #[no_mangle]
@@ -784,7 +784,7 @@ pub unsafe extern "C" fn tyrus_string_is_cep(s: TyrusString) -> i64 {
     let Ok(text) = text(&s) else {
         return 0;
     };
-    i64::from(tyrus_validators::is_cep(&text))
+    i64::from(tyrus_validators::is_cep(text))
 }
 
 #[no_mangle]
@@ -792,7 +792,7 @@ pub unsafe extern "C" fn tyrus_string_is_cpf(s: TyrusString) -> i64 {
     let Ok(text) = text(&s) else {
         return 0;
     };
-    i64::from(tyrus_validators::is_cpf(&text))
+    i64::from(tyrus_validators::is_cpf(text))
 }
 
 #[no_mangle]
@@ -800,7 +800,7 @@ pub unsafe extern "C" fn tyrus_string_is_cnpj(s: TyrusString) -> i64 {
     let Ok(text) = text(&s) else {
         return 0;
     };
-    i64::from(tyrus_validators::is_cnpj(&text))
+    i64::from(tyrus_validators::is_cnpj(text))
 }
 
 #[no_mangle]
@@ -1055,6 +1055,68 @@ pub unsafe extern "C" fn tyrus_string_chars(s: TyrusString, out_array: *mut Tyru
         (*out_array).length = len;
         (*out_array).capacity = cap;
     }
+}
+
+/// Allocates a string buffer with its reference count, and hands back the text
+/// pointer.
+///
+/// The generated code calls this instead of `malloc`, so the layout of an owned
+/// buffer — the count, then the text — has exactly one definition. The two
+/// sides used to allocate independently, one through `std::alloc` and one
+/// through `malloc`, and agreeing on a header by convention across that gap is
+/// the kind of agreement that holds until it does not.
+///
+/// # Safety
+///
+/// The returned pointer is the *text*, with the count immediately before it.
+/// It must be released through [`tyrus_string_release`], never through `free`.
+#[no_mangle]
+pub extern "C" fn tyrus_string_alloc(bytes: usize) -> *mut u8 {
+    TyrusString::alloc_buffer(bytes)
+}
+
+/// Another reference to the same buffer, for a value that must outlive the one
+/// it was copied from.
+///
+/// This is what a clone became: strings are immutable, so two values over one
+/// buffer can never disagree, and the copy only ever existed to stop two owners
+/// from freeing it twice.
+#[no_mangle]
+pub extern "C" fn tyrus_string_share(value: TyrusString) -> TyrusString {
+    value.share()
+}
+
+/// Drops one reference to the buffer behind a text pointer.
+///
+/// The shape matters as much as the work. LLVM recognizes an allocator and its
+/// free by their *signatures* — a size in, a pointer out, and that same pointer
+/// back — and pairs them to delete both when nothing reads the buffer. Handing
+/// it the whole `string` instead hid the pointer inside a struct and the
+/// pairing stopped: a loop whose concatenation is never read went from 5,2 ms
+/// to 38,4 ms. Ownership is decided by the generated code before the call,
+/// which is where it was decided before the reference count existed anyway.
+///
+/// # Safety
+///
+/// `text` must come from [`tyrus_string_alloc`] and not have been released.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_release_buffer(text: *const u8) {
+    unsafe { TyrusString::release_buffer(text) }
+}
+
+/// Drops one reference, freeing the buffer when it was the last.
+///
+/// Replaces the `free` the generated code used to emit: the pointer it holds is
+/// the text, and the allocation starts before it, so freeing the pointer
+/// directly would free the middle of an allocation.
+///
+/// # Safety
+///
+/// The value must not have been released already, and nothing else may hold
+/// this same reference.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_release(value: TyrusString) {
+    unsafe { value.release() }
 }
 
 #[cfg(test)]
@@ -1597,66 +1659,4 @@ mod tests {
             assert_eq!(tyrus_string_count_occurrences(aaa.borrow(), aa.borrow()), 1);
         }
     }
-}
-
-/// Allocates a string buffer with its reference count, and hands back the text
-/// pointer.
-///
-/// The generated code calls this instead of `malloc`, so the layout of an owned
-/// buffer — the count, then the text — has exactly one definition. The two
-/// sides used to allocate independently, one through `std::alloc` and one
-/// through `malloc`, and agreeing on a header by convention across that gap is
-/// the kind of agreement that holds until it does not.
-///
-/// # Safety
-///
-/// The returned pointer is the *text*, with the count immediately before it.
-/// It must be released through [`tyrus_string_release`], never through `free`.
-#[no_mangle]
-pub extern "C" fn tyrus_string_alloc(bytes: usize) -> *mut u8 {
-    TyrusString::alloc_buffer(bytes)
-}
-
-/// Another reference to the same buffer, for a value that must outlive the one
-/// it was copied from.
-///
-/// This is what a clone became: strings are immutable, so two values over one
-/// buffer can never disagree, and the copy only ever existed to stop two owners
-/// from freeing it twice.
-#[no_mangle]
-pub extern "C" fn tyrus_string_share(value: TyrusString) -> TyrusString {
-    value.share()
-}
-
-/// Drops one reference to the buffer behind a text pointer.
-///
-/// The shape matters as much as the work. LLVM recognizes an allocator and its
-/// free by their *signatures* — a size in, a pointer out, and that same pointer
-/// back — and pairs them to delete both when nothing reads the buffer. Handing
-/// it the whole `string` instead hid the pointer inside a struct and the
-/// pairing stopped: a loop whose concatenation is never read went from 5,2 ms
-/// to 38,4 ms. Ownership is decided by the generated code before the call,
-/// which is where it was decided before the reference count existed anyway.
-///
-/// # Safety
-///
-/// `text` must come from [`tyrus_string_alloc`] and not have been released.
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_string_release_buffer(text: *const u8) {
-    unsafe { TyrusString::release_buffer(text) }
-}
-
-/// Drops one reference, freeing the buffer when it was the last.
-///
-/// Replaces the `free` the generated code used to emit: the pointer it holds is
-/// the text, and the allocation starts before it, so freeing the pointer
-/// directly would free the middle of an allocation.
-///
-/// # Safety
-///
-/// The value must not have been released already, and nothing else may hold
-/// this same reference.
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_string_release(value: TyrusString) {
-    unsafe { value.release() }
 }

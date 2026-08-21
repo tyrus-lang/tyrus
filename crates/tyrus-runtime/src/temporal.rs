@@ -299,7 +299,7 @@ fn difference_options(
     increment: i64,
     mode: TyrusString,
 ) -> Result<(Option<Unit>, Option<Unit>, i64, RoundMode), ()> {
-    unsafe fn read<'a>(value: &'a TyrusString) -> Result<Option<&'a str>, ()> {
+    unsafe fn read(value: &TyrusString) -> Result<Option<&str>, ()> {
         if value.is_null() {
             return Ok(None);
         }

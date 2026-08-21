@@ -155,7 +155,7 @@ fn choices(array: &TyrusStringArray) -> Vec<String> {
 }
 
 fn alloc(value: &str) -> TyrusString {
-    crate::strings::alloc_string(&value)
+    crate::strings::alloc_string(value)
 }
 
 /// Builds a validator from an optional `pattern` (a normalized Regex string,

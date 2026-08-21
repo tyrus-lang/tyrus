@@ -184,6 +184,26 @@ fn find_runtime_library() -> Option<PathBuf> {
         .or_else(|| find_development_runtime_library(executable_dir))
 }
 
+fn find_development_runtime_library(executable_dir: &Path) -> Option<PathBuf> {
+    let deps = executable_dir.join("deps");
+    let mut candidates = fs::read_dir(deps)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("libtyrus_runtime-") && name.ends_with(".a"))
+        })
+        .filter_map(|path| {
+            let modified = path.metadata().ok()?.modified().ok()?;
+            Some((modified, path))
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+    candidates.pop().map(|(_, path)| path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,24 +373,4 @@ const main = (): void => {
             assert_eq!(lines[1], "assert: 42", "iteration {i}: wrong assert");
         }
     }
-}
-
-fn find_development_runtime_library(executable_dir: &Path) -> Option<PathBuf> {
-    let deps = executable_dir.join("deps");
-    let mut candidates = fs::read_dir(deps)
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("libtyrus_runtime-") && name.ends_with(".a"))
-        })
-        .filter_map(|path| {
-            let modified = path.metadata().ok()?.modified().ok()?;
-            Some((modified, path))
-        })
-        .collect::<Vec<_>>();
-    candidates.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
-    candidates.pop().map(|(_, path)| path)
 }

@@ -830,7 +830,6 @@ impl<'ctx> Codegen<'ctx> {
                                 emitted.into_struct_value(),
                                 "promise.resolve.string.clone",
                             )?
-                            .into()
                         } else {
                             emitted
                         };
@@ -1081,12 +1080,10 @@ impl<'ctx> Codegen<'ctx> {
                     let resolve_promise = resolve_fn.get_nth_param(0).unwrap().into_pointer_value();
                     let mut resolve_value = resolve_fn.get_nth_param(1).unwrap();
                     if matches!(transparent_codegen_type(&payload), Type::Str) {
-                        resolve_value = self
-                            .emit_string_clone(
-                                resolve_value.into_struct_value(),
-                                "promise.capability.string.clone",
-                            )?
-                            .into();
+                        resolve_value = self.emit_string_clone(
+                            resolve_value.into_struct_value(),
+                            "promise.capability.string.clone",
+                        )?;
                     }
                     let boxed =
                         self.heap_alloc(self.llvm_type(&payload), "promise.capability.payload")?;
@@ -1418,12 +1415,10 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("internal: Promise callback lost its return value")?;
                 if matches!(transparent_codegen_type(&callback_return), Type::Str) {
-                    value = self
-                        .emit_string_clone(
-                            value.into_struct_value(),
-                            "promise.callback.string.clone",
-                        )?
-                        .into();
+                    value = self.emit_string_clone(
+                        value.into_struct_value(),
+                        "promise.callback.string.clone",
+                    )?;
                 }
                 let boxed =
                     self.heap_alloc(self.llvm_type(&callback_return), "promise.callback.payload")?;
@@ -6089,10 +6084,7 @@ impl<'ctx> Codegen<'ctx> {
                                 self.context.f64_type().into(),
                                 self.context.f64_type().into(),
                             ],
-                            Some(
-                                self.llvm_type(&Type::Tuple(vec![Type::F64, Type::F64]))
-                                    .into(),
-                            ),
+                            Some(self.llvm_type(&Type::Tuple(vec![Type::F64, Type::F64]))),
                         );
                         return Ok(self
                             .builder
@@ -6117,10 +6109,7 @@ impl<'ctx> Codegen<'ctx> {
                                 self.context.f64_type().into(),
                                 self.context.f64_type().into(),
                             ],
-                            Some(
-                                self.llvm_type(&Type::Tuple(vec![Type::F64, Type::F64]))
-                                    .into(),
-                            ),
+                            Some(self.llvm_type(&Type::Tuple(vec![Type::F64, Type::F64]))),
                         );
                         return Ok(self
                             .builder
@@ -12594,12 +12583,13 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
                 StmtKind::Break(None) | StmtKind::Continue => return None,
-                StmtKind::Expr(expression) => match expression.kind() {
-                    ExprKind::If {
+                StmtKind::Expr(expression) => {
+                    if let ExprKind::If {
                         cond: _,
                         then_block,
                         else_block,
-                    } => {
+                    } = expression.kind()
+                    {
                         if let Some(ty) = self.loop_value_type_hint(then_block) {
                             return Some(ty);
                         }
@@ -12609,8 +12599,7 @@ impl<'ctx> Codegen<'ctx> {
                             }
                         }
                     }
-                    _ => {}
-                },
+                }
                 StmtKind::TryCatch {
                     try_body,
                     catch_body,

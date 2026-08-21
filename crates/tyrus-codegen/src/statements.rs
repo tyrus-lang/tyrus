@@ -731,12 +731,10 @@ impl<'ctx> Codegen<'ctx> {
                 if self.async_frame_string_array_ownership(name).is_some()
                     && matches!(transparent_codegen_type(element), Type::Str)
                 {
-                    stored_value = self
-                        .emit_string_clone(
-                            source_value.into_struct_value(),
-                            "async.string.array.element.clone",
-                        )?
-                        .into();
+                    stored_value = self.emit_string_clone(
+                        source_value.into_struct_value(),
+                        "async.string.array.element.clone",
+                    )?;
                     let previous = self
                         .builder
                         .build_load(
@@ -1127,11 +1125,11 @@ impl<'ctx> Codegen<'ctx> {
                         // release the source right here instead of letting the
                         // break's owned-value cleanup sweep a pointer that the
                         // slot now also holds.
-                        let emitted = self.emit_expr_as(&value_expr, &expected)?;
+                        let emitted = self.emit_expr_as(value_expr, &expected)?;
                         self.emit_async_clone_value_into(slot, emitted, &expected)?;
-                        self.emit_async_cleanup_source_expression(emitted, &expected, &value_expr)?;
+                        self.emit_async_cleanup_source_expression(emitted, &expected, value_expr)?;
                     } else {
-                        let emitted = self.emit_expr_as(&value_expr, &expected)?;
+                        let emitted = self.emit_expr_as(value_expr, &expected)?;
                         self.builder.build_store(slot, emitted).unwrap();
                         self.transfer_owned_native_return(emitted);
                     }

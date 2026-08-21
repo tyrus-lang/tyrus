@@ -402,7 +402,7 @@ unsafe fn fill_triples(output: *mut TyrusArray, values: &[(usize, usize, i32)]) 
     } else {
         unsafe { malloc(values.len() * stride).cast::<u8>() }
     };
-    if values.len() > 0 && data.is_null() {
+    if !values.is_empty() && data.is_null() {
         unsafe { tyrus_panic(c"tyrus runtime error: flow result allocation failed".as_ptr()) }
     }
     for (i, &(u, v, w)) in values.iter().enumerate() {
@@ -428,7 +428,7 @@ unsafe fn fill_pairs(output: *mut TyrusArray, values: &[(usize, usize)]) {
     } else {
         unsafe { malloc(values.len() * stride).cast::<u8>() }
     };
-    if values.len() > 0 && data.is_null() {
+    if !values.is_empty() && data.is_null() {
         unsafe { tyrus_panic(c"tyrus runtime error: cut result allocation failed".as_ptr()) }
     }
     for (i, &(u, v)) in values.iter().enumerate() {
@@ -448,7 +448,7 @@ unsafe fn fill_pairs(output: *mut TyrusArray, values: &[(usize, usize)]) {
 }
 
 unsafe fn fill_usizes(output: *mut TyrusArray, values: &[usize]) {
-    let bytes = values.len() * std::mem::size_of::<usize>();
+    let bytes = std::mem::size_of_val(values);
     let data = if bytes == 0 {
         ptr::null_mut()
     } else {
@@ -468,7 +468,7 @@ unsafe fn fill_usizes(output: *mut TyrusArray, values: &[usize]) {
 }
 
 unsafe fn fill_i32s(output: *mut TyrusArray, values: &[i32]) {
-    let bytes = values.len() * std::mem::size_of::<i32>();
+    let bytes = std::mem::size_of_val(values);
     let data = if bytes == 0 {
         ptr::null_mut()
     } else {

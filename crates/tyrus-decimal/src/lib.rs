@@ -227,6 +227,7 @@ impl Decimal {
         )
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn add(self, other: Self) -> Result<Self, DecimalError> {
         let exponent = self.exponent.min(other.exponent);
         let left_power = self
@@ -249,6 +250,7 @@ impl Decimal {
         .rounded_to_precision()
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn sub(self, other: Self) -> Result<Self, DecimalError> {
         self.add(Self {
             coefficient: other
@@ -284,6 +286,7 @@ impl Decimal {
         self.normalized()
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn mul(self, other: Self) -> Result<Self, DecimalError> {
         if self.coefficient == 0 || other.coefficient == 0 {
             return Ok(Self::ZERO);
@@ -321,6 +324,7 @@ impl Decimal {
         .normalized()
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn div(self, other: Self) -> Result<Self, DecimalError> {
         if other.coefficient == 0 {
             return Err(DecimalError::DivisionByZero);
@@ -349,7 +353,9 @@ impl Decimal {
         if decimal_digits(coefficient) > Self::MAX_SIGNIFICANT_DIGITS {
             let discarded = coefficient % 10;
             coefficient /= 10;
-            if discarded > 5 || (discarded == 5 && (remainder != 0 || coefficient % 2 != 0)) {
+            if discarded > 5
+                || (discarded == 5 && (remainder != 0 || !coefficient.is_multiple_of(2)))
+            {
                 coefficient = coefficient.checked_add(1).ok_or(DecimalError::OutOfRange)?;
             }
             exponent = exponent.checked_add(1).ok_or(DecimalError::OutOfRange)?;

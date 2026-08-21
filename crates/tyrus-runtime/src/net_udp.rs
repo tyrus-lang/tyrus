@@ -360,6 +360,7 @@ mod tests {
                 std::ptr::null(),
             )
         };
+        unsafe { destination.release() };
         unsafe { crate::wait_until_settled(send) };
         assert_eq!(
             unsafe { crate::tyrus_promise_await(send).cast::<u64>().read() },

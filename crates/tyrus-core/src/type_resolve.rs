@@ -293,7 +293,7 @@ impl GenericDefs {
                 return Type::Unknown;
             }
             "Result" if args.len() == 2 => {
-                if args.iter().any(|arg| contains_optional(arg)) {
+                if args.iter().any(contains_optional) {
                     diags.push(ResolveDiag {
                         code: "result-optional-payload",
                         message: "`Result<T, E>` does not accept optional payload types; use `T?` separately for absence".to_string(),

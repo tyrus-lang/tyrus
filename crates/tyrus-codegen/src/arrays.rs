@@ -758,9 +758,8 @@ impl<'ctx> Codegen<'ctx> {
             let kept_value = if element.is_copy() {
                 element_value
             } else if matches!(transparent_codegen_type(&element), Type::Str) {
-                let duplicated: BasicValueEnum<'ctx> = self
-                    .emit_string_clone(element_value.into_struct_value(), "array_index.owned")?
-                    .into();
+                let duplicated: BasicValueEnum<'ctx> =
+                    self.emit_string_clone(element_value.into_struct_value(), "array_index.owned")?;
                 // This is a fresh allocation the caller now owns — the same
                 // as any other native call result — so it needs the same
                 // registration, or nothing downstream ever claims or frees

@@ -3580,7 +3580,7 @@ impl<'ctx> Codegen<'ctx> {
                         inkwell::attributes::Attribute::get_named_enum_kind_id("allocsize"),
                         // One operand, encoded as LLVM stores it: the size
                         // argument's index in the high half, no element count.
-                        (0u64 << 32) | 0xffff_ffff,
+                        0xffff_ffff,
                     ),
                 );
                 function.add_attribute(AttributeLoc::Return, enum_attribute("noalias"));
@@ -15438,8 +15438,7 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
         } else if matches!(transparent_codegen_type(&parameter.ty), Type::Str) {
             value = self
-                .emit_string_clone(value.into_struct_value(), "async.frame.param.string.clone")?
-                .into();
+                .emit_string_clone(value.into_struct_value(), "async.frame.param.string.clone")?;
         } else if let Type::Array(element) = transparent_codegen_type(&parameter.ty) {
             let string_elements = matches!(transparent_codegen_type(element), Type::Str);
             // A rest parameter of Copy elements used to be adopted by pointer
@@ -16453,7 +16452,7 @@ impl<'ctx> Codegen<'ctx> {
             // Lent by the runtime, like the message: cloned here because the
             // frame outlives the promise it came from.
             Some(
-                self.emit_string_clone(code.into(), "async.error.code.clone")?
+                self.emit_string_clone(code, "async.error.code.clone")?
                     .into_struct_value(),
             )
         } else {
@@ -16473,7 +16472,7 @@ impl<'ctx> Codegen<'ctx> {
                 })?
                 .into_struct_value()
                 .into(),
-            Type::Str => owned_message.into(),
+            Type::Str => owned_message,
             Type::Named(name) if name == "NetError" => {
                 let code =
                     net_code.ok_or_else(|| "error: missing network error code".to_string())?;
@@ -16673,8 +16672,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Str => {
                 let cloned: BasicValueEnum<'ctx> = self
-                    .emit_string_clone(value.into_struct_value(), "async.payload.string.clone")?
-                    .into();
+                    .emit_string_clone(value.into_struct_value(), "async.payload.string.clone")?;
                 self.builder.build_store(destination, cloned).unwrap();
             }
             Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str) => {

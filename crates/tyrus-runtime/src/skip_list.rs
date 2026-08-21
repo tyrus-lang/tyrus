@@ -81,10 +81,10 @@ impl TyrusSkipList {
     fn allocate_node(&mut self, key: &[u8], new_level: usize) -> usize {
         match self.free.pop() {
             Some(recycled) => {
-                self.nodes[recycled] = Box::new(SkipNode {
+                *self.nodes[recycled] = SkipNode {
                     key: key.to_vec(),
                     next: vec![NONE; new_level + 1],
-                });
+                };
                 recycled
             }
             None => {
@@ -138,7 +138,7 @@ pub unsafe extern "C" fn tyrus_skip_list_insert(
 ) -> bool {
     let list = &mut *list;
     let key = std::slice::from_raw_parts(element, list.element_size);
-    let mut update = vec![list.head; MAX_LEVEL + 1];
+    let mut update = [list.head; MAX_LEVEL + 1];
     let mut current = list.head;
     for i in (0..=list.level).rev() {
         loop {
@@ -180,7 +180,7 @@ pub unsafe extern "C" fn tyrus_skip_list_remove(
 ) -> bool {
     let list = &mut *list;
     let key = std::slice::from_raw_parts(element, list.element_size);
-    let mut update = vec![list.head; MAX_LEVEL + 1];
+    let mut update = [list.head; MAX_LEVEL + 1];
     let mut current = list.head;
     for i in (0..=list.level).rev() {
         loop {

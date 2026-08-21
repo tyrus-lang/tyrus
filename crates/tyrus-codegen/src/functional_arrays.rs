@@ -1025,7 +1025,9 @@ impl<'ctx> Codegen<'ctx> {
         )
         .then(|| self.array_hash_field(view, args, "uniqueBy"))
         .transpose()?;
-        let callback_expr = (!field_index.is_some()).then(|| self.hash_callback_expr(&args[0]));
+        let callback_expr = field_index
+            .is_none()
+            .then(|| self.hash_callback_expr(&args[0]));
         let available = [
             view.element_type.clone(),
             Type::Usize,
@@ -1131,7 +1133,9 @@ impl<'ctx> Codegen<'ctx> {
         )
         .then(|| self.array_hash_field(view, args, "groupBy"))
         .transpose()?;
-        let callback_expr = (!field_index.is_some()).then(|| self.hash_callback_expr(&args[0]));
+        let callback_expr = field_index
+            .is_none()
+            .then(|| self.hash_callback_expr(&args[0]));
         let available = [
             view.element_type.clone(),
             Type::Usize,

@@ -50,7 +50,7 @@ age = "0.12"
 arboard = { version = "3", default-features = false }
 bytesize = "2"
 crossterm = "0.28"
-dark-light = "2"
+dark-light = "3"
 jiff = "0.2"
 directories = "6"
 figlet-rs = "1"

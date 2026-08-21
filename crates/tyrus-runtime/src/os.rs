@@ -82,10 +82,7 @@ pub extern "C" fn tyrus_os_locale() -> TyrusString {
 #[no_mangle]
 pub extern "C" fn tyrus_os_language() -> TyrusString {
     let locale = sys_locale::get_locale().unwrap_or_else(|| "und".to_string());
-    let language = locale
-        .split(|separator| separator == '-' || separator == '_')
-        .next()
-        .unwrap_or("und");
+    let language = locale.split(['-', '_']).next().unwrap_or("und");
     crate::strings::alloc_string(language)
 }
 
@@ -93,7 +90,7 @@ pub extern "C" fn tyrus_os_language() -> TyrusString {
 /// exactly: `username`, `homedir`, `shell`, each an owned C string the caller
 /// takes ownership of (or null on invalid UTF-8, unreachable in practice
 /// since a tyrus `string` is already valid UTF-8 by construction).
-
+///
 /// Serializes every call into `whoami`/`directories`'s user/passwd lookups
 /// (`whoami::fallible::realname()`, `directories::BaseDirs`/`UserDirs::new()`,
 /// `passwd_shell()`'s own `getpwuid_r`). Added while chasing what first
@@ -617,7 +614,7 @@ pub extern "C" fn tyrus_os_clear_error() {
 /// process-lifetime storage (a string literal) that the generated caller may
 /// retain but must not free — the same convention `tyrus_crypto_take_error`
 /// already uses for `Error.message`.
-
+///
 /// Consumes the current thread's pending `tyrus:os` error, if any, filling
 /// `out`. Leaves `out` untouched (the caller's own pre-zeroed slot) when
 /// nothing is pending — the caller checks `out->code` for null rather than
@@ -630,8 +627,8 @@ pub extern "C" fn tyrus_os_clear_error() {
 /// error is still consumed either way; a null `out` just discards it).
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_take_error(out: *mut OsErrorTaken) {
-    LAST_OS_ERROR.with(|slot| match slot.take() {
-        Some((code, message)) => {
+    LAST_OS_ERROR.with(|slot| {
+        if let Some((code, message)) = slot.take() {
             if !out.is_null() {
                 unsafe {
                     (*out).code = TyrusString::literal(
@@ -643,7 +640,6 @@ pub unsafe extern "C" fn tyrus_os_take_error(out: *mut OsErrorTaken) {
                 }
             }
         }
-        None => {}
     })
 }
 
@@ -739,7 +735,7 @@ pub unsafe extern "C" fn tyrus_os_reveal_in_folder(path: TyrusString) {
 /// the same convention in the opposite, output, direction). `icon` boxes a
 /// `*mut c_char`; `urgency` boxes an `i32` `NotifyUrgency` ordinal; `timeout`
 /// boxes a `u32` (milliseconds).
-
+///
 unsafe fn unbox_str(boxed: *mut c_char) -> Option<String> {
     if boxed.is_null() {
         return None;
@@ -1138,7 +1134,7 @@ pub unsafe extern "C" fn tyrus_os_system_fonts(out_array: *mut TyrusArray) {
 
 /// Field layout mirrors `Color` (`crates/tyrus-core/src/builtin_interfaces.rs`)
 /// exactly: `r`/`g`/`b`, each an `u8` (0-255) sRGB channel.
-
+///
 /// Converts one 0-255 sRGB channel to its linear-light value, the first step
 /// of the WCAG relative luminance formula.
 fn srgb_to_linear(channel: u8) -> f64 {
@@ -1416,7 +1412,7 @@ mod tests {
                 text
             })
         };
-        unsafe { libc::free(pointer as *mut std::ffi::c_void) };
+        unsafe { libc::free(pointer) };
         result
     }
 
@@ -1564,7 +1560,7 @@ mod tests {
         }
         let info = unsafe { &*(pointer as *const BatteryInfo) };
         assert!((0.0..=1.0).contains(&info.level));
-        unsafe { libc::free(pointer as *mut std::ffi::c_void) };
+        unsafe { libc::free(pointer) };
     }
 
     #[test]
@@ -1577,7 +1573,7 @@ mod tests {
         // A sane range for a running machine: well above absolute zero,
         // well below anything a running CPU could report.
         assert!((-40.0..200.0).contains(&celsius));
-        unsafe { libc::free(pointer as *mut std::ffi::c_void) };
+        unsafe { libc::free(pointer) };
     }
 
     #[test]
@@ -1594,8 +1590,8 @@ mod tests {
         // real thermal drift between the calls, not just float precision.
         assert!((fahrenheit - (celsius * 9.0 / 5.0 + 32.0)).abs() < 2.0);
         unsafe {
-            libc::free(celsius_ptr as *mut std::ffi::c_void);
-            libc::free(fahrenheit_ptr as *mut std::ffi::c_void);
+            libc::free(celsius_ptr);
+            libc::free(fahrenheit_ptr);
         }
     }
 
@@ -1620,7 +1616,7 @@ mod tests {
         let rows = u16::from_ne_bytes([bytes[2], bytes[3]]);
         assert!(columns > 0);
         assert!(rows > 0);
-        unsafe { libc::free(pointer as *mut std::ffi::c_void) };
+        unsafe { libc::free(pointer) };
     }
 
     #[test]

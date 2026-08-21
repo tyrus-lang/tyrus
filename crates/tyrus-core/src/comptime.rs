@@ -609,8 +609,8 @@ impl<'a> Analyzer<'a> {
     fn const_eligibility(&self, entity_eligible: &[bool]) -> BTreeMap<String, bool> {
         let mut result = self
             .top_bindings
-            .iter()
-            .map(|(name, _)| (name.clone(), false))
+            .keys()
+            .map(|name| (name.clone(), false))
             .collect::<BTreeMap<_, _>>();
         for _ in 0..=result.len() {
             let previous = result.clone();

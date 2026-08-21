@@ -120,7 +120,7 @@ sanitizer_cargo=(
 # objects end up linked into instrumented binaries, so they have to be
 # instrumented too.
 echo "==> Building the runtime staticlib for JIT symbol resolution"
-cargo "+${toolchain}" build -Zbuild-std --target "${target}" --package tyrus-runtime
+cargo "+${toolchain}" build -Zbuild-std --target "${target}" --package tyrus-runtime --features system-allocator
 
 if [[ $# -eq 0 ]]; then
     RUST_TEST_THREADS=1 "${sanitizer_cargo[@]}" --package tyrus --bin tyrus
