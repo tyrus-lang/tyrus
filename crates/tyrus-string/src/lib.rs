@@ -124,6 +124,18 @@ pub struct TyrusString {
     chars: u32,
 }
 
+extern "C" {
+    // Declared here rather than reached through the `libc` crate, which does
+    // not expose them for `wasm32-unknown-unknown` — a target with no libc at
+    // all. The symbols themselves exist on both: the system's natively, and
+    // the playground runtime's own exports (`tyrus-runtime-wasm/src/stubs.rs`)
+    // over `dlmalloc` on wasm. Declaring them directly is what lets this one
+    // representation compile for both targets without a second allocation
+    // path to keep in step.
+    fn malloc(size: usize) -> *mut core::ffi::c_void;
+    fn free(ptr: *mut core::ffi::c_void);
+}
+
 impl TyrusString {
     /// A string over text that outlives the program, such as a literal the
     /// compiler placed in `.rodata`. Safe, because a `&'static str` already
@@ -216,7 +228,7 @@ impl TyrusString {
         std::sync::atomic::fence(Ordering::Acquire);
         // SAFETY: the count reached zero, so this is the last reference, and
         // the allocation began `HEADER` bytes before the text.
-        unsafe { libc::free(self.ptr.sub(Self::HEADER) as *mut libc::c_void) };
+        unsafe { free(self.ptr.sub(Self::HEADER) as *mut core::ffi::c_void) };
     }
 
     // `buffer_layout` went away with the last caller. The layout is stated
@@ -256,14 +268,14 @@ impl TyrusString {
             // empty string is static everywhere else too.
             return std::ptr::null_mut();
         }
-        // `libc::malloc` rather than `std::alloc::alloc`, because freeing
+        // `malloc` rather than `std::alloc::alloc`, because freeing
         // through the latter requires handing back the same `Layout` — that is,
         // knowing the length. Releasing from a bare pointer is what lets the
         // generated code pass one, which is in turn what lets LLVM recognize
         // the pair as an allocation and its free, and delete both when the
         // buffer is never read. The alignment `malloc` guarantees already
         // exceeds what the count needs.
-        let allocation = unsafe { libc::malloc(Self::HEADER + bytes) }.cast::<u8>();
+        let allocation = unsafe { malloc(Self::HEADER + bytes) }.cast::<u8>();
         if allocation.is_null() {
             std::alloc::handle_alloc_error(
                 std::alloc::Layout::from_size_align(Self::HEADER + bytes, Self::HEADER)
@@ -294,7 +306,7 @@ impl TyrusString {
         }
         std::sync::atomic::fence(Ordering::Acquire);
         // SAFETY: the count reached zero, so this is the last reference.
-        unsafe { libc::free(text.sub(Self::HEADER) as *mut libc::c_void) };
+        unsafe { free(text.sub(Self::HEADER) as *mut core::ffi::c_void) };
     }
 
     /// Another value over the same buffer, sharing rather than copying it.

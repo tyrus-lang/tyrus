@@ -250,6 +250,10 @@ impl<'ctx> Codegen<'ctx> {
             &[self.usize_type().into()],
             Some(pointer.into()),
         );
+        // Lengths are added up in 64 bits whatever the target, while `usize` is
+        // 32 bits on wasm32 — so the total is narrowed to the width the
+        // allocator was declared with.
+        let bytes = self.truncate_to_usize(bytes);
         Ok(self
             .builder
             .build_call(allocate, &[bytes.into()], name)

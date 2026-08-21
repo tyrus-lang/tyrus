@@ -256,3 +256,90 @@ fn shared_runtime_builtins_emit_for_native() {
         emits_for(label, source, CompileTarget::Native);
     }
 }
+
+/// Programs the playground ships as its own examples.
+///
+/// These reached users broken twice, and both times the cause was the same
+/// shape: a length added up in `i64` handed to a runtime entry point declared
+/// with `usize`, which is 32-bit here. Nothing native notices. Each example
+/// that regressed is kept here so the next one is a failing test rather than a
+/// bug report from the playground.
+const PLAYGROUND_EXAMPLES: &[(&str, &str)] = &[
+    (
+        "fibonacci",
+        r#"
+            const fib = (n: i32): i32 => {
+                if (n < 2) { return n; }
+                return fib(n - 1) + fib(n - 2);
+            };
+            const main = (): void => {
+                for (let i: i32 = 0; i < 10; i += 1) {
+                    const label: string = "fib";
+                    console.log(`${label}(${i.toString()}) = ${fib(i).toString()}`);
+                }
+            };
+        "#,
+    ),
+    (
+        "match-with-option",
+        r#"
+            const describe = (value: i32?): string => {
+                if (value) {
+                    const inner: string = value.toString();
+                    return `some ${inner}`;
+                }
+                return "none at all";
+            };
+            const main = (): void => {
+                let present: i32? = 7;
+                console.log(describe(present));
+                let absent: i32?;
+                console.log(describe(absent));
+            };
+        "#,
+    ),
+    (
+        "loops",
+        r#"
+            const main = (): void => {
+                const names: string[] = ["ada", "grace"];
+                for (const name of names) {
+                    console.log(`hello, ${name}`);
+                }
+                let count: i32 = 0;
+                while (count < 3) {
+                    console.log(`tick ${count.toString()}`);
+                    count += 1;
+                }
+            };
+        "#,
+    ),
+    (
+        "pipe-operator",
+        r#"
+            const shout = (text: string): string => text.toUpperCase();
+            const exclaim = (text: string): string => `${text}!`;
+            const main = (): void => {
+                const greeting: string = "hello";
+                const loud: string = greeting |> shout |> exclaim;
+                console.log(`said: ${loud}`);
+                console.log(`again: ${loud}`);
+                console.log(`third: ${loud}`);
+            };
+        "#,
+    ),
+];
+
+#[test]
+fn playground_examples_emit_for_wasm() {
+    for (label, source) in PLAYGROUND_EXAMPLES {
+        emits_for(label, source, CompileTarget::Wasm);
+    }
+}
+
+#[test]
+fn playground_examples_emit_for_native() {
+    for (label, source) in PLAYGROUND_EXAMPLES {
+        emits_for(label, source, CompileTarget::Native);
+    }
+}

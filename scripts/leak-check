@@ -289,8 +289,13 @@ pending=()
 for source in tests/leaks/clean/*.tyr tests/leaks/known/*.tyr; do
     [[ -e ${source} ]] || continue
     name="$(basename "${source}" .tyr)"
+    # The reporting loops below run for `all` and for the matching scope, so the
+    # measuring pass has to agree with them. It did not: `known` was measured
+    # only under `all`, which made `scripts/leak-check known` report every open
+    # case as `NO RESULT` — a scope the usage text advertises that quietly
+    # measured nothing.
     case "${source}" in
-    tests/leaks/known/*) [[ ${scope} == "all" ]] || continue ;;
+    tests/leaks/known/*) [[ ${scope} == "all" || ${scope} == "known" ]] || continue ;;
     *) [[ ${scope} == "all" || ${scope} == "clean" ]] || continue ;;
     esac
     should_run "${name}" || continue

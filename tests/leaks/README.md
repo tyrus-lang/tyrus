@@ -121,7 +121,11 @@ harmless; the operating system reclaims it.
 
 ### Open
 
-None. Every category in this corpus is closed, and `known/` is empty — which this file has always called the definition of done. A new leak now arrives as a new case in `clean/` that fails on its first run, rather than as a row here.
+Not every open defect here is a leak. `known/wasm-string-abi.md` records the one that blocks the playground: a `string` built at run time does not cross the wasm32 C ABI, so the program fails to link and there is nothing to measure. It lives here because this is where open, reproducible defects are tracked, and `scripts/wasm --check` reproduces it.
+
+| Case | Leaks | Cause |
+|---|---|---|
+| `for-of-return-native-iterable` | 48 B/iter with `string` nodes, 12 B/iter with `i32` nodes | A `return` out of a `for...of` over an owned native iterable never releases the iterable's array. The array is an unnamed temporary, so it is absent from `owned_native_vars` — the name-keyed map that `break` and scope exit walk — and `emit_for_of` instead forgets the pending registration and emits the release manually after the loop, in the loop's exit block. `break` reaches that block; `return` jumps to the function's return path and skips it. The boundary is exactly that intersection, each half measured separately: `for...of` over a plain array literal exited by `return` does not leak, and `for...of` over the same native call exited by `break` does not leak. It is not the `string` representation either — with `i32` nodes, no string anywhere, it leaks identically at 12 bytes per iteration against 48; the representation only changed what each element costs, not whether the array is freed. Recorded rather than patched because closing it needs two changes together: release the array on the return path, *and* clone the returned element first whenever the element type owns memory, since that element lives inside the array a deep release would free. Getting the second half wrong turns a leak into a double free, which this file ranks as strictly worse than the leak. The four sibling shapes that do hold — a plain loop, a loop over `edges()`, a compound iterable (`nodes().slice(0, 1)`), and a `break` — stay closed in `clean/for-of-native-iterable.tyr`. |
 
 <!-- Historical root-cause analysis retained for regression context.
 

@@ -1,0 +1,45 @@
+// A `return` out of a `for...of` over an owned native iterable never releases
+// the iterable's array.
+//
+// The array is a temporary with no name, so it is not in `owned_native_vars`
+// (keyed by binding name, and what `break` and scope exit walk). `emit_for_of`
+// instead forgets the pending registration and emits the release manually after
+// the loop — in the loop's exit block. `break` reaches that block; `return`
+// jumps straight to the function's return path and skips it.
+//
+// The boundary is exactly that intersection, each half confirmed separately: a
+// `for...of` over a plain array literal exited by `return` does not leak, and a
+// `for...of` over this same native call exited by `break` does not leak. Only
+// native-owned iterable plus `return` does.
+//
+// It is not the string representation. With `i32` nodes — no string anywhere —
+// it leaks the same way, 12 bytes per iteration against 48; the representation
+// only changed how much each element costs, not whether the array is freed.
+//
+// Closing it needs two things together, which is why it is recorded rather than
+// patched: the array has to be released on the return path, and the element
+// being returned lives *inside* that array, so a deep release would free the
+// value the function is handing back. The returned element has to be cloned
+// first whenever the element type owns memory. Getting that half wrong turns a
+// leak into a double free, which this corpus ranks as strictly worse.
+import { Graph } from "tyrus:algorithm";
+
+const firstNode = (g: Graph<string, i32>): string => {
+    for (const node of g.nodes()) {
+        return node;
+    }
+    return "";
+};
+
+const main = (): void => {
+    let total: i32 = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const g = Graph<string, i32>();
+        g.addNode("a");
+        g.addNode("b");
+        g.addNode("c");
+        total += firstNode(g).length as i32;
+    }
+    console.log(total);
+    console.log("assert:", 200);
+};

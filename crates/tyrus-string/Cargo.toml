@@ -10,5 +10,4 @@ description = "The native representation of a Tyrus string: an unterminated UTF-
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [dependencies]
-libc = { workspace = true }
 tyrus-validators = { path = "../tyrus-validators" }

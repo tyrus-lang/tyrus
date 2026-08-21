@@ -11,7 +11,15 @@ pub(crate) type BoxedPayload = *mut std::ffi::c_void;
 /// holding the value, with null standing for absence. The size comes from the
 /// type so the two sides cannot drift.
 fn box_value_string(value: &str) -> BoxedPayload {
-    let storage = unsafe { libc::malloc(std::mem::size_of::<TyrusString>()) } as *mut TyrusString;
+    // Declared rather than reached through `libc`, which has no `malloc` for
+    // `wasm32-unknown-unknown`: on wasm this resolves to this crate's own
+    // export over `dlmalloc`, and on the host — where these tests run — to the
+    // system's. The box is freed with `free`, so it has to come from the
+    // matching allocator, which is exactly what the C symbols guarantee.
+    extern "C" {
+        fn malloc(size: usize) -> *mut c_void;
+    }
+    let storage = unsafe { malloc(std::mem::size_of::<TyrusString>()) } as *mut TyrusString;
     if storage.is_null() {
         return std::ptr::null_mut();
     }
@@ -917,6 +925,34 @@ pub unsafe extern "C" fn tyrus_crypto_decode_utf8(_: *const u8, _: usize) -> Tyr
 // ── Tasks stubs ─────────────────────────────────────────────────────────────
 
 // ── CLI stubs ───────────────────────────────────────────────────────────────
+
+#[no_mangle]
+/// Writes a `string` value's bytes to the playground's captured output.
+///
+/// The native side writes through libc's `FILE*` so its bytes interleave
+/// correctly with the generated code's own `printf` calls. There is no `FILE*`
+/// here: the sandbox collects both streams in its own buffers, which the host
+/// reads out after the run. What has to match is the *length* rule — write the
+/// recorded byte count, not up to a terminator, since the buffer has none.
+///
+/// # Safety
+///
+/// `value` must be a valid `string` value or the null one.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_print_str(value: TyrusString, fd: i32) {
+    let bytes = value.byte_len();
+    if value.is_null() || bytes == 0 {
+        return;
+    }
+    let text = unsafe { std::slice::from_raw_parts(value.as_raw_ptr(), bytes) };
+    unsafe {
+        if fd == 2 {
+            crate::output::write_stderr(text);
+        } else {
+            crate::output::write_stdout(text);
+        }
+    }
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_stdout_lock_begin() {}
