@@ -24,3 +24,9 @@ Importa utilidades de tareas async desde `tyrus:tasks`.
 `spawn<T>(task: () => Promise<T>): JoinHandle<T>` ejecuta una tarea `async` en paralelo con quien la llamó y retorna un `JoinHandle<T>` para ella. `JoinHandle<T>.join(): Promise<T>` se resuelve al resultado de la tarea. Al igual que `Promise<T>`, `JoinHandle<T>` es un tipo nativo y nunca necesita importarse.
 
 <!-- @include: ../../../.fragments/modules/tasks/spawn.md -->
+
+## `channel`
+
+`channel<T>(capacity?: usize): [Sender<T>, Receiver<T>]` crea un canal tipado y retorna sus dos extremos propios (owned). `Sender<T>.send(value: T): Promise<void>` y `Receiver<T>.recv(): Promise<T?>` mueven valores entre tareas concurrentes; `trySend`/`tryRecv` son sus contrapartes sin espera, y `Receiver<T>.close(): void` cierra el canal. Al igual que `Promise<T>` y `JoinHandle<T>`, `Sender<T>`/`Receiver<T>` son tipos nativos y nunca necesitan importarse.
+
+<!-- @include: ../../../.fragments/modules/tasks/channel.md -->

@@ -2883,7 +2883,10 @@ impl<'ctx> Codegen<'ctx> {
             // A Unicode scalar value fits in 32 bits, like Rust's `char`.
             Type::Char => self.context.i32_type().into(),
             Type::Apply { name, args }
-                if (name == "Promise" || name == "JoinHandle") && args.len() == 1 =>
+                if matches!(
+                    name.as_str(),
+                    "Promise" | "JoinHandle" | "Sender" | "Receiver"
+                ) && args.len() == 1 =>
             {
                 self.context
                     .ptr_type(inkwell::AddressSpace::default())
@@ -5629,6 +5632,25 @@ impl<'ctx> Codegen<'ctx> {
                 } => {
                     if let Ok(resolved) = self.resolve_binding_type(ty, value.as_ref()) {
                         self.async_prescan_types.insert(name.clone(), resolved);
+                    }
+                }
+                StmtKind::ArrayDestructure {
+                    bindings, value, ..
+                } => {
+                    // `let [tx, rx] = channel<T>();` needs `tx`/`rx`'s element
+                    // types available before the destructure statement itself
+                    // runs, the same way a plain `VarDecl` above does — an
+                    // `await` on `tx`/`rx` later in the body would otherwise
+                    // reach `emit_expr` as a bare, unrecognized `Await`.
+                    if let Some(tuple_ty) =
+                        self.expr_type_hint(value).map(|ty| self.resolve_type(&ty))
+                    {
+                        if let Type::Tuple(elements) = transparent_codegen_type(&tuple_ty) {
+                            for (binding, element_ty) in bindings.iter().zip(elements.iter()) {
+                                self.async_prescan_types
+                                    .insert(binding.name.clone(), element_ty.clone());
+                            }
+                        }
                     }
                 }
                 StmtKind::Expr(expr) => {
@@ -14486,9 +14508,22 @@ impl<'ctx> Codegen<'ctx> {
                         && value
                             .as_ref()
                             .is_some_and(|value| matches!(value.kind(), ExprKind::StrLit(_)));
+                    // `Sender<T>`/`Receiver<T>` deliberately do not join this
+                    // bypass — see the doc comment on `async_promise_handle`
+                    // in `type_checker.rs` for why only `Promise`/`JoinHandle`
+                    // belong here. They still need a working *frame slot*
+                    // though (unlike the ownership-cleanup skip `promise_handle`
+                    // governs elsewhere), so `channel_endpoint` below covers
+                    // that narrower need on its own.
                     let promise_handle = matches!(
                         transparent_codegen_type(&resolved),
-                        Type::Apply { name, args } if (name == "Promise" || name == "JoinHandle") && args.len() == 1
+                        Type::Apply { name, args }
+                            if matches!(name.as_str(), "Promise" | "JoinHandle") && args.len() == 1
+                    );
+                    let channel_endpoint = matches!(
+                        transparent_codegen_type(&resolved),
+                        Type::Apply { name, args }
+                            if matches!(name.as_str(), "Sender" | "Receiver") && args.len() == 1
                     );
                     let local_storage = if value.as_ref().is_some_and(|value| {
                         first_await_expression(value).is_some()
@@ -14577,6 +14612,7 @@ impl<'ctx> Codegen<'ctx> {
                         });
                     if !resolved.is_copy()
                         && !promise_handle
+                        && !channel_endpoint
                         && !supported_string
                         && !supported_array
                         && !supported_object
@@ -14607,6 +14643,57 @@ impl<'ctx> Codegen<'ctx> {
                         }
                     } else {
                         frame_locals.push((name.clone(), resolved, local_storage));
+                    }
+                }
+                if let StmtKind::ArrayDestructure {
+                    bindings, value, ..
+                } = stmt.kind()
+                {
+                    // `let [tx, rx] = channel<T>();` needs the same real frame
+                    // slot a plain `VarDecl` gets above — otherwise the plain
+                    // stack `alloca` this destructure emits (`statements.rs`)
+                    // does not dominate a later use reached across a suspend
+                    // point, an LLVM verifier error. Only `Sender`/`Receiver`
+                    // (and any `Copy` element) are supported for now, matching
+                    // the scope of Fase 5.
+                    if let Some(Type::Tuple(elements)) = self
+                        .expr_type_hint(value)
+                        .map(|ty| self.resolve_type(&ty))
+                        .map(|ty| transparent_codegen_type(&ty).clone())
+                    {
+                        for (binding, element_ty) in bindings.iter().zip(elements.iter()) {
+                            let resolved = self.resolve_type(element_ty);
+                            let channel_endpoint = matches!(
+                                transparent_codegen_type(&resolved),
+                                Type::Apply { name, args }
+                                    if matches!(name.as_str(), "Sender" | "Receiver") && args.len() == 1
+                            );
+                            if !resolved.is_copy() && !channel_endpoint {
+                                return Err(format!(
+                                    "error: async frame storage for tuple-destructured local `{}` of type `{resolved}` is not implemented yet",
+                                    binding.name
+                                ));
+                            }
+                            if !frame_locals
+                                .iter()
+                                .any(|(local_name, _, _)| local_name == &binding.name)
+                            {
+                                // `Sender`/`Receiver` own a refcounted runtime
+                                // handle that must be released exactly once
+                                // when the async task's frame is torn down —
+                                // unlike `Promise`/`JoinHandle`'s consumed-
+                                // once bypass, so this needs the same
+                                // `OwnedValue` storage (and its "initialized"
+                                // tracking bit) a plain owned `VarDecl` local
+                                // gets, not `None`.
+                                let storage = if channel_endpoint {
+                                    AsyncLocalStorage::OwnedValue
+                                } else {
+                                    AsyncLocalStorage::None
+                                };
+                                frame_locals.push((binding.name.clone(), resolved, storage));
+                            }
+                        }
                     }
                 }
                 if let StmtKind::For { init, .. } = stmt.kind() {
@@ -15653,6 +15740,13 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name) if name == "TcpStream" => true,
             Type::Named(name) if matches!(name.as_str(), "TcpListener" | "UdpSocket") => true,
             Type::Named(name) if name == "Error" => true,
+            // Unlike `Promise`/`JoinHandle` (see `async_promise_handle`'s doc
+            // comment in `type_checker.rs`), a channel endpoint has no single
+            // consuming operation, so it needs the same real scope-exit
+            // cleanup any other owned native handle gets.
+            Type::Apply { name, args } if matches!(name.as_str(), "Sender" | "Receiver") => {
+                args.len() == 1
+            }
             Type::Lit(_) => true,
             Type::Str => true,
             Type::Array(element) => {
@@ -16299,6 +16393,10 @@ impl<'ctx> Codegen<'ctx> {
             ) || matches!(
                 transparent_codegen_type(&parameter.ty),
                 Type::Optional(inner) if !inner.is_copy()
+            ) || matches!(
+                transparent_codegen_type(&parameter.ty),
+                Type::Apply { name, args }
+                    if matches!(name.as_str(), "Sender" | "Receiver") && args.len() == 1
             ) || self.async_object_fields(&parameter.ty).is_some();
             if !generic_owned {
                 continue;
@@ -16672,6 +16770,51 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Named(name) if name == "UdpSocket" => {
                 self.builder.build_store(destination, value).unwrap();
+            }
+            Type::Apply { name, args } if name == "Sender" && args.len() == 1 => {
+                // Unlike the plain-store handles above, `Sender`/`Receiver`
+                // are `Arc`-refcounted (`tyrus_channel_sender_retain` exists
+                // for exactly this): retaining here — rather than aliasing
+                // the same reference the source binding still owns — is what
+                // lets the source and this clone each be freed independently
+                // at their own scope exit instead of double-freeing the one
+                // reference they'd otherwise share.
+                let retain = self.declare_libc_fn(
+                    "tyrus_channel_sender_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.sender.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
+            Type::Apply { name, args } if name == "Receiver" && args.len() == 1 => {
+                let retain = self.declare_libc_fn(
+                    "tyrus_channel_receiver_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.receiver.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
             }
             Type::Str => {
                 let cloned: BasicValueEnum<'ctx> = self
@@ -17421,6 +17564,26 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_call(free, &[value.into()], "").unwrap();
                 self.builder.build_unconditional_branch(next).unwrap();
                 self.builder.position_at_end(next);
+            }
+            Type::Apply { name, args } if name == "Sender" && args.len() == 1 => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.sender")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free =
+                    self.declare_libc_fn("tyrus_channel_sender_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Apply { name, args } if name == "Receiver" && args.len() == 1 => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.receiver")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free =
+                    self.declare_libc_fn("tyrus_channel_receiver_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
             }
             Type::Named(name) if name == "TcpListener" => {
                 let value = self
@@ -18480,7 +18643,12 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
 
 fn validate_codegen_type(ty: &Type) -> Result<(), String> {
     match ty {
-        Type::Apply { name, args } if name == "Promise" || name == "JoinHandle" => {
+        Type::Apply { name, args }
+            if matches!(
+                name.as_str(),
+                "Promise" | "JoinHandle" | "Sender" | "Receiver"
+            ) =>
+        {
             if args.len() == 1 {
                 validate_codegen_type(&args[0])
             } else {

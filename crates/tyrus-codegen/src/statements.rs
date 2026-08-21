@@ -1279,12 +1279,26 @@ impl<'ctx> Codegen<'ctx> {
                             .build_extract_value(tuple, index as u32, &binding.name)
                             .map_err(|error| error.to_string())?;
                         let slot = self
-                            .builder
-                            .build_alloca(self.llvm_type(&resolved_ty), &binding.name)
-                            .unwrap();
+                            .async_frame_slot(&binding.name)
+                            .map(|(slot, _)| slot)
+                            .map_or_else(
+                                || {
+                                    self.builder
+                                        .build_alloca(self.llvm_type(&resolved_ty), &binding.name)
+                                        .map_err(|error| error.to_string())
+                                },
+                                Ok,
+                            )?;
                         self.builder.build_store(slot, value).unwrap();
                         self.store_var(&binding.name, slot, resolved_ty.clone());
-                        if tuple_owned && self.async_owned_value_supported(&resolved_ty) {
+                        if self.async_frame_owns_value(&binding.name) {
+                            // `Sender`/`Receiver`: no deep clone needed, this
+                            // extracted value is the only reference — just
+                            // mark it live so the task's frame teardown frees
+                            // it exactly once (see the `frame_locals` push in
+                            // `core.rs`'s async-frame prescan).
+                            self.mark_async_frame_value_initialized(&binding.name, true);
+                        } else if tuple_owned && self.async_owned_value_supported(&resolved_ty) {
                             self.mark_owned_synchronous_value(&binding.name);
                         }
                     }

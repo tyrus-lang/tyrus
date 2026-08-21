@@ -341,6 +341,19 @@ pub struct TypeChecker {
     /// Unlike `async_depth`, this distinguishes a synchronous nested function
     /// declared inside an async function.
     async_function_stack: Vec<bool>,
+    /// Names of `JoinHandle<T>` locals already consumed by a `.join()` call,
+    /// one set per scope (mirrors `scopes`, pushed/popped alongside it).
+    /// `JoinHandle<T>` carries no ownership-move tracking of its own — unlike
+    /// every other non-`Copy` value, which `borrow_checker.rs` tracks — since
+    /// that pass never learns `spawn`'s real return type (see the comment on
+    /// its `.join()` handling in `check_method_call`, `ExprKind::MethodCall`),
+    /// so this check lives here instead, where `spawn(...)`'s type is
+    /// already fully resolved. A name reused here after being marked is
+    /// `tasks-join-handle-already-consumed`: codegen forwards `.join()`'s
+    /// single `*mut TyrusPromise` reference rather than retaining a second
+    /// one, so a second `.join()`/an `.abort()` afterward is a real
+    /// use-after-free, not just a style issue.
+    joined_handle_names: Vec<HashSet<String>>,
 }
 
 impl Default for TypeChecker {
@@ -387,6 +400,7 @@ impl TypeChecker {
             topic_stack: Vec::new(),
             async_depth: 0,
             async_function_stack: Vec::new(),
+            joined_handle_names: vec![HashSet::new()],
         }
     }
 
@@ -1046,6 +1060,16 @@ impl TypeChecker {
                         Some("JoinHandle"),
                     );
                 }
+                if matches!(specifier.local.as_str(), "Sender" | "Receiver") {
+                    self.error_on_declaration(
+                        "channel-native-shadow",
+                        format!(
+                            "`{}<T>` is a native channel endpoint type returned by `channel` and cannot be imported or aliased by user code",
+                            specifier.local
+                        ),
+                        Some(&specifier.local),
+                    );
+                }
                 if matches!(specifier.local.as_str(), "Error" | "AggregateError") {
                     self.error_on_declaration(
                         "async-error-native-shadow",
@@ -1083,6 +1107,15 @@ impl TypeChecker {
                     "join-handle-native-shadow",
                     "`JoinHandle<T>` is a native task handle type returned by `spawn` and cannot be redeclared by user code".to_string(),
                     Some("JoinHandle"),
+                );
+            }
+            if let Some(name @ ("Sender" | "Receiver")) = name.map(String::as_str) {
+                self.error_on_declaration(
+                    "channel-native-shadow",
+                    format!(
+                        "`{name}<T>` is a native channel endpoint type returned by `channel` and cannot be redeclared by user code"
+                    ),
+                    Some(name),
                 );
             }
             if let Some(name @ ("Error" | "AggregateError")) = name.map(String::as_str) {
@@ -2524,6 +2557,11 @@ impl TypeChecker {
                 true
             }
             Type::Named(name) if name == "Error" => true,
+            Type::Apply { name, args }
+                if matches!(name.as_str(), "Sender" | "Receiver") && args.len() == 1 =>
+            {
+                true
+            }
             Type::Lit(_) => true,
             Type::Str => true,
             Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),
@@ -5938,6 +5976,19 @@ impl TypeChecker {
                 }
             }
             self.validate_decorated_call_arguments(callee, args);
+            if is_channel_shaped(&type_params, &params, &ret) {
+                if let Some(payload) = substitutions.get(&type_params[0].name) {
+                    if !is_supported_channel_payload(payload) {
+                        self.error(
+                            "tasks-channel-unsupported-payload",
+                            format!(
+                                "`channel<{payload}>` is not supported yet: channel payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
+                            ),
+                            Some(callee),
+                        );
+                    }
+                }
+            }
             let return_type = substitute_generics(&ret, &substitutions);
             return ValueType::Known(self.resolve_type_annotation(&return_type));
         }
@@ -8590,6 +8641,99 @@ impl TypeChecker {
         }
     }
 
+    fn check_sender_instance_method(
+        &mut self,
+        payload: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        match method {
+            "send" => {
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`Sender.send` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                for (index, arg) in args.iter().enumerate() {
+                    let actual = self.check_expr(arg);
+                    if index == 0 {
+                        self.require_assignable(payload, &actual, method, "E0308");
+                    }
+                }
+                ValueType::Known(promise_of(Type::Void))
+            }
+            "trySend" => {
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`Sender.trySend` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                for (index, arg) in args.iter().enumerate() {
+                    let actual = self.check_expr(arg);
+                    if index == 0 {
+                        self.require_assignable(payload, &actual, method, "E0308");
+                    }
+                }
+                ValueType::Known(Type::Bool)
+            }
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `Sender<{payload}>`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                ValueType::Error
+            }
+        }
+    }
+
+    fn check_receiver_instance_method(
+        &mut self,
+        payload: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        if !args.is_empty() {
+            self.error(
+                "E0061",
+                format!(
+                    "`Receiver.{method}` expects 0 arguments, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+            for argument in args {
+                self.check_expr(argument);
+            }
+        }
+        match method {
+            "recv" => ValueType::Known(promise_of(Type::Optional(Box::new(payload.clone())))),
+            "tryRecv" => ValueType::Known(Type::Optional(Box::new(payload.clone()))),
+            "close" => ValueType::Known(Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `Receiver<{payload}>`"),
+                    Some(method),
+                );
+                ValueType::Error
+            }
+        }
+    }
+
     fn check_method_call(
         &mut self,
         object: &Expr,
@@ -8822,7 +8966,30 @@ impl TypeChecker {
                 return optional_value_type(result, optional_receiver);
             }
             if let Some(payload) = join_handle_payload(ty) {
+                if matches!(method, "join" | "abort") {
+                    if let ExprKind::Ident(name) = object.kind() {
+                        if self.is_join_handle_consumed(name) {
+                            self.error_at(
+                                "tasks-join-handle-already-consumed",
+                                format!(
+                                    "`{name}` was already consumed by an earlier `.join()`; a `JoinHandle<T>` can only be joined once"
+                                ),
+                                method_span.unwrap_or(object.span),
+                            );
+                        } else if method == "join" {
+                            self.mark_join_handle_consumed(name);
+                        }
+                    }
+                }
                 let result = self.check_join_handle_instance_method(payload, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+            if let Some(payload) = sender_payload(ty) {
+                let result = self.check_sender_instance_method(payload, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+            if let Some(payload) = receiver_payload(ty) {
+                let result = self.check_receiver_instance_method(payload, method, args);
                 return optional_value_type(result, optional_receiver);
             }
         }
@@ -13309,12 +13476,31 @@ impl TypeChecker {
         self.scopes.push(HashMap::new());
         self.declaration_depths.push(HashMap::new());
         self.validator_facts.push(HashMap::new());
+        self.joined_handle_names.push(HashSet::new());
     }
 
     fn pop_scope(&mut self) {
         self.scopes.pop();
         self.declaration_depths.pop();
         self.validator_facts.pop();
+        self.joined_handle_names.pop();
+    }
+
+    /// Whether `name` was already consumed by a `.join()` call in this or an
+    /// enclosing scope.
+    fn is_join_handle_consumed(&self, name: &str) -> bool {
+        self.joined_handle_names
+            .iter()
+            .rev()
+            .any(|scope| scope.contains(name))
+    }
+
+    /// Records that `name` was just consumed by a `.join()` call, in the
+    /// innermost scope — the same scope a plain declaration would land in.
+    fn mark_join_handle_consumed(&mut self, name: &str) {
+        if let Some(scope) = self.joined_handle_names.last_mut() {
+            scope.insert(name.to_string());
+        }
     }
 
     /// How many function bodies deep `name` was declared, if it is a binding.
@@ -13951,8 +14137,22 @@ impl TypeChecker {
     }
 }
 
+/// `Promise<T>` and `JoinHandle<T>` bypass ordinary async-frame ownership
+/// tracking entirely (see the `promise_handle` local in
+/// `crates/tyrus-codegen/src/core.rs`): both are consumed exactly once — a
+/// `Promise` by `await`, a `JoinHandle` by `.join()`, which the borrow
+/// checker now treats as a move (see `maybe_move` in `borrow_checker.rs`) —
+/// so there is nothing left to free at scope exit once that single
+/// consumption has happened. `Sender<T>`/`Receiver<T>` are deliberately NOT
+/// included here: unlike the other two, they are ordinary reusable
+/// resources (send/recv any number of times) with no single consuming
+/// operation, so they need real RAII-style scope-exit cleanup instead —
+/// see `async_owned_value_supported`'s `Sender`/`Receiver` arm.
 fn async_promise_handle(ty: &Type) -> bool {
-    matches!(ty, Type::Apply { name, args } if (name == "Promise" || name == "JoinHandle") && args.len() == 1)
+    matches!(
+        ty,
+        Type::Apply { name, args } if matches!(name.as_str(), "Promise" | "JoinHandle") && args.len() == 1
+    )
 }
 
 fn async_http_reply_handle(ty: &Type) -> bool {
@@ -15050,6 +15250,20 @@ fn join_handle_payload(ty: &Type) -> Option<&Type> {
     }
 }
 
+fn sender_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "Sender" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn receiver_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "Receiver" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
 /// Whether `(type_params, params, ret)` has exactly `spawn`'s shape:
 /// `<T>(task: () => Promise<T>): JoinHandle<T>`. There is no symbol-table
 /// provenance linking a call site back to the specific native `tyrus:tasks`
@@ -15091,6 +15305,57 @@ fn is_spawn_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: 
                 && matches!(&args[0], Type::Generic(name) if name == type_param)
     );
     task_returns_promise_of_t && returns_join_handle_of_t
+}
+
+/// Whether `(type_params, params, ret)` has exactly `channel`'s shape:
+/// `<T>(capacity?: usize): [Sender<T>, Receiver<T>]`. Same rationale as
+/// `is_spawn_shaped`: no symbol-table provenance ties a call back to the
+/// specific native export it came from, so recognizing `channel` for the
+/// unsupported-payload check below is a structural match.
+fn is_channel_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
+    let [crate::ast::TypeParam {
+        name: type_param, ..
+    }] = type_params
+    else {
+        return false;
+    };
+    let [Type::Optional(capacity)] = params else {
+        return false;
+    };
+    if !matches!(capacity.as_ref(), Type::Usize) {
+        return false;
+    }
+    matches!(
+        ret,
+        Type::Tuple(elements)
+            if elements.len() == 2
+                && matches!(
+                    &elements[0],
+                    Type::Apply { name, args }
+                        if name == "Sender" && args.len() == 1
+                            && matches!(&args[0], Type::Generic(n) if n == type_param)
+                )
+                && matches!(
+                    &elements[1],
+                    Type::Apply { name, args }
+                        if name == "Receiver" && args.len() == 1
+                            && matches!(&args[0], Type::Generic(n) if n == type_param)
+                )
+    )
+}
+
+/// `channel<T>` payloads are boxed and moved through the channel the exact
+/// same way a `Promise<T>` payload is (see `channel.rs` in `tyrus-runtime`),
+/// so they are restricted to the same subset codegen already knows how to
+/// box/drop for a settled `Promise<T>`: strings, arrays of `Copy` elements,
+/// and `Copy` scalars — not arbitrary interfaces or growable arrays of
+/// non-`Copy` elements.
+fn is_supported_channel_payload(ty: &Type) -> bool {
+    match transparent_type(ty) {
+        Type::Str => true,
+        Type::Array(element) => element.is_copy(),
+        ty => ty.is_copy(),
+    }
 }
 
 fn function_return_type(value: ValueType) -> Option<Type> {
@@ -16686,6 +16951,8 @@ fn is_builtin_type_name(name: &str) -> bool {
         name,
         "Promise"
             | "JoinHandle"
+            | "Sender"
+            | "Receiver"
             | "Tuple"
             | "Optional"
             | "Result"

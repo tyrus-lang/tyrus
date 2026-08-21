@@ -5,6 +5,7 @@ use crate::ast::{Type, TypeParam};
 pub const CANCEL_TARGET: &str = "__tyrus_tasks_cancel";
 pub const SLEEP_TARGET: &str = "__tyrus_tasks_sleep";
 pub const SPAWN_TARGET: &str = "__tyrus_tasks_spawn";
+pub const CHANNEL_TARGET: &str = "__tyrus_tasks_channel";
 
 pub fn cancel_type() -> Type {
     Type::GenericFunction {
@@ -50,5 +51,25 @@ pub fn spawn_type() -> Type {
             name: "JoinHandle".to_string(),
             args: vec![Type::Generic("T".to_string())],
         }),
+    }
+}
+
+pub fn channel_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Optional(Box::new(Type::Usize))],
+        ret: Box::new(Type::Tuple(vec![
+            Type::Apply {
+                name: "Sender".to_string(),
+                args: vec![Type::Generic("T".to_string())],
+            },
+            Type::Apply {
+                name: "Receiver".to_string(),
+                args: vec![Type::Generic("T".to_string())],
+            },
+        ])),
     }
 }

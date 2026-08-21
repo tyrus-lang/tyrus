@@ -1015,3 +1015,159 @@ pub extern "C" fn tyrus_tasks_sleep(milliseconds: u64) -> *mut TyrusPromise {
         )
     }
 }
+
+/// `channel<T>`'s `Sender<T>`/`Receiver<T>` handles: never constructed here,
+/// since every channel function below is unavailable in the sandbox. These
+/// exist purely so the stub signatures below type-check against the same
+/// shape codegen declares for the native runtime (see `channel.rs` in
+/// `tyrus-runtime`, which this crate does not share via `#[path]` — a
+/// channel needs the same real OS thread pool `tyrus_async_task_new`/
+/// `tyrus_tasks_sleep` above do, so there is no working implementation to
+/// share in the first place).
+pub struct TyrusChannelSender {
+    _private: (),
+}
+pub struct TyrusChannelReceiver {
+    _private: (),
+}
+#[repr(C)]
+pub struct TyrusChannelPair {
+    pub sender: *const TyrusChannelSender,
+    pub receiver: *const TyrusChannelReceiver,
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_new(_capacity: *const usize, _out: *mut TyrusChannelPair) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `channel` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_sender_retain(
+    _sender: *const TyrusChannelSender,
+) -> *const TyrusChannelSender {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Sender` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_sender_free(_sender: *const TyrusChannelSender) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Sender` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_receiver_retain(
+    _receiver: *const TyrusChannelReceiver,
+) -> *const TyrusChannelReceiver {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Receiver` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_receiver_free(_receiver: *const TyrusChannelReceiver) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Receiver` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_send(
+    _sender: *const TyrusChannelSender,
+    _value: *mut c_void,
+    _drop_value: TyrusPromiseDrop,
+) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `send` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_try_send(
+    _sender: *const TyrusChannelSender,
+    _value: *mut c_void,
+    _drop_value: TyrusPromiseDrop,
+) -> i32 {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `trySend` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_recv(
+    _receiver: *const TyrusChannelReceiver,
+) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `recv` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_try_recv(
+    _receiver: *const TyrusChannelReceiver,
+) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `tryRecv` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_close(_receiver: *const TyrusChannelReceiver) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `close` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}

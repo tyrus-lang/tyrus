@@ -650,6 +650,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:tasks", "cancel") => Some("<T>(promise: Promise<T>, reason: string) => boolean"),
         ("tyrus:tasks", "sleep") => Some("(ms: u64) => Promise<void>"),
         ("tyrus:tasks", "spawn") => Some("<T>(task: () => Promise<T>) => JoinHandle<T>"),
+        ("tyrus:tasks", "channel") => {
+            Some("<T>(capacity?: usize) => [Sender<T>, Receiver<T>]")
+        }
         ("tyrus:os", "EOL") => Some("string"),
         ("tyrus:os", "platform") => Some("() => OsPlatform"),
         ("tyrus:os", "OsPlatform") => Some("enum OsPlatform"),

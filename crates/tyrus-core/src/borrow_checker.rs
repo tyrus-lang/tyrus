@@ -1388,6 +1388,14 @@ impl BorrowChecker {
                 if !builtin_namespace {
                     self.check_expr_read(object);
                 }
+                // `JoinHandle<T>.join()` consuming its receiver (a second
+                // `.join()`/`.abort()` afterward is a real use of freed
+                // memory, not just a style issue) is enforced in
+                // `type_checker.rs` instead of here: this pass never learns
+                // `spawn(...)`'s real return type (`self.lookup("spawn")`
+                // finds no local declaration for a native import), so
+                // `handle` is tracked only as `Type::Infer` here and a
+                // `JoinHandle<T>`-shaped check against it never matches.
                 // Predicate-based array methods accept an implicit condition
                 // (`numbers.count(number > 3)`) that is synthesized as a
                 // callback by the type checker and code generator.

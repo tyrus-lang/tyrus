@@ -1577,23 +1577,17 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return Ok(self.context.i32_type().const_zero().into());
             }
-            let retain = self.declare_libc_fn(
-                "tyrus_promise_retain",
-                &[pointer.into()],
-                Some(pointer.into()),
-            );
-            let result = self
-                .builder
-                .build_call(retain, &[source.into()], "join_handle.join")
-                .unwrap()
-                .try_as_basic_value()
-                .basic()
-                .unwrap();
-            if self.owned_join_handle_expression(object) {
-                let free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
-                self.builder.build_call(free, &[source.into()], "").unwrap();
-            }
-            Ok(result)
+            // `.join()` consumes the handle — mirrors real Rust, where
+            // `JoinHandle::join` takes `self` by value — rather than
+            // retaining a second reference and leaving the original to leak:
+            // `handle` is the *only* `*mut TyrusPromise` reference this
+            // `JoinHandle<T>` ever held, so forwarding it as-is (no retain,
+            // no free-after) transfers ownership to whatever awaits the
+            // result, with nothing left over to release. The borrow checker
+            // enforces the "exactly once" half of that (`maybe_move` in
+            // `borrow_checker.rs`): a second `.join()`/`.abort()` on the same
+            // handle is `E0382`, use of a moved value, not a runtime bug.
+            Ok(source.into())
         })())
     }
 
@@ -1607,6 +1601,186 @@ impl<'ctx> Codegen<'ctx> {
                 Type::Apply { name, args } if name == "JoinHandle" && args.len() == 1
             )
         })
+    }
+
+    pub(super) fn emit_sender_instance_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Apply {
+            name,
+            args: sender_args,
+        } = object_type
+        else {
+            return None;
+        };
+        if name != "Sender" || sender_args.len() != 1 {
+            return None;
+        }
+        let payload_ty = sender_args[0].clone();
+        if !matches!(method, "send" | "trySend") {
+            return Some(Err(format!("error: unknown Sender method `{method}`")));
+        }
+        Some((|| {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let value = args
+                .first()
+                .ok_or_else(|| format!("error: `Sender.{method}` expects a value argument"))?;
+            let emitted = self.emit_expr_as(value, &payload_ty)?;
+            let emitted = if matches!(transparent_codegen_type(&payload_ty), Type::Str) {
+                self.emit_string_clone(emitted.into_struct_value(), "channel.send.string.clone")?
+            } else {
+                emitted
+            };
+            let boxed = self.heap_alloc(self.llvm_type(&payload_ty), "channel.send.payload")?;
+            self.builder
+                .build_store(boxed, emitted)
+                .map_err(|error| error.to_string())?;
+            let drop_symbol = match transparent_codegen_type(&payload_ty) {
+                Type::Str => "tyrus_drop_async_string",
+                Type::Array(element) if element.is_copy() => "tyrus_drop_async_copy_array",
+                _ if payload_ty.is_copy() => "tyrus_drop_async_box",
+                _ => {
+                    return Err(format!(
+                        "error: channel payload `{payload_ty}` is not supported by native code generation"
+                    ))
+                }
+            };
+            let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+            let sender = self.emit_expr(object)?.into_pointer_value();
+            if method == "send" {
+                let send = self.declare_libc_fn(
+                    "tyrus_channel_send",
+                    &[pointer.into(), pointer.into(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                Ok(self
+                    .builder
+                    .build_call(
+                        send,
+                        &[
+                            sender.into(),
+                            boxed.into(),
+                            drop_payload.as_global_value().as_pointer_value().into(),
+                        ],
+                        "channel.send",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap())
+            } else {
+                let try_send = self.declare_libc_fn(
+                    "tyrus_channel_try_send",
+                    &[pointer.into(), pointer.into(), pointer.into()],
+                    Some(self.context.i32_type().into()),
+                );
+                let accepted = self
+                    .builder
+                    .build_call(
+                        try_send,
+                        &[
+                            sender.into(),
+                            boxed.into(),
+                            drop_payload.as_global_value().as_pointer_value().into(),
+                        ],
+                        "channel.try_send",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                let boolean = self
+                    .builder
+                    .build_int_truncate(accepted, self.context.bool_type(), "channel.try_send.bool")
+                    .map_err(|error| error.to_string())?;
+                Ok(boolean.into())
+            }
+        })())
+    }
+
+    pub(super) fn emit_receiver_instance_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Apply {
+            name,
+            args: receiver_args,
+        } = object_type
+        else {
+            return None;
+        };
+        if name != "Receiver" || receiver_args.len() != 1 {
+            return None;
+        }
+        if !matches!(method, "recv" | "tryRecv" | "close") {
+            return Some(Err(format!("error: unknown Receiver method `{method}`")));
+        }
+        if !args.is_empty() {
+            return Some(Err(format!(
+                "error: `Receiver.{method}` expects 0 arguments, found {}",
+                args.len()
+            )));
+        }
+        Some((|| {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let receiver = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "recv" => {
+                    let recv = self.declare_libc_fn(
+                        "tyrus_channel_recv",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(recv, &[receiver.into()], "channel.recv")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                "tryRecv" => {
+                    // The runtime already hands back `null` for "nothing
+                    // available" or a boxed payload otherwise — exactly the
+                    // same representation `T?` already uses at the LLVM
+                    // level, so the raw pointer is the `Optional<T>` value.
+                    let try_recv = self.declare_libc_fn(
+                        "tyrus_channel_try_recv",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(try_recv, &[receiver.into()], "channel.try_recv")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                _ => {
+                    let close =
+                        self.declare_libc_fn("tyrus_channel_close", &[pointer.into()], None);
+                    self.builder
+                        .build_call(close, &[receiver.into()], "")
+                        .unwrap();
+                    // `close` is typed `void`; like `JoinHandle.abort()` above,
+                    // this dummy value is only ever discarded as a statement.
+                    Ok(self.context.i32_type().const_zero().into())
+                }
+            }
+        })())
     }
 
     pub(super) fn emit_expr(&mut self, expr: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
@@ -2559,6 +2733,7 @@ impl<'ctx> Codegen<'ctx> {
                         // enough to run it concurrently with the caller; `spawn`
                         // does not need its own runtime symbol, it just forwards
                         // the `Promise<T>` the closure already returns.
+                        let is_fresh_arrow = matches!(task.kind(), ExprKind::ArrowFn { .. });
                         let closure = match task.kind() {
                             ExprKind::ArrowFn {
                                 is_async,
@@ -2584,6 +2759,15 @@ impl<'ctx> Codegen<'ctx> {
                             )?,
                         }
                         .into_struct_value();
+                        // A freshly built arrow literal's environment (if it
+                        // captured anything) exists only for this one call —
+                        // `emit_contextual_arrow_fn` just registered its
+                        // destructor as `pending_closure_drop_fn`. A `task`
+                        // that instead names an existing closure value is not
+                        // ours to free: it may still be referenced elsewhere.
+                        let environment_drop = is_fresh_arrow
+                            .then(|| self.pending_closure_drop_fn.take())
+                            .flatten();
                         let function = self
                             .builder
                             .build_extract_value(closure, 0, "tasks.spawn.function")
@@ -2602,10 +2786,56 @@ impl<'ctx> Codegen<'ctx> {
                                 "tasks.spawn.call",
                             )
                             .map_err(|error| error.to_string())?;
-                        return Ok(call
+                        let result = call
                             .try_as_basic_value()
                             .basic()
-                            .ok_or("internal: spawn task lost its returned Promise")?);
+                            .ok_or("internal: spawn task lost its returned Promise")?;
+                        if let Some(drop_fn) = environment_drop {
+                            self.builder
+                                .build_call(drop_fn, &[environment.into()], "")
+                                .unwrap();
+                        }
+                        return Ok(result);
+                    }
+                    "__tyrus_tasks_channel" => {
+                        if args.len() > 1 {
+                            return Err(format!(
+                                "error: `channel` expects 0 or 1 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        // `capacity?: usize`: an `Optional` is always a
+                        // pointer (null for `None`), matching how
+                        // `__tyrus_net_resolve`'s own `timeoutMs?: u64`
+                        // already crosses the ABI — necessary here because a
+                        // provided argument can itself be a runtime-absent
+                        // `usize?` value, not just an omitted argument.
+                        let capacity = if let Some(arg) = args.first() {
+                            self.emit_expr_as(arg, &Type::Optional(Box::new(Type::Usize)))?
+                                .into_pointer_value()
+                        } else {
+                            pointer.const_null()
+                        };
+                        let pair_type = self
+                            .context
+                            .struct_type(&[pointer.into(), pointer.into()], false);
+                        let out = self
+                            .builder
+                            .build_alloca(pair_type, "channel.pair")
+                            .map_err(|error| error.to_string())?;
+                        let channel_new = self.declare_libc_fn(
+                            "tyrus_channel_new",
+                            &[pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(channel_new, &[capacity.into(), out.into()], "")
+                            .unwrap();
+                        return Ok(self
+                            .builder
+                            .build_load(pair_type, out, "channel.pair.value")
+                            .map_err(|error| error.to_string())?);
                     }
                     "__tyrus_net_resolve" => {
                         if !(args.len() == 1 || args.len() == 2) {
@@ -11762,6 +11992,27 @@ impl<'ctx> Codegen<'ctx> {
                             args: vec![payload],
                         })
                 })
+                .or_else(|| {
+                    // `channel<T>` always needs an explicit type argument —
+                    // its only parameter (`capacity?: usize`) never mentions
+                    // `T`, so there is nothing to infer it from the way
+                    // `spawn`'s task argument lets `spawn` infer its own `T`.
+                    (callee == tyrus_core::tasks::CHANNEL_TARGET)
+                        .then(|| type_args.first())
+                        .flatten()
+                        .map(|payload| {
+                            Type::Tuple(vec![
+                                Type::Apply {
+                                    name: "Sender".to_string(),
+                                    args: vec![payload.clone()],
+                                },
+                                Type::Apply {
+                                    name: "Receiver".to_string(),
+                                    args: vec![payload.clone()],
+                                },
+                            ])
+                        })
+                })
                 .or_else(|| self.algorithm_constructor_type(callee, type_args))
                 // Every other `tyrus:algorithm` builtin answers with its
                 // declared return type. This matters most where that type is
@@ -12610,6 +12861,28 @@ impl<'ctx> Codegen<'ctx> {
                             name: "Promise".to_string(),
                             args: vec![promise_args[0].clone()],
                         });
+                    }
+                    if name == "Sender" && promise_args.len() == 1 {
+                        return match method.as_str() {
+                            "send" => Some(Type::Apply {
+                                name: "Promise".to_string(),
+                                args: vec![Type::Void],
+                            }),
+                            "trySend" => Some(Type::Bool),
+                            _ => None,
+                        };
+                    }
+                    if name == "Receiver" && promise_args.len() == 1 {
+                        let payload = promise_args[0].clone();
+                        return match method.as_str() {
+                            "recv" => Some(Type::Apply {
+                                name: "Promise".to_string(),
+                                args: vec![Type::Optional(Box::new(payload))],
+                            }),
+                            "tryRecv" => Some(Type::Optional(Box::new(payload))),
+                            "close" => Some(Type::Void),
+                            _ => None,
+                        };
                     }
                 }
                 // A native `tyrus:algorithm` type answers its methods through the

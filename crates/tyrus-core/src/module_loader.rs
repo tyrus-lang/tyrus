@@ -2058,6 +2058,18 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
                     throws: Vec::new(),
                 },
             ),
+            (
+                "channel".to_string(),
+                ExportInfo {
+                    target: crate::tasks::CHANNEL_TARGET.to_string(),
+                    ty: crate::tasks::channel_type(),
+                    interface_fields: None,
+                    behavior_info: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
         ])),
         "tyrus:crypto" => Some(crate::crypto::crypto_builtins()),
         "tyrus:math" => Some(math_builtins()),
