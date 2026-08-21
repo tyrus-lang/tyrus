@@ -1039,6 +1039,13 @@ impl TypeChecker {
                         Some("Promise"),
                     );
                 }
+                if specifier.local == "JoinHandle" {
+                    self.error_on_declaration(
+                        "join-handle-native-shadow",
+                        "`JoinHandle<T>` is a native task handle type returned by `spawn` and cannot be imported or aliased by user code".to_string(),
+                        Some("JoinHandle"),
+                    );
+                }
                 if matches!(specifier.local.as_str(), "Error" | "AggregateError") {
                     self.error_on_declaration(
                         "async-error-native-shadow",
@@ -1069,6 +1076,13 @@ impl TypeChecker {
                     "promise-native-shadow",
                     "`Promise<T>` is a native async result type and cannot be redeclared by user code".to_string(),
                     Some("Promise"),
+                );
+            }
+            if name.is_some_and(|name| name == "JoinHandle") {
+                self.error_on_declaration(
+                    "join-handle-native-shadow",
+                    "`JoinHandle<T>` is a native task handle type returned by `spawn` and cannot be redeclared by user code".to_string(),
+                    Some("JoinHandle"),
                 );
             }
             if let Some(name @ ("Error" | "AggregateError")) = name.map(String::as_str) {
@@ -5801,9 +5815,22 @@ impl TypeChecker {
                     Some(callee),
                 );
             }
+            // `check_expr` refuses arrow-fn literals outright (they are
+            // checked contextually); a native generic function whose
+            // parameter is itself a function type — like `spawn<T>(task: ()
+            // => Promise<T>)` — has to route such an argument through
+            // `check_expr_with_expected` instead, the same way a fixed
+            // (non-generic) function parameter would.
             let actuals = args
                 .iter()
-                .map(|arg| self.check_expr(arg))
+                .enumerate()
+                .map(|(index, arg)| {
+                    if matches!(arg.kind(), ExprKind::ArrowFn { .. }) {
+                        self.check_expr_with_expected(arg, params.get(index))
+                    } else {
+                        self.check_expr(arg)
+                    }
+                })
                 .collect::<Vec<_>>();
             let mut substitutions = HashMap::new();
             for (parameter, explicit) in type_params.iter().zip(type_args) {
@@ -8461,6 +8488,38 @@ impl TypeChecker {
         }
     }
 
+    fn check_join_handle_instance_method(
+        &mut self,
+        payload: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        if !args.is_empty() {
+            self.error(
+                "E0061",
+                format!(
+                    "`JoinHandle.{method}` expects 0 arguments, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+            for argument in args {
+                self.check_expr(argument);
+            }
+        }
+        match method {
+            "join" => ValueType::Known(promise_of(payload.clone())),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `JoinHandle<{payload}>`"),
+                    Some(method),
+                );
+                ValueType::Error
+            }
+        }
+    }
+
     fn check_method_call(
         &mut self,
         object: &Expr,
@@ -8690,6 +8749,10 @@ impl TypeChecker {
         if let ValueType::Known(ty) = &object_ty {
             if let Some(payload) = promise_payload(ty) {
                 let result = self.check_promise_instance_method(payload, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+            if let Some(payload) = join_handle_payload(ty) {
+                let result = self.check_join_handle_instance_method(payload, method, args);
                 return optional_value_type(result, optional_receiver);
             }
         }
@@ -13744,7 +13807,7 @@ impl TypeChecker {
 }
 
 fn async_promise_handle(ty: &Type) -> bool {
-    matches!(ty, Type::Apply { name, args } if name == "Promise" && args.len() == 1)
+    matches!(ty, Type::Apply { name, args } if (name == "Promise" || name == "JoinHandle") && args.len() == 1)
 }
 
 fn async_http_reply_handle(ty: &Type) -> bool {
@@ -14832,6 +14895,13 @@ fn promise_of(payload: Type) -> Type {
     Type::Apply {
         name: "Promise".to_string(),
         args: vec![payload],
+    }
+}
+
+fn join_handle_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "JoinHandle" && args.len() == 1 => args.first(),
+        _ => None,
     }
 }
 
@@ -16153,6 +16223,16 @@ fn infer_generic_types(
             }
         }
         (
+            Type::Function {
+                ret: expected_ret, ..
+            },
+            Some(Type::Function {
+                ret: actual_ret, ..
+            }),
+        ) => {
+            infer_generic_types(expected_ret, &ValueType::Known(*actual_ret), substitutions);
+        }
+        (
             Type::Apply {
                 name: expected_name,
                 args: expected_args,
@@ -16417,6 +16497,7 @@ fn is_builtin_type_name(name: &str) -> bool {
     matches!(
         name,
         "Promise"
+            | "JoinHandle"
             | "Tuple"
             | "Optional"
             | "Result"

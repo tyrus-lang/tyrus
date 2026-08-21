@@ -2046,6 +2046,18 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
                     throws: Vec::new(),
                 },
             ),
+            (
+                "spawn".to_string(),
+                ExportInfo {
+                    target: crate::tasks::SPAWN_TARGET.to_string(),
+                    ty: crate::tasks::spawn_type(),
+                    interface_fields: None,
+                    behavior_info: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
         ])),
         "tyrus:crypto" => Some(crate::crypto::crypto_builtins()),
         "tyrus:math" => Some(math_builtins()),

@@ -2465,6 +2465,31 @@ fn tasks_cancel_native_metadata_exposes_generic_promise_signature() {
 }
 
 #[test]
+fn tasks_spawn_native_metadata_exposes_generic_join_handle_signature() {
+    assert_eq!(
+        crate::native::native_import_detail("tyrus:tasks", "spawn"),
+        Some("<T>(task: () => Promise<T>) => JoinHandle<T>")
+    );
+    assert_eq!(
+        crate::native::native_parameter_names("tyrus:tasks", "spawn"),
+        Some(vec!["task".to_string()])
+    );
+    assert!(
+        crate::native::native_import_example("tyrus:tasks", "spawn", "run")
+            .unwrap()
+            .contains("run(async")
+    );
+}
+
+#[test]
+fn join_handle_completion_exposes_join_returning_the_awaited_payload() {
+    let items = crate::completion::join_handle_completion_items(&Type::I32);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].label, "join");
+    assert_eq!(items[0].detail.as_deref(), Some("() => Promise<i32>"));
+}
+
+#[test]
 fn rejects_empty_or_synthetic_inlay_argument_ranges() {
     let source = "const main = (): void => {\n    formatMessage(message);\n};";
     let valid = source.find("message").unwrap()..source.find("message").unwrap() + "message".len();

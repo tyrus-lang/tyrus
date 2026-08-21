@@ -64,6 +64,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     jwt: 'jwt',
     cancel: 'cancel',
     sleep: 'sleep',
+    spawn: 'spawn',
     math: 'tyrus:math',
     algorithmTypes: 'Types',
     algorithmAlgorithms: 'Algorithms',
@@ -214,6 +215,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     jwt: 'jwt',
     cancel: 'cancel',
     sleep: 'sleep',
+    spawn: 'spawn',
     math: 'tyrus:math',
     algorithmTypes: 'Tipos',
     algorithmAlgorithms: 'Algoritmos',
@@ -364,6 +366,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     jwt: 'jwt',
     cancel: 'cancel',
     sleep: 'sleep',
+    spawn: 'spawn',
     math: 'tyrus:math',
     algorithmTypes: 'Tipos',
     algorithmAlgorithms: 'Algoritmos',
@@ -811,7 +814,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           items: [
             { text: t.guideOverview, link: withLocale('/modules/tasks/') },
             { text: t.cancel, link: withLocale('/modules/tasks/cancel') },
-            { text: t.sleep, link: withLocale('/modules/tasks/sleep') }
+            { text: t.sleep, link: withLocale('/modules/tasks/sleep') },
+            { text: t.spawn, link: withLocale('/modules/tasks/spawn') }
           ]
         },
         {

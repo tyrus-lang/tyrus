@@ -1518,6 +1518,74 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
+    /// `JoinHandle<T>` reuses `Promise<T>`'s exact runtime representation: an
+    /// opaque, refcounted `*mut TyrusPromise`. `spawn` hands back the pointer
+    /// the task closure already returned (see `__tyrus_tasks_spawn` above),
+    /// so `.join()` only needs to retain it and let the caller own the
+    /// returned `Promise<T>` independently of the handle's own lifetime.
+    pub(super) fn emit_join_handle_instance_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Apply {
+            name,
+            args: handle_args,
+        } = object_type
+        else {
+            return None;
+        };
+        if name != "JoinHandle" || handle_args.len() != 1 {
+            return None;
+        }
+        if method != "join" {
+            return Some(Err(format!("error: unknown JoinHandle method `{method}`")));
+        }
+        if !args.is_empty() {
+            return Some(Err(format!(
+                "error: `JoinHandle.join` expects 0 arguments, found {}",
+                args.len()
+            )));
+        }
+        Some((|| {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let source = self.emit_expr(object)?.into_pointer_value();
+            let retain = self.declare_libc_fn(
+                "tyrus_promise_retain",
+                &[pointer.into()],
+                Some(pointer.into()),
+            );
+            let result = self
+                .builder
+                .build_call(retain, &[source.into()], "join_handle.join")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap();
+            if self.owned_join_handle_expression(object) {
+                let free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[source.into()], "").unwrap();
+            }
+            Ok(result)
+        })())
+    }
+
+    pub(super) fn owned_join_handle_expression(&self, expression: &Expr) -> bool {
+        matches!(
+            expression.kind(),
+            ExprKind::FnCall { .. } | ExprKind::MethodCall { .. }
+        ) && self.expr_type_hint(expression).is_some_and(|ty| {
+            matches!(
+                self.resolve_type(&ty),
+                Type::Apply { name, args } if name == "JoinHandle" && args.len() == 1
+            )
+        })
+    }
+
     pub(super) fn emit_expr(&mut self, expr: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
         if let Some((slot, ty)) = self
             .async_await_values
@@ -2429,6 +2497,92 @@ impl<'ctx> Codegen<'ctx> {
                             .try_as_basic_value()
                             .basic()
                             .unwrap());
+                    }
+                    "__tyrus_tasks_spawn" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `spawn` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let task = &args[0];
+                        // Mirrors `resolve_binding_type`'s arrow-fn special case:
+                        // `expr_type_hint` never resolves a bare arrow-fn literal,
+                        // so its signature has to be read off the syntax directly.
+                        let task_type = match task.kind() {
+                            ExprKind::ArrowFn {
+                                params, ret_type, ..
+                            } => self.resolve_type(&Type::Function {
+                                params: params.iter().map(|p| p.ty.clone()).collect(),
+                                ret: Box::new(ret_type.clone()),
+                            }),
+                            _ => self
+                                .expr_type_hint(task)
+                                .map(|ty| self.resolve_type(&ty))
+                                .ok_or_else(|| {
+                                    "error: cannot resolve the type of the task passed to `spawn`"
+                                        .to_string()
+                                })?,
+                        };
+                        let Type::Function { ret: task_ret, .. } = task_type else {
+                            return Err(
+                                "error: `spawn` expects an async function with no parameters"
+                                    .to_string(),
+                            );
+                        };
+                        // Calling an `async` function eagerly schedules it on the
+                        // executor (see `tyrus_async_task_new`/`tyrus_async_task_
+                        // schedule`), so invoking the task closure right here is
+                        // enough to run it concurrently with the caller; `spawn`
+                        // does not need its own runtime symbol, it just forwards
+                        // the `Promise<T>` the closure already returns.
+                        let closure = match task.kind() {
+                            ExprKind::ArrowFn {
+                                is_async,
+                                params,
+                                ret_type,
+                                body,
+                                ..
+                            } => self.emit_contextual_arrow_fn(
+                                params,
+                                ret_type,
+                                body,
+                                &[],
+                                &task_ret,
+                                *is_async,
+                                true,
+                            )?,
+                            _ => self.emit_expr_as(
+                                task,
+                                &Type::Function {
+                                    params: Vec::new(),
+                                    ret: task_ret.clone(),
+                                },
+                            )?,
+                        }
+                        .into_struct_value();
+                        let function = self
+                            .builder
+                            .build_extract_value(closure, 0, "tasks.spawn.function")
+                            .unwrap()
+                            .into_pointer_value();
+                        let environment = self
+                            .builder
+                            .build_extract_value(closure, 1, "tasks.spawn.environment")
+                            .unwrap();
+                        let call = self
+                            .builder
+                            .build_indirect_call(
+                                self.llvm_closure_fn_type(&[], &task_ret),
+                                function,
+                                &[environment.into()],
+                                "tasks.spawn.call",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        return Ok(call
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or("internal: spawn task lost its returned Promise")?);
                     }
                     "__tyrus_net_resolve" => {
                         if !(args.len() == 1 || args.len() == 2) {
@@ -11526,7 +11680,10 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::BoolLit(_) | ExprKind::Not(_) => Some(Type::Bool),
             ExprKind::Typeof(_) => Some(Type::Str),
             ExprKind::FnCall {
-                callee, type_args, ..
+                callee,
+                type_args,
+                args,
+                ..
             } => crate::cli::cli_prompt_return_type(callee)
                 .or_else(|| (callee == tyrus_core::tasks::CANCEL_TARGET).then_some(Type::Bool))
                 .or_else(|| (callee == "__tyrus_net_supportsIcmp").then_some(Type::Bool))
@@ -11535,6 +11692,32 @@ impl<'ctx> Codegen<'ctx> {
                         name: "Promise".to_string(),
                         args: vec![Type::Void],
                     })
+                })
+                .or_else(|| {
+                    (callee == tyrus_core::tasks::SPAWN_TARGET)
+                        .then(|| args.first())
+                        .flatten()
+                        .and_then(|task| match task.kind() {
+                            ExprKind::ArrowFn {
+                                params, ret_type, ..
+                            } => Some(self.resolve_type(&Type::Function {
+                                params: params.iter().map(|p| p.ty.clone()).collect(),
+                                ret: Box::new(ret_type.clone()),
+                            })),
+                            _ => self
+                                .expr_type_hint(task)
+                                .map(|task_ty| self.resolve_type(&task_ty)),
+                        })
+                        .and_then(|task_ty| match task_ty {
+                            Type::Function { ret, .. } => {
+                                crate::core::promise_payload_type(&ret).cloned()
+                            }
+                            _ => None,
+                        })
+                        .map(|payload| Type::Apply {
+                            name: "JoinHandle".to_string(),
+                            args: vec![payload],
+                        })
                 })
                 .or_else(|| self.algorithm_constructor_type(callee, type_args))
                 // Every other `tyrus:algorithm` builtin answers with its
@@ -12378,6 +12561,12 @@ impl<'ctx> Codegen<'ctx> {
                             _ => None,
                         };
                         return result;
+                    }
+                    if name == "JoinHandle" && promise_args.len() == 1 && method == "join" {
+                        return Some(Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![promise_args[0].clone()],
+                        });
                     }
                 }
                 // A native `tyrus:algorithm` type answers its methods through the

@@ -1420,6 +1420,129 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn spawn_runs_a_task_concurrently_and_join_resolves_its_result() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const handle = spawn(async (): Promise<i32> => {
+        return 42;
+    });
+    const value = await handle.join();
+    console.log(value);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "42\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn spawn_runs_multiple_tasks_in_parallel_rather_than_sequentially() {
+    // Two tasks each sleeping 200ms, joined one after the other, finish in
+    // close to 200ms total when `spawn` actually schedules them concurrently
+    // on the executor instead of only starting the second one after the
+    // first has been awaited (which would take close to 400ms).
+    let project = AsyncProject::new(
+        r#"import { spawn, sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const first = spawn(async (): Promise<i32> => {
+        await sleep(200);
+        return 1;
+    });
+    const second = spawn(async (): Promise<i32> => {
+        await sleep(200);
+        return 2;
+    });
+    const a = await first.join();
+    const b = await second.join();
+    console.log(a + b);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let started = std::time::Instant::now();
+    let output = project.run();
+    let elapsed = started.elapsed();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "3\n");
+    assert!(
+        elapsed < std::time::Duration::from_millis(350),
+        "two 200ms tasks took {elapsed:?}; spawn does not appear to run them concurrently"
+    );
+}
+
+#[test]
+fn spawn_rejects_a_task_that_does_not_return_a_promise() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const handle = spawn(() => 42);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for a non-async task passed to `spawn`"
+    );
+}
+
+#[test]
+fn join_handle_rejects_unknown_methods() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const handle = spawn(async (): Promise<i32> => {
+        return 42;
+    });
+    handle.abort();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for an unknown `JoinHandle` method"
+    );
+    assert!(
+        String::from_utf8_lossy(&build.stderr).contains("E0599")
+            || String::from_utf8_lossy(&build.stdout).contains("E0599"),
+        "expected E0599 in build output:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+}
+
+#[test]
 fn awaited_payload_still_widens_into_an_optional_binding() {
     // Gating owned *optional payloads* must not gate the documented case where the
     // payload itself is owned and only the binding is optional. This one runs, so a

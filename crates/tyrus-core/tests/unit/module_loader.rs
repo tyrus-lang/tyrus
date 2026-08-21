@@ -225,6 +225,14 @@ fn exposes_tasks_cancel_as_a_generic_native_function() {
 }
 
 #[test]
+fn exposes_tasks_spawn_as_a_generic_native_function() {
+    let (ty, fields, alias) = native_export_info("tyrus:tasks", "spawn").unwrap();
+    assert_eq!(ty, crate::tasks::spawn_type());
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+}
+
+#[test]
 fn exposes_only_the_final_crypto_surface() {
     for export in [
         "timingSafeEqual",

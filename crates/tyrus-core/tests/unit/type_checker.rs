@@ -1774,6 +1774,27 @@ fn rejects_imported_promise_alias() {
 }
 
 #[test]
+fn rejects_user_declared_join_handle_type_name() {
+    assert_error("type JoinHandle<T> = T;", "join-handle-native-shadow");
+    assert_error(
+        "interface JoinHandle<T> { value: T; }",
+        "join-handle-native-shadow",
+    );
+    assert_error("const JoinHandle = 1;", "join-handle-native-shadow");
+    assert_error(
+        "import { LocalJoinHandle as JoinHandle } from \"./tasks\";\n",
+        "join-handle-native-shadow",
+    );
+}
+
+// `spawn`, `JoinHandle<T>` payload inference, and `.join()` dispatch are
+// covered end to end in `tests/async_runtime.rs`: `TypeChecker::check_program`
+// in isolation (the `diagnostics` helper above) never resolves native module
+// imports like `tyrus:tasks` — that wiring lives in `analysis.rs`'s
+// project-level pass — so a unit test here cannot exercise `import { spawn }
+// from "tyrus:tasks"` meaningfully.
+
+#[test]
 fn rejects_async_function_without_promise_return() {
     assert_error(
         "async function load(): i32 { return 42; }",

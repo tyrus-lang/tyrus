@@ -642,6 +642,9 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::Apply { name, args } if name == "Promise" && args.len() == 1 => {
             Some(promise_completion_items(&args[0]))
         }
+        Type::Apply { name, args } if name == "JoinHandle" && args.len() == 1 => {
+            Some(join_handle_completion_items(&args[0]))
+        }
         Type::Lit(expr) if matches!(expr.kind(), tyrus_core::ast::ExprKind::StrLit(_)) => {
             Some(string_completion_items())
         }
@@ -679,6 +682,29 @@ pub(super) fn promise_completion_items(payload: &Type) -> Vec<CompletionItem> {
         insert_text: Some(insert_text.to_string()),
         insert_text_format: Some(InsertTextFormat::SNIPPET),
         sort_text: Some(format!("0_promise_instance_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
+}
+
+pub(super) fn join_handle_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    [(
+        "join",
+        format!("() => Promise<{payload}>"),
+        "join()",
+    )]
+    .into_iter()
+    .map(|(label, detail, insert_text)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail),
+        documentation: Some(Documentation::String(
+            "Retained handle to a task started by `spawn`. Resolves to the task's `Promise<T>` once awaited."
+                .to_string(),
+        )),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_join_handle_instance_{label}")),
         ..CompletionItem::default()
     })
     .collect()

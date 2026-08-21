@@ -2882,10 +2882,13 @@ impl<'ctx> Codegen<'ctx> {
             Type::Bool => self.context.bool_type().into(),
             // A Unicode scalar value fits in 32 bits, like Rust's `char`.
             Type::Char => self.context.i32_type().into(),
-            Type::Apply { name, args } if name == "Promise" && args.len() == 1 => self
-                .context
-                .ptr_type(inkwell::AddressSpace::default())
-                .into(),
+            Type::Apply { name, args }
+                if (name == "Promise" || name == "JoinHandle") && args.len() == 1 =>
+            {
+                self.context
+                    .ptr_type(inkwell::AddressSpace::default())
+                    .into()
+            }
             Type::Array(_) => self
                 .context
                 .struct_type(
@@ -14485,7 +14488,7 @@ impl<'ctx> Codegen<'ctx> {
                             .is_some_and(|value| matches!(value.kind(), ExprKind::StrLit(_)));
                     let promise_handle = matches!(
                         transparent_codegen_type(&resolved),
-                        Type::Apply { name, args } if name == "Promise" && args.len() == 1
+                        Type::Apply { name, args } if (name == "Promise" || name == "JoinHandle") && args.len() == 1
                     );
                     let local_storage = if value.as_ref().is_some_and(|value| {
                         first_await_expression(value).is_some()
@@ -17050,9 +17053,10 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         match transparent_codegen_type(&ty) {
             Type::Apply { name, args }
-                if name == "Promise"
+                if (name == "Promise" || name == "JoinHandle")
                     && args.len() == 1
-                    && self.owned_promise_expression(expression) =>
+                    && (self.owned_promise_expression(expression)
+                        || self.owned_join_handle_expression(expression)) =>
             {
                 let free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
                 self.builder
@@ -18476,12 +18480,12 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
 
 fn validate_codegen_type(ty: &Type) -> Result<(), String> {
     match ty {
-        Type::Apply { name, args } if name == "Promise" => {
+        Type::Apply { name, args } if name == "Promise" || name == "JoinHandle" => {
             if args.len() == 1 {
                 validate_codegen_type(&args[0])
             } else {
                 Err(format!(
-                    "error: `Promise` received {} type argument(s), but exactly 1 is required",
+                    "error: `{name}` received {} type argument(s), but exactly 1 is required",
                     args.len()
                 ))
             }

@@ -1061,6 +1061,12 @@ pub(super) fn native_promise_call_signature(callee: &str) -> Option<CallSignatur
             vec!["onFinally"],
             "(onFinally: () => void | Promise<void>) => Promise<T>",
         ),
+        // `JoinHandle<T>.join()` deliberately has no entry here: this
+        // dispatch is name-only, with no receiver-type check, and `join` is
+        // already `Array.prototype.join(separator?)`'s name. Adding it would
+        // make every `array.join(...)` call show the wrong signature.
+        // Signature help for `JoinHandle.join()` needs the call-site's
+        // receiver type, which `call_signature` does not have access to yet.
         _ => return None,
     };
     Some(CallSignature {
