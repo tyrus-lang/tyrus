@@ -1,0 +1,54 @@
+// A user function that returns an owned `tyrus:algorithm` collection handle
+// (`SortedSet<T>` here, and by the same mechanism every other native
+// collection in this module: `AvlTree`, `RedBlackTree`, `Counter`, `Deque`,
+// ...) leaks it once the caller stores the result in a new binding.
+//
+// The construction call itself (`SortedSet<i32>()`) already registers its
+// result correctly through `record_owned_native_result` — a directly
+// constructed local of any of these types is not itself a leak. What is
+// missing is a return-value ownership *transfer* across the function-call
+// boundary: `owned_native_vars` (the name-keyed map a local's ownership lives
+// in once declared) is never consulted by `return`, and `pending_owned_
+// native_results` (the other half of this system) tracks compile-time SSA
+// identity within one function body, so it cannot carry an entry from the
+// callee's `return s;` across to the caller's own `const s = makeSet();` —
+// they are different LLVM values in different functions entirely. Neither
+// mechanism this project already has for exactly this shape (`Map`/`Set`'s
+// `value-escaping-by-return`, closed; or the generic `ReturnOwnership`/
+// `fn_owned_returns` classification behind `refused-owned-return`, also
+// closed) currently recognizes any `tyrus:algorithm` collection type.
+//
+// The obvious fix — adding these types to `async_owned_value_supported`,
+// which both `Return`'s clone-and-transfer branch and `owned_user_function_
+// call` consult — was attempted and reverted: it also makes `has_nested_
+// owned_native_results` evaluate for these types for the first time, and that
+// check inspects `pending_owned_native_results` as one global, unscoped list
+// rather than anything tied to the specific value being declared. With
+// several other native collections constructed nearby in the same function
+// (some from array-literal arguments, which register their own pending
+// entries), the check saw an unrelated leftover entry and misclassified an
+// unrelated, directly constructed local as "nested", skipping its own correct
+// registration — turning one confirmed leak into several new ones, measured
+// with AddressSanitizer/LeakSanitizer under `scripts/sanitizers`.
+//
+// Recorded rather than patched because a correct fix needs `has_nested_
+// owned_native_results` scoped to the value actually being checked (or a
+// dedicated mechanism, mirroring `ReturnOwnership`, that never touches that
+// shared list), not just a one-line recognition of these types.
+import { SortedSet } from "tyrus:algorithm";
+
+const makeSet = (): SortedSet<i32> => {
+    const s: SortedSet<i32> = SortedSet<i32>();
+    s.insert(4);
+    return s;
+};
+
+const main = (): void => {
+    let total: i32 = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const s = makeSet();
+        total += s.contains(4) ? 1 : 0;
+    }
+    console.log(total);
+    console.log("assert:", 200);
+};
