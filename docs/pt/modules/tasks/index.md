@@ -5,46 +5,22 @@ description: Suspende funções assíncronas tyrus sem bloquear threads do execu
 
 # Tasks
 
-Importe utilitários de tarefas assíncronas de `tyrus:tasks`.
+`tyrus:tasks` fornece cancelamento cooperativo, atrasos sem bloqueio, criação de tarefas concorrentes, canais tipados entre tarefas, e combinators para compor várias tarefas juntas.
 
-## `cancel`
+## Imports
 
-`cancel<T>(promise: Promise<T>, reason: string): boolean` altera cooperativamente uma Promise pendente para o estado cancelado. Retorna `true` apenas para a chamada que realiza a transição; aguardar a Promise cancelada propaga `reason` pelo fluxo normal de erro assíncrono.
+<SignatureBlock>import { cancel, sleep, spawn, channel, joinAll, race, timeout } from "tyrus:tasks";</SignatureBlock>
 
-<!-- @include: ../../../.fragments/modules/tasks/cancel.md -->
+## Itens Exportados
 
-## `sleep`
+| Item | Assinatura | Finalidade |
+|------|------------|------------|
+| [`cancel`](./cancel.md) | `<T>(promise: Promise<T>, reason: string) => boolean` | Cancela cooperativamente uma `Promise` pendente. |
+| [`sleep`](./sleep.md) | `(ms: u64) => Promise<void>` | Resolve após um atraso sem bloquear uma thread do executor. |
+| [`spawn`](./spawn.md) | `<T>(task: () => Promise<T>) => JoinHandle<T>` | Executa uma tarefa `async` em paralelo e devolve um handle para ela. |
+| [`channel`](./channel.md) | `<T>(capacity?: usize) => [Sender<T>, Receiver<T>]` | Cria um canal tipado entre tarefas concorrentes. |
+| [`joinAll`](./join-all.md) | `<T>(handles: JoinHandle<T>[]) => Promise<T[]>` | Espera cada handle de um array se estabelecer. |
+| [`race`](./race.md) | `<T>(handles: JoinHandle<T>[]) => Promise<T>` | Resolve para o handle que se estabelecer primeiro, cancelando o resto. |
+| [`timeout`](./timeout.md) | `<T>(ms: u64, task: Promise<T>) => Promise<T>` | Limita quanto tempo uma `Promise` pode levar. |
 
-`sleep(ms: u64): Promise<void>` resolve após a quantidade solicitada de milissegundos sem bloquear uma thread do executor. A Promise deve ser consumida com `await`, retornada ou armazenada para um await posterior explícito.
-
-<!-- @include: ../../../.fragments/modules/tasks/sleep.md -->
-
-## `spawn`
-
-`spawn<T>(task: () => Promise<T>): JoinHandle<T>` executa uma tarefa `async` em paralelo com quem a chamou e devolve um `JoinHandle<T>` para ela. `JoinHandle<T>.join(): Promise<T>` resolve para o resultado da tarefa. Assim como `Promise<T>`, `JoinHandle<T>` é um tipo nativo e nunca precisa ser importado.
-
-<!-- @include: ../../../.fragments/modules/tasks/spawn.md -->
-
-## `channel`
-
-`channel<T>(capacity?: usize): [Sender<T>, Receiver<T>]` cria um canal tipado e devolve suas duas pontas próprias (owned). `Sender<T>.send(value: T): Promise<void>` e `Receiver<T>.recv(): Promise<T?>` movem valores entre tarefas concorrentes; `trySend`/`tryRecv` são suas contrapartes sem espera, e `Receiver<T>.close(): void` fecha o canal. Assim como `Promise<T>` e `JoinHandle<T>`, `Sender<T>`/`Receiver<T>` são tipos nativos e nunca precisam ser importados.
-
-<!-- @include: ../../../.fragments/modules/tasks/channel.md -->
-
-## `joinAll`
-
-`joinAll<T>(handles: JoinHandle<T>[]): Promise<T[]>` espera cada handle de um array se estabelecer, resolvendo para seus resultados na mesma ordem em que os handles foram passados, ou rejeitando com a primeira rejeição que observa.
-
-<!-- @include: ../../../.fragments/modules/tasks/join-all.md -->
-
-## `race`
-
-`race<T>(handles: JoinHandle<T>[]): Promise<T>` resolve ou rejeita para o handle que se estabelecer primeiro, cancelando cooperativamente todo o resto através do mesmo mecanismo de `cancel`/`JoinHandle<T>.abort()`.
-
-<!-- @include: ../../../.fragments/modules/tasks/race.md -->
-
-## `timeout`
-
-`timeout<T>(ms: u64, task: Promise<T>): Promise<T>` corre `task` contra um prazo de `ms` milissegundos — adotando o resultado de `task` se ele se estabelecer primeiro, ou rejeitando e cancelando `task` cooperativamente se o prazo se esgotar primeiro.
-
-<!-- @include: ../../../.fragments/modules/tasks/timeout.md -->
+`JoinHandle<T>`, assim como `Promise<T>`, é um tipo nativo e nunca precisa ser importado. `Sender<T>`/`Receiver<T>`, o par que `channel` devolve, também são tipos nativos.

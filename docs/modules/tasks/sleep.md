@@ -9,7 +9,6 @@ description: Suspend execution without blocking executor threads through tyrus:t
 
 <SignatureBlock>sleep(ms: u64): Promise&lt;void&gt;</SignatureBlock>
 
-
+It must be consumed with `await`, returned, or stored for an explicit later await.
 
 <!-- @include: ../../.fragments/modules/tasks/sleep.md -->
-It must be consumed with `await`, returned, or stored for an explicit later await.

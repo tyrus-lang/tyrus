@@ -9,7 +9,6 @@ description: Suspende ejecución sin bloquear threads del executor a través de 
 
 <SignatureBlock>sleep(ms: u64): Promise&lt;void&gt;</SignatureBlock>
 
-
+La Promise debe consumirse con `await`, retornarse o almacenarse para un await posterior explícito.
 
 <!-- @include: ../../../.fragments/modules/tasks/sleep.md -->
-La Promise debe consumirse con `await`, retornarse o almacenarse para un await posterior explícito.
