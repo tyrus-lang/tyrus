@@ -8980,6 +8980,26 @@ impl<'ctx> Codegen<'ctx> {
         Ok(Some(self.context.i32_type().const_zero().into()))
     }
 
+    /// `panic(message)`, recognized only as a bare statement (see
+    /// `check_panic_statement` in the type checker and `StmtKind::Expr` in
+    /// `statements.rs` for why). Unconditionally reports `message` on stderr
+    /// and aborts through `tyrus_panic_user`, then terminates the current
+    /// block with `unreachable` — mirrors the `tyrus_panic_validation` call
+    /// site in `validators.rs`, the closest existing precedent for aborting
+    /// on a dynamic (non-`'static`) message.
+    pub(super) fn emit_panic_builtin(&mut self, args: &[Expr]) -> Result<(), String> {
+        let message = args
+            .first()
+            .ok_or_else(|| "error: `panic` expects 1 argument, found 0".to_string())?;
+        let message = self.emit_expr_as(message, &Type::Str)?.into_struct_value();
+        let panic_fn = self.declare_libc_fn("tyrus_panic_user", &[self.string_abi_type()], None);
+        self.builder
+            .build_call(panic_fn, &[message.into()], "")
+            .unwrap();
+        self.builder.build_unreachable().unwrap();
+        Ok(())
+    }
+
     /// `assertThrows(fn)` and `assertThrows(fn, expectedMessage)`.
     ///
     /// Lowered as a real `try`/`catch` over a call to `fn`, so it reuses the

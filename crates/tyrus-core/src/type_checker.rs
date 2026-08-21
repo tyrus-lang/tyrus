@@ -3599,7 +3599,8 @@ impl TypeChecker {
                 // A logical expression statement (`cond && effect();`) runs the
                 // right side for its short-circuit side effect, so — unlike the
                 // expression form — the right operand need not be boolean.
-                if let Expr {
+                if self.check_panic_statement(expr) {
+                } else if let Expr {
                     kind:
                         ExprKind::BinOp {
                             op: op @ (BinOp::And | BinOp::Or),
@@ -10287,6 +10288,47 @@ impl TypeChecker {
         Some(ValueType::Known(Type::Void))
     }
 
+    /// `panic(message)`: unconditionally aborts the process (see
+    /// `../tyrus-roadmaps/panic.md`). Recognized only as a bare statement —
+    /// `panic("x");`, not `let y = panic("x");` or `f(panic("x"))` — because
+    /// codegen ends the block with an LLVM `unreachable` and the statement
+    /// loop already skips whatever (dead) code follows a terminated block;
+    /// consuming `panic`'s "value" from inside a larger expression would
+    /// require every expression-consuming codegen site (variable
+    /// initializers, call arguments, binary operands, ...) to guard against
+    /// evaluating an already-terminated block, which is not audited yet.
+    /// Anywhere else, `panic` is simply an unresolved name (`E0425`).
+    fn check_panic_statement(&mut self, expr: &Expr) -> bool {
+        let ExprKind::FnCall {
+            callee,
+            type_args,
+            args,
+        } = expr.kind()
+        else {
+            return false;
+        };
+        if callee != "panic" || !type_args.is_empty() || self.has_symbol(callee) {
+            return false;
+        }
+        if args.len() != 1 {
+            self.error(
+                "E0061",
+                format!(
+                    "`panic` expects 1 argument, but {} were provided",
+                    args.len()
+                ),
+                Some(callee.as_str()),
+            );
+        }
+        for (index, arg) in args.iter().enumerate() {
+            let actual = self.check_expr(arg);
+            if index == 0 {
+                self.require_assignable(&Type::Str, &actual, callee, "E0308");
+            }
+        }
+        true
+    }
+
     /// The single type `expr` throws, for `assertThrows`. Reports the reason
     /// and returns `None` when the argument cannot be used.
     fn assert_throws_thrown_type(&mut self, expr: &Expr) -> Option<Type> {
@@ -11252,6 +11294,20 @@ impl TypeChecker {
                 "E0425",
                 format!("module namespace `{namespace}` has no export `{member}`"),
                 Some(name),
+            );
+            return ValueType::Error;
+        }
+        // `panic` is recognized only as a bare statement (`check_panic_statement`),
+        // so it reaches here — the generic unresolved-identifier fallback — for
+        // every other position. A dedicated message beats the plain "undeclared
+        // identifier" one because the name is in fact reserved (`AMBIENT_BUILTINS`),
+        // just not usable the way this call site is trying to use it.
+        if name == "panic" {
+            self.error_at_with_help(
+                "E0425",
+                "`panic` can only be used as a statement, like `panic(\"message\");`".to_string(),
+                self.current_span().unwrap_or(Span::DUMMY),
+                vec!["move the call onto its own line instead of using its result".to_string()],
             );
             return ValueType::Error;
         }

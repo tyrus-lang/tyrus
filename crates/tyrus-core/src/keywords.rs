@@ -184,6 +184,7 @@ pub const AMBIENT_BUILTINS: &[&str] = &[
     "assertEqual",
     "assertThrows",
     "console",
+    "panic",
     "print",
     "printCR",
     "printRaw",

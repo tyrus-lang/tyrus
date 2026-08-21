@@ -1392,6 +1392,19 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
             StmtKind::Expr(expr) => {
+                if let ExprKind::FnCall {
+                    callee,
+                    type_args,
+                    args,
+                } = expr.kind()
+                {
+                    let is_user_defined = self.fn_signatures.contains_key(callee)
+                        || self.generic_fns.contains_key(callee)
+                        || self.load_var(callee).is_some();
+                    if callee == "panic" && type_args.is_empty() && !is_user_defined {
+                        return self.emit_panic_builtin(args);
+                    }
+                }
                 self.emit_expr_for_side_effects(expr, fn_val)?;
                 self.discard_owned_native_result();
                 Ok(())

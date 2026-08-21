@@ -869,7 +869,7 @@ Three groups are reserved. The first is the keywords already in the language (`c
 
 `abstract`, `asserts`, `await`, `class`, `constructor`, `debugger`, `declare`, `delete`, `get`, `implements`, `infer`, `instanceof`, `intrinsic`, `is`, `keyof`, `module`, `namespace`, `out`, `override`, `package`, `private`, `protected`, `public`, `require`, `satisfies`, `set`, `static`, `super`, `this`, `unique`, `var`, `with`, `yield`.
 
-The third is the set of ambient builtin functions — `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, `assertThrows` — always callable without an import, but never given a dedicated token or keyword coloring: they lex as ordinary identifiers and a declaration can never redefine one, so the same call always means the same thing everywhere.
+The third is the set of ambient builtin functions — `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, `assertThrows`, `panic` — always callable without an import, but never given a dedicated token or keyword coloring: they lex as ordinary identifiers and a declaration can never redefine one, so the same call always means the same thing everywhere.
 
 A reserved word is still valid where it names a member rather than a binding: object-literal keys (`{ type: 1 }`) and member access (`config.type`) are accepted.
 
@@ -1286,7 +1286,22 @@ printCR("=>");       // erases it in place, prints "=>"
 
 The `\r\x1B[K` clearing sequence is skipped entirely when stdout is not a real terminal — a pipe, a CI log — since it would not clear anything there, only corrupt the log with raw escape bytes; `printCR` degrades to writing its text plainly, like `printRaw`, in that case.
 
-`console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, and `assertThrows` are reserved: they lex as ordinary identifiers (not language keywords), but a declaration reusing one of these names — a function, variable, type, parameter, catch binding, import alias, or destructured name — is rejected with `E0003`, exactly like a real reserved keyword such as `const` or `throw`. This guarantees the same call always means the same thing, in every file.
+`console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, `assertThrows`, and `panic` are reserved: they lex as ordinary identifiers (not language keywords), but a declaration reusing one of these names — a function, variable, type, parameter, catch binding, import alias, or destructured name — is rejected with `E0003`, exactly like a real reserved keyword such as `const` or `throw`. This guarantees the same call always means the same thing, in every file.
+
+### `panic`
+
+`panic(message: string)` is an ambient global function — no import needed, just like `assert`. It unconditionally aborts the process: `message` is written to stderr and the process exits with a non-zero status, immediately, without running anything after it.
+
+```typescript
+function validate(age: i32): void {
+    if (age < 0) {
+        panic("age cannot be negative");
+    }
+    console.log("valid age");
+}
+```
+
+`panic` is recognized only as a bare statement (`panic("message");`), not as a value — `const x: i32 = panic("...")` or passing its result to a function is rejected with `E0425` (`panic` can only be used as a statement), because propagating the diverging call correctly through arbitrary expression positions (variable initializers, call arguments, binary operands, ...) is not implemented yet. `panic` is for irrecoverable failures; it does not replace `Result<T, E>`, which remains the way to signal a recoverable error.
 
 ### `fs` methods
 

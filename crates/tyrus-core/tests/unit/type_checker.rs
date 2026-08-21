@@ -1795,6 +1795,70 @@ fn rejects_user_declared_join_handle_type_name() {
 // from "tyrus:tasks"` meaningfully.
 
 #[test]
+fn accepts_panic_as_a_bare_statement_with_a_string_message() {
+    assert_eq!(
+        diagnostics(
+            r#"
+                function validate(age: i32): void {
+                    if (age < 0) {
+                        panic("age cannot be negative");
+                    }
+                    console.log(age);
+                }
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn rejects_panic_with_the_wrong_arity_or_message_type() {
+    assert_error(
+        r#"
+            function main(): void {
+                panic();
+            }
+        "#,
+        "E0061",
+    );
+    assert_error(
+        r#"
+            function main(): void {
+                panic(42);
+            }
+        "#,
+        "E0308",
+    );
+}
+
+#[test]
+fn rejects_panic_used_outside_statement_position() {
+    assert_error(
+        r#"
+            function main(): void {
+                const x: i32 = panic("boom");
+                console.log(x);
+            }
+        "#,
+        "E0425",
+    );
+}
+
+#[test]
+fn rejects_panic_redeclaration_as_an_ambient_builtin() {
+    // `panic` is reserved at the parser level (`AMBIENT_BUILTINS`), the same
+    // way `console`/`print`/`assert` are, so the rejection is a `ParseError`
+    // rather than a `CheckDiagnostic` collected by `diagnostics()` above.
+    for source in ["function panic(): void {}", "const panic = 1;"] {
+        let tokens = crate::lexer::lex(source).unwrap();
+        let error = Parser::new(tokens)
+            .parse_program()
+            .expect_err(&format!("expected a parse error for `{source}`"));
+        assert_eq!(error.code, Some("E0003"));
+    }
+}
+
+#[test]
 fn rejects_async_function_without_promise_return() {
     assert_error(
         "async function load(): i32 { return 42; }",
