@@ -926,7 +926,6 @@ pub unsafe extern "C" fn tyrus_crypto_decode_utf8(_: *const u8, _: usize) -> Tyr
 
 // ── CLI stubs ───────────────────────────────────────────────────────────────
 
-#[no_mangle]
 /// Writes a `string` value's bytes to the playground's captured output.
 ///
 /// The native side writes through libc's `FILE*` so its bytes interleave

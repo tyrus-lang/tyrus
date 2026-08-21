@@ -121,7 +121,7 @@ harmless; the operating system reclaims it.
 
 ### Open
 
-Not every open defect here is a leak. `known/wasm-string-abi.md` records the one that blocks the playground: a `string` built at run time does not cross the wasm32 C ABI, so the program fails to link and there is nothing to measure. It lives here because this is where open, reproducible defects are tracked, and `scripts/wasm --check` reproduces it.
+The closed `known/wasm-string-abi.md` record documents the WASM string calling-convention defect that formerly blocked the playground. `scripts/wasm --check` is its real-link regression gate.
 
 | Case | Leaks | Cause |
 |---|---|---|

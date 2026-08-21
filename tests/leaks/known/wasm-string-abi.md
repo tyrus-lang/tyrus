@@ -1,10 +1,16 @@
-# Open: a runtime-built `string` does not cross the wasm32 C ABI
+# Closed: runtime-built `string` values now cross the wasm32 C ABI
 
-Not a leak, and there is no `.tyr` case: the program never links, so there is nothing to measure. It is recorded here because this directory is where open, reproducible defects live, and because it is the one thing blocking the playground.
+Not a leak, and there was no `.tyr` leak case: the program did not link, so there was nothing to measure. It remains recorded here as regression context because it blocked the playground.
 
-Reproduce it with `scripts/wasm --check`.
+The regression gate is `scripts/wasm --check`. It builds the real WASM staticlib and compiler, then links the Playground Fibonacci example plus a runtime call that both accepts and returns `string`.
 
-## Symptom
+## Resolution
+
+Codegen now keeps its convenient `{ptr, i64}` string value internally and generates a private ABI thunk for every WASM runtime declaration that directly accepts or returns `string`. Each thunk spills arguments into Rust's `{ptr, u32, u32}` memory layout and passes their addresses; string returns use an out-parameter and are packed back into the generated representation. The conversion lives in `declare_libc_fn`, so every existing and future direct string boundary receives the same handling without target conditionals at individual call sites.
+
+The duplicated `#[no_mangle]` on the WASM `tyrus_print_str` stub was also removed, eliminating the accompanying `unused attribute` warning.
+
+## Former symptom
 
 ```
 wasm-ld-17: error: function signature mismatch: tyrus_print_str
@@ -14,18 +20,18 @@ wasm-ld-17: error: function signature mismatch: tyrus_print_str
 
 `wasm-ld` is only warning. `--fatal-warnings` (`src/main.rs`) promotes it on purpose: otherwise `wasm-ld` links a stub that traps when called, and the mismatch reaches a user as an unexplained `unreachable` instead of a build error naming the function.
 
-## What fails and what does not
+## What failed and what did not
 
 Measured, not assumed:
 
-| program | wasm link |
+| program | WASM link before the fix |
 |---|---|
 | `console.log("hello")` | **links** |
 | `console.log('hello')` | **links** |
 | `console.log(a + "llo")` | **fails** |
 | ``console.log(`n=${n.toString()}`)`` | **fails** |
 
-A string *literal* never reaches `tyrus_print_str` — its length is known at compile time and it prints through a different path. Every string built at run time does reach it, which is why concatenation and interpolation fail together while quotes of either kind are irrelevant. The quoting style was a red herring; the dividing line is compile-time versus run-time text.
+A string *literal* never reaches `tyrus_print_str` — its length is known at compile time and it prints through a different path. Every string built at run time does reach it, which is why concatenation and interpolation failed together while quotes of either kind were irrelevant. The quoting style was a red herring; the dividing line was compile-time versus run-time text.
 
 ## Cause
 
@@ -36,7 +42,7 @@ A string *literal* never reaches `tyrus_print_str` — its length is known at co
 | x86-64 | 8 + 4 + 4 = **16 bytes** | two registers — which is exactly why codegen models it as `{ptr, i64}`; see the module documentation in `crates/tyrus-codegen/src/string_repr.rs` |
 | wasm32 | 4 + 4 + 4 = **12 bytes** | **indirectly**: the caller spills it and passes the address |
 
-Rust follows the wasm ABI. Codegen does not — it flattens the struct into `(i32, i64)` the way it does natively. The two disagree about how the value travels.
+Rust followed the WASM ABI while codegen flattened the struct into `(i32, i64)` the way it does natively. The two sides disagreed about how the value traveled until the boundary thunks were added.
 
 This is a consequence of the representation change. While a `string` was a bare `*const c_char`, one pointer crossed both ABIs identically and the question never came up. The playground worked on `main` for that reason.
 
@@ -49,17 +55,17 @@ Counted from the source, not estimated:
 
 A given program only trips over the entry points it actually calls, so fixing one surfaces the next. The set to fix is all of them.
 
-## Two ways to close it, and the trade-off
+## Approaches considered
 
-**A — pass indirectly on wasm.** `string_abi_type()` becomes a pointer on the wasm target, arguments are spilled to a stack slot and passed by address, returns become `sret` out-parameters. Matches what Rust already does, changes nothing natively. Cost: the calling convention becomes target-conditional at every one of the 162 sites, and codegen currently assumes one convention for the value everywhere.
+**A — pass indirectly on wasm.** This was implemented through generated boundary thunks rather than by changing `string_abi_type()` and every call site. It matches Rust, changes nothing natively, and centralizes the target conditional.
 
 **B — flatten the boundary explicitly, on both targets.** Change the runtime signatures from `fn f(value: TyrusString)` to `fn f(ptr: *const u8, lengths: u64)` and have codegen pass the two fields it already has (`string_data_ptr` and the packed word). This removes the struct from the calling convention entirely, so no ABI has an opinion about it. Works unchanged on x86-64 — two scalars still travel in two registers, exactly as today — and needs no per-target branching, which also preserves the property that `tyrus-runtime` and `tyrus-runtime-wasm` compile from one shared source.
 
-**B looks better** and is the same order of work. A is a target-conditional calling convention; B is a signature change with no conditionals. B also keeps `shared_symbols_agree_on_their_signature` meaningful, since both runtimes keep identical signatures.
+**B originally looked better**, but the thunk form of A removed its main drawback: there is one target-conditional implementation rather than target conditionals spread across all call sites. It also avoided changing the public runtime ABI on native targets.
 
-Neither is a patch. Both were left undone deliberately rather than started and abandoned mid-way.
+The runtime parity test remains meaningful because the native and WASM runtime sources still expose the same Rust signatures; the new link gate covers the separate codegen-to-runtime boundary that source-level parity cannot observe.
 
-## A gate has to come with the fix
+## Why the link gate is required
 
 Three guards exist and **none of them catches this**, all for the same reason — they stop before the link:
 
@@ -67,14 +73,13 @@ Three guards exist and **none of them catches this**, all for the same reason �
 - `crates/tyrus-codegen/tests/wasm_target_ir.rs` emits and verifies IR for both targets. The IR is valid; the disagreement is with the staticlib, which the test never links.
 - `cargo check --workspace` compiles the crate. Compiling is not linking.
 
-The error only exists once `wasm-ld` joins the two objects. `scripts/wasm --check` does that today and is the seed of the gate; making it a test that CI runs is what stops this class from reaching users again.
+The error only exists once `wasm-ld` joins the two objects. `scripts/wasm --check` does that against the real staticlib and now uses the actual Playground Fibonacci shape, including its runtime-built interpolated string. It also calls a method returning `string`, covering both ABI directions.
 
-## Work order
+## Validation
 
-1. Add a link gate first — a test that runs `wasm-ld` against the real staticlib for a program using a run-time-built string. Without it, 162 sites get changed blind, which is how this reached a user in the first place.
-2. Pick A or B. B recommended.
-3. Convert the signatures and the call emission together; the gate turns green exactly once both sides agree.
-4. Re-run `scripts/wasm --check`, then the playground's own examples.
+1. `cargo test -p tyrus-codegen --test wasm_target_ir` verifies all maintained Playground examples for both native and WASM IR.
+2. `scripts/wasm --check` compiles and links the real Playground Fibonacci program against the current WASM staticlib.
+3. The same link case exercises a runtime function returning `string`, so both indirect arguments and out-parameter returns remain covered.
 
 ## Already true, so it does not need redoing
 

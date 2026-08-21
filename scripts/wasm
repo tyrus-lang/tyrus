@@ -78,17 +78,24 @@ fi
 # which is exactly where a calling-convention disagreement becomes visible. This
 # check is the only thing here that runs the real linker against the real
 # staticlib.
-echo "==> Linking a program that exercises a runtime-built string"
+echo "==> Linking the Playground Fibonacci example and runtime string operations"
 workspace="$(mktemp -d)"
 trap 'rm -rf "${workspace}"' EXIT
 mkdir -p "${workspace}/src"
 printf '{ "project": { "name": "wasm-link-check", "version": "0.1.0" } }\n' >"${workspace}/tyrus.json"
 cat >"${workspace}/src/main.tyr" <<'PROGRAM'
-export function main(): void {
-    const name: string = "world";
-    console.log("plain literal");
-    console.log(`interpolated ${name}`);
+function fibonacci(n: i32): i32 {
+    if (n <= 1) {
+        return n;
+    }
+
+    return fibonacci(n - 1) + fibonacci(n - 2);
 }
+
+const main = (): void => {
+    print(`fibonacci(10) = ${fibonacci(10)}`);
+    print("runtime return".toUpperCase());
+};
 PROGRAM
 
 if (cd "${workspace}" && "${project_dir}/target/debug/tyrus" build --compile-target wasm); then
@@ -98,6 +105,6 @@ else
     echo
     echo "The staticlib is current, but the link failed — the compiler and the" >&2
     echo "runtime disagree about a signature. See" >&2
-    echo "tests/leaks/known/README-wasm-string-abi.md for the open case." >&2
+    echo "tests/leaks/known/wasm-string-abi.md for the ABI regression record." >&2
     exit 1
 fi

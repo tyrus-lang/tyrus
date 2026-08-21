@@ -29,7 +29,7 @@ fn project_with(label: &str, source: &str) -> PathBuf {
     root
 }
 
-fn emits_for(label: &str, source: &str, target: CompileTarget) {
+fn ir_for(label: &str, source: &str, target: CompileTarget) -> String {
     let root = project_with(label, source);
     let program = tyrus_core::module_loader::load_program(&root.join("src/main.tyr"), None)
         .unwrap_or_else(|error| {
@@ -46,10 +46,18 @@ fn emits_for(label: &str, source: &str, target: CompileTarget) {
         None,
         target,
     );
-    let _ = std::fs::remove_dir_all(&root);
     if let Err(error) = result {
+        let _ = std::fs::remove_dir_all(&root);
         panic!("`{label}` failed to emit for {target:?}: {error}");
     }
+    let ir = std::fs::read_to_string(output.with_extension("ll"))
+        .unwrap_or_else(|error| panic!("`{label}` did not produce readable IR: {error}"));
+    let _ = std::fs::remove_dir_all(&root);
+    ir
+}
+
+fn emits_for(label: &str, source: &str, target: CompileTarget) {
+    let _ = ir_for(label, source, target);
 }
 
 /// Programs whose lowering reads a length or capacity out of an array struct
@@ -342,4 +350,35 @@ fn playground_examples_emit_for_native() {
     for (label, source) in PLAYGROUND_EXAMPLES {
         emits_for(label, source, CompileTarget::Native);
     }
+}
+
+#[test]
+fn wasm_string_runtime_calls_use_indirect_abi_thunks() {
+    let ir = ir_for(
+        "string-abi-thunks",
+        r#"
+            const main = (): void => {
+                const value: string = "runtime".toUpperCase();
+                print(`value: ${value}`);
+            };
+        "#,
+        CompileTarget::Wasm,
+    );
+
+    assert!(
+        ir.contains("@__tyrus_wasm_string_abi_tyrus_print_str"),
+        "the generated call must go through the indirect-argument thunk:\n{ir}"
+    );
+    assert!(
+        ir.contains("declare void @tyrus_print_str(ptr, i32)"),
+        "the real runtime declaration must receive a string address:\n{ir}"
+    );
+    assert!(
+        ir.contains("@__tyrus_wasm_string_abi_tyrus_string_to_upper"),
+        "a string-returning call must go through the sret thunk:\n{ir}"
+    );
+    assert!(
+        ir.contains("declare void @tyrus_string_to_upper(ptr, ptr)"),
+        "the real runtime declaration must receive the result and argument addresses:\n{ir}"
+    );
 }

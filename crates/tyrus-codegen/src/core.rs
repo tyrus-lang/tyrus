@@ -3293,6 +3293,29 @@ impl<'ctx> Codegen<'ctx> {
             None => self.context.void_type().fn_type(&params, false),
         };
 
+        // Rust's wasm32 C ABI passes `TyrusString` indirectly, while LLVM
+        // lowers the generated `{ptr, i64}` value as two scalar arguments.
+        // Keep that target-specific convention at this one boundary: callers
+        // use the ordinary generated-code signature and a private thunk spills
+        // direct string arguments (and receives string results through sret)
+        // in the runtime's `{ptr, u32, u32}` memory layout.
+        let string_type = self.string_type();
+        let has_string_parameter = params.iter().any(|parameter| {
+            matches!(parameter, BasicMetadataTypeEnum::StructType(kind) if *kind == string_type)
+        });
+        let returns_string = return_type.is_some_and(
+            |kind| matches!(kind, BasicTypeEnum::StructType(value) if value == string_type),
+        );
+        if self.target == CompileTarget::Wasm && (has_string_parameter || returns_string) {
+            return self.declare_wasm_string_abi_thunk(
+                name,
+                function_type,
+                params.as_slice(),
+                return_type,
+                string_type,
+            );
+        }
+
         if let Some(function) = self.module.get_function(name) {
             // The cache is keyed by name alone, so the *first* declaration of a
             // runtime function decides its signature and every later one is
@@ -3318,6 +3341,203 @@ impl<'ctx> Codegen<'ctx> {
         let function = self.module.add_function(name, function_type, None);
         self.describe_allocator(name, function);
         function
+    }
+
+    fn declare_wasm_string_abi_thunk(
+        &self,
+        name: &str,
+        generated_type: FunctionType<'ctx>,
+        generated_params: &[BasicMetadataTypeEnum<'ctx>],
+        generated_return: Option<BasicTypeEnum<'ctx>>,
+        string_type: StructType<'ctx>,
+    ) -> FunctionValue<'ctx> {
+        let thunk_name = format!("__tyrus_wasm_string_abi_{name}");
+        if let Some(thunk) = self.module.get_function(&thunk_name) {
+            debug_assert_eq!(
+                thunk.get_type(),
+                generated_type,
+                "`{name}` is declared with two different generated-code signatures"
+            );
+            return thunk;
+        }
+
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let i64_type = self.context.i64_type();
+        let runtime_string_type = self
+            .context
+            .struct_type(&[pointer.into(), i32_type.into(), i32_type.into()], false);
+        let is_string = |kind: BasicMetadataTypeEnum<'ctx>| matches!(kind, BasicMetadataTypeEnum::StructType(value) if value == string_type);
+
+        let mut runtime_params = Vec::with_capacity(
+            generated_params.len()
+                + usize::from(generated_return.is_some_and(
+                    |kind| matches!(kind, BasicTypeEnum::StructType(value) if value == string_type),
+                )),
+        );
+        let returns_string = generated_return.is_some_and(
+            |kind| matches!(kind, BasicTypeEnum::StructType(value) if value == string_type),
+        );
+        if returns_string {
+            runtime_params.push(pointer.into());
+        }
+        runtime_params.extend(generated_params.iter().map(|kind| {
+            if is_string(*kind) {
+                BasicMetadataTypeEnum::PointerType(pointer)
+            } else {
+                *kind
+            }
+        }));
+        let runtime_type = if returns_string {
+            self.context.void_type().fn_type(&runtime_params, false)
+        } else {
+            match generated_return {
+                Some(kind) => kind.fn_type(&runtime_params, false),
+                None => self.context.void_type().fn_type(&runtime_params, false),
+            }
+        };
+        let runtime = match self.module.get_function(name) {
+            Some(function) => {
+                debug_assert_eq!(
+                    function.get_type(),
+                    runtime_type,
+                    "`{name}` is declared with two different runtime ABI signatures"
+                );
+                function
+            }
+            None => self.module.add_function(name, runtime_type, None),
+        };
+
+        let thunk = self.module.add_function(
+            &thunk_name,
+            generated_type,
+            Some(inkwell::module::Linkage::Private),
+        );
+        let entry = self.context.append_basic_block(thunk, "entry");
+        let builder = self.context.create_builder();
+        builder.position_at_end(entry);
+
+        let result_slot = returns_string.then(|| {
+            builder
+                .build_alloca(runtime_string_type, "string.result")
+                .expect("the ABI thunk entry block accepts an alloca")
+        });
+        let mut arguments: Vec<BasicMetadataValueEnum<'ctx>> =
+            Vec::with_capacity(runtime_params.len());
+        if let Some(slot) = result_slot {
+            arguments.push(slot.into());
+        }
+        for (index, kind) in generated_params.iter().enumerate() {
+            let value = thunk
+                .get_nth_param(index as u32)
+                .expect("the ABI thunk has every declared parameter");
+            if is_string(*kind) {
+                let value = value.into_struct_value();
+                let slot = builder
+                    .build_alloca(runtime_string_type, "string.argument")
+                    .expect("the ABI thunk entry block accepts an alloca");
+                let data = builder
+                    .build_extract_value(value, 0, "string.data")
+                    .expect("a generated string has a data field");
+                let packed = builder
+                    .build_extract_value(value, 1, "string.lengths")
+                    .expect("a generated string has packed lengths")
+                    .into_int_value();
+                let bytes = builder
+                    .build_int_truncate(packed, i32_type, "string.bytes")
+                    .expect("the byte length occupies the low word");
+                let chars = builder
+                    .build_right_shift(
+                        packed,
+                        i64_type.const_int(32, false),
+                        false,
+                        "string.chars.wide",
+                    )
+                    .and_then(|wide| builder.build_int_truncate(wide, i32_type, "string.chars"))
+                    .expect("the character length occupies the high word");
+                for (field, field_value) in
+                    [data, bytes.into(), chars.into()].into_iter().enumerate()
+                {
+                    let address = builder
+                        .build_struct_gep(runtime_string_type, slot, field as u32, "string.field")
+                        .expect("the runtime string has three fields");
+                    builder
+                        .build_store(address, field_value)
+                        .expect("the ABI thunk can initialize a string field");
+                }
+                arguments.push(slot.into());
+            } else {
+                arguments.push(value.into());
+            }
+        }
+
+        let call = builder
+            .build_call(runtime, &arguments, "runtime.call")
+            .expect("the marshalled runtime call has the declared signature");
+        if let Some(slot) = result_slot {
+            let data = builder
+                .build_load(
+                    pointer,
+                    builder
+                        .build_struct_gep(runtime_string_type, slot, 0, "result.data.addr")
+                        .expect("data field exists"),
+                    "result.data",
+                )
+                .expect("the runtime initialized the string result")
+                .into_pointer_value();
+            let bytes = builder
+                .build_load(
+                    i32_type,
+                    builder
+                        .build_struct_gep(runtime_string_type, slot, 1, "result.bytes.addr")
+                        .expect("byte field exists"),
+                    "result.bytes",
+                )
+                .expect("the runtime initialized the byte length")
+                .into_int_value();
+            let chars = builder
+                .build_load(
+                    i32_type,
+                    builder
+                        .build_struct_gep(runtime_string_type, slot, 2, "result.chars.addr")
+                        .expect("character field exists"),
+                    "result.chars",
+                )
+                .expect("the runtime initialized the character length")
+                .into_int_value();
+            let bytes = builder
+                .build_int_z_extend(bytes, i64_type, "result.bytes.wide")
+                .expect("the packed word is i64");
+            let chars = builder
+                .build_int_z_extend(chars, i64_type, "result.chars.wide")
+                .and_then(|wide| {
+                    builder.build_left_shift(
+                        wide,
+                        i64_type.const_int(32, false),
+                        "result.chars.packed",
+                    )
+                })
+                .expect("the character length occupies the high word");
+            let packed = builder
+                .build_or(bytes, chars, "result.lengths")
+                .expect("the two lengths form one packed word");
+            let value = builder
+                .build_insert_value(string_type.get_undef(), data, 0, "result.string")
+                .and_then(|value| builder.build_insert_value(value, packed, 1, "result.string"))
+                .expect("the generated string has two fields");
+            builder
+                .build_return(Some(&value))
+                .expect("the ABI thunk returns the generated string");
+        } else if let Some(value) = call.try_as_basic_value().basic() {
+            builder
+                .build_return(Some(&value))
+                .expect("the ABI thunk forwards the runtime result");
+        } else {
+            builder
+                .build_return(None)
+                .expect("the ABI thunk forwards a void runtime call");
+        }
+        thunk
     }
 
     /// Tells LLVM that the string allocator is an allocator, and that the
