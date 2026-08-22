@@ -49,6 +49,10 @@ struct Backend {
     /// The configured env file, tracked regardless of whether it currently
     /// exists or parses, so the editor recognizes it as an env document.
     env_config: Arc<RwLock<Option<EnvConfig>>>,
+    /// Last published diagnostics per open document, so requests that arrive
+    /// without a diagnostic context (like Quick Fix code lenses) can serve
+    /// exactly what the user sees instead of re-running the analysis.
+    published_diagnostics: Arc<RwLock<HashMap<Url, Vec<Diagnostic>>>>,
 }
 
 struct EnvState {

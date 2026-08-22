@@ -67,6 +67,101 @@ function updateVisibleDiagnosticDecorations(): void {
   }
 }
 
+// Shapes of the WorkspaceEdit the language server serializes into Quick Fix
+// code lens command arguments. Command arguments cross the wire as plain
+// protocol JSON, so the client converts them itself.
+interface LspPosition {
+  line: number;
+  character: number;
+}
+
+interface LspTextEdit {
+  range: { start: LspPosition; end: LspPosition };
+  newText: string;
+}
+
+interface LspWorkspaceEdit {
+  changes?: Record<string, LspTextEdit[]>;
+  documentChanges?: {
+    textDocument: { uri: string };
+    edits: LspTextEdit[];
+  }[];
+}
+
+function isLspTextEdit(value: unknown): value is LspTextEdit {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const candidate = value as Partial<LspTextEdit>;
+  return (
+    typeof candidate.newText === "string" &&
+    !!candidate.range &&
+    typeof candidate.range.start?.line === "number" &&
+    typeof candidate.range.end?.line === "number"
+  );
+}
+
+// Maps an LSP TextEdit onto the document. A full-range replace covers plain
+// edits and pure insertions (empty range) alike; the server produces no
+// create/rename/delete document changes today, and those are skipped safely.
+function applyLspTextEdits(
+  edit: vscode.WorkspaceEdit,
+  uri: vscode.Uri,
+  textEdits: unknown[],
+): void {
+  for (const change of textEdits) {
+    if (!isLspTextEdit(change)) {
+      continue;
+    }
+    edit.replace(
+      uri,
+      new vscode.Range(
+        new vscode.Position(change.range.start.line, change.range.start.character),
+        new vscode.Position(change.range.end.line, change.range.end.character),
+      ),
+      change.newText,
+    );
+  }
+}
+
+function workspaceEditFromLsp(value: unknown): vscode.WorkspaceEdit | undefined {
+  if (!value || typeof value !== "object") {
+    return undefined;
+  }
+  const raw = value as LspWorkspaceEdit;
+  const edit = new vscode.WorkspaceEdit();
+  if (raw.changes) {
+    for (const [uriString, textEdits] of Object.entries(raw.changes)) {
+      if (!Array.isArray(textEdits)) {
+        continue;
+      }
+      applyLspTextEdits(edit, vscode.Uri.parse(uriString), textEdits);
+    }
+  }
+  if (Array.isArray(raw.documentChanges)) {
+    for (const change of raw.documentChanges) {
+      if (!change || typeof change !== "object") {
+        continue;
+      }
+      const candidate = change as {
+        textDocument?: { uri?: unknown };
+        edits?: unknown;
+      };
+      if (
+        typeof candidate.textDocument?.uri === "string" &&
+        Array.isArray(candidate.edits)
+      ) {
+        applyLspTextEdits(
+          edit,
+          vscode.Uri.parse(candidate.textDocument.uri),
+          candidate.edits,
+        );
+      }
+    }
+  }
+  return edit;
+}
+
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const configuration = vscode.workspace.getConfiguration("tyrus");
   const command = configuration.get<string>("server.path", "tyrus");
@@ -93,8 +188,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     },
     // The server advertises document formatting (via tyrus-fmt) only when this
     // is enabled, so `tyrus.format.enable` keeps working through the LSP.
+    // The same applies to Quick Fix code lenses behind
+    // `tyrus.codeLens.quickFixes.enable`.
     initializationOptions: {
       formatEnable: configuration.get<boolean>("format.enable", true),
+      codeLensQuickFixesEnable: configuration.get<boolean>(
+        "codeLens.quickFixes.enable",
+        true,
+      ),
     },
     outputChannelName: "tyrus Language Server",
   };
@@ -124,6 +225,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (event.affectsConfiguration("tyrus.diagnostics.highlightWholeLine")) {
         updateVisibleDiagnosticDecorations();
       }
+    }),
+    // Applies the edit carried by a Quick Fix code lens. The argument arrives
+    // as protocol JSON from `textDocument/codeLens`, never as a revived
+    // vscode.WorkspaceEdit, hence the explicit conversion.
+    vscode.commands.registerCommand("tyrus.applyFix", async (edit?: unknown) => {
+      const workspaceEdit = workspaceEditFromLsp(edit);
+      if (!workspaceEdit) {
+        return;
+      }
+      await vscode.workspace.applyEdit(workspaceEdit);
     }),
   );
   try {

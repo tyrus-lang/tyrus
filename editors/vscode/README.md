@@ -50,6 +50,7 @@ User and workspace settings still take precedence. Open VS Code Settings with `C
 - `tyrus.server.path`: path to the `tyrus` executable used to start `tyrus lsp`. Defaults to `tyrus`.
 - `tyrus.format.enable`: enables the `.tyr` document formatter. Defaults to `true`.
 - `tyrus.diagnostics.highlightWholeLine`: highlights the full line behind errors and warnings while preserving the standard diagnostic underline. Defaults to `true`; set it to `false` to use only the editor's standard diagnostic presentation.
+- `tyrus.codeLens.quickFixes.enable`: enables Quick Fix code lenses above lines with diagnostics. Defaults to `true`; set it to `false` to hide them. Takes effect after reloading the window.
 
 ### Disable Full-Line Diagnostic Highlighting
 

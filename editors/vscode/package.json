@@ -97,6 +97,12 @@
           "default": true,
           "scope": "resource",
           "description": "Highlight the full line behind errors and warnings while preserving the editor's diagnostic underline."
+        },
+        "tyrus.codeLens.quickFixes.enable": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Enable/disable Quick Fix code lenses above lines with diagnostics. Takes effect after reloading the window."
         }
       }
     },
