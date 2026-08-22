@@ -14558,11 +14558,29 @@ impl<'ctx> Codegen<'ctx> {
                         transparent_codegen_type(&resolved),
                         Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit")
                     );
-                    let local_storage = if channel_endpoint
+                    // A borrow owns nothing, so the frame stores its bytes and
+                    // releases none of them. This arm comes first for that
+                    // reason: `transparent_codegen_type` looks straight through
+                    // the `&`, so without it a `&string` initialized from an
+                    // owned call would be classified `OwnedString` and the frame
+                    // would free a buffer belonging to the value it borrowed.
+                    //
+                    // Keeping the bytes in the frame at all is only sound
+                    // because the borrow checker refuses to let a
+                    // reference-typed local be live at an `await`
+                    // (`validate_no_borrow_across_await`, `borrow_checker.rs`):
+                    // the slot is written and read inside a single poll, never
+                    // carried across a suspension the referent might not
+                    // survive.
+                    let borrowed_local = matches!(resolved, Type::Ref(_) | Type::MutRef(_));
+                    let local_storage = if borrowed_local {
+                        AsyncLocalStorage::None
+                    } else if channel_endpoint
                         || value.as_ref().is_some_and(|value| {
                             first_await_expression(value).is_some()
                                 && self.async_owned_value_supported(&resolved)
-                        }) {
+                        })
+                    {
                         AsyncLocalStorage::OwnedValue
                     } else if matches!(transparent_codegen_type(&resolved), Type::Str) {
                         if *mutable {
@@ -14645,6 +14663,7 @@ impl<'ctx> Codegen<'ctx> {
                             self.async_copy_object_expression(&resolved, value)
                         });
                     if !resolved.is_copy()
+                        && !borrowed_local
                         && !promise_handle
                         && !channel_endpoint
                         && !supported_string

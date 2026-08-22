@@ -5067,3 +5067,71 @@ async function main(): Promise<void> {
     let output = project.run();
     assert_eq!(String::from_utf8_lossy(&output.stdout), "7\n7\n");
 }
+
+/// A borrow owns nothing, so an `async` frame can hold one: it stores the bytes
+/// and releases none of them. Codegen used to refuse outright, with "async
+/// frame storage for non-Copy local `b` of type `&string` is not implemented
+/// yet", because the classifier looks through the `&` and then asks an
+/// ownership question a borrow has no answer to.
+#[test]
+fn an_async_function_accepts_a_borrow_that_does_not_cross_an_await() {
+    let project = AsyncProject::new(
+        r#"import { sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    await sleep(1);
+    const owner: string = "Ada Lovelace";
+    const borrowed: &string = &owner;
+    console.log(borrowed);
+    console.log(borrowed.length);
+
+    let counter: i32 = 41;
+    const slot: &mut i32 = &mut counter;
+    console.log(slot);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let output = project.run();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "Ada Lovelace\n12\n41\n"
+    );
+}
+
+/// The exemption above is only sound because a borrow can never be live at a
+/// suspension point, so the frame slot is written and read inside one poll.
+/// That rule has to keep firing.
+#[test]
+fn an_async_function_still_rejects_a_borrow_held_across_an_await() {
+    let project = AsyncProject::new(
+        r#"import { sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const owner: string = "Ada";
+    const borrowed: &string = &owner;
+    await sleep(1);
+    console.log(borrowed);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "a borrow must not be allowed to cross an `await`"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("crosses `await`") || stderr.contains("crosses `await`"),
+        "expected the borrow-across-await error:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
