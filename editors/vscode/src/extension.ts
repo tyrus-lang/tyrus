@@ -4,6 +4,7 @@ import {
   LanguageClientOptions,
   ServerOptions,
 } from "vscode-languageclient/node";
+import { lspTextEditsByUri, type LspTextEdit } from "./lsp-workspace-edit";
 
 let client: LanguageClient | undefined;
 
@@ -67,52 +68,14 @@ function updateVisibleDiagnosticDecorations(): void {
   }
 }
 
-// Shapes of the WorkspaceEdit the language server serializes into Quick Fix
-// code lens command arguments. Command arguments cross the wire as plain
-// protocol JSON, so the client converts them itself.
-interface LspPosition {
-  line: number;
-  character: number;
-}
-
-interface LspTextEdit {
-  range: { start: LspPosition; end: LspPosition };
-  newText: string;
-}
-
-interface LspWorkspaceEdit {
-  changes?: Record<string, LspTextEdit[]>;
-  documentChanges?: {
-    textDocument: { uri: string };
-    edits: LspTextEdit[];
-  }[];
-}
-
-function isLspTextEdit(value: unknown): value is LspTextEdit {
-  if (!value || typeof value !== "object") {
-    return false;
-  }
-  const candidate = value as Partial<LspTextEdit>;
-  return (
-    typeof candidate.newText === "string" &&
-    !!candidate.range &&
-    typeof candidate.range.start?.line === "number" &&
-    typeof candidate.range.end?.line === "number"
-  );
-}
-
 // Maps an LSP TextEdit onto the document. A full-range replace covers plain
-// edits and pure insertions (empty range) alike; the server produces no
-// create/rename/delete document changes today, and those are skipped safely.
+// edits and pure insertions (empty range) alike.
 function applyLspTextEdits(
   edit: vscode.WorkspaceEdit,
   uri: vscode.Uri,
-  textEdits: unknown[],
+  textEdits: readonly LspTextEdit[],
 ): void {
   for (const change of textEdits) {
-    if (!isLspTextEdit(change)) {
-      continue;
-    }
     edit.replace(
       uri,
       new vscode.Range(
@@ -125,39 +88,13 @@ function applyLspTextEdits(
 }
 
 function workspaceEditFromLsp(value: unknown): vscode.WorkspaceEdit | undefined {
-  if (!value || typeof value !== "object") {
+  const changes = lspTextEditsByUri(value);
+  if (!changes) {
     return undefined;
   }
-  const raw = value as LspWorkspaceEdit;
   const edit = new vscode.WorkspaceEdit();
-  if (raw.changes) {
-    for (const [uriString, textEdits] of Object.entries(raw.changes)) {
-      if (!Array.isArray(textEdits)) {
-        continue;
-      }
-      applyLspTextEdits(edit, vscode.Uri.parse(uriString), textEdits);
-    }
-  }
-  if (Array.isArray(raw.documentChanges)) {
-    for (const change of raw.documentChanges) {
-      if (!change || typeof change !== "object") {
-        continue;
-      }
-      const candidate = change as {
-        textDocument?: { uri?: unknown };
-        edits?: unknown;
-      };
-      if (
-        typeof candidate.textDocument?.uri === "string" &&
-        Array.isArray(candidate.edits)
-      ) {
-        applyLspTextEdits(
-          edit,
-          vscode.Uri.parse(candidate.textDocument.uri),
-          candidate.edits,
-        );
-      }
-    }
+  for (const change of changes) {
+    applyLspTextEdits(edit, vscode.Uri.parse(change.uri), change.edits);
   }
   return edit;
 }

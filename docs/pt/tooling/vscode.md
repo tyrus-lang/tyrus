@@ -75,7 +75,7 @@ Exemplos incluem importar um símbolo ausente, remover imports não usados, apli
 
 ## Code Lenses de Quick Fix
 
-Quando um diagnóstico oferece pelo menos um Quick Fix determinístico, o Language Server também o expõe como um code lens acima da linha com o problema. O lens mostra exatamente o título do Quick Fix (por exemplo, `Change let to const`), e clicar nele aplica a edição imediatamente, sem abrir o menu de Quick Fix. Quando um diagnóstico tem mais de uma correção, cada correção ganha o próprio lens ao lado dos outros.
+Quando um diagnóstico em `.tyr` oferece pelo menos um Quick Fix determinístico, o Language Server também o expõe como um code lens acima da linha com o problema. O lens mostra exatamente o título do Quick Fix (por exemplo, `Change let to const`), e clicar nele aplica a edição imediatamente, sem abrir o menu de Quick Fix. Quando um diagnóstico tem mais de uma correção, cada correção ganha o próprio lens ao lado dos outros. Os Quick Fixes de arquivos `.env` continuam disponíveis somente pela lâmpada.
 
 O Quick Fix normal continua funcionando pela lâmpada e pelos comandos padrão do editor; os lenses apenas adicionam um ponto de entrada mais próximo do código.
 

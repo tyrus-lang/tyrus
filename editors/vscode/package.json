@@ -27,7 +27,7 @@
   ],
   "main": "./dist/extension.js",
   "scripts": {
-    "check": "tsc --noEmit && node scripts/check-tyrus-fmt-schema.mjs && node scripts/check-tyrus-lint-schema.mjs && node scripts/check-grammar.mjs",
+    "check": "tsc --noEmit && node scripts/check-tyrus-fmt-schema.mjs && node scripts/check-tyrus-lint-schema.mjs && node scripts/check-grammar.mjs && node scripts/check-codelens-workspace-edit.mjs",
     "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --minify --tree-shaking=true --legal-comments=none --outfile=dist/extension.js",
     "watch": "npm run build -- --watch",
     "package": "npm run check && npm run build && vsce package --no-dependencies"
