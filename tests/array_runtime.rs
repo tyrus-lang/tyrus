@@ -372,3 +372,121 @@ fn functional_method_results_print_without_being_bound_first() {
     );
     let _ = fs::remove_dir_all(root);
 }
+
+/// A loop whose bounds check was removed still has to compute what it always
+/// computed. The IR-level proof that the check is gone lives in the code
+/// generator's own tests; this one is about the answer.
+#[test]
+fn a_counting_loop_reads_every_element_without_its_bounds_check() {
+    let stdout = run_program(
+        "bce-counting-loop",
+        r#"function sweep(values: i32[]): i32 {
+    let sum = 0;
+    for (let i: usize = 0; i < values.length; i += 1) {
+        sum += values[i];
+    }
+    return sum;
+}
+
+function doubled(): i32 {
+    let values: i32[] = [1, 2, 3, 4];
+    for (let i: usize = 0; i < values.length; i += 1) {
+        values[i] = values[i] * 2;
+    }
+    let sum = 0;
+    for (let i: usize = 0; i < values.length; i += 1) {
+        sum += values[i];
+    }
+    return sum;
+}
+
+function main(): void {
+    const values: i32[] = [1, 2, 3, 4];
+    console.log(sweep(values));
+    console.log(doubled());
+
+    const empty: i32[] = [];
+    console.log(sweep(empty));
+}
+"#,
+    );
+    assert_eq!(stdout, "10\n20\n0\n");
+}
+
+/// The elimination is per access, not per program: an index nothing proves is
+/// still checked, and still stops the program with the same message.
+#[test]
+fn an_index_the_loop_does_not_prove_still_reports_out_of_bounds() {
+    let root = project_root("bce-unproved-index");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"function sweep(values: i32[]): i32 {
+    let sum = 0;
+    for (let i: usize = 0; i < values.length; i += 1) {
+        sum += values[i];
+    }
+    return sum;
+}
+
+function pick(values: i32[], slot: usize): i32 {
+    return values[slot];
+}
+
+function main(): void {
+    const values: i32[] = [1, 2, 3];
+    console.log(sweep(values));
+    console.log(pick(values, 9));
+}
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "bce-unproved-index");
+    assert!(
+        !output.status.success(),
+        "the bad index must stop the program"
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "6\n");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("array index out of bounds"),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A loop that grows its own array keeps the check, and the check is what turns
+/// a read past the end into a diagnostic instead of into whatever byte follows
+/// the buffer.
+#[test]
+fn a_loop_that_shrinks_its_own_array_still_reports_out_of_bounds() {
+    let root = project_root("bce-shrinking-array");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"function drain(): i32 {
+    let values: i32[] = [1, 2, 3, 4];
+    let sum = 0;
+    for (let i: usize = 0; i < values.length; i += 1) {
+        sum += values[i];
+        values.pop();
+        values.pop();
+        sum += values[i];
+    }
+    return sum;
+}
+
+function main(): void {
+    console.log(drain());
+}
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "bce-shrinking-array");
+    assert!(
+        !output.status.success(),
+        "reading past the shrunk end must stop the program"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("array index out of bounds"),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

@@ -13,6 +13,16 @@ Coleções em tyrus mantêm sintaxe familiar do TypeScript enquanto usam layouts
 
 Both `T[]` and `Array<T>` are accepted. Indexed reads and writes perform runtime bounds checks. Mutating methods require a `let` receiver. `length` follows the TypeScript API, while `capacity` is a read-only tyrus extension exposing reserved native storage.
 
+### Checagens de limite que um laço já provou
+
+Toda leitura e escrita indexada é checada em tempo de execução, exceto onde um laço em volta já provou que a checagem não pode falhar. No formato de contagem abaixo o corpo só é alcançado quando `i < values.length`, e nada entre esse teste e o acesso ao elemento pode mudar qualquer um dos dois lados, então a comparação que o acesso emitiria é a condição do laço escrita uma segunda vez:
+
+<!-- @include: ../../.fragments/language/collections/counting-loop.md -->
+
+A prova é deliberadamente estreita, porque errar nela remove a única coisa entre um índice ruim e uma leitura fora do buffer. Um laço só se qualifica quando o contador é declarado pelo `init` dele mesmo a partir de um literal não negativo, a condição é exatamente `contador < array.length`, a atualização apenas aumenta o contador por uma constante, o array é um local ou um parâmetro em vez de um global e — dentro do corpo — o array nunca é usado para nada além de indexação e `length`, enquanto o contador nunca é escrito. Qualquer outra coisa mantém a checagem: um `push` no corpo, um índice diferente do contador, uma redeclaração de qualquer um dos dois nomes ou uma menção a qualquer um deles de dentro de uma closure.
+
+Uma checagem mantida se comporta exatamente como sempre se comportou, nomeando o índice ofensor e o tamanho do array em stderr antes de encerrar com status diferente de zero.
+
 ::: warning Mutating methods require `let`
 A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other mutating methods on a `const` array is a compile error.
 :::

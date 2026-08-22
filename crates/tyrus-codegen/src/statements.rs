@@ -722,8 +722,11 @@ impl<'ctx> Codegen<'ctx> {
                     .build_extract_value(array, 1, "array_length")
                     .unwrap()
                     .into_int_value();
+                let proved = self.checked_indexes.contains(index.span);
                 let index = self.emit_expr_as(index, &Type::Usize)?.into_int_value();
-                self.emit_array_bounds_check(index, length)?;
+                if !proved {
+                    self.emit_array_bounds_check(index, length)?;
+                }
                 let target = unsafe {
                     self.builder
                         .build_gep(

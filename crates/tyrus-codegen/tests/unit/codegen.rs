@@ -12032,3 +12032,140 @@ fn emits_suffix_array_study_result_with_owned_snapshot() {
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// Compiles `source` and returns the LLVM IR, cleaning the artifact up.
+fn emitted_ir(name: &str, source: &str) -> String {
+    let output = std::env::temp_dir().join(format!("tyrus-codegen-{name}-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, name, output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    ir
+}
+
+/// The counting loop is the shape `tyrus_core::bounds_check` exists for: the
+/// body is only reached when `i < values.length`, so the identical comparison
+/// the element access would emit cannot fail.
+#[test]
+fn a_counting_loop_emits_no_bounds_check_for_its_own_indexing() {
+    let ir = emitted_ir(
+        "bce_counting_loop",
+        r#"
+        function sweep(values: i32[]): i32 {
+            let sum = 0;
+            for (let i: usize = 0; i < values.length; i += 1) {
+                sum += values[i];
+            }
+            return sum;
+        }
+
+        function main(): void {
+            const values: i32[] = [1, 2, 3];
+            console.log(sweep(values));
+        }
+        "#,
+    );
+    assert!(
+        !ir.contains("array.bounds.error"),
+        "the proved access kept its bounds check:\n{ir}"
+    );
+}
+
+/// Only the proved access loses its check. An index the loop says nothing about
+/// keeps one, in the same program.
+#[test]
+fn an_unproved_index_keeps_its_bounds_check() {
+    let ir = emitted_ir(
+        "bce_unproved_index",
+        r#"
+        function pick(values: i32[], slot: usize): i32 {
+            return values[slot];
+        }
+
+        function sweep(values: i32[]): i32 {
+            let sum = 0;
+            for (let i: usize = 0; i < values.length; i += 1) {
+                sum += values[i];
+            }
+            return sum;
+        }
+
+        function main(): void {
+            const values: i32[] = [1, 2, 3];
+            console.log(sweep(values) + pick(values, 0));
+        }
+        "#,
+    );
+    assert!(
+        ir.contains("array.bounds.error"),
+        "an index nothing proves must keep its check:\n{ir}"
+    );
+    // The proved one is still gone: one check remains, not two.
+    assert_eq!(
+        ir.matches("array.bounds.valid:").count(),
+        1,
+        "expected exactly the unproved access to keep a check:\n{ir}"
+    );
+}
+
+/// Growing the array inside the loop invalidates the length the condition
+/// tested, so the check has to stay.
+#[test]
+fn growing_the_array_inside_the_loop_keeps_the_bounds_check() {
+    let ir = emitted_ir(
+        "bce_growing_array",
+        r#"
+        function sweep(): i32 {
+            let values: i32[] = [1, 2, 3];
+            let sum = 0;
+            for (let i: usize = 0; i < values.length; i += 1) {
+                values.push(1);
+                sum += values[i];
+            }
+            return sum;
+        }
+
+        function main(): void {
+            console.log(sweep());
+        }
+        "#,
+    );
+    assert!(
+        ir.contains("array.bounds.error"),
+        "a loop that grows its own array must keep the check:\n{ir}"
+    );
+}
+
+/// Writing an element goes through a different emission path than reading one,
+/// and both consult the same proof.
+#[test]
+fn a_counting_loop_emits_no_bounds_check_when_it_writes_elements() {
+    let ir = emitted_ir(
+        "bce_element_write",
+        r#"
+        function double(): i32 {
+            let values: i32[] = [1, 2, 3];
+            for (let i: usize = 0; i < values.length; i += 1) {
+                values[i] = values[i] * 2;
+            }
+            return values[0];
+        }
+
+        function main(): void {
+            console.log(double());
+        }
+        "#,
+    );
+    assert!(
+        ir.contains("array.bounds.error"),
+        "the `values[0]` after the loop is not proved and must keep its check:\n{ir}"
+    );
+    assert_eq!(
+        ir.matches("array.bounds.valid:").count(),
+        1,
+        "both accesses inside the loop must lose their check:\n{ir}"
+    );
+}

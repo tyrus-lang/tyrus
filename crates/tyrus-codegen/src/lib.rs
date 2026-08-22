@@ -222,6 +222,10 @@ pub struct Codegen<'ctx> {
     /// The array declarations whose buffers never leave their scope, from
     /// `tyrus_core::escape_analysis`.
     contained_arrays: tyrus_core::escape_analysis::ContainedArrays,
+    /// The index expressions a surrounding loop already proved are in range,
+    /// from `tyrus_core::bounds_check`. Those skip the bounds check the
+    /// emitter would otherwise write around every element access.
+    checked_indexes: tyrus_core::bounds_check::CheckedIndexes,
     /// The closure declarations whose value never leaves the function that
     /// declared it, from `tyrus_core::escape_analysis`. Those may capture by
     /// reference; everything else keeps the by-value environment.

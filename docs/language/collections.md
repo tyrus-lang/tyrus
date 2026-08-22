@@ -13,6 +13,16 @@ tyrus collections keep TypeScript-like syntax while using native memory layouts 
 
 Both `T[]` and `Array<T>` are accepted. Indexed reads and writes perform runtime bounds checks. Mutating methods require a `let` receiver. `length` follows the TypeScript API, while `capacity` is a read-only tyrus extension exposing reserved native storage.
 
+### Bounds checks a loop already proved
+
+Every indexed read and write is checked at run time, except where a surrounding loop already proved the check cannot fail. In the counting shape below the body is only reached when `i < values.length`, and nothing between that test and the element access can change either side of it, so the comparison the access would emit is the loop condition written a second time:
+
+<!-- @include: ../.fragments/language/collections/counting-loop.md -->
+
+The proof is deliberately narrow, because being wrong about it removes the only thing standing between a bad index and a read outside the buffer. A loop qualifies only when the counter is declared by its own `init` from a non-negative literal, the condition is exactly `counter < array.length`, the update only increases the counter by a constant, the array is a local or a parameter rather than a global, and — inside the body — the array is never used for anything but indexing and `length` while the counter is never written. Anything else keeps its check: a `push` in the body, an index other than the counter, a rebinding of either name, or a mention of either from inside a closure.
+
+A check that is kept behaves exactly as it always did, naming the offending index and the array's length on stderr before exiting non-zero.
+
 ::: warning Mutating methods require `let`
 A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other mutating methods on a `const` array is a compile error.
 :::

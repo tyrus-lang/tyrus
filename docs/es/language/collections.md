@@ -13,6 +13,16 @@ Colecciones en tyrus mantienen sintaxis familiar de TypeScript mientras usan lay
 
 Both `T[]` and `Array<T>` are accepted. Indexed reads and writes perform runtime bounds checks. Mutating methods require a `let` receiver. `length` follows the TypeScript API, while `capacity` is a read-only tyrus extension exposing reserved native storage.
 
+### Chequeos de límite que un bucle ya probó
+
+Toda lectura y escritura indexada se chequea en tiempo de ejecución, excepto donde un bucle alrededor ya probó que el chequeo no puede fallar. En la forma de conteo de abajo el cuerpo solo se alcanza cuando `i < values.length`, y nada entre esa prueba y el acceso al elemento puede cambiar ninguno de los dos lados, así que la comparación que el acceso emitiría es la condición del bucle escrita una segunda vez:
+
+<!-- @include: ../../.fragments/language/collections/counting-loop.md -->
+
+La prueba es deliberadamente estrecha, porque equivocarse en ella quita lo único que hay entre un índice malo y una lectura fuera del buffer. Un bucle solo califica cuando el contador se declara en su propio `init` a partir de un literal no negativo, la condición es exactamente `contador < array.length`, la actualización solo aumenta el contador por una constante, el array es un local o un parámetro en vez de un global y — dentro del cuerpo — el array nunca se usa para nada más que indexación y `length`, mientras el contador nunca se escribe. Cualquier otra cosa mantiene el chequeo: un `push` en el cuerpo, un índice distinto del contador, una redeclaración de cualquiera de los dos nombres o una mención a cualquiera de ellos desde dentro de una closure.
+
+Un chequeo que se mantiene se comporta exactamente como siempre, nombrando el índice ofensor y el tamaño del array en stderr antes de terminar con status distinto de cero.
+
 ::: warning Mutating methods require `let`
 A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other mutating methods on a `const` array is a compile error.
 :::

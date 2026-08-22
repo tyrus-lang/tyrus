@@ -81,10 +81,16 @@ impl ContainedArrays {
 /// The traversal is identical for both; only the handful of arms that consume
 /// a mention instead of counting it differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Subject {
+pub(crate) enum Subject {
     /// A local array. `name[i]` and `name.length` read it without moving the
     /// buffer, so they keep it contained.
     Array,
+    /// A loop counter. Reading it is free — a read cannot change it — so only
+    /// a *write* counts, plus any mention from inside a closure, which may
+    /// write through to the slot when the closure is confined. Used by
+    /// [`crate::bounds_check`] to prove that the value compared against a
+    /// length at the top of a loop is still that value at the indexing.
+    Counter,
     /// A local closure. Calling it — `name()` — runs it inside the frame that
     /// declared it, so a call keeps it confined. Nothing else does: naming it
     /// bare hands the closure value to somebody who may outlive the frame.
@@ -405,7 +411,7 @@ fn escapes(name: &str, body: &[Stmt]) -> bool {
 
 /// Whether `name` is mentioned anywhere in `body` in a way that could carry the
 /// value out of the frame that declared it.
-fn leaves_frame(name: &str, body: &[Stmt], subject: Subject) -> bool {
+pub(crate) fn leaves_frame(name: &str, body: &[Stmt], subject: Subject) -> bool {
     let mut walker = Walker {
         name,
         escaped: false,
@@ -441,8 +447,26 @@ impl Walker<'_> {
     }
 
     /// A mention of the binding that is not one of the two contained shapes.
+    ///
+    /// A `Counter` is the exception: it is an integer nobody can carry away by
+    /// naming it, so a bare read is not an escape. What would end the proof is
+    /// a *write*, handled by the increment/assignment arms below, or a mention
+    /// from inside a closure, which a confined closure turns into a write it
+    /// can perform at any call.
     fn mention(&mut self, expr: &Expr) {
-        if matches!(expr.kind(), ExprKind::Ident(ident) if ident == self.name) {
+        if !matches!(expr.kind(), ExprKind::Ident(ident) if ident == self.name) {
+            return;
+        }
+        if self.subject == Subject::Counter && !self.in_closure {
+            return;
+        }
+        self.escaped = true;
+    }
+
+    /// A write through the binding's own name, which no `Ident` arm sees as an
+    /// escape because reading the old value is part of writing the new one.
+    fn write(&mut self, target: &Expr) {
+        if matches!(target.kind(), ExprKind::Ident(ident) if ident == self.name) {
             self.escaped = true;
         }
     }
@@ -547,13 +571,16 @@ impl Walker<'_> {
                     self.expr(term);
                 }
             }
+            ExprKind::PrefixIncr(inner)
+            | ExprKind::PrefixDecr(inner)
+            | ExprKind::PostfixIncr(inner)
+            | ExprKind::PostfixDecr(inner) => {
+                self.write(inner);
+                self.expr(inner);
+            }
             ExprKind::Not(inner)
             | ExprKind::Neg(inner)
             | ExprKind::BitNot(inner)
-            | ExprKind::PrefixIncr(inner)
-            | ExprKind::PrefixDecr(inner)
-            | ExprKind::PostfixIncr(inner)
-            | ExprKind::PostfixDecr(inner)
             | ExprKind::Unwrap(inner)
             | ExprKind::Typeof(inner)
             | ExprKind::Await(inner)
@@ -626,7 +653,16 @@ impl Walker<'_> {
                     self.expr(value);
                 }
             }
-            StmtKind::Assign { value, .. } => self.expr(value),
+            // The target is a name, not an expression, so no arm below would
+            // see it. Assigning to the binding replaces the value the walk is
+            // reasoning about — for an array that is a different buffer, for a
+            // counter a different number — so it ends the proof either way.
+            StmtKind::Assign { name, value, .. } => {
+                if name == self.name {
+                    self.escaped = true;
+                }
+                self.expr(value);
+            }
             StmtKind::IndexAssign { name, index, value } => {
                 if self.in_closure && name == self.name {
                     self.escaped = true;
@@ -732,7 +768,7 @@ impl Walker<'_> {
 /// Each is analysed as a body of its own, which is what makes the question
 /// scope-local: a declaration inside an `if` can only be mentioned inside that
 /// `if`, and one inside a closure only inside the closure.
-fn expression_bodies(statement: &Stmt) -> Vec<(Vec<Stmt>, bool)> {
+pub(crate) fn expression_bodies(statement: &Stmt) -> Vec<(Vec<Stmt>, bool)> {
     let mut bodies = Vec::new();
     let mut collect = |expr: &Expr| collect_expression_bodies(expr, &mut bodies);
     match statement.kind() {
@@ -792,7 +828,7 @@ fn collect_expression_bodies(expr: &Expr, bodies: &mut Vec<(Vec<Stmt>, bool)>) {
 }
 
 /// The immediate sub-expressions of `expr`.
-fn child_expressions(expr: &Expr) -> Vec<&Expr> {
+pub(crate) fn child_expressions(expr: &Expr) -> Vec<&Expr> {
     let mut children: Vec<&Expr> = Vec::new();
     match expr.kind() {
         ExprKind::DecimalLit(_) | ExprKind::None => {}
@@ -888,7 +924,7 @@ fn child_expressions(expr: &Expr) -> Vec<&Expr> {
 
 /// The statement blocks a statement holds directly, for finding declarations
 /// nested inside control flow.
-fn nested_bodies(statement: &Stmt) -> Vec<&[Stmt]> {
+pub(crate) fn nested_bodies(statement: &Stmt) -> Vec<&[Stmt]> {
     match statement.kind() {
         StmtKind::While { body, .. }
         | StmtKind::DoWhile { body, .. }

@@ -530,3 +530,47 @@ fn collect_arrow_assignments(program: &Program, found: &mut Vec<String>) {
         }
     }
 }
+
+/// Assigning to the binding replaces the buffer the declaration was judged on.
+///
+/// The walker never saw it: an assignment's target is a name, not an
+/// expression, so no arm reached it. The declaration stayed contained, the
+/// literal went on the stack, and the assignment's own heap buffer registered a
+/// release against the slot — which on the path where the assignment never runs
+/// hands a stack address to `free`. Reproduced as a SIGSEGV before the fix; the
+/// case lives in `tests/leaks/clean/contained-array-replaced-by-assignment.tyr`.
+#[test]
+fn an_array_replaced_by_assignment_is_not_contained() {
+    assert_eq!(
+        contained_count(
+            r#"
+const main = (): void => {
+    let numbers: i32[] = [1, 2, 3];
+    console.log(numbers[0]);
+    numbers = [4, 5, 6];
+    console.log(numbers[0]);
+};
+"#,
+        ),
+        0
+    );
+}
+
+/// The same rule under a branch, which is the shape that actually crashed.
+#[test]
+fn an_array_conditionally_replaced_by_assignment_is_not_contained() {
+    assert_eq!(
+        contained_count(
+            r#"
+const main = (): void => {
+    let numbers: i32[] = [1, 2, 3];
+    if (numbers.length > 100) {
+        numbers = [4, 5, 6];
+    }
+    console.log(numbers[0]);
+};
+"#,
+        ),
+        0
+    );
+}

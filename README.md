@@ -119,6 +119,17 @@ source.tyr
 clang-17 ───────────────── native binary (./target/<name>)
 ```
 
+### Memory allocator
+
+Every tyrus binary — the compiler itself included — allocates through [mimalloc](https://github.com/microsoft/mimalloc) rather than the system allocator. The dependency carries mimalloc's `override` feature, which is required rather than optional: without it only the runtime's own Rust allocations would be covered, while the raw `malloc` calls the generated LLVM IR makes for `string` and array values would still go to libc. The `#[global_allocator]` is declared once in `crates/tyrus-runtime/src/lib.rs`, and both the compiler and every program it produces link that same staticlib, so neither has to opt in.
+
+The gain is real but concentrated in allocation-heavy work. Measured on an HTTP endpoint that concatenates strings in a loop, with `ab -n 20000 -c 50` over three rounds per binary: a small response (~330 bytes, ~20 concatenations per request) showed no significant difference — the allocator is not the bottleneck at that size. A large response (~7.9 KB, ~500 concatenations per request) went from ~12.1k to ~16.8k requests per second, about **39% more throughput**, with tail latency down ~30–37%.
+
+Two consequences worth knowing about:
+
+- **Valgrind cannot see through mimalloc.** It serves allocations from an `mmap` arena memcheck never registers, while `free` still lands on the interposed symbol — every release is reported as an `Invalid free()`, which makes the run blind rather than merely noisy. There is no honest suppression for that, so `crates/tyrus-runtime` carries an additive `system-allocator` feature that skips the `#[global_allocator]` declaration, and `scripts/leak-check` always rebuilds with it. The leak corpus therefore validates ownership logic, not the allocator itself.
+- **Only Linux has been measured.** mimalloc's `override` feature has uneven maturity across platforms; macOS and Windows have not been benchmarked or validated here yet.
+
 ---
 
 ## Documentation Site
@@ -2662,6 +2673,16 @@ console.log(words.join(" "));
 ```
 
 Both `T[]` and `Array<T>` are accepted. Elements are checked against the declared type, empty literals require contextual typing, and every indexed read or write performs a runtime bounds check. Element writes require a `let` array.
+
+The bounds check is skipped where a surrounding loop already proved it cannot fail. In the counting shape below, the body is only reached when `i < values.length`, and neither the counter nor the length can change before the element access, so the comparison the access would emit is the loop condition written a second time:
+
+```typescript
+for (let i: usize = 0; i < values.length; i += 1) {
+    sum += values[i];
+}
+```
+
+The proof is deliberately narrow — the counter has to be declared by the loop's own `init` from a non-negative literal, the condition has to be exactly `counter < array.length`, the update may only increase the counter by a constant, the array has to be a local or a parameter rather than a global, and inside the body the array may only be indexed or asked for its length while the counter may not be written at all. Anything else keeps its check: `values.push(...)` in the body, an index other than the counter, a rebinding of either name, or a mention of either from inside a closure. A check that is kept behaves exactly as before, reporting the offending index and the array's length on stderr before exiting non-zero.
 
 Indexing with a `Range` is sugar for `.slice()`: `statuses[0..2]` is `statuses.slice(0, 2)`, `statuses[0..=1]` is inclusive of index `1`, and every open-ended form works too — `statuses[1..]`, `statuses[..1]`, `statuses[..=1]`, and the full-range `statuses[..]`. Like `.slice()` itself, this always copies into a new array — tyrus arrays have no zero-copy borrowed-slice representation yet.
 

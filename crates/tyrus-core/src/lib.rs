@@ -27,6 +27,7 @@ pub mod ast;
 pub mod async_shapes;
 pub mod async_types;
 pub mod borrow_checker;
+pub mod bounds_check;
 pub mod builtin_interfaces;
 pub mod cli;
 pub mod completion_common;
