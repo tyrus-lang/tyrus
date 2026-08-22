@@ -1953,6 +1953,42 @@ fn parses_match_arms_without_when() {
     assert!(matches!(arms[1].pattern, MatchPattern::Wildcard));
 }
 
+#[test]
+fn parses_compact_match_arms_as_implicit_returns() {
+    let program = parse(
+        "const main = (value: i32): string => { match (value) { 1 => \"one\"; _ => \"other\"; } };",
+    );
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    let StmtKind::Match { arms, .. } = body[0].kind() else {
+        panic!("expected match statement");
+    };
+    assert!(arms.iter().all(|arm| arm.compact));
+    assert!(matches!(arms[0].body[0].kind(), StmtKind::Return(Some(_))));
+}
+
+#[test]
+fn parses_optional_semicolon_after_block_match_arm() {
+    let program = parse(
+        "const main = (value: i32): void => { match (value) { 1 => { return; }; _ => { return; } } };",
+    );
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    let StmtKind::Match { arms, .. } = body[0].kind() else {
+        panic!("expected match statement");
+    };
+    assert!(arms.iter().all(|arm| !arm.compact));
+}
+
+#[test]
+fn rejects_compact_match_arm_without_semicolon() {
+    let tokens = crate::lexer::lex("match (value) { 1 => \"one\" }").unwrap();
+    let error = Parser::new(tokens).parse_program().unwrap_err();
+    assert!(error.message.contains("Expected Semicolon"), "{error:?}");
+}
+
 fn match_arm_patterns(program: &Program) -> Vec<MatchPattern> {
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");

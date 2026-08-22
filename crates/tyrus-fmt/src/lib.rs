@@ -1223,6 +1223,13 @@ mod utility_type_fmt_tests {
     }
 
     #[test]
+    fn preserves_compact_match_arms() {
+        let out = fmt("function classify(score: i32): string { match (score) { 1 => \"one\"; _ => \"other\"; } }");
+        assert!(out.contains("1 => \"one\";"), "{out}");
+        assert!(out.contains("_ => \"other\";"), "{out}");
+    }
+
+    #[test]
     fn formats_behavior_interfaces_and_shorthand_bindings() {
         let out = fmt(
             "interface User { age: u32; }\n\

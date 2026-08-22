@@ -7,7 +7,16 @@ description: match expressions, guarded arms, wildcard arms, union narrowing, an
 
 `match` is a native tyrus control-flow form. It is intentionally different from TypeScript, which has no built-in pattern matching syntax.
 
-Arms use `pattern => body` directly. Parentheses around a pattern are optional for every supported pattern, so both `"ready" =>` and `("ready") =>` are equivalent.
+Arms use `pattern => body` directly. For a single returned expression, use the compact form `pattern => expression;`; its semicolon is required. Block arms remain supported, and their trailing semicolon is optional. Parentheses around a pattern are optional for every supported pattern, so both `"ready" =>` and `("ready") =>` are equivalent.
+
+```tyrus
+function label(score: i32): string {
+    match (score) {
+        90..=100 => "A";
+        _ => { return "F" }
+    }
+}
+```
 
 ## Match over Unions
 

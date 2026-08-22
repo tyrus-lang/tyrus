@@ -1299,11 +1299,15 @@ pub struct SwitchCase {
     pub body: Vec<Stmt>,
 }
 
-/// A single arm in a match expression.
+/// A single arm in a match statement.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchArm {
     pub pattern: MatchPattern,
     pub guard: Option<Expr>,
+    /// Whether this arm was written in the compact `pattern => expression;`
+    /// form. Compact arms are represented internally as an implicit return so
+    /// every semantic pass can use the normal block/return machinery.
+    pub compact: bool,
     pub body: Vec<Stmt>,
 }
 

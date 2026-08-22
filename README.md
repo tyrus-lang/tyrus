@@ -3387,7 +3387,7 @@ const printShape = (shape: Shape): void => {
 
 > ⚠️ **TypeScript divergence**: `match` and `when` are reserved keywords in tyrus, although `when` has no active syntax. TypeScript has no native pattern matching syntax.
 
-Pattern matching destructures and matches values using `pattern =>` arms. Combined with union types, it mirrors the expressiveness of Rust enums:
+Pattern matching destructures and matches values using `pattern =>` arms. A single returned expression may use the compact `pattern => expression;` form, whose semicolon is required; block arms remain valid with an optional trailing semicolon. Combined with union types, it mirrors the expressiveness of Rust enums:
 
 ```typescript
 // Discriminated union (equivalent to a Rust enum)
@@ -3439,12 +3439,10 @@ A range pattern's bounds must be assignable to the subject's own type, and an em
 ```typescript
 const letterGrade = (score: i32): string => {
     match (score) {
-        90..=100 => { return "A"; }
-        80..89   => { return "B"; }
-        ..60     => { return "F"; }
-        100..    => { return "F"; }
+        90..=100 => "A";
+        80..=89 => "B";
+        _ => "F";
     }
-    return "?";
 };
 
 console.log(letterGrade(95)); // "A"
@@ -3542,7 +3540,7 @@ These are intentional differences where tyrus chose a different path from TypeSc
 
 | Feature | TypeScript | tyrus | Reason |
 |---------|-----------|------|--------|
-| Pattern match | ❌ (no native syntax) | `match (expr) { pattern => body }` | Exhaustive checking and destructuring without `if`/`switch` boilerplate |
+| Pattern match | ❌ (no native syntax) | `match (expr) { pattern => expression; }` | Exhaustive checking and destructuring without `if`/`switch` boilerplate |
 | `match` / `when` as keywords | free identifiers | reserved keywords | `match` enables pattern matching; `when` remains reserved without active syntax |
 | Tuple indexing | any expression, runtime bounds | integer literal only, bounds checked at compile time | Each position has a fixed type; compile-time safety |
 | Tuple assignment | shared reference | move, or copy when all elements are Copy | Ownership and value semantics inspired by Rust |

@@ -2486,6 +2486,21 @@ fn accepts_range_patterns_in_match_over_signed_unsigned_and_float_subjects() {
 }
 
 #[test]
+fn accepts_compact_match_arms_as_implicit_returns() {
+    assert_well_typed(
+        r#"
+            const letter_grade = (score: i32): string => {
+                match (score) {
+                    90..=100 => "A";
+                    80..=89 => "B";
+                    _ => "F";
+                }
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_split_at_with_a_statically_known_index_and_an_unknown_one() {
     assert_well_typed(
         r#"

@@ -4255,14 +4255,27 @@ impl Parser {
                 None
             };
             self.expect(&Token::Arrow)?;
-            let body = if matches!(self.peek(), Some(Token::LBrace)) {
-                self.parse_block()?
+            let (compact, body) = if matches!(self.peek(), Some(Token::LBrace)) {
+                let body = self.parse_block()?;
+                // A separator after a block arm is allowed but not required.
+                self.skip_semicolon();
+                (false, body)
             } else {
-                vec![self.parse_stmt()?]
+                let expression = self.parse_expr()?;
+                let span = expression.span;
+                self.expect(&Token::Semicolon)?;
+                // A compact arm is an expression-returning arm, not an
+                // expression statement. This keeps return checking, control
+                // flow and code generation identical to block arms.
+                (
+                    true,
+                    vec![Stmt::new(StmtKind::Return(Some(expression)), span)],
+                )
             };
             arms.push(MatchArm {
                 pattern,
                 guard,
+                compact,
                 body,
             });
         }

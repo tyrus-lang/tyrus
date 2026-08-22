@@ -1599,6 +1599,27 @@ fn closed_range_match_pattern_emits_signed_bounds_check() {
 }
 
 #[test]
+fn compact_match_arms_codegen_as_returns() {
+    let source = r#"
+        function classify(score: i32): string {
+            match (score) {
+                90..=100 => "A";
+                _ => "F";
+            }
+        }
+    "#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-compact-match-{}", std::process::id()));
+    compile(&program, "compact_match", output.to_str().unwrap(), false).unwrap();
+    assert!(output.with_extension("ll").exists());
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn optional_none_match_pattern_tests_the_box_and_unboxes_the_binding() {
     let source = r#"
         function main() {

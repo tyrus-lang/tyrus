@@ -899,6 +899,21 @@ fn rejects_bare_return_in_a_non_optional_function() {
 }
 
 #[test]
+fn rejects_compact_match_arms_with_inconsistent_return_types() {
+    let codes = error_codes(
+        r#"
+            const classify = (value: i32): string => {
+                match (value) {
+                    1 => "one";
+                    _ => 2;
+                }
+            };
+        "#,
+    );
+    assert!(codes.contains(&"E0308"), "unexpected codes: {codes:?}");
+}
+
+#[test]
 fn rejects_non_exhaustive_optional_match_without_a_present_arm() {
     let codes = error_codes(
         r#"

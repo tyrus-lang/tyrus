@@ -1422,10 +1422,23 @@ impl Printer {
                         self.push(")");
                     }
                     self.push(" =>");
-                    self.open_block();
-                    self.print_body(&arm.body);
-                    self.newline();
-                    self.push("}");
+                    if arm.compact {
+                        let [Stmt {
+                            kind: StmtKind::Return(Some(expression)),
+                            ..
+                        }] = arm.body.as_slice()
+                        else {
+                            unreachable!("compact match arm must contain its implicit return");
+                        };
+                        self.push(" ");
+                        self.print_expr(expression);
+                        self.push(";");
+                    } else {
+                        self.open_block();
+                        self.print_body(&arm.body);
+                        self.newline();
+                        self.push("}");
+                    }
                 }
                 self.indent -= 1;
                 self.newline();

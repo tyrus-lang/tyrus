@@ -7,7 +7,16 @@ description: Expressões match, arms com guard, wildcard, narrowing de unions e 
 
 `match` é uma forma nativa de fluxo de controle do tyrus. Ela é intencionalmente diferente de TypeScript, que não tem sintaxe nativa de pattern matching.
 
-Arms usam diretamente `pattern => body`. Parênteses ao redor de um padrão são opcionais para todos os padrões suportados, portanto `"ready" =>` e `("ready") =>` são equivalentes.
+Arms usam diretamente `pattern => body`. Para uma única expressão retornada, use a forma compacta `pattern => expression;`; o ponto e vírgula é obrigatório. Arms com bloco continuam suportadas, e seu ponto e vírgula final é opcional. Parênteses ao redor de um padrão são opcionais para todos os padrões suportados, portanto `"ready" =>` e `("ready") =>` são equivalentes.
+
+```tyrus
+function label(score: i32): string {
+    match (score) {
+        90..=100 => "A";
+        _ => { return "F" }
+    }
+}
+```
 
 ## Match em Unions
 
