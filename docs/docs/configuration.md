@@ -17,7 +17,7 @@ A generated tyrus project has a small manifest, an entry point, optional typed e
 
 <!-- @include: ../.fragments/docs/configuration-tyrus-json.md -->
 
-`project` describes package metadata. `build.optimize` selects the default optimization mode. `security.envFile` enables typed environment analysis. `security.envSealed` switches runtime environment loading to an encrypted sealed artifact.
+`project` describes package metadata. `build.optimize` selects the default optimization mode. `runtime.workerThreads` limits how many worker threads the asynchronous runtime may use, and defaults to the number of logical CPUs when omitted. `security.envFile` enables typed environment analysis. `security.envSealed` switches runtime environment loading to an encrypted sealed artifact.
 
 ## Documentation Site
 

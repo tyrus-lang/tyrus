@@ -326,6 +326,10 @@ pub struct Codegen<'ctx> {
     /// Startup work for the env schema (init + per-variable validation).
     /// `take`n by the first `main` block, so it is emitted exactly once.
     env_startup: Option<EnvStartup>,
+    /// `runtime.workerThreads` from the project configuration, baked into the
+    /// program as a call at the start of `main`. `take`n alongside the env
+    /// startup, so it is emitted exactly once.
+    worker_threads: Option<u32>,
     /// Declared type of each env variable, for `process.env.<NAME>` lowering.
     env_var_types: HashMap<String, Type>,
     env_validation_mode: bool,
@@ -511,8 +515,38 @@ pub fn compile_with_env_options_and_target(
     sealed_env: Option<&SealedEnvMetadata>,
     target: CompileTarget,
 ) -> Result<(), String> {
+    compile_with_runtime_options(
+        program,
+        project_name,
+        output_path,
+        optimize,
+        env_schema,
+        sealed_env,
+        target,
+        None,
+    )
+}
+
+/// Compile a program, baking the project's asynchronous runtime settings in.
+///
+/// `worker_threads` is `runtime.workerThreads`; `None` leaves the program on
+/// the runtime's own default of one worker per logical CPU.
+#[allow(clippy::too_many_arguments)]
+pub fn compile_with_runtime_options(
+    program: &Program,
+    project_name: &str,
+    output_path: &str,
+    optimize: bool,
+    env_schema: Option<&EnvSchema>,
+    sealed_env: Option<&SealedEnvMetadata>,
+    target: CompileTarget,
+    worker_threads: Option<u32>,
+) -> Result<(), String> {
     let context = Context::create();
     let mut codegen = Codegen::new(&context, project_name, optimize, target);
+    if let Some(threads) = worker_threads {
+        codegen.set_worker_threads(threads);
+    }
     if let Some(schema) = env_schema {
         if let Some(sealed) = sealed_env {
             codegen.set_sealed_env_schema(schema, sealed);

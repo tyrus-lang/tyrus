@@ -12,6 +12,8 @@ pub struct ProjectConfig {
     pub scripts: ScriptsConfig,
     #[serde(default)]
     pub security: Option<SecurityConfig>,
+    #[serde(default)]
+    pub runtime: RuntimeConfig,
 }
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -41,6 +43,19 @@ pub struct SecurityConfig {
     pub env_file: Option<String>,
     #[serde(rename = "envSealed", default)]
     pub env_sealed: bool,
+}
+
+/// Asynchronous runtime settings baked into the compiled program.
+///
+/// `workerThreads` is the only knob for now. It is deliberately a plain count
+/// and not a scheduler description: the executor's internals are not a public
+/// contract, so a project can say how much of the machine it may use without
+/// depending on how the work is distributed.
+#[derive(Deserialize, Serialize, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeConfig {
+    #[serde(rename = "workerThreads", default)]
+    pub worker_threads: Option<u32>,
 }
 
 pub type ScriptsConfig = HashMap<String, String>;

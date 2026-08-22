@@ -119,6 +119,7 @@ impl<'ctx> Codegen<'ctx> {
             catch_error_owned_slots: Vec::new(),
             validation_cleanup_scopes: Vec::new(),
             env_startup: None,
+            worker_threads: None,
             env_var_types: HashMap::new(),
             env_validation_mode: false,
             validation_target_path: Vec::new(),
@@ -134,6 +135,15 @@ impl<'ctx> Codegen<'ctx> {
                 path: schema.env_file.clone(),
             },
         );
+    }
+
+    /// Bake `runtime.workerThreads` into the program.
+    ///
+    /// The value has to travel inside the binary rather than being read from
+    /// `tyrus.json` at startup: a compiled program is expected to run without
+    /// its project directory next to it.
+    pub fn set_worker_threads(&mut self, threads: u32) {
+        self.worker_threads = Some(threads);
     }
 
     pub fn set_sealed_env_schema(
@@ -2882,10 +2892,24 @@ impl<'ctx> Codegen<'ctx> {
             Type::Bool => self.context.bool_type().into(),
             // A Unicode scalar value fits in 32 bits, like Rust's `char`.
             Type::Char => self.context.i32_type().into(),
-            Type::Apply { name, args } if name == "Promise" && args.len() == 1 => self
-                .context
-                .ptr_type(inkwell::AddressSpace::default())
-                .into(),
+            Type::Apply { name, args }
+                if matches!(
+                    name.as_str(),
+                    "Promise"
+                        | "JoinHandle"
+                        | "Sender"
+                        | "Receiver"
+                        | "Mutex"
+                        | "MutexGuard"
+                        | "RwLock"
+                        | "RwReadGuard"
+                        | "RwWriteGuard"
+                ) && args.len() == 1 =>
+            {
+                self.context
+                    .ptr_type(inkwell::AddressSpace::default())
+                    .into()
+            }
             Type::Array(_) => self
                 .context
                 .struct_type(
@@ -2916,6 +2940,8 @@ impl<'ctx> Codegen<'ctx> {
                     || name == "TcpStream"
                     || name == "TcpListener"
                     || name == "UdpSocket"
+                    || name == "Semaphore"
+                    || name == "SemaphorePermit"
                 {
                     return self
                         .context
@@ -5626,6 +5652,25 @@ impl<'ctx> Codegen<'ctx> {
                 } => {
                     if let Ok(resolved) = self.resolve_binding_type(ty, value.as_ref()) {
                         self.async_prescan_types.insert(name.clone(), resolved);
+                    }
+                }
+                StmtKind::ArrayDestructure {
+                    bindings, value, ..
+                } => {
+                    // `let [tx, rx] = channel<T>();` needs `tx`/`rx`'s element
+                    // types available before the destructure statement itself
+                    // runs, the same way a plain `VarDecl` above does — an
+                    // `await` on `tx`/`rx` later in the body would otherwise
+                    // reach `emit_expr` as a bare, unrecognized `Await`.
+                    if let Some(tuple_ty) =
+                        self.expr_type_hint(value).map(|ty| self.resolve_type(&ty))
+                    {
+                        if let Type::Tuple(elements) = transparent_codegen_type(&tuple_ty) {
+                            for (binding, element_ty) in bindings.iter().zip(elements.iter()) {
+                                self.async_prescan_types
+                                    .insert(binding.name.clone(), element_ty.clone());
+                            }
+                        }
                     }
                 }
                 StmtKind::Expr(expr) => {
@@ -14483,14 +14528,41 @@ impl<'ctx> Codegen<'ctx> {
                         && value
                             .as_ref()
                             .is_some_and(|value| matches!(value.kind(), ExprKind::StrLit(_)));
+                    // `Sender<T>`/`Receiver<T>`/`Mutex<T>`/`MutexGuard<T>`
+                    // deliberately do not join this bypass — see the doc
+                    // comment on `async_promise_handle` in `type_checker.rs`
+                    // for why only `Promise`/`JoinHandle` belong here. They
+                    // still need a working *frame slot* though (unlike the
+                    // ownership-cleanup skip `promise_handle` governs
+                    // elsewhere), so `channel_endpoint` below covers that
+                    // narrower need on its own.
                     let promise_handle = matches!(
                         transparent_codegen_type(&resolved),
-                        Type::Apply { name, args } if name == "Promise" && args.len() == 1
+                        Type::Apply { name, args }
+                            if matches!(name.as_str(), "Promise" | "JoinHandle") && args.len() == 1
                     );
-                    let local_storage = if value.as_ref().is_some_and(|value| {
-                        first_await_expression(value).is_some()
-                            && self.async_owned_value_supported(&resolved)
-                    }) {
+                    let channel_endpoint = matches!(
+                        transparent_codegen_type(&resolved),
+                        Type::Apply { name, args }
+                            if matches!(
+                                name.as_str(),
+                                "Sender"
+                                    | "Receiver"
+                                    | "Mutex"
+                                    | "MutexGuard"
+                                    | "RwLock"
+                                    | "RwReadGuard"
+                                    | "RwWriteGuard"
+                            ) && args.len() == 1
+                    ) || matches!(
+                        transparent_codegen_type(&resolved),
+                        Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit")
+                    );
+                    let local_storage = if channel_endpoint
+                        || value.as_ref().is_some_and(|value| {
+                            first_await_expression(value).is_some()
+                                && self.async_owned_value_supported(&resolved)
+                        }) {
                         AsyncLocalStorage::OwnedValue
                     } else if matches!(transparent_codegen_type(&resolved), Type::Str) {
                         if *mutable {
@@ -14574,6 +14646,7 @@ impl<'ctx> Codegen<'ctx> {
                         });
                     if !resolved.is_copy()
                         && !promise_handle
+                        && !channel_endpoint
                         && !supported_string
                         && !supported_array
                         && !supported_object
@@ -14604,6 +14677,57 @@ impl<'ctx> Codegen<'ctx> {
                         }
                     } else {
                         frame_locals.push((name.clone(), resolved, local_storage));
+                    }
+                }
+                if let StmtKind::ArrayDestructure {
+                    bindings, value, ..
+                } = stmt.kind()
+                {
+                    // `let [tx, rx] = channel<T>();` needs the same real frame
+                    // slot a plain `VarDecl` gets above — otherwise the plain
+                    // stack `alloca` this destructure emits (`statements.rs`)
+                    // does not dominate a later use reached across a suspend
+                    // point, an LLVM verifier error. Only `Sender`/`Receiver`
+                    // (and any `Copy` element) are supported for now, matching
+                    // the scope of Fase 5.
+                    if let Some(Type::Tuple(elements)) = self
+                        .expr_type_hint(value)
+                        .map(|ty| self.resolve_type(&ty))
+                        .map(|ty| transparent_codegen_type(&ty).clone())
+                    {
+                        for (binding, element_ty) in bindings.iter().zip(elements.iter()) {
+                            let resolved = self.resolve_type(element_ty);
+                            let channel_endpoint = matches!(
+                                transparent_codegen_type(&resolved),
+                                Type::Apply { name, args }
+                                    if matches!(name.as_str(), "Sender" | "Receiver") && args.len() == 1
+                            );
+                            if !resolved.is_copy() && !channel_endpoint {
+                                return Err(format!(
+                                    "error: async frame storage for tuple-destructured local `{}` of type `{resolved}` is not implemented yet",
+                                    binding.name
+                                ));
+                            }
+                            if !frame_locals
+                                .iter()
+                                .any(|(local_name, _, _)| local_name == &binding.name)
+                            {
+                                // `Sender`/`Receiver` own a refcounted runtime
+                                // handle that must be released exactly once
+                                // when the async task's frame is torn down —
+                                // unlike `Promise`/`JoinHandle`'s consumed-
+                                // once bypass, so this needs the same
+                                // `OwnedValue` storage (and its "initialized"
+                                // tracking bit) a plain owned `VarDecl` local
+                                // gets, not `None`.
+                                let storage = if channel_endpoint {
+                                    AsyncLocalStorage::OwnedValue
+                                } else {
+                                    AsyncLocalStorage::None
+                                };
+                                frame_locals.push((binding.name.clone(), resolved, storage));
+                            }
+                        }
                     }
                 }
                 if let StmtKind::For { init, .. } = stmt.kind() {
@@ -15408,6 +15532,7 @@ impl<'ctx> Codegen<'ctx> {
             self.builder
                 .build_call(promise_free, &[promise.into()], "")
                 .unwrap();
+            self.emit_runtime_shutdown();
             self.builder.build_return(Some(&status)).unwrap();
         } else {
             self.builder.build_return(Some(&promise)).unwrap();
@@ -15650,6 +15775,32 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name) if name == "TcpStream" => true,
             Type::Named(name) if matches!(name.as_str(), "TcpListener" | "UdpSocket") => true,
             Type::Named(name) if name == "Error" => true,
+            // `Semaphore`/`SemaphorePermit` carry no type parameter, unlike
+            // `Mutex<T>`/`RwLock<T>` below, so they are `Type::Named` — same
+            // "needs real scope-exit cleanup" rationale otherwise.
+            Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit") => true,
+            // Unlike `Promise`/`JoinHandle` (see `async_promise_handle`'s doc
+            // comment in `type_checker.rs`), a channel endpoint has no single
+            // consuming operation, so it needs the same real scope-exit
+            // cleanup any other owned native handle gets. `Mutex`/`MutexGuard`
+            // share the same need: a `Mutex<T>` handle moved into a task and
+            // a `MutexGuard<T>` local both need to release something (a
+            // reference, a held lock) exactly once at scope exit. `RwLock`/
+            // `RwReadGuard`/`RwWriteGuard` mirror `Mutex`/`MutexGuard` exactly.
+            Type::Apply { name, args }
+                if matches!(
+                    name.as_str(),
+                    "Sender"
+                        | "Receiver"
+                        | "Mutex"
+                        | "MutexGuard"
+                        | "RwLock"
+                        | "RwReadGuard"
+                        | "RwWriteGuard"
+                ) =>
+            {
+                args.len() == 1
+            }
             Type::Lit(_) => true,
             Type::Str => true,
             Type::Array(element) => {
@@ -16296,6 +16447,22 @@ impl<'ctx> Codegen<'ctx> {
             ) || matches!(
                 transparent_codegen_type(&parameter.ty),
                 Type::Optional(inner) if !inner.is_copy()
+            ) || matches!(
+                transparent_codegen_type(&parameter.ty),
+                Type::Apply { name, args }
+                    if matches!(
+                        name.as_str(),
+                        "Sender"
+                            | "Receiver"
+                            | "Mutex"
+                            | "MutexGuard"
+                            | "RwLock"
+                            | "RwReadGuard"
+                            | "RwWriteGuard"
+                    ) && args.len() == 1
+            ) || matches!(
+                transparent_codegen_type(&parameter.ty),
+                Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit")
             ) || self.async_object_fields(&parameter.ty).is_some();
             if !generic_owned {
                 continue;
@@ -16604,8 +16771,15 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Array(_) | Type::Optional(_) | Type::Named(_) | Type::Object(_) => {
                 let drop_payload = self.emit_async_object_payload_drop(value_type).unwrap();
+                // `_owned`, not the plain `tyrus_promise_fulfill`: a task
+                // cancelled at the exact moment it settles (`race`/`timeout`
+                // cancelling the loser right as it finishes, confirmed with
+                // valgrind) makes `fulfill` a no-op — the promise is no
+                // longer `Pending` — and the box built just above it would
+                // otherwise never be freed. `_owned` frees it itself whenever
+                // the transition does not go through.
                 let fulfill = self.declare_libc_fn(
-                    "tyrus_promise_fulfill",
+                    "tyrus_promise_fulfill_owned",
                     &[pointer.into(), pointer.into(), pointer.into()],
                     Some(self.context.i32_type().into()),
                 );
@@ -16629,7 +16803,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
         let fulfill = self.declare_libc_fn(
-            "tyrus_promise_fulfill",
+            "tyrus_promise_fulfill_owned",
             &[pointer.into(), pointer.into(), pointer.into()],
             Some(self.context.i32_type().into()),
         );
@@ -16668,6 +16842,142 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_store(destination, value).unwrap();
             }
             Type::Named(name) if name == "UdpSocket" => {
+                self.builder.build_store(destination, value).unwrap();
+            }
+            Type::Apply { name, args } if name == "Sender" && args.len() == 1 => {
+                // Unlike the plain-store handles above, `Sender`/`Receiver`
+                // are `Arc`-refcounted (`tyrus_channel_sender_retain` exists
+                // for exactly this): retaining here — rather than aliasing
+                // the same reference the source binding still owns — is what
+                // lets the source and this clone each be freed independently
+                // at their own scope exit instead of double-freeing the one
+                // reference they'd otherwise share.
+                let retain = self.declare_libc_fn(
+                    "tyrus_channel_sender_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.sender.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
+            Type::Apply { name, args } if name == "Receiver" && args.len() == 1 => {
+                let retain = self.declare_libc_fn(
+                    "tyrus_channel_receiver_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.receiver.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
+            Type::Apply { name, args } if name == "Mutex" && args.len() == 1 => {
+                // `Mutex<T>` is `Arc`-refcounted like `Sender`/`Receiver`
+                // above, for the same reason: a `Mutex<T>` captured into a
+                // `spawn`ed task needs its own independent reference so the
+                // source binding and the captured copy can each be freed
+                // independently. When this clone instead moves a *fresh*
+                // constructor/method result into a plain local (no separate
+                // source binding survives), `emit_async_cleanup_source_
+                // expression`'s matching `owned_mutex_expression` arm frees
+                // the pre-retain reference right back off, so the net effect
+                // is a plain move rather than a leaked extra reference.
+                let retain = self.declare_libc_fn(
+                    "tyrus_mutex_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.mutex.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
+            Type::Apply { name, args } if name == "MutexGuard" && args.len() == 1 => {
+                // Unlike `Mutex<T>`, a `MutexGuard<T>` is a unique, move-only
+                // resource (like `TcpStream` above): there is never a
+                // scenario where both a source binding and a clone need to
+                // independently outlive each other, so a plain store (moving
+                // the one reference) is always correct.
+                self.builder.build_store(destination, value).unwrap();
+            }
+            Type::Apply { name, args } if name == "RwLock" && args.len() == 1 => {
+                // `RwLock<T>` mirrors `Mutex<T>` exactly: `Arc`-refcounted,
+                // retained here for the same capture-vs-fresh-constructor
+                // reasoning (see `owned_rwlock_expression`).
+                let retain = self.declare_libc_fn(
+                    "tyrus_rwlock_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.rwlock.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
+            Type::Apply { name, args }
+                if matches!(name.as_str(), "RwReadGuard" | "RwWriteGuard") && args.len() == 1 =>
+            {
+                // Unique, move-only resources, like `MutexGuard<T>` above.
+                self.builder.build_store(destination, value).unwrap();
+            }
+            Type::Named(name) if name == "Semaphore" => {
+                // `Semaphore` mirrors `Mutex<T>`/`RwLock<T>` exactly: `Arc`-
+                // refcounted, retained here for the same capture-vs-fresh-
+                // constructor reasoning (see `owned_semaphore_expression`).
+                let retain = self.declare_libc_fn(
+                    "tyrus_semaphore_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.semaphore.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
+            Type::Named(name) if name == "SemaphorePermit" => {
+                // Unique, move-only resource, like `MutexGuard<T>` above.
                 self.builder.build_store(destination, value).unwrap();
             }
             Type::Str => {
@@ -17050,11 +17360,51 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         match transparent_codegen_type(&ty) {
             Type::Apply { name, args }
-                if name == "Promise"
+                if (name == "Promise" || name == "JoinHandle")
                     && args.len() == 1
-                    && self.owned_promise_expression(expression) =>
+                    && (self.owned_promise_expression(expression)
+                        || self.owned_join_handle_expression(expression)) =>
             {
                 let free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into_pointer_value().into()], "")
+                    .unwrap();
+            }
+            // `Mutex<T>` mirrors the `Promise`/`JoinHandle` arm above for the
+            // same reason: `emit_async_clone_value_into` always retains a
+            // `Mutex<T>` clone, which is correct for capturing an *existing*
+            // binding into a `spawn`ed closure (source and clone each need
+            // their own reference) but leaves a fresh constructor call's
+            // pre-retain reference — this `value` — with nowhere left to go
+            // when the destination is a plain local instead. Freeing it here
+            // turns that case back into a plain move.
+            Type::Apply { name, args }
+                if name == "Mutex"
+                    && args.len() == 1
+                    && self.owned_mutex_expression(expression) =>
+            {
+                let free = self.declare_libc_fn("tyrus_mutex_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into_pointer_value().into()], "")
+                    .unwrap();
+            }
+            // `RwLock<T>` mirrors `Mutex<T>` above for the same reason.
+            Type::Apply { name, args }
+                if name == "RwLock"
+                    && args.len() == 1
+                    && self.owned_rwlock_expression(expression) =>
+            {
+                let free = self.declare_libc_fn("tyrus_rwlock_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into_pointer_value().into()], "")
+                    .unwrap();
+            }
+            // `Semaphore` mirrors `Mutex<T>`/`RwLock<T>` above for the same
+            // reason.
+            Type::Named(name)
+                if name == "Semaphore" && self.owned_semaphore_expression(expression) =>
+            {
+                let free = self.declare_libc_fn("tyrus_semaphore_free", &[pointer.into()], None);
                 self.builder
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
@@ -17418,6 +17768,104 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_unconditional_branch(next).unwrap();
                 self.builder.position_at_end(next);
             }
+            Type::Apply { name, args } if name == "Sender" && args.len() == 1 => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.sender")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free =
+                    self.declare_libc_fn("tyrus_channel_sender_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Apply { name, args } if name == "Receiver" && args.len() == 1 => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.receiver")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free =
+                    self.declare_libc_fn("tyrus_channel_receiver_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Apply { name, args } if name == "Mutex" && args.len() == 1 => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.mutex")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free = self.declare_libc_fn("tyrus_mutex_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Apply { name, args } if name == "MutexGuard" && args.len() == 1 => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.mutex_guard")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let unlock =
+                    self.declare_libc_fn("tyrus_mutex_guard_unlock", &[pointer.into()], None);
+                self.builder
+                    .build_call(unlock, &[value.into()], "")
+                    .unwrap();
+            }
+            Type::Apply { name, args } if name == "RwLock" && args.len() == 1 => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.rwlock")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free = self.declare_libc_fn("tyrus_rwlock_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Apply { name, args } if name == "RwReadGuard" && args.len() == 1 => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.rwlock_read_guard")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let unlock =
+                    self.declare_libc_fn("tyrus_rwlock_read_guard_unlock", &[pointer.into()], None);
+                self.builder
+                    .build_call(unlock, &[value.into()], "")
+                    .unwrap();
+            }
+            Type::Apply { name, args } if name == "RwWriteGuard" && args.len() == 1 => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.rwlock_write_guard")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let unlock = self.declare_libc_fn(
+                    "tyrus_rwlock_write_guard_unlock",
+                    &[pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(unlock, &[value.into()], "")
+                    .unwrap();
+            }
+            Type::Named(name) if name == "Semaphore" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.semaphore")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free = self.declare_libc_fn("tyrus_semaphore_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Named(name) if name == "SemaphorePermit" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.semaphore_permit")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let release =
+                    self.declare_libc_fn("tyrus_semaphore_permit_release", &[pointer.into()], None);
+                self.builder
+                    .build_call(release, &[value.into()], "")
+                    .unwrap();
+            }
             Type::Named(name) if name == "TcpListener" => {
                 let value = self
                     .builder
@@ -17665,6 +18113,16 @@ impl<'ctx> Codegen<'ctx> {
     /// after the block that carries on, so resuming at "the last block" resumes
     /// inside code that has already left the function. That is why a module-level
     /// `const` of a decorated interface used to fail to compile.
+    /// Emit the shutdown call that closes the program's asynchronous lifetime.
+    ///
+    /// `main` owns that lifetime: once it returns, any task still pending is
+    /// cancelled rather than awaited. The runtime reports abandoned work on
+    /// stderr from here, so a missing `join` is visible instead of silent.
+    pub(super) fn emit_runtime_shutdown(&mut self) {
+        let shutdown = self.declare_libc_fn("tyrus_runtime_shutdown", &[], None);
+        self.builder.build_call(shutdown, &[], "").unwrap();
+    }
+
     fn remember_main_continuation(&mut self) {
         let main = self.module.get_function("main");
         if let Some(block) = self.builder.get_insert_block() {
@@ -17779,6 +18237,7 @@ impl<'ctx> Codegen<'ctx> {
         if block.get_terminator().is_none() {
             self.builder.position_at_end(block);
             self.emit_owned_native_cleanups_in_scope(0, None);
+            self.emit_runtime_shutdown();
             self.builder
                 .build_return(Some(&self.context.i32_type().const_zero()))
                 .unwrap();
@@ -18476,12 +18935,25 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
 
 fn validate_codegen_type(ty: &Type) -> Result<(), String> {
     match ty {
-        Type::Apply { name, args } if name == "Promise" => {
+        Type::Apply { name, args }
+            if matches!(
+                name.as_str(),
+                "Promise"
+                    | "JoinHandle"
+                    | "Sender"
+                    | "Receiver"
+                    | "Mutex"
+                    | "MutexGuard"
+                    | "RwLock"
+                    | "RwReadGuard"
+                    | "RwWriteGuard"
+            ) =>
+        {
             if args.len() == 1 {
                 validate_codegen_type(&args[0])
             } else {
                 Err(format!(
-                    "error: `Promise` received {} type argument(s), but exactly 1 is required",
+                    "error: `{name}` received {} type argument(s), but exactly 1 is required",
                     args.len()
                 ))
             }
@@ -18604,6 +19076,13 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
 pub(crate) fn promise_payload_type(ty: &Type) -> Option<&Type> {
     match ty {
         Type::Apply { name, args } if name == "Promise" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+pub(crate) fn join_handle_payload(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Apply { name, args } if name == "JoinHandle" && args.len() == 1 => args.first(),
         _ => None,
     }
 }

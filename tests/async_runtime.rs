@@ -12,6 +12,14 @@ struct AsyncProject {
 
 impl AsyncProject {
     fn new(source: &str) -> Self {
+        Self::with_runtime_config(source, "")
+    }
+
+    /// Same project, plus a raw `"runtime"` entry in `tyrus.json`.
+    ///
+    /// The section is written verbatim so a test can also cover a value the
+    /// configuration rejects, which a typed parameter could not express.
+    fn with_runtime_config(source: &str, runtime: &str) -> Self {
         let suffix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -28,7 +36,7 @@ impl AsyncProject {
     "version": "0.1.0",
     "authors": [],
     "description": "Async runtime integration test"
-  }},
+  }},{runtime}
   "security": {{
     "envFile": ".env",
     "envSealed": false
@@ -56,6 +64,31 @@ impl AsyncProject {
         let binary = self.root.join("target").join(&self.name);
         Command::new(binary).output().unwrap()
     }
+
+    fn run_with_env(&self, vars: &[(&str, &str)]) -> Output {
+        let binary = self.root.join("target").join(&self.name);
+        let mut command = Command::new(binary);
+        for (name, value) in vars {
+            command.env(name, value);
+        }
+        command.output().unwrap()
+    }
+
+    /// The LLVM IR the build left behind, for asserting on what was emitted
+    /// rather than only on what the program printed.
+    fn emitted_ir(&self) -> String {
+        fs::read_to_string(self.root.join("target").join(format!("{}.ll", self.name))).unwrap()
+    }
+}
+
+/// A worker-thread count this machine will certainly consider oversubscribed,
+/// while staying small enough to actually start.
+fn oversubscribed_worker_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|value| value.get())
+        .unwrap_or(1)
+        * 2
+        + 1
 }
 
 impl Drop for AsyncProject {
@@ -1417,6 +1450,492 @@ async function main(): Promise<void> {
         "true\nfalse\nCancelled by test\nFRAME CLEANUP\n"
     );
     assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn spawn_runs_a_task_concurrently_and_join_resolves_its_result() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const handle = spawn(async (): Promise<i32> => {
+        return 42;
+    });
+    const value = await handle.join();
+    console.log(value);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "42\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn spawn_runs_multiple_tasks_in_parallel_rather_than_sequentially() {
+    // Two tasks each sleeping 200ms, joined one after the other, finish in
+    // close to 200ms total when `spawn` actually schedules them concurrently
+    // on the executor instead of only starting the second one after the
+    // first has been awaited (which would take close to 400ms).
+    let project = AsyncProject::new(
+        r#"import { spawn, sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const first = spawn(async (): Promise<i32> => {
+        await sleep(200);
+        return 1;
+    });
+    const second = spawn(async (): Promise<i32> => {
+        await sleep(200);
+        return 2;
+    });
+    const a = await first.join();
+    const b = await second.join();
+    console.log(a + b);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let started = std::time::Instant::now();
+    let output = project.run();
+    let elapsed = started.elapsed();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "3\n");
+    assert!(
+        elapsed < std::time::Duration::from_millis(350),
+        "two 200ms tasks took {elapsed:?}; spawn does not appear to run them concurrently"
+    );
+}
+
+#[test]
+fn spawn_rejects_a_task_that_does_not_return_a_promise() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const handle = spawn(() => 42);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for a non-async task passed to `spawn`"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-spawn-non-async") || stderr.contains("tasks-spawn-non-async"),
+        "expected `tasks-spawn-non-async` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn join_handle_rejects_unknown_methods() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const handle = spawn(async (): Promise<i32> => {
+        return 42;
+    });
+    handle.cancel();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for an unknown `JoinHandle` method"
+    );
+    assert!(
+        String::from_utf8_lossy(&build.stderr).contains("E0599")
+            || String::from_utf8_lossy(&build.stdout).contains("E0599"),
+        "expected E0599 in build output:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+}
+
+#[test]
+fn join_handle_abort_cancels_the_task_before_it_completes() {
+    let project = AsyncProject::new(
+        r#"import { spawn, sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const handle = spawn(async (): Promise<i32> => {
+        await sleep(2000);
+        return 42;
+    });
+    handle.abort();
+    try {
+        const value = await handle.join();
+        console.log(value);
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let started = std::time::Instant::now();
+    let output = project.run();
+    let elapsed = started.elapsed();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Aborted by caller\n"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_millis(1000),
+        "abort() did not cancel the 2s sleep before it completed: took {elapsed:?}"
+    );
+}
+
+// `JoinHandle<T>.join()` consumes the handle in codegen (forwards its single
+// `*mut TyrusPromise` reference instead of retaining a second one — retaining
+// left the original reference from `spawn()` itself leaked, confirmed with
+// `valgrind --leak-check=full` on a 5,000-iteration spawn+join loop before
+// this fix landed: heap usage at exit grew with the iteration count instead
+// of staying flat). These two tests are the compile-time half of that fix:
+// a `JoinHandle<T>` can only be joined once.
+
+#[test]
+fn rejects_joining_the_same_handle_twice() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const handle = spawn(async (): Promise<i32> => {
+        return 42;
+    });
+    const first = await handle.join();
+    const second = await handle.join();
+    console.log(first + second);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for joining the same `JoinHandle` twice"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-join-handle-already-consumed")
+            || stderr.contains("tasks-join-handle-already-consumed"),
+        "expected `tasks-join-handle-already-consumed` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn rejects_aborting_a_handle_after_it_was_joined() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const handle = spawn(async (): Promise<i32> => {
+        return 42;
+    });
+    const value = await handle.join();
+    handle.abort();
+    console.log(value);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for aborting a `JoinHandle` after it was joined"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-join-handle-already-consumed")
+            || stderr.contains("tasks-join-handle-already-consumed"),
+        "expected `tasks-join-handle-already-consumed` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn rejects_awaiting_spawn_directly_without_holding_the_join_handle() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const value = await spawn(async (): Promise<i32> => {
+        return 42;
+    });
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for `await spawn(...)` directly"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-await-spawn-immediately")
+            || stderr.contains("tasks-await-spawn-immediately"),
+        "expected `tasks-await-spawn-immediately` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn rejects_awaiting_spawn_join_chained_in_the_same_expression() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const value = await spawn(async (): Promise<i32> => {
+        return 42;
+    }).join();
+    console.log(value);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for `await spawn(...).join()` chained in one expression"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-await-spawn-immediately")
+            || stderr.contains("tasks-await-spawn-immediately"),
+        "expected `tasks-await-spawn-immediately` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn rejects_a_discarded_join_handle_the_same_way_as_a_discarded_promise() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    spawn(async (): Promise<i32> => {
+        return 42;
+    });
+    console.log("done");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for a discarded `JoinHandle<T>`"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("async-unused-promise") || stderr.contains("async-unused-promise"),
+        "expected `async-unused-promise` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn spawn_propagates_a_thrown_task_error_through_join() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const handle = spawn(async (): Promise<i32> throws string => {
+        throw "task failed";
+    });
+    try {
+        const value = await handle.join();
+        console.log(value);
+    } catch (error: string) {
+        console.log(error);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "task failed\n");
+}
+
+// Fase 4 of tasks.md (captures, ownership, borrow checker) turned out to need
+// no new implementation: `spawn`'s task is an ordinary escaping `async` arrow
+// function argument, so it already goes through the same async-capture
+// analysis every other escaping async closure does (`async-unsupported-
+// capture`/`async-borrow-across-await` in `type_checker.rs` for references,
+// `E0382` for owned values reused after the move). These tests exist to
+// cover that behavior specifically through `spawn`, not to introduce it.
+
+#[test]
+fn spawn_rejects_capturing_a_local_reference() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    let owner: string = "Ada";
+    const borrowed: &string = &owner;
+    const handle = spawn(async (): Promise<void> => {
+        console.log(borrowed);
+    });
+    await handle.join();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for capturing a local reference in a spawn task"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("async-unsupported-capture") || stderr.contains("async-unsupported-capture"),
+        "expected `async-unsupported-capture` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn spawn_accepts_moving_an_owned_capture_with_no_later_use() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const owned: string = "Ada".toUpperCase();
+    const handle = spawn(async (): Promise<void> => {
+        console.log(owned);
+    });
+    await handle.join();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "ADA\n");
+}
+
+#[test]
+fn spawn_rejects_reusing_an_owned_capture_after_it_moved_into_the_task() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const owned: string = "Ada".toUpperCase();
+    const handle = spawn(async (): Promise<void> => {
+        console.log(owned);
+    });
+    console.log(owned);
+    await handle.join();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for reusing an owned value after it moved into a spawn task"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("E0382") || stderr.contains("E0382"),
+        "expected `E0382` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("value moved here") || stderr.contains("value moved here"),
+        "expected related information pointing at the move site:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn spawn_accepts_copy_captures_reused_after_the_task() {
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const count: i32 = 42;
+    const handle = spawn(async (): Promise<void> => {
+        console.log(count);
+    });
+    console.log(count);
+    await handle.join();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "42\n42\n");
 }
 
 #[test]
@@ -3246,4 +3765,1305 @@ async function main(): Promise<void> {
         "cleanup\n7\nloop cleanup\nloop cleanup\nloop cleanup\nloop cleanup\n2\nthrow cleanup\ncompletion failure\n9\n"
     );
     assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn channel_send_and_recv_deliver_a_value_in_fifo_order() {
+    let project = AsyncProject::new(
+        r#"import { channel } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const [tx, rx] = channel<u64>();
+    await tx.send(1);
+    await tx.send(2);
+    const first = await rx.recv();
+    const second = await rx.recv();
+    console.log((first ?? 0) + (second ?? 0));
+    rx.close();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "3\n");
+}
+
+#[test]
+fn channel_recv_resolves_to_none_once_every_sender_is_dropped() {
+    let project = AsyncProject::new(
+        r#"import { channel } from "tyrus:tasks";
+
+async function producer(tx: Sender<u64>): Promise<void> {
+    await tx.send(7);
+}
+
+export async function main(): Promise<void> {
+    const [tx, rx] = channel<u64>();
+    await producer(tx);
+    const first = await rx.recv();
+    const second = await rx.recv();
+    const drainedToNone = !second;
+    console.log(first ?? 0, drainedToNone);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "7 true\n");
+}
+
+#[test]
+fn channel_try_send_and_try_recv_never_wait() {
+    let project = AsyncProject::new(
+        r#"import { channel } from "tyrus:tasks";
+
+export async function main(): Promise<void> {
+    const [tx, rx] = channel<u64>(1);
+    const accepted = tx.trySend(1);
+    const rejected = tx.trySend(2);
+    const drained = rx.tryRecv();
+    const emptyNow = !rx.tryRecv();
+    console.log(accepted, rejected, drained ?? 0, emptyNow);
+    rx.close();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true false 1 true\n"
+    );
+}
+
+#[test]
+fn channel_carries_string_payloads() {
+    let project = AsyncProject::new(
+        r#"import { channel } from "tyrus:tasks";
+
+export async function main(): Promise<void> {
+    const [tx, rx] = channel<string>();
+    await tx.send("hello");
+    const greeting = await rx.recv();
+    console.log(greeting ?? "");
+    rx.close();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "hello\n");
+}
+
+#[test]
+fn channel_moving_a_sender_into_a_spawned_task_delivers_every_value() {
+    let project = AsyncProject::new(
+        r#"import { channel, spawn } from "tyrus:tasks";
+
+async function producer(tx: Sender<u64>): Promise<void> {
+    for (let i: u64 = 0; i < 5; i = i + 1) {
+        await tx.send(i);
+    }
+}
+
+export async function main(): Promise<void> {
+    const [tx, rx] = channel<u64>();
+    const handle = spawn(async (): Promise<void> => await producer(tx));
+    let total: u64 = 0;
+    for (let i = 0; i < 5; i = i + 1) {
+        const value = await rx.recv();
+        total = total + (value ?? 0);
+    }
+    await handle.join();
+    console.log(total);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "10\n");
+}
+
+#[test]
+fn channel_rejects_an_unsupported_payload_type() {
+    let project = AsyncProject::new(
+        r#"import { channel } from "tyrus:tasks";
+
+interface Point {
+    x: i32;
+    y: i32;
+}
+
+export async function main(): Promise<void> {
+    const [tx, rx] = channel<Point>();
+    rx.close();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for an unsupported channel payload type"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-channel-unsupported-payload")
+            || stderr.contains("tasks-channel-unsupported-payload"),
+        "expected `tasks-channel-unsupported-payload` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn channel_rejects_shadowing_sender_and_receiver_as_local_names() {
+    let project = AsyncProject::new(
+        r#"import { channel } from "tyrus:tasks";
+
+interface Sender {
+    value: i32;
+}
+
+export async function main(): Promise<void> {
+    console.log("unreachable");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for shadowing the native `Sender` type"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("channel-native-shadow") || stderr.contains("channel-native-shadow"),
+        "expected `channel-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn join_all_resolves_every_handle_in_order() {
+    let project = AsyncProject::new(
+        r#"import { spawn, joinAll } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const first = spawn(async (): Promise<i32> => { return 10; });
+    const second = spawn(async (): Promise<i32> => { return 20; });
+    const third = spawn(async (): Promise<i32> => { return 30; });
+    const results: i32[] = await joinAll([first, second, third]);
+    console.log(results[0], results[1], results[2]);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "10 20 30\n");
+}
+
+#[test]
+fn join_all_propagates_the_first_rejection() {
+    let project = AsyncProject::new(
+        r#"import { spawn, joinAll } from "tyrus:tasks";
+
+async function failing(): Promise<i32> throws Error {
+    const error: Error = { message: "task failed" };
+    throw error;
+}
+
+async function main(): Promise<void> {
+    const ok = spawn(async (): Promise<i32> => { return 1; });
+    const bad = spawn(async (): Promise<i32> throws Error => await failing());
+    try {
+        const results: i32[] = await joinAll([ok, bad]);
+        console.log("unexpected", results.length);
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "task failed\n");
+}
+
+#[test]
+fn race_resolves_to_the_first_settled_handle_and_cancels_the_rest() {
+    let project = AsyncProject::new(
+        r#"import { spawn, race, sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const fast = spawn(async (): Promise<i32> => {
+        await sleep(10);
+        return 1;
+    });
+    const slow = spawn(async (): Promise<i32> => {
+        await sleep(500);
+        return 2;
+    });
+    const winner: i32 = await race([fast, slow]);
+    console.log(winner);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let start = std::time::Instant::now();
+    let output = project.run();
+    let elapsed = start.elapsed();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "1\n");
+    assert!(
+        elapsed < std::time::Duration::from_millis(300),
+        "expected the process to exit shortly after the fast handle won, not wait for the slow one: {elapsed:?}"
+    );
+}
+
+#[test]
+fn race_rejects_reusing_a_handle_already_consumed_by_the_race() {
+    let project = AsyncProject::new(
+        r#"import { spawn, race } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const first = spawn(async (): Promise<i32> => { return 1; });
+    const second = spawn(async (): Promise<i32> => { return 2; });
+    const winner: i32 = await race([first, second]);
+    const again: i32 = await first.join();
+    console.log(winner, again);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for reusing a handle already consumed by `race`"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-join-handle-already-consumed")
+            || stderr.contains("tasks-join-handle-already-consumed"),
+        "expected `tasks-join-handle-already-consumed` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn timeout_rejects_when_the_task_does_not_settle_in_time_and_resolves_otherwise() {
+    let project = AsyncProject::new(
+        r#"import { timeout, sleep } from "tyrus:tasks";
+
+async function slowTask(): Promise<i32> {
+    await sleep(300);
+    return 42;
+}
+
+async function fastTask(): Promise<i32> {
+    await sleep(5);
+    return 7;
+}
+
+async function main(): Promise<void> {
+    try {
+        const value: i32 = await timeout(50, slowTask());
+        console.log("unexpected", value);
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+
+    const value: i32 = await timeout(500, fastTask());
+    console.log(value);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Timed out before the task completed\n7\n"
+    );
+}
+
+#[test]
+fn timeout_propagates_a_thrown_error_from_the_task() {
+    let project = AsyncProject::new(
+        r#"import { timeout } from "tyrus:tasks";
+
+async function failingTask(): Promise<i32> throws Error {
+    const error: Error = { message: "boom" };
+    throw error;
+}
+
+async function main(): Promise<void> {
+    try {
+        const value: i32 = await timeout(500, failingTask());
+        console.log("unexpected", value);
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "boom\n");
+}
+
+#[test]
+fn mutex_lock_and_try_lock_read_and_mutate_the_guarded_value() {
+    let project = AsyncProject::new(
+        r#"import { Mutex, spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const counter = Mutex<u32>(0);
+    const handle = spawn(async (): Promise<void> => {
+        const guard = await counter.lock();
+        guard.value += 1;
+        guard.value += 41;
+        console.log(guard.value);
+        const maybeGuard = counter.tryLock();
+        console.log(!maybeGuard);
+    });
+    await handle.join();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "42\ntrue\n");
+}
+
+#[test]
+fn mutex_try_lock_fails_while_a_guard_from_lock_is_still_alive() {
+    let project = AsyncProject::new(
+        r#"import { Mutex, spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const counter = Mutex<u32>(7);
+    const handle = spawn(async (): Promise<void> => {
+        const guard = await counter.lock();
+        console.log(guard.value);
+        const maybeGuard = counter.tryLock();
+        if (maybeGuard) {
+            console.log(maybeGuard.value);
+        } else {
+            console.log(-1);
+        }
+    });
+    await handle.join();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "7\n-1\n");
+}
+
+#[test]
+fn mutex_rejects_a_guard_held_across_an_await() {
+    let project = AsyncProject::new(
+        r#"import { Mutex, sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const counter = Mutex<u32>(0);
+    const guard = await counter.lock();
+    await sleep(1);
+    guard.value += 1;
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for a `MutexGuard` held across an `await`"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-guard-across-await") || stderr.contains("tasks-guard-across-await"),
+        "expected `tasks-guard-across-await` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn mutex_rejects_an_unsupported_payload_type() {
+    let project = AsyncProject::new(
+        r#"import { Mutex } from "tyrus:tasks";
+
+interface Point {
+    x: i32;
+    y: i32;
+}
+
+export async function main(): Promise<void> {
+    const guarded = Mutex<Point>({ x: 1, y: 2 });
+    console.log("unreachable");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for an unsupported `Mutex` payload type"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-mutex-unsupported-payload")
+            || stderr.contains("tasks-mutex-unsupported-payload"),
+        "expected `tasks-mutex-unsupported-payload` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn mutex_rejects_shadowing_mutex_and_mutex_guard_as_local_names() {
+    let project = AsyncProject::new(
+        r#"import { Mutex } from "tyrus:tasks";
+
+interface MutexGuard {
+    value: i32;
+}
+
+export async function main(): Promise<void> {
+    console.log("unreachable");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for shadowing the native `MutexGuard` type"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("mutex-native-shadow") || stderr.contains("mutex-native-shadow"),
+        "expected `mutex-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn rwlock_read_returns_the_guarded_value() {
+    let project = AsyncProject::new(
+        r#"import { RwLock, spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const config = RwLock<u32>(10);
+    const handle = spawn(async (): Promise<void> => {
+        const read = await config.read();
+        console.log(read.value);
+        const maybeWriter = config.tryWrite();
+        console.log(!maybeWriter);
+    });
+    await handle.join();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "10\ntrue\n");
+}
+
+#[test]
+fn rwlock_write_mutates_the_guarded_value_exclusively() {
+    let project = AsyncProject::new(
+        r#"import { RwLock, spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const config = RwLock<u32>(10);
+    const handle = spawn(async (): Promise<void> => {
+        const write = await config.write();
+        write.value += 32;
+        console.log(write.value);
+        const maybeReader = config.tryRead();
+        console.log(!maybeReader);
+    });
+    await handle.join();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "42\ntrue\n");
+}
+
+#[test]
+fn rwlock_rejects_assigning_through_a_read_guard() {
+    let project = AsyncProject::new(
+        r#"import { RwLock, spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const config = RwLock<u32>(10);
+    const handle = spawn(async (): Promise<void> => {
+        const read = await config.read();
+        read.value += 1;
+        console.log(read.value);
+    });
+    await handle.join();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for assigning through an `RwReadGuard`"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("E2542") || stderr.contains("E2542"),
+        "expected `E2542` (readonly property) in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn rwlock_rejects_a_guard_held_across_an_await() {
+    let project = AsyncProject::new(
+        r#"import { RwLock, sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const config = RwLock<u32>(0);
+    const write = await config.write();
+    await sleep(1);
+    write.value += 1;
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for an `RwWriteGuard` held across an `await`"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-guard-across-await") || stderr.contains("tasks-guard-across-await"),
+        "expected `tasks-guard-across-await` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn rwlock_rejects_an_unsupported_payload_type() {
+    let project = AsyncProject::new(
+        r#"import { RwLock } from "tyrus:tasks";
+
+interface Point {
+    x: i32;
+    y: i32;
+}
+
+export async function main(): Promise<void> {
+    const guarded = RwLock<Point>({ x: 1, y: 2 });
+    console.log("unreachable");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for an unsupported `RwLock` payload type"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-rwlock-unsupported-payload")
+            || stderr.contains("tasks-rwlock-unsupported-payload"),
+        "expected `tasks-rwlock-unsupported-payload` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn rwlock_rejects_shadowing_rwlock_and_guard_types_as_local_names() {
+    let project = AsyncProject::new(
+        r#"import { RwLock } from "tyrus:tasks";
+
+interface RwWriteGuard {
+    value: i32;
+}
+
+export async function main(): Promise<void> {
+    console.log("unreachable");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for shadowing the native `RwWriteGuard` type"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("rwlock-native-shadow") || stderr.contains("rwlock-native-shadow"),
+        "expected `rwlock-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn semaphore_acquire_limits_concurrent_access() {
+    let project = AsyncProject::new(
+        r#"import { Semaphore } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const limit = Semaphore(1);
+    const permit = await limit.acquire();
+    const maybePermit = limit.tryAcquire();
+    console.log(!maybePermit);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "true\n");
+}
+
+#[test]
+fn semaphore_allows_up_to_its_own_permit_count_at_once() {
+    let project = AsyncProject::new(
+        r#"import { Semaphore } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const limit = Semaphore(2);
+    const first = await limit.acquire();
+    const second = await limit.acquire();
+    const maybeThird = limit.tryAcquire();
+    console.log(!maybeThird);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "true\n");
+}
+
+#[test]
+fn semaphore_permit_is_allowed_to_stay_alive_across_an_await() {
+    let project = AsyncProject::new(
+        r#"import { Semaphore, sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const limit = Semaphore(1);
+    const permit = await limit.acquire();
+    await sleep(1);
+    console.log("survived");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "survived\n");
+}
+
+#[test]
+fn semaphore_rejects_shadowing_semaphore_and_permit_as_local_names() {
+    let project = AsyncProject::new(
+        r#"import { Semaphore } from "tyrus:tasks";
+
+interface SemaphorePermit {
+    id: i32;
+}
+
+export async function main(): Promise<void> {
+    console.log("unreachable");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for shadowing the native `SemaphorePermit` type"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("semaphore-native-shadow") || stderr.contains("semaphore-native-shadow"),
+        "expected `semaphore-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+/// Program source used by every worker-thread test: it has to `await`, so the
+/// executor is really built with the configured count.
+const SLEEPING_MAIN: &str = r#"import { sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    await sleep(1);
+    console.log("done");
+}
+"#;
+
+#[test]
+fn runtime_bakes_the_configured_worker_thread_count_into_the_program() {
+    let project = AsyncProject::with_runtime_config(
+        SLEEPING_MAIN,
+        "\n  \"runtime\": {\n    \"workerThreads\": 3\n  },",
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(
+        project
+            .emitted_ir()
+            .contains("call void @tyrus_runtime_configure_worker_threads(i64 3)"),
+        "the configured worker-thread count was not emitted into `main`"
+    );
+
+    let output = project.run();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "done\n");
+}
+
+#[test]
+fn runtime_leaves_the_worker_thread_count_unset_when_the_project_does_not_configure_one() {
+    let project = AsyncProject::new(SLEEPING_MAIN);
+    let build = project.build();
+    assert!(build.status.success());
+    assert!(
+        !project
+            .emitted_ir()
+            .contains("tyrus_runtime_configure_worker_threads"),
+        "an unconfigured project must not bake a worker-thread count in"
+    );
+}
+
+#[test]
+fn runtime_rejects_a_worker_thread_count_below_one() {
+    let project = AsyncProject::with_runtime_config(
+        SLEEPING_MAIN,
+        "\n  \"runtime\": {\n    \"workerThreads\": 0\n  },",
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "a zero worker count must not build"
+    );
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stderr.contains("`runtime.workerThreads` must be at least 1"),
+        "got: {stderr}"
+    );
+}
+
+#[test]
+fn runtime_warns_when_the_configured_worker_threads_exceed_the_detected_capacity() {
+    let threads = oversubscribed_worker_threads();
+    let project = AsyncProject::with_runtime_config(
+        SLEEPING_MAIN,
+        &format!("\n  \"runtime\": {{\n    \"workerThreads\": {threads}\n  }},"),
+    );
+    assert!(project.build().status.success());
+
+    let output = project.run();
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("runtime.workerThreads") && stderr.contains("logical CPUs were detected"),
+        "got: {stderr}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "done\n",
+        "the warning must not reach stdout"
+    );
+}
+
+#[test]
+fn runtime_lets_the_environment_variable_override_the_configured_worker_threads() {
+    let project = AsyncProject::with_runtime_config(
+        SLEEPING_MAIN,
+        "\n  \"runtime\": {\n    \"workerThreads\": 2\n  },",
+    );
+    assert!(project.build().status.success());
+
+    let threads = oversubscribed_worker_threads().to_string();
+    let output = project.run_with_env(&[("TYRUS_WORKER_THREADS", threads.as_str())]);
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("TYRUS_WORKER_THREADS requests"),
+        "the environment variable must win over `runtime.workerThreads`, got: {stderr}"
+    );
+    assert!(
+        !stderr.contains("runtime.workerThreads requests"),
+        "got: {stderr}"
+    );
+}
+
+#[test]
+fn runtime_ignores_a_worker_threads_environment_variable_that_is_not_a_positive_integer() {
+    let project = AsyncProject::new(SLEEPING_MAIN);
+    assert!(project.build().status.success());
+
+    for value in ["0", "many"] {
+        let output = project.run_with_env(&[("TYRUS_WORKER_THREADS", value)]);
+        assert!(
+            output.status.success(),
+            "an invalid value must not be fatal"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("is not a positive integer"),
+            "got: {stderr}"
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "done\n");
+    }
+}
+
+#[test]
+fn runtime_reports_tasks_still_pending_when_main_finishes() {
+    let project = AsyncProject::new(
+        r#"import { sleep, spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const abandoned = spawn(async (): Promise<void> => {
+        await sleep(60000);
+        console.log("unreachable");
+    });
+    console.log("done");
+}
+"#,
+    );
+    assert!(project.build().status.success());
+
+    let quiet = project.run();
+    assert!(quiet.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&quiet.stdout),
+        "done\n",
+        "a cancelled task must not have run to completion"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&quiet.stderr),
+        "",
+        "the report is opt-in: `race` and `timeout` end with pending tasks by design"
+    );
+
+    let output = project.run_with_env(&[("TYRUS_REPORT_PENDING_TASKS", "1")]);
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("1 asynchronous task still pending when `main` finished"),
+        "got: {stderr}"
+    );
+}
+
+#[test]
+fn runtime_stays_silent_when_every_task_completed_before_main_finished() {
+    let project = AsyncProject::new(
+        r#"import { sleep, spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const handle = spawn(async (): Promise<i32> => {
+        await sleep(1);
+        return 7;
+    });
+    const value = await handle.join();
+    console.log(value);
+}
+"#,
+    );
+    assert!(project.build().status.success());
+
+    let output = project.run_with_env(&[("TYRUS_REPORT_PENDING_TASKS", "1")]);
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "7\n");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "",
+        "a joined task must not be reported as abandoned, even when asked for"
+    );
+}
+
+#[test]
+fn accepts_joining_a_handle_inside_an_enclosing_expression() {
+    // Regression: an `await` nested in another expression is checked twice —
+    // once while the enclosing expression is inferred and once while it is
+    // checked — and the second visit used to report the very same `.join()`
+    // call as a second consumption of the handle.
+    let project = AsyncProject::new(
+        r#"import { spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const handle = spawn(async (): Promise<i32> => {
+        return 20;
+    });
+    const other = spawn(async (): Promise<i32> => {
+        return 22;
+    });
+    console.log(await handle.join());
+    const total: i32[] = [await other.join()];
+    console.log(total[0]);
+}
+"#,
+    );
+    let build = project.build();
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        build.status.success(),
+        "a single `.join()` inside an enclosing expression must build:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+
+    let output = project.run();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "20\n22\n");
+}
+
+#[test]
+fn keeps_an_array_local_alive_across_a_suspension() {
+    // Regression: the contained-array optimization reserved the buffer on the
+    // native stack, which an `async` function does not keep across a
+    // suspension — its locals live in a heap frame, so the next poll read the
+    // array back through a pointer into a stack frame that was already gone
+    // and the program died on SIGSEGV.
+    let project = AsyncProject::new(
+        r#"import { sleep, spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const numbers: i32[] = [1, 2, 3];
+    await sleep(1);
+    console.log(numbers[0] + numbers[1] + numbers[2]);
+
+    const handle = spawn(async (): Promise<i32> => {
+        const inner: i32[] = [10, 20];
+        await sleep(1);
+        return inner[0] + inner[1];
+    });
+    const total = await handle.join();
+    console.log(total);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "an array local must survive a suspension, got status {:?}",
+        output.status
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "6\n30\n");
+}
+
+fn assert_build_error(source: &str, code: &str) {
+    let project = AsyncProject::new(source);
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for {code}"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains(code) || stderr.contains(code),
+        "expected `{code}` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn rejects_a_channel_with_no_capacity() {
+    assert_build_error(
+        r#"import { channel } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const [tx, rx] = channel<i32>(0);
+}
+"#,
+        "tasks-invalid-capacity",
+    );
+}
+
+#[test]
+fn rejects_a_semaphore_with_no_permits() {
+    assert_build_error(
+        r#"import { Semaphore } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const limit = Semaphore(0);
+}
+"#,
+        "tasks-invalid-capacity",
+    );
+}
+
+#[test]
+fn accepts_a_channel_and_a_semaphore_with_room_for_one() {
+    let project = AsyncProject::new(
+        r#"import { channel, Semaphore } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const [tx, rx] = channel<i32>(1);
+    await tx.send(7);
+    const value = await rx.recv();
+    console.log(value ?? 0);
+
+    const limit = Semaphore(1);
+    const permit = await limit.acquire();
+    console.log("acquired");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "7\nacquired\n");
+}
+
+/// A `Promise<T>` is consumed by `await` exactly as a `JoinHandle<T>` is by
+/// `.join()`: the runtime holds one reference, and `await` takes and releases
+/// it. Before this rule existed the second `await` compiled and the program
+/// died on SIGSEGV, reading a promise the first one had already freed.
+#[test]
+fn rejects_awaiting_the_same_promise_binding_twice() {
+    assert_build_error(
+        r#"async function value(): Promise<i32> {
+    return 7;
+}
+
+async function main(): Promise<void> {
+    const pending = value();
+    const first = await pending;
+    const second = await pending;
+    console.log(first + second);
+}
+"#,
+        "async-promise-already-awaited",
+    );
+}
+
+#[test]
+fn accepts_awaiting_each_promise_binding_once() {
+    let project = AsyncProject::new(
+        r#"async function value(): Promise<i32> {
+    return 7;
+}
+
+async function main(): Promise<void> {
+    const first = value();
+    const second = value();
+    console.log(await first);
+    const total = await second;
+    console.log(total);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "7\n7\n");
 }

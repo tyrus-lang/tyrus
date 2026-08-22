@@ -225,6 +225,70 @@ fn exposes_tasks_cancel_as_a_generic_native_function() {
 }
 
 #[test]
+fn exposes_tasks_spawn_as_a_generic_native_function() {
+    let (ty, fields, alias) = native_export_info("tyrus:tasks", "spawn").unwrap();
+    assert_eq!(ty, crate::tasks::spawn_type());
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+}
+
+#[test]
+fn exposes_tasks_join_all_as_a_generic_native_function() {
+    let (ty, fields, alias) = native_export_info("tyrus:tasks", "joinAll").unwrap();
+    assert_eq!(ty, crate::tasks::join_all_type());
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+}
+
+#[test]
+fn exposes_tasks_race_as_a_generic_native_function() {
+    let (ty, fields, alias) = native_export_info("tyrus:tasks", "race").unwrap();
+    assert_eq!(ty, crate::tasks::race_type());
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+}
+
+#[test]
+fn exposes_tasks_timeout_as_a_generic_native_function() {
+    let (ty, fields, alias) = native_export_info("tyrus:tasks", "timeout").unwrap();
+    assert_eq!(ty, crate::tasks::timeout_type());
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+}
+
+#[test]
+fn exposes_tasks_channel_as_a_generic_native_function() {
+    let (ty, fields, alias) = native_export_info("tyrus:tasks", "channel").unwrap();
+    assert_eq!(ty, crate::tasks::channel_type());
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+}
+
+#[test]
+fn exposes_tasks_mutex_as_a_generic_native_function() {
+    let (ty, fields, alias) = native_export_info("tyrus:tasks", "Mutex").unwrap();
+    assert_eq!(ty, crate::tasks::mutex_type());
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+}
+
+#[test]
+fn exposes_tasks_rwlock_as_a_generic_native_function() {
+    let (ty, fields, alias) = native_export_info("tyrus:tasks", "RwLock").unwrap();
+    assert_eq!(ty, crate::tasks::rwlock_type());
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+}
+
+#[test]
+fn exposes_tasks_semaphore_as_a_native_function() {
+    let (ty, fields, alias) = native_export_info("tyrus:tasks", "Semaphore").unwrap();
+    assert_eq!(ty, crate::tasks::semaphore_type());
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+}
+
+#[test]
 fn exposes_only_the_final_crypto_surface() {
     for export in [
         "timingSafeEqual",

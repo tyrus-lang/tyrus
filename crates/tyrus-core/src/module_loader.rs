@@ -2046,6 +2046,102 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
                     throws: Vec::new(),
                 },
             ),
+            (
+                "spawn".to_string(),
+                ExportInfo {
+                    target: crate::tasks::SPAWN_TARGET.to_string(),
+                    ty: crate::tasks::spawn_type(),
+                    interface_fields: None,
+                    behavior_info: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
+            (
+                "channel".to_string(),
+                ExportInfo {
+                    target: crate::tasks::CHANNEL_TARGET.to_string(),
+                    ty: crate::tasks::channel_type(),
+                    interface_fields: None,
+                    behavior_info: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
+            (
+                "Mutex".to_string(),
+                ExportInfo {
+                    target: crate::tasks::MUTEX_TARGET.to_string(),
+                    ty: crate::tasks::mutex_type(),
+                    interface_fields: None,
+                    behavior_info: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
+            (
+                "RwLock".to_string(),
+                ExportInfo {
+                    target: crate::tasks::RWLOCK_TARGET.to_string(),
+                    ty: crate::tasks::rwlock_type(),
+                    interface_fields: None,
+                    behavior_info: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
+            (
+                "Semaphore".to_string(),
+                ExportInfo {
+                    target: crate::tasks::SEMAPHORE_TARGET.to_string(),
+                    ty: crate::tasks::semaphore_type(),
+                    interface_fields: None,
+                    behavior_info: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
+            (
+                "joinAll".to_string(),
+                ExportInfo {
+                    target: crate::tasks::JOIN_ALL_TARGET.to_string(),
+                    ty: crate::tasks::join_all_type(),
+                    interface_fields: None,
+                    behavior_info: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
+            (
+                "race".to_string(),
+                ExportInfo {
+                    target: crate::tasks::RACE_TARGET.to_string(),
+                    ty: crate::tasks::race_type(),
+                    interface_fields: None,
+                    behavior_info: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
+            (
+                "timeout".to_string(),
+                ExportInfo {
+                    target: crate::tasks::TIMEOUT_TARGET.to_string(),
+                    ty: crate::tasks::timeout_type(),
+                    interface_fields: None,
+                    behavior_info: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
         ])),
         "tyrus:crypto" => Some(crate::crypto::crypto_builtins()),
         "tyrus:math" => Some(math_builtins()),
@@ -3497,6 +3593,14 @@ impl Renamer {
     fn rename_type(&mut self, ty: &mut Type) {
         match ty {
             Type::Named(name) => {
+                // `Semaphore` has no type parameter, so it is `Type::Named`
+                // rather than `Type::Apply` — but it is still both the
+                // ambient type name and its own importable constructor
+                // function, exactly like `Mutex`/`RwLock` above, so it needs
+                // the same rename exemption.
+                if name == "Semaphore" {
+                    return;
+                }
                 let renamed = self.rename_global(name);
                 if !crate::algorithm::is_algorithm_type_name(name)
                     || renamed.starts_with("__tyrus_module_")
@@ -3554,11 +3658,30 @@ impl Renamer {
                 }
             }
             Type::Apply { name, args } => {
-                let renamed = self.rename_global(name);
-                if !crate::algorithm::is_algorithm_type_name(name)
-                    || renamed.starts_with("__tyrus_module_")
-                {
-                    *name = renamed;
+                // `Mutex`/`MutexGuard`/`RwLock`/`RwReadGuard`/`RwWriteGuard`
+                // are the ambient native types whose own name doubles as an
+                // imported *value* (`Mutex`/`RwLock`'s own constructor call):
+                // `symbols` maps that import to its native target
+                // (`__tyrus_tasks_mutex_new`/`__tyrus_tasks_rwlock_new`), but
+                // a `Type::Apply` here is the *type* position, which must
+                // keep reading these names literally — renaming it here is
+                // what corrupted every `Mutex<T>`/`MutexGuard<T>` annotation
+                // into `Type::Unknown` once codegen's own type resolution no
+                // longer recognized the substituted name. `Sender`/
+                // `Receiver`/`Promise`/`JoinHandle` never hit this because
+                // none of them are ever imported by name (only the functions
+                // that produce them, `channel`/`spawn`, are), so `symbols`
+                // never has an entry keyed by their own name to begin with.
+                if !matches!(
+                    name.as_str(),
+                    "Mutex" | "MutexGuard" | "RwLock" | "RwReadGuard" | "RwWriteGuard"
+                ) {
+                    let renamed = self.rename_global(name);
+                    if !crate::algorithm::is_algorithm_type_name(name)
+                        || renamed.starts_with("__tyrus_module_")
+                    {
+                        *name = renamed;
+                    }
                 }
                 for arg in args {
                     self.rename_type(arg);

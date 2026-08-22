@@ -5,16 +5,33 @@ description: Suspende funções assíncronas tyrus sem bloquear threads do execu
 
 # Tasks
 
-Importe utilitários de tarefas assíncronas de `tyrus:tasks`.
+`tyrus:tasks` fornece cancelamento cooperativo, atrasos sem bloqueio, criação de tarefas concorrentes, canais tipados entre tarefas, combinators para compor várias tarefas juntas, um mutex para proteger um valor compartilhado entre tarefas, um reader-writer lock para permitir múltiplos leitores concorrentes, e um semaphore para limitar o acesso concorrente a uma região de código.
 
-## `cancel`
+## Imports
 
-`cancel<T>(promise: Promise<T>, reason: string): boolean` altera cooperativamente uma Promise pendente para o estado cancelado. Retorna `true` apenas para a chamada que realiza a transição; aguardar a Promise cancelada propaga `reason` pelo fluxo normal de erro assíncrono.
+<SignatureBlock>import { cancel, sleep, spawn, channel, joinAll, race, timeout, Mutex, RwLock, Semaphore } from "tyrus:tasks";</SignatureBlock>
 
-<!-- @include: ../../../.fragments/modules/tasks/cancel.md -->
+## Itens Exportados
 
-## `sleep`
+| Item | Assinatura | Finalidade |
+|------|------------|------------|
+| [`cancel`](./cancel.md) | `<T>(promise: Promise<T>, reason: string) => boolean` | Cancela cooperativamente uma `Promise` pendente. |
+| [`sleep`](./sleep.md) | `(ms: u64) => Promise<void>` | Resolve após um atraso sem bloquear uma thread do executor. |
+| [`spawn`](./spawn.md) | `<T>(task: () => Promise<T>) => JoinHandle<T>` | Executa uma tarefa `async` em paralelo e devolve um handle para ela. |
+| [`channel`](./channel.md) | `<T>(capacity?: usize) => [Sender<T>, Receiver<T>]` | Cria um canal tipado entre tarefas concorrentes. |
+| [`joinAll`](./join-all.md) | `<T>(handles: JoinHandle<T>[]) => Promise<T[]>` | Espera cada handle de um array se estabelecer. |
+| [`race`](./race.md) | `<T>(handles: JoinHandle<T>[]) => Promise<T>` | Resolve para o handle que se estabelecer primeiro, cancelando o resto. |
+| [`timeout`](./timeout.md) | `<T>(ms: u64, task: Promise<T>) => Promise<T>` | Limita quanto tempo uma `Promise` pode levar. |
+| [`Mutex`](./mutex.md) | `<T>(value: T) => Mutex<T>` | Protege acesso exclusivo a um valor compartilhado entre tarefas. |
+| [`RwLock`](./rwlock.md) | `<T>(value: T) => RwLock<T>` | Permite múltiplos leitores concorrentes ou um escritor exclusivo sobre um valor compartilhado. |
+| [`Semaphore`](./semaphore.md) | `(permits: usize) => Semaphore` | Limita quantas tarefas entram em uma região de código ao mesmo tempo. |
 
-`sleep(ms: u64): Promise<void>` resolve após a quantidade solicitada de milissegundos sem bloquear uma thread do executor. A Promise deve ser consumida com `await`, retornada ou armazenada para um await posterior explícito.
+`JoinHandle<T>`, assim como `Promise<T>`, é um tipo nativo e nunca precisa ser importado. `Sender<T>`/`Receiver<T>`, o par que `channel` devolve, `MutexGuard<T>`, o próprio tipo de retorno de `Mutex<T>.lock()`/`.tryLock()`, `RwReadGuard<T>`/`RwWriteGuard<T>`, os próprios tipos de guard de `RwLock<T>`, e `SemaphorePermit`, o próprio tipo de retorno de `Semaphore.acquire()`/`.tryAcquire()`, também são tipos nativos.
 
-<!-- @include: ../../../.fragments/modules/tasks/sleep.md -->
+## O Runtime
+
+Todo item aqui roda sobre um runtime assíncrono compartilhado que não exige configuração. [Runtime](./runtime.md) cobre o que um projeto pode decidir sobre ele: quantas threads de trabalho ele pode usar e o que acontece com uma tarefa ainda pendente quando o `main` termina.
+
+## Tasks e Promises
+
+`Promise.*` e `tyrus:tasks.*` compartilham quatro nomes e não são intercambiáveis. [Tasks e Promises](./promises.md) cobre qual usar, e por que `tyrus:tasks.race` cancela os perdedores enquanto `Promise.race` não cancela.

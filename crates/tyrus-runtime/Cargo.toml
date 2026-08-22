@@ -47,7 +47,7 @@ tyrus-string = { path = "../tyrus-string" }
 tyrus-validators = { path = "../tyrus-validators" }
 serde_json.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["net"] }
+tokio = { workspace = true, features = ["net", "sync", "time"] }
 tower-http.workspace = true
 zeroize.workspace = true
 argon2.workspace = true

@@ -52,7 +52,9 @@ Usa enteros con signo (`i*`) cuando los valores pueden ser negativos. Usa entero
 Pasar un `i64` donde se espera un `i32` exige conversión explícita de narrowing. El compilador rechaza narrowing implícito porque puede perder datos.
 :::
 
+::: danger error
 <!-- @include: ../../.fragments/language/types/narrowing-example.md -->
+:::
 
 ::: danger error
 <!-- @include: ../../.fragments/language/types/narrowing-error.md -->

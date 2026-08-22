@@ -28,7 +28,9 @@ use tyrus_core::env::{
 use tyrus_core::lexer::Token;
 use tyrus_core::module_loader::{entry_symbol, load_program, native_export_info};
 use tyrus_core::parser::Parser;
-use tyrus_core::type_checker::{tuple_sequence, CheckDiagnostic, TupleSequence, TypeChecker};
+use tyrus_core::type_checker::{
+    tuple_sequence, CheckDiagnostic, CheckSeverity, TupleSequence, TypeChecker,
+};
 
 #[path = "unit/analysis.rs"]
 mod analysis_tests;

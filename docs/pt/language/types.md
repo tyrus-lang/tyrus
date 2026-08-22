@@ -52,7 +52,9 @@ Use inteiros assinados (`i*`) quando valores podem ser negativos. Use inteiros u
 Passar um `i64` onde um `i32` é esperado exige conversão explícita de narrowing. O compilador rejeita narrowing implícito porque pode perder dados.
 :::
 
+::: danger error
 <!-- @include: ../../.fragments/language/types/narrowing-example.md -->
+:::
 
 ::: danger error
 <!-- @include: ../../.fragments/language/types/narrowing-error.md -->

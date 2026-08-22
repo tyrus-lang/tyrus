@@ -642,6 +642,31 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::Apply { name, args } if name == "Promise" && args.len() == 1 => {
             Some(promise_completion_items(&args[0]))
         }
+        Type::Apply { name, args } if name == "JoinHandle" && args.len() == 1 => {
+            Some(join_handle_completion_items(&args[0]))
+        }
+        Type::Apply { name, args } if name == "Sender" && args.len() == 1 => {
+            Some(sender_completion_items(&args[0]))
+        }
+        Type::Apply { name, args } if name == "Receiver" && args.len() == 1 => {
+            Some(receiver_completion_items(&args[0]))
+        }
+        Type::Apply { name, args } if name == "Mutex" && args.len() == 1 => {
+            Some(mutex_completion_items(&args[0]))
+        }
+        Type::Apply { name, args } if name == "MutexGuard" && args.len() == 1 => {
+            Some(mutex_guard_completion_items(&args[0]))
+        }
+        Type::Apply { name, args } if name == "RwLock" && args.len() == 1 => {
+            Some(rwlock_completion_items(&args[0]))
+        }
+        Type::Apply { name, args } if name == "RwReadGuard" && args.len() == 1 => {
+            Some(rwlock_read_guard_completion_items(&args[0]))
+        }
+        Type::Apply { name, args } if name == "RwWriteGuard" && args.len() == 1 => {
+            Some(rwlock_write_guard_completion_items(&args[0]))
+        }
+        Type::Named(name) if name == "Semaphore" => Some(semaphore_completion_items()),
         Type::Lit(expr) if matches!(expr.kind(), tyrus_core::ast::ExprKind::StrLit(_)) => {
             Some(string_completion_items())
         }
@@ -679,6 +704,237 @@ pub(super) fn promise_completion_items(payload: &Type) -> Vec<CompletionItem> {
         insert_text: Some(insert_text.to_string()),
         insert_text_format: Some(InsertTextFormat::SNIPPET),
         sort_text: Some(format!("0_promise_instance_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
+}
+
+pub(super) fn join_handle_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    [
+        (
+            "join",
+            format!("() => Promise<{payload}>"),
+            "join()",
+            "Resolves to the task's result once it completes. Consumes the handle, like Rust's own `JoinHandle::join(self)` — joining it again, or calling `abort()` afterward, is a compile error.",
+        ),
+        (
+            "abort",
+            "() => void".to_string(),
+            "abort()",
+            "Cooperatively cancels the task, reusing `tyrus:tasks.cancel`'s mechanism. Does not consume the handle — may be called any number of times before `join()`, which afterward observes the cancellation through its rejection.",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text, documentation)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail),
+        documentation: Some(Documentation::String(documentation.to_string())),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_join_handle_instance_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
+}
+
+pub(super) fn sender_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    [
+        (
+            "send",
+            format!("(value: {payload}) => Promise<void>"),
+            "send(${1:value})",
+            "Waits for room (a bounded channel that is full) and delivers `value`. Rejects once every `Receiver` has been dropped.",
+        ),
+        (
+            "trySend",
+            format!("(value: {payload}) => boolean"),
+            "trySend(${1:value})",
+            "Never waits: `true` once `value` is accepted immediately, `false` if the channel is full or every `Receiver` has been dropped.",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text, documentation)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail),
+        documentation: Some(Documentation::String(documentation.to_string())),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_sender_instance_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
+}
+
+pub(super) fn receiver_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    [
+        (
+            "recv",
+            format!("() => Promise<{payload}?>"),
+            "recv()",
+            "Waits for the next message, or resolves to `None` once every `Sender` has been dropped and no message remains buffered.",
+        ),
+        (
+            "tryRecv",
+            format!("() => {payload}?"),
+            "tryRecv()",
+            "Never waits: the next message if one is already buffered, or `None` if the channel is empty right now.",
+        ),
+        (
+            "close",
+            "() => void".to_string(),
+            "close()",
+            "Closes the channel: `send`/`trySend` start failing, and `recv`/`tryRecv` still drain whatever was already buffered before settling to `None`.",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text, documentation)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail),
+        documentation: Some(Documentation::String(documentation.to_string())),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_receiver_instance_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
+}
+
+pub(super) fn mutex_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    [
+        (
+            "lock",
+            format!("() => Promise<MutexGuard<{payload}>>"),
+            "lock()",
+            "Waits for the lock, then resolves with a guard giving exclusive access to the protected value through `guard.value`.",
+        ),
+        (
+            "tryLock",
+            format!("() => MutexGuard<{payload}>?"),
+            "tryLock()",
+            "Never waits: the acquired guard if the lock was free, or `None` if it is currently held elsewhere.",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text, documentation)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail),
+        documentation: Some(Documentation::String(documentation.to_string())),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_mutex_instance_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
+}
+
+pub(super) fn mutex_guard_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    vec![CompletionItem {
+        label: "value".to_string(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some(payload.to_string()),
+        documentation: Some(Documentation::String(
+            "The `Mutex<T>` value this guard holds the lock for. Reads and writes go straight through to the protected storage; the lock releases automatically when the guard goes out of scope.".to_string(),
+        )),
+        sort_text: Some("0_mutex_guard_instance_value".to_string()),
+        ..CompletionItem::default()
+    }]
+}
+
+pub(super) fn rwlock_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    [
+        (
+            "read",
+            format!("() => Promise<RwReadGuard<{payload}>>"),
+            "read()",
+            "Waits for read access, then resolves with a guard giving shared, read-only access to the protected value through `guard.value`. Multiple readers may hold the lock at once.",
+        ),
+        (
+            "write",
+            format!("() => Promise<RwWriteGuard<{payload}>>"),
+            "write()",
+            "Waits for exclusive write access, then resolves with a guard giving read-write access to the protected value through `guard.value`.",
+        ),
+        (
+            "tryRead",
+            format!("() => RwReadGuard<{payload}>?"),
+            "tryRead()",
+            "Never waits: the acquired read guard if a writer does not currently hold the lock, or `None` otherwise.",
+        ),
+        (
+            "tryWrite",
+            format!("() => RwWriteGuard<{payload}>?"),
+            "tryWrite()",
+            "Never waits: the acquired write guard if the lock is currently free, or `None` if a reader or writer already holds it.",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text, documentation)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail),
+        documentation: Some(Documentation::String(documentation.to_string())),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_rwlock_instance_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
+}
+
+pub(super) fn rwlock_read_guard_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    vec![CompletionItem {
+        label: "value".to_string(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some(payload.to_string()),
+        documentation: Some(Documentation::String(
+            "The `RwLock<T>` value this guard holds a read lock for. Read-only: this guard cannot write through it. Reads go straight through to the protected storage; the lock releases automatically when the guard goes out of scope.".to_string(),
+        )),
+        sort_text: Some("0_rwlock_read_guard_instance_value".to_string()),
+        ..CompletionItem::default()
+    }]
+}
+
+pub(super) fn rwlock_write_guard_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    vec![CompletionItem {
+        label: "value".to_string(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some(payload.to_string()),
+        documentation: Some(Documentation::String(
+            "The `RwLock<T>` value this guard holds the exclusive write lock for. Reads and writes go straight through to the protected storage; the lock releases automatically when the guard goes out of scope.".to_string(),
+        )),
+        sort_text: Some("0_rwlock_write_guard_instance_value".to_string()),
+        ..CompletionItem::default()
+    }]
+}
+
+pub(super) fn semaphore_completion_items() -> Vec<CompletionItem> {
+    [
+        (
+            "acquire",
+            "() => Promise<SemaphorePermit>",
+            "acquire()",
+            "Waits for a permit, then resolves with one giving access to the limited region. The permit is released automatically when it goes out of scope — unlike a lock guard, holding it across an `await` is expected and allowed.",
+        ),
+        (
+            "tryAcquire",
+            "() => SemaphorePermit?",
+            "tryAcquire()",
+            "Never waits: the acquired permit if one is currently available, or `None` if every permit is already held.",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text, documentation)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail.to_string()),
+        documentation: Some(Documentation::String(documentation.to_string())),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_semaphore_instance_{label}")),
         ..CompletionItem::default()
     })
     .collect()

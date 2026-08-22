@@ -678,6 +678,30 @@ impl<'ctx> Codegen<'ctx> {
             return result;
         }
 
+        if let Some(result) = self.emit_join_handle_instance_method(object, method, args) {
+            return result;
+        }
+
+        if let Some(result) = self.emit_sender_instance_method(object, method, args) {
+            return result;
+        }
+
+        if let Some(result) = self.emit_receiver_instance_method(object, method, args) {
+            return result;
+        }
+
+        if let Some(result) = self.emit_mutex_instance_method(object, method, args) {
+            return result;
+        }
+
+        if let Some(result) = self.emit_rwlock_instance_method(object, method, args) {
+            return result;
+        }
+
+        if let Some(result) = self.emit_semaphore_instance_method(object, method, args) {
+            return result;
+        }
+
         if let Some(Type::Map(key, value)) = self.expr_type_hint(object) {
             let result = self.emit_map_method(object, &key, &value, method, args)?;
             // `get` hands back a freshly `malloc`ed `T?` box — `tyrus_map_get`

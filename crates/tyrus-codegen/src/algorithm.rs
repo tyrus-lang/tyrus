@@ -3617,10 +3617,9 @@ impl<'ctx> Codegen<'ctx> {
                 let pair_align = element_align.max(count_align);
                 let pair_stride = (count_offset + std::mem::size_of::<i32>() + pair_align - 1)
                     & !(pair_align - 1);
-                let array_type = self.llvm_type(&Type::Array(Box::new(Type::Tuple(vec![
-                    elem_ty.clone(),
-                    Type::I32,
-                ]))));
+                let result_ty =
+                    Type::Array(Box::new(Type::Tuple(vec![elem_ty.clone(), Type::I32])));
+                let array_type = self.llvm_type(&result_ty);
                 let output = self
                     .builder
                     .build_alloca(array_type, "counter.most_common.output")
@@ -3651,9 +3650,12 @@ impl<'ctx> Codegen<'ctx> {
                         "counter.most_common",
                     )
                     .map_err(|e| e.to_string())?;
-                self.builder
+                let result = self
+                    .builder
                     .build_load(array_type, output, "counter.most_common.result")
-                    .map_err(|e| e.to_string())?
+                    .map_err(|e| e.to_string())?;
+                self.record_owned_native_result(result, result_ty);
+                result
             }
             // Counter.total() -> i32
             tyrus_core::algorithm::COUNTER_TOTAL_TARGET => {

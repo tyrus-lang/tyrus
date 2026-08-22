@@ -786,6 +786,63 @@ impl BorrowChecker {
                             kind: ExprKind::Ident(src),
                             ..
                         } => self.lookup(src).map(|var| var.ty.clone()),
+                        // `const guard = await mutex.lock();` / `const guard =
+                        // mutex.tryLock();` — this pass has no general
+                        // expression-typing of its own (unlike
+                        // `type_checker.rs`), so without this arm `guard`
+                        // would fall back to `Type::Infer`, which the
+                        // `MutexGuard<T>`-specific exemptions elsewhere in
+                        // this file (interior mutability through `.value`,
+                        // held-across-`await` tracking) would then silently
+                        // never recognize.
+                        // `const counter = Mutex<u32>(0);` — recorded here
+                        // for the same reason as the `Await`/`MethodCall`
+                        // arms below: without it, `counter` falls back to
+                        // `Type::Infer`, and `mutex_guard_return_type` (used
+                        // to type `guard.lock()`/`guard.tryLock()` results)
+                        // could never recognize `counter` as a `Mutex<T>`.
+                        Expr {
+                            kind:
+                                ExprKind::FnCall {
+                                    callee, type_args, ..
+                                },
+                            ..
+                        } if callee == "Mutex" && type_args.len() == 1 => Some(Type::Apply {
+                            name: "Mutex".to_string(),
+                            args: type_args.clone(),
+                        }),
+                        // `const config = RwLock<string>("production");` mirrors
+                        // the `Mutex` arm above, same rationale.
+                        Expr {
+                            kind:
+                                ExprKind::FnCall {
+                                    callee, type_args, ..
+                                },
+                            ..
+                        } if callee == "RwLock" && type_args.len() == 1 => Some(Type::Apply {
+                            name: "RwLock".to_string(),
+                            args: type_args.clone(),
+                        }),
+                        // `const limit = Semaphore(2);` — no type argument,
+                        // since `Semaphore` protects no value of its own.
+                        Expr {
+                            kind: ExprKind::FnCall { callee, .. },
+                            ..
+                        } if callee == "Semaphore" => Some(Type::Named("Semaphore".to_string())),
+                        Expr {
+                            kind: ExprKind::Await(inner),
+                            ..
+                        } => self
+                            .mutex_guard_return_type(inner)
+                            .or_else(|| self.rwlock_guard_return_type(inner))
+                            .or_else(|| self.semaphore_permit_return_type(inner)),
+                        Expr {
+                            kind: ExprKind::MethodCall { .. },
+                            ..
+                        } => self
+                            .mutex_guard_return_type(value)
+                            .or_else(|| self.rwlock_guard_return_type(value))
+                            .or_else(|| self.semaphore_permit_return_type(value)),
                         // A call that returns a function (`const add5 = makeAdder(5)`)
                         // carries the callee's return type, so the result stays callable
                         // without an explicit annotation.
@@ -892,21 +949,33 @@ impl BorrowChecker {
             StmtKind::FieldAssign {
                 object,
                 value,
-                field: _,
+                field,
                 op: _,
             } => {
                 if let Some(name) = crate::ast::place_root_ident(object) {
-                    match self.lookup(name) {
-                        None => self.error(format!(
-                            "error: cannot assign to undeclared variable `{name}`"
-                        )),
-                        Some(v) if !v.mutable => self.error(format!(
-                            "error: cannot assign through immutable `{name}` (declared with `const`)"
-                        )),
-                        Some(v) if v.borrow != BorrowState::None => self.error(format!(
-                            "error: cannot assign through `{name}` while it is borrowed"
-                        )),
-                        _ => {}
+                    // `guard.value` on a `MutexGuard<T>` is interior
+                    // mutability through a handle, not a mutation of the
+                    // `guard` binding itself — see the matching exemption
+                    // (and its rationale) in `type_checker.rs`'s own
+                    // `StmtKind::FieldAssign` check.
+                    let is_mutex_guard_value = field == "value"
+                        && self.lookup(name).is_some_and(|v| {
+                            crate::type_checker::is_mutex_guard_typed(&v.ty)
+                                || crate::type_checker::is_rwlock_write_guard_typed(&v.ty)
+                        });
+                    if !is_mutex_guard_value {
+                        match self.lookup(name) {
+                            None => self.error(format!(
+                                "error: cannot assign to undeclared variable `{name}`"
+                            )),
+                            Some(v) if !v.mutable => self.error(format!(
+                                "error: cannot assign through immutable `{name}` (declared with `const`)"
+                            )),
+                            Some(v) if v.borrow != BorrowState::None => self.error(format!(
+                                "error: cannot assign through `{name}` while it is borrowed"
+                            )),
+                            _ => {}
+                        }
                     }
                 }
                 self.check_expr_read(object);
@@ -1388,6 +1457,14 @@ impl BorrowChecker {
                 if !builtin_namespace {
                     self.check_expr_read(object);
                 }
+                // `JoinHandle<T>.join()` consuming its receiver (a second
+                // `.join()`/`.abort()` afterward is a real use of freed
+                // memory, not just a style issue) is enforced in
+                // `type_checker.rs` instead of here: this pass never learns
+                // `spawn(...)`'s real return type (`self.lookup("spawn")`
+                // finds no local declaration for a native import), so
+                // `handle` is tracked only as `Type::Infer` here and a
+                // `JoinHandle<T>`-shaped check against it never matches.
                 // Predicate-based array methods accept an implicit condition
                 // (`numbers.count(number > 3)`) that is synthesized as a
                 // callback by the type checker and code generator.
@@ -1669,6 +1746,109 @@ impl BorrowChecker {
                 }
             }
         }
+    }
+
+    /// The `MutexGuard<T>` (or `MutexGuard<T>?` for `tryLock`) a `mutex.lock()`
+    /// / `mutex.tryLock()` call produces, resolved from `mutex`'s own
+    /// registered type — this pass has no general method-call return-type
+    /// inference, so `Mutex<T>`'s two methods are recognized by shape here
+    /// directly instead.
+    fn mutex_guard_return_type(&self, expr: &Expr) -> Option<Type> {
+        let ExprKind::MethodCall { object, method, .. } = expr.kind() else {
+            return None;
+        };
+        if !matches!(method.as_str(), "lock" | "tryLock") {
+            return None;
+        }
+        let ExprKind::Ident(name) = object.as_ref().kind() else {
+            return None;
+        };
+        let Type::Apply {
+            name: type_name,
+            args,
+        } = &self.lookup(name)?.ty
+        else {
+            return None;
+        };
+        if type_name != "Mutex" || args.len() != 1 {
+            return None;
+        }
+        let guard = Type::Apply {
+            name: "MutexGuard".to_string(),
+            args: vec![args[0].clone()],
+        };
+        Some(if method == "tryLock" {
+            Type::Optional(Box::new(guard))
+        } else {
+            guard
+        })
+    }
+
+    /// The `RwReadGuard<T>`/`RwWriteGuard<T>` (or their `?` shape for
+    /// `tryRead`/`tryWrite`) an `rwlock.read()`/`.write()`/`.tryRead()`/
+    /// `.tryWrite()` call produces. Mirrors `mutex_guard_return_type` exactly.
+    fn rwlock_guard_return_type(&self, expr: &Expr) -> Option<Type> {
+        let ExprKind::MethodCall { object, method, .. } = expr.kind() else {
+            return None;
+        };
+        if !matches!(method.as_str(), "read" | "write" | "tryRead" | "tryWrite") {
+            return None;
+        }
+        let ExprKind::Ident(name) = object.as_ref().kind() else {
+            return None;
+        };
+        let Type::Apply {
+            name: type_name,
+            args,
+        } = &self.lookup(name)?.ty
+        else {
+            return None;
+        };
+        if type_name != "RwLock" || args.len() != 1 {
+            return None;
+        }
+        let guard_name = if matches!(method.as_str(), "read" | "tryRead") {
+            "RwReadGuard"
+        } else {
+            "RwWriteGuard"
+        };
+        let guard = Type::Apply {
+            name: guard_name.to_string(),
+            args: vec![args[0].clone()],
+        };
+        Some(if matches!(method.as_str(), "tryRead" | "tryWrite") {
+            Type::Optional(Box::new(guard))
+        } else {
+            guard
+        })
+    }
+
+    /// The `SemaphorePermit` (or `SemaphorePermit?` for `tryAcquire`) a
+    /// `semaphore.acquire()`/`.tryAcquire()` call produces. Mirrors
+    /// `mutex_guard_return_type`, except `Semaphore` is `Type::Named` (no
+    /// type parameter), not `Type::Apply`.
+    fn semaphore_permit_return_type(&self, expr: &Expr) -> Option<Type> {
+        let ExprKind::MethodCall { object, method, .. } = expr.kind() else {
+            return None;
+        };
+        if !matches!(method.as_str(), "acquire" | "tryAcquire") {
+            return None;
+        }
+        let ExprKind::Ident(name) = object.as_ref().kind() else {
+            return None;
+        };
+        let Type::Named(type_name) = &self.lookup(name)?.ty else {
+            return None;
+        };
+        if type_name != "Semaphore" {
+            return None;
+        }
+        let permit = Type::Named("SemaphorePermit".to_string());
+        Some(if method == "tryAcquire" {
+            Type::Optional(Box::new(permit))
+        } else {
+            permit
+        })
     }
 
     fn is_http_router_route_call(&self, object: &Expr, method: &str) -> bool {

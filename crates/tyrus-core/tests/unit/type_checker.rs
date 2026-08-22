@@ -1774,6 +1774,91 @@ fn rejects_imported_promise_alias() {
 }
 
 #[test]
+fn rejects_user_declared_join_handle_type_name() {
+    assert_error("type JoinHandle<T> = T;", "join-handle-native-shadow");
+    assert_error(
+        "interface JoinHandle<T> { value: T; }",
+        "join-handle-native-shadow",
+    );
+    assert_error("const JoinHandle = 1;", "join-handle-native-shadow");
+    assert_error(
+        "import { LocalJoinHandle as JoinHandle } from \"./tasks\";\n",
+        "join-handle-native-shadow",
+    );
+}
+
+// `spawn`, `JoinHandle<T>` payload inference, and `.join()` dispatch are
+// covered end to end in `tests/async_runtime.rs`: `TypeChecker::check_program`
+// in isolation (the `diagnostics` helper above) never resolves native module
+// imports like `tyrus:tasks` — that wiring lives in `analysis.rs`'s
+// project-level pass — so a unit test here cannot exercise `import { spawn }
+// from "tyrus:tasks"` meaningfully.
+
+#[test]
+fn accepts_panic_as_a_bare_statement_with_a_string_message() {
+    assert_eq!(
+        diagnostics(
+            r#"
+                function validate(age: i32): void {
+                    if (age < 0) {
+                        panic("age cannot be negative");
+                    }
+                    console.log(age);
+                }
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn rejects_panic_with_the_wrong_arity_or_message_type() {
+    assert_error(
+        r#"
+            function main(): void {
+                panic();
+            }
+        "#,
+        "E0061",
+    );
+    assert_error(
+        r#"
+            function main(): void {
+                panic(42);
+            }
+        "#,
+        "E0308",
+    );
+}
+
+#[test]
+fn rejects_panic_used_outside_statement_position() {
+    assert_error(
+        r#"
+            function main(): void {
+                const x: i32 = panic("boom");
+                console.log(x);
+            }
+        "#,
+        "E0425",
+    );
+}
+
+#[test]
+fn rejects_panic_redeclaration_as_an_ambient_builtin() {
+    // `panic` is reserved at the parser level (`AMBIENT_BUILTINS`), the same
+    // way `console`/`print`/`assert` are, so the rejection is a `ParseError`
+    // rather than a `CheckDiagnostic` collected by `diagnostics()` above.
+    for source in ["function panic(): void {}", "const panic = 1;"] {
+        let tokens = crate::lexer::lex(source).unwrap();
+        let error = Parser::new(tokens)
+            .parse_program()
+            .expect_err(&format!("expected a parse error for `{source}`"));
+        assert_eq!(error.code, Some("E0003"));
+    }
+}
+
+#[test]
 fn rejects_async_function_without_promise_return() {
     assert_error(
         "async function load(): i32 { return 42; }",
@@ -2896,4 +2981,107 @@ fn print_console_and_assert_cannot_be_redeclared() {
             .expect_err(&format!("expected a parse error for: {source}"));
         assert_eq!(error.code, Some("E0003"), "source: {source}");
     }
+}
+
+fn assert_no_diagnostic(source: &str, code: &str) {
+    let diagnostics = diagnostics(source);
+    assert!(
+        !diagnostics.iter().any(|diagnostic| diagnostic.code == code),
+        "expected no {code}, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn warns_about_a_loop_in_an_async_function_that_never_yields() {
+    let source = r#"
+        async function main(): Promise<void> {
+            let total: i32 = 0;
+            while (true) {
+                total += 1;
+            }
+        }
+    "#;
+    let diagnostics = diagnostics(source);
+    let warning = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "tasks-busy-wait-async")
+        .unwrap_or_else(|| panic!("expected tasks-busy-wait-async, got {diagnostics:#?}"));
+    assert_eq!(warning.severity, CheckSeverity::Warning);
+    assert!(
+        warning.help.iter().any(|help| help.contains("`await`")),
+        "expected a help line naming the fix, got {:#?}",
+        warning.help
+    );
+}
+
+#[test]
+fn accepts_a_loop_that_awaits_inside_its_body() {
+    let source = r#"
+        async function tick(): Promise<void> {}
+
+        async function main(): Promise<void> {
+            while (true) {
+                await tick();
+            }
+        }
+    "#;
+    assert_no_diagnostic(source, "tasks-busy-wait-async");
+}
+
+#[test]
+fn accepts_a_loop_that_can_break_out_of_itself() {
+    let source = r#"
+        async function main(): Promise<void> {
+            let total: i32 = 0;
+            while (true) {
+                total += 1;
+                if (total > 3) { break; }
+            }
+        }
+    "#;
+    assert_no_diagnostic(source, "tasks-busy-wait-async");
+}
+
+#[test]
+fn accepts_a_do_while_that_returns_from_its_body() {
+    let source = r#"
+        async function main(): Promise<void> {
+            let total: i32 = 0;
+            do {
+                total += 1;
+                if (total > 3) { return; }
+            } while (true);
+        }
+    "#;
+    assert_no_diagnostic(source, "tasks-busy-wait-async");
+}
+
+/// The lint is about starving the executor, which a synchronous function
+/// cannot do: it never shared a worker thread with anything.
+#[test]
+fn leaves_a_never_ending_loop_in_a_synchronous_function_alone() {
+    let source = r#"
+        function main(): void {
+            let total: i32 = 0;
+            while (true) {
+                total += 1;
+            }
+        }
+    "#;
+    assert_no_diagnostic(source, "tasks-busy-wait-async");
+}
+
+/// A loop with a real condition usually ends, and a lint that fires on
+/// ordinary counting loops is one people turn off.
+#[test]
+fn leaves_a_loop_with_a_real_condition_alone() {
+    let source = r#"
+        async function main(): Promise<void> {
+            let total: i32 = 0;
+            while (total < 10) {
+                total += 1;
+            }
+        }
+    "#;
+    assert_no_diagnostic(source, "tasks-busy-wait-async");
 }

@@ -341,6 +341,41 @@ pub struct TypeChecker {
     /// Unlike `async_depth`, this distinguishes a synchronous nested function
     /// declared inside an async function.
     async_function_stack: Vec<bool>,
+    /// Names of `JoinHandle<T>` locals already consumed by a `.join()` call,
+    /// one set per scope (mirrors `scopes`, pushed/popped alongside it).
+    /// `JoinHandle<T>` carries no ownership-move tracking of its own — unlike
+    /// every other non-`Copy` value, which `borrow_checker.rs` tracks — since
+    /// that pass never learns `spawn`'s real return type (see the comment on
+    /// its `.join()` handling in `check_method_call`, `ExprKind::MethodCall`),
+    /// so this check lives here instead, where `spawn(...)`'s type is
+    /// already fully resolved. A name reused here after being marked is
+    /// `tasks-join-handle-already-consumed`: codegen forwards `.join()`'s
+    /// single `*mut TyrusPromise` reference rather than retaining a second
+    /// one, so a second `.join()`/an `.abort()` afterward is a real
+    /// use-after-free, not just a style issue.
+    /// The value is the span of the call that consumed the name. An expression
+    /// can be checked more than once — an `await` nested inside another
+    /// expression is visited both while its enclosing expression is inferred
+    /// and while it is checked — so recording *where* a handle was consumed is
+    /// what separates the same call seen twice from two different calls.
+    joined_handle_names: Vec<HashMap<String, Span>>,
+    /// Names of `Promise<T>` bindings already consumed by an `await`, one map
+    /// per scope, with the span of the `await` that consumed each.
+    ///
+    /// A `Promise<T>` is consumed exactly once, the same way a `JoinHandle<T>`
+    /// is: `await` takes the runtime's single reference and releases it, so a
+    /// second `await` on the same binding is a use-after-free rather than a
+    /// second read of a settled value. Without this it compiled and died on
+    /// SIGSEGV. The span serves the same purpose it does for handles — see
+    /// `is_join_handle_consumed`.
+    awaited_promise_names: Vec<HashMap<String, Span>>,
+    /// Names of `MutexGuard<T>`-typed locals currently in scope, one set per
+    /// nested scope — populated on `VarDecl` and consulted at every `await`
+    /// (`tasks-guard-across-await`): holding a lock guard across a suspension
+    /// point is a common source of deadlock and starvation, so it is rejected
+    /// outright rather than left to a runtime hang. Cleared on `pop_scope`,
+    /// the same lifetime a real guard's scope-exit unlock would have.
+    mutex_guard_names: Vec<HashSet<String>>,
 }
 
 impl Default for TypeChecker {
@@ -387,6 +422,9 @@ impl TypeChecker {
             topic_stack: Vec::new(),
             async_depth: 0,
             async_function_stack: Vec::new(),
+            joined_handle_names: vec![HashMap::new()],
+            awaited_promise_names: vec![HashMap::new()],
+            mutex_guard_names: vec![HashSet::new()],
         }
     }
 
@@ -1039,6 +1077,87 @@ impl TypeChecker {
                         Some("Promise"),
                     );
                 }
+                if specifier.local == "JoinHandle" {
+                    self.error_on_declaration(
+                        "join-handle-native-shadow",
+                        "`JoinHandle<T>` is a native task handle type returned by `spawn` and cannot be imported or aliased by user code".to_string(),
+                        Some("JoinHandle"),
+                    );
+                }
+                if matches!(specifier.local.as_str(), "Sender" | "Receiver") {
+                    self.error_on_declaration(
+                        "channel-native-shadow",
+                        format!(
+                            "`{}<T>` is a native channel endpoint type returned by `channel` and cannot be imported or aliased by user code",
+                            specifier.local
+                        ),
+                        Some(&specifier.local),
+                    );
+                }
+                // Unlike `Sender`/`Receiver`/`Promise`/`JoinHandle` (ambient
+                // types never imported by name — only their producing
+                // functions `channel`/`spawn` are), `Mutex` names its own
+                // constructor call (`Mutex<T>(value)`), so the legitimate
+                // `import { Mutex } from "tyrus:tasks";` must remain valid.
+                // Only block importing (or aliasing another export as) the
+                // name `Mutex` from anywhere else.
+                if specifier.local == "Mutex"
+                    && !(import.source == "tyrus:tasks" && specifier.imported == "Mutex")
+                {
+                    self.error_on_declaration(
+                        "mutex-native-shadow",
+                        "`Mutex<T>` is a native mutual-exclusion type and cannot be imported or aliased by user code".to_string(),
+                        Some("Mutex"),
+                    );
+                }
+                if specifier.local == "MutexGuard" {
+                    self.error_on_declaration(
+                        "mutex-native-shadow",
+                        "`MutexGuard<T>` is a native lock guard type returned by `Mutex<T>.lock()`/`.tryLock()` and cannot be imported or aliased by user code".to_string(),
+                        Some("MutexGuard"),
+                    );
+                }
+                // `RwLock` mirrors `Mutex`'s own exemption above: it is also
+                // both an ambient type name and its own importable
+                // constructor function.
+                if specifier.local == "RwLock"
+                    && !(import.source == "tyrus:tasks" && specifier.imported == "RwLock")
+                {
+                    self.error_on_declaration(
+                        "rwlock-native-shadow",
+                        "`RwLock<T>` is a native reader-writer lock type and cannot be imported or aliased by user code".to_string(),
+                        Some("RwLock"),
+                    );
+                }
+                if matches!(specifier.local.as_str(), "RwReadGuard" | "RwWriteGuard") {
+                    self.error_on_declaration(
+                        "rwlock-native-shadow",
+                        format!(
+                            "`{}<T>` is a native lock guard type returned by `RwLock<T>.read()`/`.write()`/`.tryRead()`/`.tryWrite()` and cannot be imported or aliased by user code",
+                            specifier.local
+                        ),
+                        Some(&specifier.local),
+                    );
+                }
+                // `Semaphore` mirrors `Mutex`/`RwLock`'s own exemption:
+                // both an ambient type name and its own importable
+                // constructor function.
+                if specifier.local == "Semaphore"
+                    && !(import.source == "tyrus:tasks" && specifier.imported == "Semaphore")
+                {
+                    self.error_on_declaration(
+                        "semaphore-native-shadow",
+                        "`Semaphore` is a native concurrency limiter type and cannot be imported or aliased by user code".to_string(),
+                        Some("Semaphore"),
+                    );
+                }
+                if specifier.local == "SemaphorePermit" {
+                    self.error_on_declaration(
+                        "semaphore-native-shadow",
+                        "`SemaphorePermit` is a native permit type returned by `Semaphore.acquire()`/`.tryAcquire()` and cannot be imported or aliased by user code".to_string(),
+                        Some("SemaphorePermit"),
+                    );
+                }
                 if matches!(specifier.local.as_str(), "Error" | "AggregateError") {
                     self.error_on_declaration(
                         "async-error-native-shadow",
@@ -1069,6 +1188,66 @@ impl TypeChecker {
                     "promise-native-shadow",
                     "`Promise<T>` is a native async result type and cannot be redeclared by user code".to_string(),
                     Some("Promise"),
+                );
+            }
+            if name.is_some_and(|name| name == "JoinHandle") {
+                self.error_on_declaration(
+                    "join-handle-native-shadow",
+                    "`JoinHandle<T>` is a native task handle type returned by `spawn` and cannot be redeclared by user code".to_string(),
+                    Some("JoinHandle"),
+                );
+            }
+            if let Some(name @ ("Sender" | "Receiver")) = name.map(String::as_str) {
+                self.error_on_declaration(
+                    "channel-native-shadow",
+                    format!(
+                        "`{name}<T>` is a native channel endpoint type returned by `channel` and cannot be redeclared by user code"
+                    ),
+                    Some(name),
+                );
+            }
+            if name.is_some_and(|name| name == "Mutex") {
+                self.error_on_declaration(
+                    "mutex-native-shadow",
+                    "`Mutex<T>` is a native mutual-exclusion type and cannot be redeclared by user code".to_string(),
+                    Some("Mutex"),
+                );
+            }
+            if name.is_some_and(|name| name == "MutexGuard") {
+                self.error_on_declaration(
+                    "mutex-native-shadow",
+                    "`MutexGuard<T>` is a native lock guard type returned by `Mutex<T>.lock()`/`.tryLock()` and cannot be redeclared by user code".to_string(),
+                    Some("MutexGuard"),
+                );
+            }
+            if name.is_some_and(|name| name == "RwLock") {
+                self.error_on_declaration(
+                    "rwlock-native-shadow",
+                    "`RwLock<T>` is a native reader-writer lock type and cannot be redeclared by user code".to_string(),
+                    Some("RwLock"),
+                );
+            }
+            if let Some(name @ ("RwReadGuard" | "RwWriteGuard")) = name.map(String::as_str) {
+                self.error_on_declaration(
+                    "rwlock-native-shadow",
+                    format!(
+                        "`{name}<T>` is a native lock guard type returned by `RwLock<T>.read()`/`.write()`/`.tryRead()`/`.tryWrite()` and cannot be redeclared by user code"
+                    ),
+                    Some(name),
+                );
+            }
+            if name.is_some_and(|name| name == "Semaphore") {
+                self.error_on_declaration(
+                    "semaphore-native-shadow",
+                    "`Semaphore` is a native concurrency limiter type and cannot be redeclared by user code".to_string(),
+                    Some("Semaphore"),
+                );
+            }
+            if name.is_some_and(|name| name == "SemaphorePermit") {
+                self.error_on_declaration(
+                    "semaphore-native-shadow",
+                    "`SemaphorePermit` is a native permit type returned by `Semaphore.acquire()`/`.tryAcquire()` and cannot be redeclared by user code".to_string(),
+                    Some("SemaphorePermit"),
                 );
             }
             if let Some(name @ ("Error" | "AggregateError")) = name.map(String::as_str) {
@@ -2510,6 +2689,25 @@ impl TypeChecker {
                 true
             }
             Type::Named(name) if name == "Error" => true,
+            // `Semaphore`/`SemaphorePermit` carry no type parameter (unlike
+            // `Mutex<T>`/`RwLock<T>`), so they are `Type::Named` rather than
+            // `Type::Apply` — otherwise the same reasoning as the channel
+            // endpoint/lock types below.
+            Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit") => true,
+            Type::Apply { name, args }
+                if matches!(
+                    name.as_str(),
+                    "Sender"
+                        | "Receiver"
+                        | "Mutex"
+                        | "MutexGuard"
+                        | "RwLock"
+                        | "RwReadGuard"
+                        | "RwWriteGuard"
+                ) && args.len() == 1 =>
+            {
+                true
+            }
             Type::Lit(_) => true,
             Type::Str => true,
             Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),
@@ -2605,6 +2803,9 @@ impl TypeChecker {
                 } else {
                     SymbolKind::Variable
                 };
+                if is_mutex_guard_typed(&resolved_ty) || is_rwlock_guard_typed(&resolved_ty) {
+                    self.mark_mutex_guard_local(name);
+                }
                 // Record a statically known length (array literal, or a length-
                 // preserving method on another known-length array). It is kept up
                 // to date as the binding is mutated.
@@ -3061,26 +3262,46 @@ impl TypeChecker {
                 value,
             } => {
                 // A `const` binding is deeply immutable, so mutating a field
-                // through it is rejected exactly like an indexed assignment.
+                // through it is rejected exactly like an indexed assignment —
+                // except `guard.value` on a `MutexGuard<T>`: the guard is a
+                // handle to a lock, not the protected value itself, so its
+                // own `const`/`let` binding is orthogonal to whether the
+                // value it guards may be mutated (the same way Rust's own
+                // `MutexGuard` permits `*guard = x` regardless of whether the
+                // guard binding itself is `mut`). This is also the shape the
+                // roadmap's own example uses: `const guard = await m.lock();
+                // guard.value += 1;`.
                 if let Some(root) = crate::ast::place_root_ident(object) {
-                    match self.lookup(root) {
-                        None => {
-                            self.error(
-                                "E0425",
-                                format!("cannot assign to undeclared identifier `{root}`"),
-                                Some(root),
-                            );
-                            self.check_expr(value);
-                            return;
+                    // `RwWriteGuard<T>.value` gets the same exemption as
+                    // `MutexGuard<T>.value` above, for the same reason —
+                    // but `RwReadGuard<T>.value` deliberately does NOT: a
+                    // read guard's whole purpose is read-only access, so
+                    // `field_is_readonly` rejects an assignment through it
+                    // below regardless of this exemption.
+                    let is_mutex_guard_value = field == "value"
+                        && self.lookup(root).is_some_and(|sym| {
+                            matches!(&sym.ty, ValueType::Known(ty) if is_mutex_guard_typed(ty) || is_rwlock_write_guard_typed(ty))
+                        });
+                    if !is_mutex_guard_value {
+                        match self.lookup(root) {
+                            None => {
+                                self.error(
+                                    "E0425",
+                                    format!("cannot assign to undeclared identifier `{root}`"),
+                                    Some(root),
+                                );
+                                self.check_expr(value);
+                                return;
+                            }
+                            Some(sym) if !sym.mutable => {
+                                self.error(
+                                    "E0384",
+                                    format!("cannot assign through immutable `{root}`"),
+                                    Some(root),
+                                );
+                            }
+                            _ => {}
                         }
-                        Some(sym) if !sym.mutable => {
-                            self.error(
-                                "E0384",
-                                format!("cannot assign through immutable `{root}`"),
-                                Some(root),
-                            );
-                        }
-                        _ => {}
                     }
                 }
 
@@ -3418,6 +3639,7 @@ impl TypeChecker {
                 self.check_block(body);
                 self.branch_depth -= 1;
                 self.control_stack.pop();
+                self.check_busy_wait_loop(cond, body, statement.span);
             }
             StmtKind::DoWhile { body, cond } => {
                 self.invalidate_loop_mutations(body);
@@ -3430,6 +3652,7 @@ impl TypeChecker {
                 if !is_optional_value(&condition) {
                     self.require_bool(&condition, "do-while condition");
                 }
+                self.check_busy_wait_loop(cond, body, statement.span);
             }
             StmtKind::For {
                 init,
@@ -3585,7 +3808,8 @@ impl TypeChecker {
                 // A logical expression statement (`cond && effect();`) runs the
                 // right side for its short-circuit side effect, so — unlike the
                 // expression form — the right operand need not be boolean.
-                if let Expr {
+                if self.check_panic_statement(expr) {
+                } else if let Expr {
                     kind:
                         ExprKind::BinOp {
                             op: op @ (BinOp::And | BinOp::Or),
@@ -3607,6 +3831,20 @@ impl TypeChecker {
                         self.error_at(
                             "async-unused-promise",
                             "unused `Promise<T>` may let asynchronous work outlive the program boundary"
+                                .to_string(),
+                            expr.span,
+                        );
+                    }
+                    // A discarded `JoinHandle<T>` has the same failure shape as
+                    // a discarded `Promise<T>`, plus one more: the caller also
+                    // loses the only way to observe whether the spawned task
+                    // panicked or its Promise rejected, since that only
+                    // surfaces through `handle.join()`.
+                    if matches!(value, ValueType::Known(ref ty) if join_handle_payload(ty).is_some())
+                    {
+                        self.error_at(
+                            "async-unused-promise",
+                            "unused `JoinHandle<T>` may let asynchronous work outlive the program boundary, and its result or rejection will never be observed"
                                 .to_string(),
                             expr.span,
                         );
@@ -5241,6 +5479,15 @@ impl TypeChecker {
             ExprKind::Comptime(value) => self.check_expr(value),
             ExprKind::Spread(inner) => self.check_expr(inner),
             ExprKind::Await(inner) => {
+                if let Some(name) = self.live_mutex_guard_name() {
+                    self.error_at(
+                        "tasks-guard-across-await",
+                        format!(
+                            "`{name}` is a lock guard still holding a lock; it cannot be alive across `await` — holding a lock across a suspension point is a common source of deadlock and starvation"
+                        ),
+                        expr.span,
+                    );
+                }
                 if self.async_depth == 0 {
                     self.error(
                         "async-await-outside-async",
@@ -5248,7 +5495,54 @@ impl TypeChecker {
                         Some("await"),
                     );
                 }
+                let awaits_spawn_directly = self.is_spawn_task_call(inner);
+                let awaits_spawn_join_chain = matches!(
+                    inner.kind(),
+                    ExprKind::MethodCall { object, method, .. }
+                        if method == "join" && self.is_spawn_task_call(object)
+                );
                 let actual = self.check_expr(inner);
+                if let ExprKind::Ident(name) = inner.kind() {
+                    if matches!(&actual, ValueType::Known(ty) if promise_payload(ty).is_some()) {
+                        if self.is_promise_awaited(name, inner.span) {
+                            self.error_at_with_help(
+                                "async-promise-already-awaited",
+                                format!(
+                                    "`{name}` was already consumed by an earlier `await`; a `Promise<T>` can only be awaited once"
+                                ),
+                                inner.span,
+                                vec![
+                                    "store the awaited value in a binding and read that instead of awaiting `{name}` again"
+                                        .replace("{name}", name),
+                                ],
+                            );
+                        } else {
+                            self.mark_promise_awaited(name, inner.span);
+                        }
+                    }
+                }
+                if awaits_spawn_directly {
+                    self.error_at_with_help(
+                        "tasks-await-spawn-immediately",
+                        "awaiting `spawn(...)` directly defeats the purpose of running it in the background".to_string(),
+                        inner.span,
+                        vec!["call the task function directly instead of `spawn(...)`, or store the `JoinHandle` and `await` its `.join()` later".to_string()],
+                    );
+                    return ValueType::Error;
+                }
+                if awaits_spawn_join_chain {
+                    self.error_at_with_help(
+                        "tasks-await-spawn-immediately",
+                        "awaiting `spawn(...).join()` in the same expression defeats the purpose of running it in the background".to_string(),
+                        inner.span,
+                        vec!["store the `JoinHandle` in a variable, do other work, then `await` its `.join()`".to_string()],
+                    );
+                    // Falls through to the normal unwrapping below instead of
+                    // returning early: `actual` here is `Promise<T>` (the
+                    // `.join()` call's own return type), and `await` still
+                    // has to peel it down to `T`, exactly as it would for any
+                    // other `Promise<T>` — the diagnostic just rides along.
+                }
                 match actual {
                     ValueType::Known(ty) => match promise_payload(&ty) {
                         Some(payload) => ValueType::Known(payload.clone()),
@@ -5801,9 +6095,48 @@ impl TypeChecker {
                     Some(callee),
                 );
             }
+            if is_spawn_shaped(&type_params, &params, &ret) {
+                if let Some(task) = args.first() {
+                    if let ExprKind::ArrowFn {
+                        is_async: false, ..
+                    } = task.kind()
+                    {
+                        // Checked without the raw generic parameter type: it
+                        // still contains the unsubstituted `Type::Generic("T")`
+                        // placeholder at this point (substitution happens
+                        // further down, after this early return), and letting
+                        // that leak into `check_expr_with_expected` produces
+                        // confusing cascading errors ("cannot find type `T`")
+                        // instead of just this one clear diagnostic.
+                        self.check_expr_with_expected(task, None);
+                        self.error_at_with_help(
+                            "tasks-spawn-non-async",
+                            "the task passed to `spawn` must be an `async` function".to_string(),
+                            task.span,
+                            vec![
+                                "mark the function `async`, e.g. `async () => { ... }`".to_string()
+                            ],
+                        );
+                        return ValueType::Error;
+                    }
+                }
+            }
+            // `check_expr` refuses arrow-fn literals outright (they are
+            // checked contextually); a native generic function whose
+            // parameter is itself a function type — like `spawn<T>(task: ()
+            // => Promise<T>)` — has to route such an argument through
+            // `check_expr_with_expected` instead, the same way a fixed
+            // (non-generic) function parameter would.
             let actuals = args
                 .iter()
-                .map(|arg| self.check_expr(arg))
+                .enumerate()
+                .map(|(index, arg)| {
+                    if matches!(arg.kind(), ExprKind::ArrowFn { .. }) {
+                        self.check_expr_with_expected(arg, params.get(index))
+                    } else {
+                        self.check_expr(arg)
+                    }
+                })
                 .collect::<Vec<_>>();
             let mut substitutions = HashMap::new();
             for (parameter, explicit) in type_params.iter().zip(type_args) {
@@ -5842,6 +6175,72 @@ impl TypeChecker {
                 }
             }
             self.validate_decorated_call_arguments(callee, args);
+            if is_channel_shaped(&type_params, &params, &ret) {
+                if let Some(payload) = substitutions.get(&type_params[0].name) {
+                    if !is_supported_channel_payload(payload) {
+                        self.error(
+                            "tasks-channel-unsupported-payload",
+                            format!(
+                                "`channel<{payload}>` is not supported yet: channel payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
+                            ),
+                            Some(callee),
+                        );
+                    }
+                }
+                self.check_positive_capacity(
+                    args.first(),
+                    "channel",
+                    "a capacity of at least 1",
+                    "a channel with no room holds nothing: every `send` would wait for a `recv` that has nowhere to take the value from",
+                    "pass a capacity of at least 1, or omit the argument to use the default",
+                );
+            }
+            if is_mutex_shaped(&type_params, &params, &ret) {
+                if let Some(payload) = substitutions.get(&type_params[0].name) {
+                    if !is_supported_mutex_payload(payload) {
+                        self.error(
+                            "tasks-mutex-unsupported-payload",
+                            format!(
+                                "`Mutex<{payload}>` is not supported yet: mutex payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
+                            ),
+                            Some(callee),
+                        );
+                    }
+                }
+            }
+            if is_rwlock_shaped(&type_params, &params, &ret) {
+                if let Some(payload) = substitutions.get(&type_params[0].name) {
+                    if !is_supported_rwlock_payload(payload) {
+                        self.error(
+                            "tasks-rwlock-unsupported-payload",
+                            format!(
+                                "`RwLock<{payload}>` is not supported yet: RwLock payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
+                            ),
+                            Some(callee),
+                        );
+                    }
+                }
+            }
+            if is_join_handle_array_consuming_shaped(&type_params, &params) {
+                if let Some(ExprKind::ArrayLit(elements)) = args.first().map(Expr::kind) {
+                    for element in elements {
+                        let ExprKind::Ident(name) = element.kind() else {
+                            continue;
+                        };
+                        if self.is_join_handle_consumed(name, element.span) {
+                            self.error_at(
+                                "tasks-join-handle-already-consumed",
+                                format!(
+                                    "`{name}` was already consumed by an earlier `.join()`, `joinAll`, or `race`; a `JoinHandle<T>` can only be consumed once"
+                                ),
+                                element.span,
+                            );
+                        } else {
+                            self.mark_join_handle_consumed(name, element.span);
+                        }
+                    }
+                }
+            }
             let return_type = substitute_generics(&ret, &substitutions);
             return ValueType::Known(self.resolve_type_annotation(&return_type));
         }
@@ -5863,6 +6262,23 @@ impl TypeChecker {
                 ValueType::Error
             };
         };
+
+        // `Semaphore` is not generic, so it never reaches the shaped checks
+        // above. Its signature is what identifies it, for the same reason
+        // `is_channel_shaped` reads a shape instead of a name: an import can
+        // rename it, and no symbol-table provenance ties the call back to the
+        // module it came from.
+        if matches!(sig_params.as_slice(), [Type::Usize])
+            && matches!(ret.as_ref(), Type::Named(name) if name == "Semaphore")
+        {
+            self.check_positive_capacity(
+                args.first(),
+                callee,
+                "at least 1 permit",
+                "a semaphore with no permits can never be acquired, so every `acquire` would wait forever",
+                "pass a permit count of at least 1",
+            );
+        }
 
         let has_rest = self
             .fn_param_metadata
@@ -8461,6 +8877,241 @@ impl TypeChecker {
         }
     }
 
+    fn check_join_handle_instance_method(
+        &mut self,
+        payload: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        if !args.is_empty() {
+            self.error(
+                "E0061",
+                format!(
+                    "`JoinHandle.{method}` expects 0 arguments, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+            for argument in args {
+                self.check_expr(argument);
+            }
+        }
+        match method {
+            "join" => ValueType::Known(promise_of(payload.clone())),
+            "abort" => ValueType::Known(Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `JoinHandle<{payload}>`"),
+                    Some(method),
+                );
+                ValueType::Error
+            }
+        }
+    }
+
+    fn check_sender_instance_method(
+        &mut self,
+        payload: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        match method {
+            "send" => {
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`Sender.send` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                for (index, arg) in args.iter().enumerate() {
+                    let actual = self.check_expr(arg);
+                    if index == 0 {
+                        self.require_assignable(payload, &actual, method, "E0308");
+                    }
+                }
+                ValueType::Known(promise_of(Type::Void))
+            }
+            "trySend" => {
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`Sender.trySend` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                for (index, arg) in args.iter().enumerate() {
+                    let actual = self.check_expr(arg);
+                    if index == 0 {
+                        self.require_assignable(payload, &actual, method, "E0308");
+                    }
+                }
+                ValueType::Known(Type::Bool)
+            }
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `Sender<{payload}>`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                ValueType::Error
+            }
+        }
+    }
+
+    fn check_receiver_instance_method(
+        &mut self,
+        payload: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        if !args.is_empty() {
+            self.error(
+                "E0061",
+                format!(
+                    "`Receiver.{method}` expects 0 arguments, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+            for argument in args {
+                self.check_expr(argument);
+            }
+        }
+        match method {
+            "recv" => ValueType::Known(promise_of(Type::Optional(Box::new(payload.clone())))),
+            "tryRecv" => ValueType::Known(Type::Optional(Box::new(payload.clone()))),
+            "close" => ValueType::Known(Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `Receiver<{payload}>`"),
+                    Some(method),
+                );
+                ValueType::Error
+            }
+        }
+    }
+
+    fn check_mutex_instance_method(
+        &mut self,
+        payload: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        if !args.is_empty() {
+            self.error(
+                "E0061",
+                format!(
+                    "`Mutex.{method}` expects 0 arguments, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+            for argument in args {
+                self.check_expr(argument);
+            }
+        }
+        let guard_of = |payload: &Type| Type::Apply {
+            name: "MutexGuard".to_string(),
+            args: vec![payload.clone()],
+        };
+        match method {
+            "lock" => ValueType::Known(promise_of(guard_of(payload))),
+            "tryLock" => ValueType::Known(Type::Optional(Box::new(guard_of(payload)))),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `Mutex<{payload}>`"),
+                    Some(method),
+                );
+                ValueType::Error
+            }
+        }
+    }
+
+    fn check_rwlock_instance_method(
+        &mut self,
+        payload: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        if !args.is_empty() {
+            self.error(
+                "E0061",
+                format!(
+                    "`RwLock.{method}` expects 0 arguments, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+            for argument in args {
+                self.check_expr(argument);
+            }
+        }
+        let read_guard_of = |payload: &Type| Type::Apply {
+            name: "RwReadGuard".to_string(),
+            args: vec![payload.clone()],
+        };
+        let write_guard_of = |payload: &Type| Type::Apply {
+            name: "RwWriteGuard".to_string(),
+            args: vec![payload.clone()],
+        };
+        match method {
+            "read" => ValueType::Known(promise_of(read_guard_of(payload))),
+            "write" => ValueType::Known(promise_of(write_guard_of(payload))),
+            "tryRead" => ValueType::Known(Type::Optional(Box::new(read_guard_of(payload)))),
+            "tryWrite" => ValueType::Known(Type::Optional(Box::new(write_guard_of(payload)))),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `RwLock<{payload}>`"),
+                    Some(method),
+                );
+                ValueType::Error
+            }
+        }
+    }
+
+    fn check_semaphore_instance_method(&mut self, method: &str, args: &[Expr]) -> ValueType {
+        if !args.is_empty() {
+            self.error(
+                "E0061",
+                format!(
+                    "`Semaphore.{method}` expects 0 arguments, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+            for argument in args {
+                self.check_expr(argument);
+            }
+        }
+        let permit = Type::Named("SemaphorePermit".to_string());
+        match method {
+            "acquire" => ValueType::Known(promise_of(permit)),
+            "tryAcquire" => ValueType::Known(Type::Optional(Box::new(permit))),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for type `Semaphore`"),
+                    Some(method),
+                );
+                ValueType::Error
+            }
+        }
+    }
+
     fn check_method_call(
         &mut self,
         object: &Expr,
@@ -8690,6 +9341,46 @@ impl TypeChecker {
         if let ValueType::Known(ty) = &object_ty {
             if let Some(payload) = promise_payload(ty) {
                 let result = self.check_promise_instance_method(payload, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+            if let Some(payload) = join_handle_payload(ty) {
+                if matches!(method, "join" | "abort") {
+                    if let ExprKind::Ident(name) = object.kind() {
+                        let call_span = method_span.unwrap_or(object.span);
+                        if self.is_join_handle_consumed(name, call_span) {
+                            self.error_at(
+                                "tasks-join-handle-already-consumed",
+                                format!(
+                                    "`{name}` was already consumed by an earlier `.join()`; a `JoinHandle<T>` can only be joined once"
+                                ),
+                                call_span,
+                            );
+                        } else if method == "join" {
+                            self.mark_join_handle_consumed(name, call_span);
+                        }
+                    }
+                }
+                let result = self.check_join_handle_instance_method(payload, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+            if let Some(payload) = sender_payload(ty) {
+                let result = self.check_sender_instance_method(payload, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+            if let Some(payload) = receiver_payload(ty) {
+                let result = self.check_receiver_instance_method(payload, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+            if let Some(payload) = mutex_payload(ty) {
+                let result = self.check_mutex_instance_method(payload, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+            if let Some(payload) = rwlock_payload(ty) {
+                let result = self.check_rwlock_instance_method(payload, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+            if matches!(ty, Type::Named(name) if name == "Semaphore") {
+                let result = self.check_semaphore_instance_method(method, args);
                 return optional_value_type(result, optional_receiver);
             }
         }
@@ -10224,6 +10915,67 @@ impl TypeChecker {
         Some(ValueType::Known(Type::Void))
     }
 
+    /// `panic(message)`: unconditionally aborts the process (see
+    /// `../tyrus-roadmaps/panic.md`). Recognized only as a bare statement —
+    /// `panic("x");`, not `let y = panic("x");` or `f(panic("x"))` — because
+    /// codegen ends the block with an LLVM `unreachable` and the statement
+    /// loop already skips whatever (dead) code follows a terminated block;
+    /// consuming `panic`'s "value" from inside a larger expression would
+    /// require every expression-consuming codegen site (variable
+    /// initializers, call arguments, binary operands, ...) to guard against
+    /// evaluating an already-terminated block, which is not audited yet.
+    /// Anywhere else, `panic` is simply an unresolved name (`E0425`).
+    fn check_panic_statement(&mut self, expr: &Expr) -> bool {
+        let ExprKind::FnCall {
+            callee,
+            type_args,
+            args,
+        } = expr.kind()
+        else {
+            return false;
+        };
+        if callee != "panic" || !type_args.is_empty() || self.has_symbol(callee) {
+            return false;
+        }
+        if args.len() != 1 {
+            self.error(
+                "E0061",
+                format!(
+                    "`panic` expects 1 argument, but {} were provided",
+                    args.len()
+                ),
+                Some(callee.as_str()),
+            );
+        }
+        for (index, arg) in args.iter().enumerate() {
+            let actual = self.check_expr(arg);
+            if index == 0 {
+                self.require_assignable(&Type::Str, &actual, callee, "E0308");
+            }
+        }
+        true
+    }
+
+    /// Whether `expr` is a call to a `spawn`-shaped generic function (see
+    /// `is_spawn_shaped`) — used to flag `await spawn(...)` and `await
+    /// spawn(...).join()` as `tasks-await-spawn-immediately`. A read-only
+    /// `lookup`, not `read_symbol`: this only peeks at the callee's type to
+    /// classify the call shape, and must not report an unrelated
+    /// undeclared-identifier error as a side effect if the name happens not
+    /// to resolve.
+    fn is_spawn_task_call(&self, expr: &Expr) -> bool {
+        let ExprKind::FnCall { callee, .. } = expr.kind() else {
+            return false;
+        };
+        self.lookup(callee).is_some_and(|symbol| {
+            matches!(
+                &symbol.ty,
+                ValueType::Known(Type::GenericFunction { type_params, params, ret })
+                    if is_spawn_shaped(type_params, params, ret)
+            )
+        })
+    }
+
     /// The single type `expr` throws, for `assertThrows`. Reports the reason
     /// and returns `None` when the argument cannot be used.
     fn assert_throws_thrown_type(&mut self, expr: &Expr) -> Option<Type> {
@@ -11192,6 +11944,20 @@ impl TypeChecker {
             );
             return ValueType::Error;
         }
+        // `panic` is recognized only as a bare statement (`check_panic_statement`),
+        // so it reaches here — the generic unresolved-identifier fallback — for
+        // every other position. A dedicated message beats the plain "undeclared
+        // identifier" one because the name is in fact reserved (`AMBIENT_BUILTINS`),
+        // just not usable the way this call site is trying to use it.
+        if name == "panic" {
+            self.error_at_with_help(
+                "E0425",
+                "`panic` can only be used as a statement, like `panic(\"message\");`".to_string(),
+                self.current_span().unwrap_or(Span::DUMMY),
+                vec!["move the call onto its own line instead of using its result".to_string()],
+            );
+            return ValueType::Error;
+        }
         self.error_at_with_subject(
             "E0425",
             format!("use of undeclared identifier `{name}`"),
@@ -11633,6 +12399,17 @@ impl TypeChecker {
     /// Whether `field` is declared `readonly` on the interface or object type
     /// backing `object_ty`. Used to reject reassignment of a readonly property.
     fn field_is_readonly(&self, object_ty: &ValueType, field: &str) -> bool {
+        // `RwReadGuard<T>.value` is read-only by design — the whole point of
+        // a read guard is shared, non-exclusive read access — unlike
+        // `MutexGuard<T>.value`/`RwWriteGuard<T>.value`, which are both
+        // read-write.
+        if field == "value" {
+            if let ValueType::Known(ty) = object_ty {
+                if is_rwlock_read_guard_typed(ty) {
+                    return true;
+                }
+            }
+        }
         let fields = match object_ty {
             ValueType::Known(Type::Named(name)) => self.interfaces.get(name),
             ValueType::Known(Type::Object(fields)) => Some(fields),
@@ -11671,6 +12448,22 @@ impl TypeChecker {
                 ValueType::Known(ty) => ValueType::Known(deep_readonly(ty)),
                 other => other,
             };
+        }
+        // `guard.value` reads/writes straight through to the value `Mutex<T>`
+        // protects, in place, while this guard holds the lock — a synthetic
+        // field with no backing struct, the same pattern `Regex.source`/
+        // `.flags` and `.size` below already use for a native type. It is
+        // both readable and assignable: nothing here has to special-case
+        // `FieldAssign`/`field_is_readonly`, since neither consults an
+        // `interfaces`/`Object` entry for it (there is none) and both simply
+        // fall through to whatever this lookup answers.
+        if let Some(Type::Apply { name, args }) = transparent_value_type(&object_ty) {
+            if matches!(name.as_str(), "MutexGuard" | "RwReadGuard" | "RwWriteGuard")
+                && args.len() == 1
+                && field == "value"
+            {
+                return ValueType::Known(args[0].clone());
+            }
         }
         if matches!(
             transparent_value_type(&object_ty),
@@ -13101,12 +13894,74 @@ impl TypeChecker {
         self.scopes.push(HashMap::new());
         self.declaration_depths.push(HashMap::new());
         self.validator_facts.push(HashMap::new());
+        self.joined_handle_names.push(HashMap::new());
+        self.awaited_promise_names.push(HashMap::new());
+        self.mutex_guard_names.push(HashSet::new());
     }
 
     fn pop_scope(&mut self) {
         self.scopes.pop();
         self.declaration_depths.pop();
         self.validator_facts.pop();
+        self.joined_handle_names.pop();
+        self.awaited_promise_names.pop();
+        self.mutex_guard_names.pop();
+    }
+
+    /// Whether `name` was already consumed by a `.join()` call *other than*
+    /// the one at `span`, in this or an enclosing scope.
+    ///
+    /// The span comparison is what makes this safe to run twice over the same
+    /// syntax: re-checking one call must not accuse it of consuming a handle
+    /// the very same call consumed a moment earlier.
+    fn is_join_handle_consumed(&self, name: &str, span: Span) -> bool {
+        self.joined_handle_names
+            .iter()
+            .rev()
+            .any(|scope| scope.get(name).is_some_and(|consumed| *consumed != span))
+    }
+
+    /// Records that `name` was consumed by the `.join()` call at `span`, in
+    /// the innermost scope — the same scope a plain declaration would land in.
+    fn mark_join_handle_consumed(&mut self, name: &str, span: Span) {
+        if let Some(scope) = self.joined_handle_names.last_mut() {
+            scope.insert(name.to_string(), span);
+        }
+    }
+
+    /// Whether `name` was already consumed by an `await` other than the one at
+    /// `span`, in this or an enclosing scope.
+    fn is_promise_awaited(&self, name: &str, span: Span) -> bool {
+        self.awaited_promise_names
+            .iter()
+            .rev()
+            .any(|scope| scope.get(name).is_some_and(|consumed| *consumed != span))
+    }
+
+    fn mark_promise_awaited(&mut self, name: &str, span: Span) {
+        if let Some(scope) = self.awaited_promise_names.last_mut() {
+            scope.insert(name.to_string(), span);
+        }
+    }
+
+    /// Records that `name` is a `MutexGuard<T>`-typed local, in the innermost
+    /// scope — the same scope its own declaration lands in, so it stops
+    /// being tracked exactly when a real guard's scope-exit unlock would run.
+    fn mark_mutex_guard_local(&mut self, name: &str) {
+        if let Some(scope) = self.mutex_guard_names.last_mut() {
+            scope.insert(name.to_string());
+        }
+    }
+
+    /// The name of any `MutexGuard<T>`-typed local currently in scope (this
+    /// scope or an enclosing one), if there is one — used to reject `await`
+    /// while a lock guard is held (`tasks-guard-across-await`).
+    fn live_mutex_guard_name(&self) -> Option<&str> {
+        self.mutex_guard_names
+            .iter()
+            .rev()
+            .find_map(|scope| scope.iter().next())
+            .map(String::as_str)
     }
 
     /// How many function bodies deep `name` was declared, if it is a binding.
@@ -13741,10 +14596,153 @@ impl TypeChecker {
             prefer_declaration: false,
         });
     }
+
+    fn warning_at_with_help(
+        &mut self,
+        code: &'static str,
+        message: String,
+        span: Span,
+        help: Vec<String>,
+    ) {
+        self.diagnostics.push(CheckDiagnostic {
+            code,
+            severity: CheckSeverity::Warning,
+            message,
+            span: (!span.is_dummy()).then_some(span),
+            subject: None,
+            help,
+            prefer_declaration: false,
+        });
+    }
+
+    /// Reject a literal `0` where an API needs room for at least one thing
+    /// (`tasks-invalid-capacity`).
+    ///
+    /// Only a literal is judged. A capacity computed at run time cannot be
+    /// checked here, and guessing would turn a lint into a false accusation —
+    /// the point is to catch the constant somebody wrote by mistake, which is
+    /// the case that would otherwise deadlock with no explanation.
+    fn check_positive_capacity(
+        &mut self,
+        argument: Option<&Expr>,
+        callee: &str,
+        requirement: &str,
+        reason: &str,
+        help: &str,
+    ) {
+        let Some(argument) = argument else {
+            return;
+        };
+        if !matches!(argument.kind(), ExprKind::IntLit(0) | ExprKind::UIntLit(0)) {
+            return;
+        }
+        self.error_at_with_help(
+            "tasks-invalid-capacity",
+            format!("`{callee}` requires {requirement}: {reason}"),
+            argument.span,
+            vec![help.to_string()],
+        );
+    }
+
+    /// Warn about a loop in an `async` function that can neither end nor hand
+    /// control back to the executor (`tasks-busy-wait-async`).
+    ///
+    /// Only a loop whose condition is the literal `true` is considered. The
+    /// rule is deliberately narrow: a loop with a real condition usually ends,
+    /// and a lint that fires on ordinary counting loops is one people turn
+    /// off. `while (true)` with nothing that yields is the obvious case, and
+    /// it starves every other task on the worker thread it captured.
+    fn check_busy_wait_loop(&mut self, cond: &Expr, body: &[Stmt], span: Span) {
+        if self.async_function_stack.last() != Some(&true) {
+            return;
+        }
+        if !matches!(cond.kind(), ExprKind::BoolLit(true)) {
+            return;
+        }
+        if first_await_in_block(body).is_some() || block_can_end(body) {
+            return;
+        }
+        self.warning_at_with_help(
+            "tasks-busy-wait-async",
+            "this loop never yields to the executor: it cannot end and its body never awaits, so it starves every other task sharing its worker thread".to_string(),
+            span,
+            vec![
+                "add an `await` inside the loop — `await sleep(...)` is enough to hand control back — or give it a `break`, `return` or `throw` that can end it".to_string(),
+            ],
+        );
+    }
 }
 
+/// Whether `body` contains a statement that can end the loop it belongs to.
+///
+/// A `break` or `return` nested in an inner loop only ends that inner loop, so
+/// this over-reports on purpose: the cost of missing a warning is a lint that
+/// stayed quiet, and the cost of a false one is a lint people disable.
+fn block_can_end(body: &[Stmt]) -> bool {
+    body.iter().any(statement_can_end_loop)
+}
+
+fn statement_can_end_loop(statement: &Stmt) -> bool {
+    match statement.kind() {
+        StmtKind::Break(_) | StmtKind::Return(_) | StmtKind::Throw(_) => true,
+        StmtKind::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            block_can_end(try_body)
+                || block_can_end(catch_body)
+                || finally_body.as_deref().is_some_and(block_can_end)
+        }
+        StmtKind::While { body, .. }
+        | StmtKind::DoWhile { body, .. }
+        | StmtKind::For { body, .. }
+        | StmtKind::ForOf { body, .. }
+        | StmtKind::ForIn { body, .. } => block_can_end(body),
+        StmtKind::Switch { cases, default, .. } => {
+            cases.iter().any(|case| block_can_end(&case.body))
+                || default.as_deref().is_some_and(block_can_end)
+        }
+        StmtKind::Match { arms, default, .. } => {
+            arms.iter().any(|arm| block_can_end(&arm.body))
+                || default.as_deref().is_some_and(block_can_end)
+        }
+        StmtKind::Expr(expression) => expression_can_end_loop(expression),
+        StmtKind::VarDecl { value, .. } => value.as_ref().is_some_and(expression_can_end_loop),
+        _ => false,
+    }
+}
+
+/// `if` is an expression in this language, so a `break` can be written inside
+/// one without a statement ever carrying it.
+fn expression_can_end_loop(expression: &Expr) -> bool {
+    match expression.kind() {
+        ExprKind::If {
+            then_block,
+            else_block,
+            ..
+        } => block_can_end(then_block) || else_block.as_deref().is_some_and(block_can_end),
+        _ => false,
+    }
+}
+
+/// `Promise<T>` and `JoinHandle<T>` bypass ordinary async-frame ownership
+/// tracking entirely (see the `promise_handle` local in
+/// `crates/tyrus-codegen/src/core.rs`): both are consumed exactly once — a
+/// `Promise` by `await`, a `JoinHandle` by `.join()`, which the borrow
+/// checker now treats as a move (see `maybe_move` in `borrow_checker.rs`) —
+/// so there is nothing left to free at scope exit once that single
+/// consumption has happened. `Sender<T>`/`Receiver<T>` are deliberately NOT
+/// included here: unlike the other two, they are ordinary reusable
+/// resources (send/recv any number of times) with no single consuming
+/// operation, so they need real RAII-style scope-exit cleanup instead —
+/// see `async_owned_value_supported`'s `Sender`/`Receiver` arm.
 fn async_promise_handle(ty: &Type) -> bool {
-    matches!(ty, Type::Apply { name, args } if name == "Promise" && args.len() == 1)
+    matches!(
+        ty,
+        Type::Apply { name, args } if matches!(name.as_str(), "Promise" | "JoinHandle") && args.len() == 1
+    )
 }
 
 fn async_http_reply_handle(ty: &Type) -> bool {
@@ -14832,6 +15830,283 @@ fn promise_of(payload: Type) -> Type {
     Type::Apply {
         name: "Promise".to_string(),
         args: vec![payload],
+    }
+}
+
+fn join_handle_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "JoinHandle" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn sender_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "Sender" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn receiver_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "Receiver" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn mutex_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "Mutex" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn mutex_guard_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "MutexGuard" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+/// Whether `ty` is `MutexGuard<T>` directly, or `MutexGuard<T>?` (`tryLock`'s
+/// own return shape) — either way, a local of this type holds a `Mutex<T>`'s
+/// lock and must not be alive across an `await`.
+pub(crate) fn is_mutex_guard_typed(ty: &Type) -> bool {
+    match transparent_type(ty) {
+        Type::Optional(inner) => mutex_guard_payload(inner).is_some(),
+        other => mutex_guard_payload(other).is_some(),
+    }
+}
+
+fn rwlock_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "RwLock" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn rwlock_read_guard_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "RwReadGuard" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn rwlock_write_guard_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "RwWriteGuard" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+/// Whether `ty` is `RwReadGuard<T>` directly, or `RwReadGuard<T>?`
+/// (`tryRead`'s own return shape).
+pub(crate) fn is_rwlock_read_guard_typed(ty: &Type) -> bool {
+    match transparent_type(ty) {
+        Type::Optional(inner) => rwlock_read_guard_payload(inner).is_some(),
+        other => rwlock_read_guard_payload(other).is_some(),
+    }
+}
+
+/// Whether `ty` is `RwWriteGuard<T>` directly, or `RwWriteGuard<T>?`
+/// (`tryWrite`'s own return shape).
+pub(crate) fn is_rwlock_write_guard_typed(ty: &Type) -> bool {
+    match transparent_type(ty) {
+        Type::Optional(inner) => rwlock_write_guard_payload(inner).is_some(),
+        other => rwlock_write_guard_payload(other).is_some(),
+    }
+}
+
+/// Whether `ty` is any `RwLock<T>` guard — read or write — directly or
+/// through the `Optional<T>` shape `tryRead`/`tryWrite` return. Either kind
+/// of guard must not be alive across an `await`, the same way a
+/// `MutexGuard<T>` must not.
+fn is_rwlock_guard_typed(ty: &Type) -> bool {
+    is_rwlock_read_guard_typed(ty) || is_rwlock_write_guard_typed(ty)
+}
+
+/// Whether `(type_params, params, ret)` has exactly `spawn`'s shape:
+/// `<T>(task: () => Promise<T>): JoinHandle<T>`. There is no symbol-table
+/// provenance linking a call site back to the specific native `tyrus:tasks`
+/// export it imported (`Symbol` only carries a `ValueType`, not an import
+/// source) — and an aliased import (`import { spawn as launch }`) means the
+/// callee name at the call site is not reliably `"spawn"` either — so a
+/// structural match on the generic function's signature is what identifies
+/// "this call is spawning a task" for the `tasks-spawn-non-async` and
+/// `tasks-await-spawn-immediately` diagnostics below.
+fn is_spawn_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
+    let [crate::ast::TypeParam {
+        name: type_param, ..
+    }] = type_params
+    else {
+        return false;
+    };
+    let [Type::Function {
+        params: task_params,
+        ret: task_ret,
+    }] = params
+    else {
+        return false;
+    };
+    if !task_params.is_empty() {
+        return false;
+    }
+    let task_returns_promise_of_t = matches!(
+        task_ret.as_ref(),
+        Type::Apply { name, args }
+            if name == "Promise"
+                && args.len() == 1
+                && matches!(&args[0], Type::Generic(name) if name == type_param)
+    );
+    let returns_join_handle_of_t = matches!(
+        ret,
+        Type::Apply { name, args }
+            if name == "JoinHandle"
+                && args.len() == 1
+                && matches!(&args[0], Type::Generic(name) if name == type_param)
+    );
+    task_returns_promise_of_t && returns_join_handle_of_t
+}
+
+/// Whether `(type_params, params, ret)` has exactly `channel`'s shape:
+/// `<T>(capacity?: usize): [Sender<T>, Receiver<T>]`. Same rationale as
+/// `is_spawn_shaped`: no symbol-table provenance ties a call back to the
+/// specific native export it came from, so recognizing `channel` for the
+/// unsupported-payload check below is a structural match.
+fn is_channel_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
+    let [crate::ast::TypeParam {
+        name: type_param, ..
+    }] = type_params
+    else {
+        return false;
+    };
+    let [Type::Optional(capacity)] = params else {
+        return false;
+    };
+    if !matches!(capacity.as_ref(), Type::Usize) {
+        return false;
+    }
+    matches!(
+        ret,
+        Type::Tuple(elements)
+            if elements.len() == 2
+                && matches!(
+                    &elements[0],
+                    Type::Apply { name, args }
+                        if name == "Sender" && args.len() == 1
+                            && matches!(&args[0], Type::Generic(n) if n == type_param)
+                )
+                && matches!(
+                    &elements[1],
+                    Type::Apply { name, args }
+                        if name == "Receiver" && args.len() == 1
+                            && matches!(&args[0], Type::Generic(n) if n == type_param)
+                )
+    )
+}
+
+/// Whether `(type_params, params, ret)` has exactly `Mutex`'s constructor
+/// shape: `<T>(value: T): Mutex<T>`. Same rationale as `is_channel_shaped`:
+/// no symbol-table provenance ties a call back to the specific native export
+/// it came from, so recognizing `Mutex<T>(...)` for the unsupported-payload
+/// check below is a structural match.
+fn is_mutex_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
+    let [crate::ast::TypeParam {
+        name: type_param, ..
+    }] = type_params
+    else {
+        return false;
+    };
+    let [Type::Generic(param_name)] = params else {
+        return false;
+    };
+    if param_name != type_param {
+        return false;
+    }
+    matches!(
+        ret,
+        Type::Apply { name, args }
+            if name == "Mutex" && args.len() == 1
+                && matches!(&args[0], Type::Generic(n) if n == type_param)
+    )
+}
+
+/// `Mutex<T>` boxes its protected value the exact same way a channel payload
+/// is boxed (`channel.rs`/`mutex.rs` in `tyrus-runtime` share the convention),
+/// so it is restricted to the same subset: strings, arrays of `Copy`
+/// elements, and `Copy` scalars — not arbitrary interfaces.
+fn is_supported_mutex_payload(ty: &Type) -> bool {
+    is_supported_channel_payload(ty)
+}
+
+/// Whether `(type_params, params, ret)` has exactly `RwLock`'s constructor
+/// shape: `<T>(value: T): RwLock<T>`. Same rationale as `is_mutex_shaped`.
+fn is_rwlock_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
+    let [crate::ast::TypeParam {
+        name: type_param, ..
+    }] = type_params
+    else {
+        return false;
+    };
+    let [Type::Generic(param_name)] = params else {
+        return false;
+    };
+    if param_name != type_param {
+        return false;
+    }
+    matches!(
+        ret,
+        Type::Apply { name, args }
+            if name == "RwLock" && args.len() == 1
+                && matches!(&args[0], Type::Generic(n) if n == type_param)
+    )
+}
+
+/// `RwLock<T>` boxes its protected value the same way `Mutex<T>` does, so it
+/// is restricted to the same payload subset.
+fn is_supported_rwlock_payload(ty: &Type) -> bool {
+    is_supported_channel_payload(ty)
+}
+
+/// Whether `(type_params, params)` takes exactly one `JoinHandle<T>[]`
+/// argument — the shared shape of `joinAll<T>` and `race<T>`. Both consume
+/// every handle in that array (mirroring `.join()`'s own single-consumption
+/// rule), so this identifies the call structurally, the same reason
+/// `is_channel_shaped` does: no symbol-table provenance ties a call back to
+/// the specific native export it came from at this point.
+fn is_join_handle_array_consuming_shaped(
+    type_params: &[crate::ast::TypeParam],
+    params: &[Type],
+) -> bool {
+    let [crate::ast::TypeParam {
+        name: type_param, ..
+    }] = type_params
+    else {
+        return false;
+    };
+    matches!(
+        params,
+        [Type::Array(element)]
+            if matches!(
+                element.as_ref(),
+                Type::Apply { name, args }
+                    if name == "JoinHandle" && args.len() == 1
+                        && matches!(&args[0], Type::Generic(n) if n == type_param)
+            )
+    )
+}
+
+/// `channel<T>` payloads are boxed and moved through the channel the exact
+/// same way a `Promise<T>` payload is (see `channel.rs` in `tyrus-runtime`),
+/// so they are restricted to the same subset codegen already knows how to
+/// box/drop for a settled `Promise<T>`: strings, arrays of `Copy` elements,
+/// and `Copy` scalars — not arbitrary interfaces or growable arrays of
+/// non-`Copy` elements.
+fn is_supported_channel_payload(ty: &Type) -> bool {
+    match transparent_type(ty) {
+        Type::Str => true,
+        Type::Array(element) => element.is_copy(),
+        ty => ty.is_copy(),
     }
 }
 
@@ -16153,6 +17428,16 @@ fn infer_generic_types(
             }
         }
         (
+            Type::Function {
+                ret: expected_ret, ..
+            },
+            Some(Type::Function {
+                ret: actual_ret, ..
+            }),
+        ) => {
+            infer_generic_types(expected_ret, &ValueType::Known(*actual_ret), substitutions);
+        }
+        (
             Type::Apply {
                 name: expected_name,
                 args: expected_args,
@@ -16417,6 +17702,16 @@ fn is_builtin_type_name(name: &str) -> bool {
     matches!(
         name,
         "Promise"
+            | "JoinHandle"
+            | "Sender"
+            | "Receiver"
+            | "Mutex"
+            | "MutexGuard"
+            | "RwLock"
+            | "RwReadGuard"
+            | "RwWriteGuard"
+            | "Semaphore"
+            | "SemaphorePermit"
             | "Tuple"
             | "Optional"
             | "Result"

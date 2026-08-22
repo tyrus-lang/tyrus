@@ -1518,6 +1518,550 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
+    /// `JoinHandle<T>` reuses `Promise<T>`'s exact runtime representation: an
+    /// opaque, refcounted `*mut TyrusPromise`. `spawn` hands back the pointer
+    /// the task closure already returned (see `__tyrus_tasks_spawn` above),
+    /// so `.join()` only needs to retain it and let the caller own the
+    /// returned `Promise<T>` independently of the handle's own lifetime.
+    pub(super) fn emit_join_handle_instance_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Apply {
+            name,
+            args: handle_args,
+        } = object_type
+        else {
+            return None;
+        };
+        if name != "JoinHandle" || handle_args.len() != 1 {
+            return None;
+        }
+        if !matches!(method, "join" | "abort") {
+            return Some(Err(format!("error: unknown JoinHandle method `{method}`")));
+        }
+        if !args.is_empty() {
+            return Some(Err(format!(
+                "error: `JoinHandle.{method}` expects 0 arguments, found {}",
+                args.len()
+            )));
+        }
+        Some((|| {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let source = self.emit_expr(object)?.into_pointer_value();
+            if method == "abort" {
+                // Reuses the cooperative-cancellation primitive `cancel`
+                // already built for `tyrus:tasks` in Fase 2 instead of a
+                // second cancellation mechanism: `JoinHandle<T>` is the same
+                // `*mut TyrusPromise` a plain `Promise<T>` is, so the exact
+                // same `tyrus_tasks_cancel` runtime call applies. Unlike
+                // `.join()`, `abort()` does not consume the handle — the
+                // caller keeps `handle` and may still `await handle.join()`
+                // afterward to observe the cancellation, mirroring how
+                // `cancel(promise, reason)` never frees `promise` either.
+                let reason = self
+                    .const_string_abi("Aborted by caller", "join_handle.abort.reason")
+                    .into_struct_value();
+                let cancel = self.declare_libc_fn(
+                    "tyrus_tasks_cancel",
+                    &[pointer.into(), self.string_abi_type()],
+                    Some(self.context.i32_type().into()),
+                );
+                self.builder
+                    .build_call(cancel, &[source.into(), reason.into()], "join_handle.abort")
+                    .unwrap();
+                return Ok(self.context.i32_type().const_zero().into());
+            }
+            // `.join()` consumes the handle — mirrors real Rust, where
+            // `JoinHandle::join` takes `self` by value — rather than
+            // retaining a second reference and leaving the original to leak:
+            // `handle` is the *only* `*mut TyrusPromise` reference this
+            // `JoinHandle<T>` ever held, so forwarding it as-is (no retain,
+            // no free-after) transfers ownership to whatever awaits the
+            // result, with nothing left over to release. The borrow checker
+            // enforces the "exactly once" half of that (`maybe_move` in
+            // `borrow_checker.rs`): a second `.join()`/`.abort()` on the same
+            // handle is `E0382`, use of a moved value, not a runtime bug.
+            Ok(source.into())
+        })())
+    }
+
+    pub(super) fn owned_join_handle_expression(&self, expression: &Expr) -> bool {
+        matches!(
+            expression.kind(),
+            ExprKind::FnCall { .. } | ExprKind::MethodCall { .. }
+        ) && self.expr_type_hint(expression).is_some_and(|ty| {
+            matches!(
+                self.resolve_type(&ty),
+                Type::Apply { name, args } if name == "JoinHandle" && args.len() == 1
+            )
+        })
+    }
+
+    /// Whether `expression` is a fresh `Mutex<T>(...)` constructor call: the
+    /// only shape a plain (non-capture) `const mutex = Mutex<T>(value);`
+    /// ever has. `emit_async_clone_value_into` retains this exact case, so
+    /// the pre-retain reference — `value` here, the register the
+    /// constructor call itself returned — must be freed right back off, or
+    /// the retain becomes a permanent extra reference the `Mutex<T>` can
+    /// never reach zero from.
+    pub(super) fn owned_mutex_expression(&self, expression: &Expr) -> bool {
+        matches!(expression.kind(), ExprKind::FnCall { .. })
+            && self.expr_type_hint(expression).is_some_and(|ty| {
+                matches!(
+                    self.resolve_type(&ty),
+                    Type::Apply { name, args } if name == "Mutex" && args.len() == 1
+                )
+            })
+    }
+
+    /// Whether `expression` is a fresh `RwLock<T>(...)` constructor call.
+    /// Mirrors `owned_mutex_expression` exactly, same rationale.
+    pub(super) fn owned_rwlock_expression(&self, expression: &Expr) -> bool {
+        matches!(expression.kind(), ExprKind::FnCall { .. })
+            && self.expr_type_hint(expression).is_some_and(|ty| {
+                matches!(
+                    self.resolve_type(&ty),
+                    Type::Apply { name, args } if name == "RwLock" && args.len() == 1
+                )
+            })
+    }
+
+    /// Whether `expression` is a fresh `Semaphore(...)` constructor call.
+    /// Mirrors `owned_mutex_expression`, except `Semaphore` is `Type::Named`
+    /// (no type parameter), not `Type::Apply`.
+    pub(super) fn owned_semaphore_expression(&self, expression: &Expr) -> bool {
+        matches!(expression.kind(), ExprKind::FnCall { .. })
+            && self.expr_type_hint(expression).is_some_and(|ty| {
+                matches!(
+                    self.resolve_type(&ty),
+                    Type::Named(name) if name == "Semaphore"
+                )
+            })
+    }
+
+    pub(super) fn emit_sender_instance_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Apply {
+            name,
+            args: sender_args,
+        } = object_type
+        else {
+            return None;
+        };
+        if name != "Sender" || sender_args.len() != 1 {
+            return None;
+        }
+        let payload_ty = sender_args[0].clone();
+        if !matches!(method, "send" | "trySend") {
+            return Some(Err(format!("error: unknown Sender method `{method}`")));
+        }
+        Some((|| {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let value = args
+                .first()
+                .ok_or_else(|| format!("error: `Sender.{method}` expects a value argument"))?;
+            let emitted = self.emit_expr_as(value, &payload_ty)?;
+            let emitted = if matches!(transparent_codegen_type(&payload_ty), Type::Str) {
+                self.emit_string_clone(emitted.into_struct_value(), "channel.send.string.clone")?
+            } else {
+                emitted
+            };
+            let boxed = self.heap_alloc(self.llvm_type(&payload_ty), "channel.send.payload")?;
+            self.builder
+                .build_store(boxed, emitted)
+                .map_err(|error| error.to_string())?;
+            let drop_symbol = match transparent_codegen_type(&payload_ty) {
+                Type::Str => "tyrus_drop_async_string",
+                Type::Array(element) if element.is_copy() => "tyrus_drop_async_copy_array",
+                _ if payload_ty.is_copy() => "tyrus_drop_async_box",
+                _ => {
+                    return Err(format!(
+                        "error: channel payload `{payload_ty}` is not supported by native code generation"
+                    ))
+                }
+            };
+            let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+            let sender = self.emit_expr(object)?.into_pointer_value();
+            if method == "send" {
+                let send = self.declare_libc_fn(
+                    "tyrus_channel_send",
+                    &[pointer.into(), pointer.into(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                Ok(self
+                    .builder
+                    .build_call(
+                        send,
+                        &[
+                            sender.into(),
+                            boxed.into(),
+                            drop_payload.as_global_value().as_pointer_value().into(),
+                        ],
+                        "channel.send",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap())
+            } else {
+                let try_send = self.declare_libc_fn(
+                    "tyrus_channel_try_send",
+                    &[pointer.into(), pointer.into(), pointer.into()],
+                    Some(self.context.i32_type().into()),
+                );
+                let accepted = self
+                    .builder
+                    .build_call(
+                        try_send,
+                        &[
+                            sender.into(),
+                            boxed.into(),
+                            drop_payload.as_global_value().as_pointer_value().into(),
+                        ],
+                        "channel.try_send",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                let boolean = self
+                    .builder
+                    .build_int_truncate(accepted, self.context.bool_type(), "channel.try_send.bool")
+                    .map_err(|error| error.to_string())?;
+                Ok(boolean.into())
+            }
+        })())
+    }
+
+    pub(super) fn emit_receiver_instance_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Apply {
+            name,
+            args: receiver_args,
+        } = object_type
+        else {
+            return None;
+        };
+        if name != "Receiver" || receiver_args.len() != 1 {
+            return None;
+        }
+        if !matches!(method, "recv" | "tryRecv" | "close") {
+            return Some(Err(format!("error: unknown Receiver method `{method}`")));
+        }
+        if !args.is_empty() {
+            return Some(Err(format!(
+                "error: `Receiver.{method}` expects 0 arguments, found {}",
+                args.len()
+            )));
+        }
+        Some((|| {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let receiver = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "recv" => {
+                    let recv = self.declare_libc_fn(
+                        "tyrus_channel_recv",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(recv, &[receiver.into()], "channel.recv")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                "tryRecv" => {
+                    // The runtime already hands back `null` for "nothing
+                    // available" or a boxed payload otherwise — exactly the
+                    // same representation `T?` already uses at the LLVM
+                    // level, so the raw pointer is the `Optional<T>` value.
+                    let try_recv = self.declare_libc_fn(
+                        "tyrus_channel_try_recv",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(try_recv, &[receiver.into()], "channel.try_recv")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                _ => {
+                    let close =
+                        self.declare_libc_fn("tyrus_channel_close", &[pointer.into()], None);
+                    self.builder
+                        .build_call(close, &[receiver.into()], "")
+                        .unwrap();
+                    // `close` is typed `void`; like `JoinHandle.abort()` above,
+                    // this dummy value is only ever discarded as a statement.
+                    Ok(self.context.i32_type().const_zero().into())
+                }
+            }
+        })())
+    }
+
+    pub(super) fn emit_mutex_instance_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Apply {
+            name,
+            args: mutex_args,
+        } = object_type
+        else {
+            return None;
+        };
+        if name != "Mutex" || mutex_args.len() != 1 {
+            return None;
+        }
+        if !matches!(method, "lock" | "tryLock") {
+            return Some(Err(format!("error: unknown Mutex method `{method}`")));
+        }
+        if !args.is_empty() {
+            return Some(Err(format!(
+                "error: `Mutex.{method}` expects 0 arguments, found {}",
+                args.len()
+            )));
+        }
+        Some((|| {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let mutex = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "lock" => {
+                    // `tyrus_mutex_lock` already returns a `*mut TyrusPromise`
+                    // synchronously — the same shape `Receiver.recv` returns
+                    // above — so the surrounding `await` handles the actual
+                    // suspension; nothing extra is boxed here.
+                    let lock = self.declare_libc_fn(
+                        "tyrus_mutex_lock",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(lock, &[mutex.into()], "mutex.lock")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                _ => {
+                    // `tyrus_mutex_try_lock` hands back `null` (lock held
+                    // elsewhere) or the acquired guard's own pointer — exactly
+                    // the `Optional<MutexGuard<T>>` representation already,
+                    // the same way `Receiver.tryRecv` reuses `T?`'s shape.
+                    let try_lock = self.declare_libc_fn(
+                        "tyrus_mutex_try_lock",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(try_lock, &[mutex.into()], "mutex.try_lock")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+            }
+        })())
+    }
+
+    pub(super) fn emit_rwlock_instance_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Apply {
+            name,
+            args: rwlock_args,
+        } = object_type
+        else {
+            return None;
+        };
+        if name != "RwLock" || rwlock_args.len() != 1 {
+            return None;
+        }
+        if !matches!(method, "read" | "write" | "tryRead" | "tryWrite") {
+            return Some(Err(format!("error: unknown RwLock method `{method}`")));
+        }
+        if !args.is_empty() {
+            return Some(Err(format!(
+                "error: `RwLock.{method}` expects 0 arguments, found {}",
+                args.len()
+            )));
+        }
+        Some((|| {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let rwlock = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "read" => {
+                    // `tyrus_rwlock_read` already returns a `*mut TyrusPromise`
+                    // synchronously, the same shape `Mutex.lock` returns.
+                    let read = self.declare_libc_fn(
+                        "tyrus_rwlock_read",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(read, &[rwlock.into()], "rwlock.read")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                "write" => {
+                    let write = self.declare_libc_fn(
+                        "tyrus_rwlock_write",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(write, &[rwlock.into()], "rwlock.write")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                "tryRead" => {
+                    // Never waits: hands back `null` or the acquired guard's
+                    // own pointer — the `Optional<RwReadGuard<T>>`
+                    // representation directly, the same way `Mutex.tryLock`
+                    // reuses `T?`'s shape.
+                    let try_read = self.declare_libc_fn(
+                        "tyrus_rwlock_try_read",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(try_read, &[rwlock.into()], "rwlock.try_read")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                _ => {
+                    let try_write = self.declare_libc_fn(
+                        "tyrus_rwlock_try_write",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(try_write, &[rwlock.into()], "rwlock.try_write")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+            }
+        })())
+    }
+
+    pub(super) fn emit_semaphore_instance_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Named(name) = object_type else {
+            return None;
+        };
+        if name != "Semaphore" {
+            return None;
+        }
+        if !matches!(method, "acquire" | "tryAcquire") {
+            return Some(Err(format!("error: unknown Semaphore method `{method}`")));
+        }
+        if !args.is_empty() {
+            return Some(Err(format!(
+                "error: `Semaphore.{method}` expects 0 arguments, found {}",
+                args.len()
+            )));
+        }
+        Some((|| {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let semaphore = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "acquire" => {
+                    // `tyrus_semaphore_acquire` already returns a `*mut
+                    // TyrusPromise` synchronously, the same shape `Mutex.lock`
+                    // returns.
+                    let acquire = self.declare_libc_fn(
+                        "tyrus_semaphore_acquire",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(acquire, &[semaphore.into()], "semaphore.acquire")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                _ => {
+                    // Never waits: hands back `null` or the acquired permit's
+                    // own pointer — the `Optional<SemaphorePermit>`
+                    // representation directly, the same way `Mutex.tryLock`
+                    // reuses `T?`'s shape.
+                    let try_acquire = self.declare_libc_fn(
+                        "tyrus_semaphore_try_acquire",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(try_acquire, &[semaphore.into()], "semaphore.try_acquire")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+            }
+        })())
+    }
+
     pub(super) fn emit_expr(&mut self, expr: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
         if let Some((slot, ty)) = self
             .async_await_values
@@ -1866,6 +2410,60 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Regex) {
                     return self.emit_regex_field_access(object, field);
+                }
+                if let Type::Apply { name, args } = transparent_codegen_type(&object_type) {
+                    if name == "MutexGuard" && args.len() == 1 && field == "value" {
+                        let payload_ty = self.resolve_type(&args[0]);
+                        let guard = self.emit_expr(object)?.into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let storage_fn = self.declare_libc_fn(
+                            "tyrus_mutex_guard_storage",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let storage = self
+                            .builder
+                            .build_call(storage_fn, &[guard.into()], "mutex.guard.storage")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap()
+                            .into_pointer_value();
+                        return self
+                            .builder
+                            .build_load(self.llvm_type(&payload_ty), storage, "mutex.guard.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    if matches!(name.as_str(), "RwReadGuard" | "RwWriteGuard")
+                        && args.len() == 1
+                        && field == "value"
+                    {
+                        let payload_ty = self.resolve_type(&args[0]);
+                        let guard = self.emit_expr(object)?.into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let storage_symbol = if name == "RwReadGuard" {
+                            "tyrus_rwlock_read_guard_storage"
+                        } else {
+                            "tyrus_rwlock_write_guard_storage"
+                        };
+                        let storage_fn = self.declare_libc_fn(
+                            storage_symbol,
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let storage = self
+                            .builder
+                            .build_call(storage_fn, &[guard.into()], "rwlock.guard.storage")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap()
+                            .into_pointer_value();
+                        return self
+                            .builder
+                            .build_load(self.llvm_type(&payload_ty), storage, "rwlock.guard.value")
+                            .map_err(|error| error.to_string());
+                    }
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Map(_, _))
                     && field == "size"
@@ -2429,6 +3027,495 @@ impl<'ctx> Codegen<'ctx> {
                             .try_as_basic_value()
                             .basic()
                             .unwrap());
+                    }
+                    "__tyrus_tasks_spawn" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `spawn` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let task = &args[0];
+                        // Mirrors `resolve_binding_type`'s arrow-fn special case:
+                        // `expr_type_hint` never resolves a bare arrow-fn literal,
+                        // so its signature has to be read off the syntax directly.
+                        let task_type = match task.kind() {
+                            ExprKind::ArrowFn {
+                                params, ret_type, ..
+                            } => self.resolve_type(&Type::Function {
+                                params: params.iter().map(|p| p.ty.clone()).collect(),
+                                ret: Box::new(ret_type.clone()),
+                            }),
+                            _ => self
+                                .expr_type_hint(task)
+                                .map(|ty| self.resolve_type(&ty))
+                                .ok_or_else(|| {
+                                    "error: cannot resolve the type of the task passed to `spawn`"
+                                        .to_string()
+                                })?,
+                        };
+                        let Type::Function { ret: task_ret, .. } = task_type else {
+                            return Err(
+                                "error: `spawn` expects an async function with no parameters"
+                                    .to_string(),
+                            );
+                        };
+                        // Calling an `async` function eagerly schedules it on the
+                        // executor (see `tyrus_async_task_new`/`tyrus_async_task_
+                        // schedule`), so invoking the task closure right here is
+                        // enough to run it concurrently with the caller; `spawn`
+                        // does not need its own runtime symbol, it just forwards
+                        // the `Promise<T>` the closure already returns.
+                        let is_fresh_arrow = matches!(task.kind(), ExprKind::ArrowFn { .. });
+                        let closure = match task.kind() {
+                            ExprKind::ArrowFn {
+                                is_async,
+                                params,
+                                ret_type,
+                                body,
+                                ..
+                            } => self.emit_contextual_arrow_fn(
+                                params,
+                                ret_type,
+                                body,
+                                &[],
+                                &task_ret,
+                                *is_async,
+                                true,
+                            )?,
+                            _ => self.emit_expr_as(
+                                task,
+                                &Type::Function {
+                                    params: Vec::new(),
+                                    ret: task_ret.clone(),
+                                },
+                            )?,
+                        }
+                        .into_struct_value();
+                        // A freshly built arrow literal's environment (if it
+                        // captured anything) exists only for this one call —
+                        // `emit_contextual_arrow_fn` just registered its
+                        // destructor as `pending_closure_drop_fn`. A `task`
+                        // that instead names an existing closure value is not
+                        // ours to free: it may still be referenced elsewhere.
+                        let environment_drop = is_fresh_arrow
+                            .then(|| self.pending_closure_drop_fn.take())
+                            .flatten();
+                        let function = self
+                            .builder
+                            .build_extract_value(closure, 0, "tasks.spawn.function")
+                            .unwrap()
+                            .into_pointer_value();
+                        let environment = self
+                            .builder
+                            .build_extract_value(closure, 1, "tasks.spawn.environment")
+                            .unwrap();
+                        let call = self
+                            .builder
+                            .build_indirect_call(
+                                self.llvm_closure_fn_type(&[], &task_ret),
+                                function,
+                                &[environment.into()],
+                                "tasks.spawn.call",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        let result = call
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or("internal: spawn task lost its returned Promise")?;
+                        if let Some(drop_fn) = environment_drop {
+                            self.builder
+                                .build_call(drop_fn, &[environment.into()], "")
+                                .unwrap();
+                        }
+                        return Ok(result);
+                    }
+                    "__tyrus_tasks_channel" => {
+                        if args.len() > 1 {
+                            return Err(format!(
+                                "error: `channel` expects 0 or 1 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        // `capacity?: usize`: an `Optional` is always a
+                        // pointer (null for `None`), matching how
+                        // `__tyrus_net_resolve`'s own `timeoutMs?: u64`
+                        // already crosses the ABI — necessary here because a
+                        // provided argument can itself be a runtime-absent
+                        // `usize?` value, not just an omitted argument.
+                        let capacity = if let Some(arg) = args.first() {
+                            self.emit_expr_as(arg, &Type::Optional(Box::new(Type::Usize)))?
+                                .into_pointer_value()
+                        } else {
+                            pointer.const_null()
+                        };
+                        let pair_type = self
+                            .context
+                            .struct_type(&[pointer.into(), pointer.into()], false);
+                        let out = self
+                            .builder
+                            .build_alloca(pair_type, "channel.pair")
+                            .map_err(|error| error.to_string())?;
+                        let channel_new = self.declare_libc_fn(
+                            "tyrus_channel_new",
+                            &[pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(channel_new, &[capacity.into(), out.into()], "")
+                            .unwrap();
+                        return Ok(self
+                            .builder
+                            .build_load(pair_type, out, "channel.pair.value")
+                            .map_err(|error| error.to_string())?);
+                    }
+                    "__tyrus_tasks_mutex_new" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let Some(value) = args.first() else {
+                            return Err("error: `Mutex` expects a value argument".to_string());
+                        };
+                        let payload_ty = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| self.expr_type_hint(value))
+                            .ok_or_else(|| {
+                                "error: cannot infer `Mutex` payload type".to_string()
+                            })?;
+                        let emitted = self.emit_expr_as(value, &payload_ty)?;
+                        let emitted = if matches!(transparent_codegen_type(&payload_ty), Type::Str)
+                        {
+                            self.emit_string_clone(
+                                emitted.into_struct_value(),
+                                "mutex.new.string.clone",
+                            )?
+                        } else {
+                            emitted
+                        };
+                        let boxed =
+                            self.heap_alloc(self.llvm_type(&payload_ty), "mutex.new.payload")?;
+                        self.builder
+                            .build_store(boxed, emitted)
+                            .map_err(|error| error.to_string())?;
+                        let drop_symbol = match transparent_codegen_type(&payload_ty) {
+                            Type::Str => "tyrus_drop_async_string",
+                            Type::Array(element) if element.is_copy() => {
+                                "tyrus_drop_async_copy_array"
+                            }
+                            _ if payload_ty.is_copy() => "tyrus_drop_async_box",
+                            _ => {
+                                return Err(format!(
+                                    "error: `Mutex<{payload_ty}>` payload is not supported by native code generation"
+                                ))
+                            }
+                        };
+                        let drop_payload =
+                            self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                        let mutex_new = self.declare_libc_fn(
+                            "tyrus_mutex_new",
+                            &[pointer.into(), pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                mutex_new,
+                                &[
+                                    boxed.into(),
+                                    drop_payload.as_global_value().as_pointer_value().into(),
+                                ],
+                                "mutex.new",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_tasks_rwlock_new" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let Some(value) = args.first() else {
+                            return Err("error: `RwLock` expects a value argument".to_string());
+                        };
+                        let payload_ty = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| self.expr_type_hint(value))
+                            .ok_or_else(|| {
+                                "error: cannot infer `RwLock` payload type".to_string()
+                            })?;
+                        let emitted = self.emit_expr_as(value, &payload_ty)?;
+                        let emitted = if matches!(transparent_codegen_type(&payload_ty), Type::Str)
+                        {
+                            self.emit_string_clone(
+                                emitted.into_struct_value(),
+                                "rwlock.new.string.clone",
+                            )?
+                        } else {
+                            emitted
+                        };
+                        let boxed =
+                            self.heap_alloc(self.llvm_type(&payload_ty), "rwlock.new.payload")?;
+                        self.builder
+                            .build_store(boxed, emitted)
+                            .map_err(|error| error.to_string())?;
+                        let drop_symbol = match transparent_codegen_type(&payload_ty) {
+                            Type::Str => "tyrus_drop_async_string",
+                            Type::Array(element) if element.is_copy() => {
+                                "tyrus_drop_async_copy_array"
+                            }
+                            _ if payload_ty.is_copy() => "tyrus_drop_async_box",
+                            _ => {
+                                return Err(format!(
+                                    "error: `RwLock<{payload_ty}>` payload is not supported by native code generation"
+                                ))
+                            }
+                        };
+                        let drop_payload =
+                            self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                        let rwlock_new = self.declare_libc_fn(
+                            "tyrus_rwlock_new",
+                            &[pointer.into(), pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                rwlock_new,
+                                &[
+                                    boxed.into(),
+                                    drop_payload.as_global_value().as_pointer_value().into(),
+                                ],
+                                "rwlock.new",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_tasks_semaphore_new" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let Some(permits) = args.first() else {
+                            return Err(
+                                "error: `Semaphore` expects a `permits` argument".to_string()
+                            );
+                        };
+                        let permits = self.emit_expr_as(permits, &Type::Usize)?;
+                        let semaphore_new = self.declare_libc_fn(
+                            "tyrus_semaphore_new",
+                            &[self.usize_type().into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(semaphore_new, &[permits.into()], "semaphore.new")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_tasks_joinAll" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let Some(values) = args.first() else {
+                            return Err("error: `joinAll` expects an array".to_string());
+                        };
+                        let payload = type_args.first().cloned().or_else(|| {
+                            let Type::Array(element) = self.expr_type_hint(values)? else {
+                                return None;
+                            };
+                            crate::core::join_handle_payload(&element).cloned()
+                        });
+                        let payload = payload.ok_or_else(|| {
+                            "error: cannot infer `joinAll` payload type".to_string()
+                        })?;
+                        let (element_size, _) = self.type_layout(&payload);
+                        if element_size == 0 {
+                            return Err(format!(
+                                "error: `joinAll` payload `{payload}` has no native size"
+                            ));
+                        }
+                        if !payload.is_copy() && !self.async_owned_value_supported(&payload) {
+                            return Err(format!(
+                                "error: `joinAll` payload `{payload}` is not supported by native code generation"
+                            ));
+                        }
+                        let array = self.emit_expr(values)?.into_struct_value();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "join_all.inputs.data")
+                            .unwrap();
+                        let len = self
+                            .builder
+                            .build_extract_value(array, 1, "join_all.inputs.len")
+                            .unwrap();
+                        let drop_array = self.emit_promise_all_array_drop(&payload)?;
+                        let combinator = self.declare_libc_fn(
+                            "tyrus_promise_all_typed",
+                            &[
+                                pointer.into(),
+                                self.usize_type().into(),
+                                self.usize_type().into(),
+                                pointer.into(),
+                            ],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                combinator,
+                                &[
+                                    data.into(),
+                                    len.into(),
+                                    self.usize_type()
+                                        .const_int(element_size as u64, false)
+                                        .into(),
+                                    drop_array.as_global_value().as_pointer_value().into(),
+                                ],
+                                "tasks.join_all",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        if let ExprKind::ArrayLit(elements) = values.kind() {
+                            let promise_free =
+                                self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+                            for (index, element) in elements.iter().enumerate() {
+                                let is_owned_ident = matches!(element.kind(), ExprKind::Ident(_))
+                                    && self
+                                        .expr_type_hint(element)
+                                        .map(|ty| self.resolve_type(&ty))
+                                        .is_some_and(|ty| {
+                                            matches!(
+                                                transparent_codegen_type(&ty),
+                                                Type::Apply { name, args }
+                                                    if name == "JoinHandle" && args.len() == 1
+                                            )
+                                        });
+                                if !self.owned_join_handle_expression(element) && !is_owned_ident {
+                                    continue;
+                                }
+                                let element_pointer = unsafe {
+                                    self.builder
+                                        .build_gep(
+                                            pointer,
+                                            data.into_pointer_value(),
+                                            &[self.usize_type().const_int(index as u64, false)],
+                                            "join_all.input.owned",
+                                        )
+                                        .unwrap()
+                                };
+                                let promise = self
+                                    .builder
+                                    .build_load(pointer, element_pointer, "join_all.input.release")
+                                    .unwrap();
+                                self.builder
+                                    .build_call(promise_free, &[promise.into()], "")
+                                    .unwrap();
+                            }
+                            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                            self.builder.build_call(free, &[data.into()], "").unwrap();
+                        }
+                        return Ok(result);
+                    }
+                    "__tyrus_tasks_race" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let Some(values) = args.first() else {
+                            return Err("error: `race` expects an array".to_string());
+                        };
+                        let array = self.emit_expr(values)?.into_struct_value();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "tasks.race.inputs.data")
+                            .unwrap();
+                        let len = self
+                            .builder
+                            .build_extract_value(array, 1, "tasks.race.inputs.len")
+                            .unwrap();
+                        let combinator = self.declare_libc_fn(
+                            "tyrus_tasks_race",
+                            &[pointer.into(), self.usize_type().into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(combinator, &[data.into(), len.into()], "tasks.race")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        if let ExprKind::ArrayLit(elements) = values.kind() {
+                            let promise_free =
+                                self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+                            for (index, element) in elements.iter().enumerate() {
+                                let is_owned_ident = matches!(element.kind(), ExprKind::Ident(_))
+                                    && self
+                                        .expr_type_hint(element)
+                                        .map(|ty| self.resolve_type(&ty))
+                                        .is_some_and(|ty| {
+                                            matches!(
+                                                transparent_codegen_type(&ty),
+                                                Type::Apply { name, args }
+                                                    if name == "JoinHandle" && args.len() == 1
+                                            )
+                                        });
+                                if !self.owned_join_handle_expression(element) && !is_owned_ident {
+                                    continue;
+                                }
+                                let element_pointer = unsafe {
+                                    self.builder
+                                        .build_gep(
+                                            pointer,
+                                            data.into_pointer_value(),
+                                            &[self.usize_type().const_int(index as u64, false)],
+                                            "tasks.race.input.owned",
+                                        )
+                                        .unwrap()
+                                };
+                                let promise = self
+                                    .builder
+                                    .build_load(
+                                        pointer,
+                                        element_pointer,
+                                        "tasks.race.input.release",
+                                    )
+                                    .unwrap();
+                                self.builder
+                                    .build_call(promise_free, &[promise.into()], "")
+                                    .unwrap();
+                            }
+                            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                            self.builder.build_call(free, &[data.into()], "").unwrap();
+                        }
+                        return Ok(result);
+                    }
+                    "__tyrus_tasks_timeout" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `timeout` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let ms = self.emit_expr_as(&args[0], &Type::U64)?;
+                        let task = self.emit_expr(&args[1])?;
+                        let combinator = self.declare_libc_fn(
+                            "tyrus_tasks_timeout",
+                            &[self.context.i64_type().into(), pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(combinator, &[ms.into(), task.into()], "tasks.timeout")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        if self.owned_promise_expression(&args[1]) {
+                            let free =
+                                self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+                            self.builder.build_call(free, &[task.into()], "").unwrap();
+                        }
+                        return Ok(result);
                     }
                     "__tyrus_net_resolve" => {
                         if !(args.len() == 1 || args.len() == 2) {
@@ -8826,6 +9913,26 @@ impl<'ctx> Codegen<'ctx> {
         Ok(Some(self.context.i32_type().const_zero().into()))
     }
 
+    /// `panic(message)`, recognized only as a bare statement (see
+    /// `check_panic_statement` in the type checker and `StmtKind::Expr` in
+    /// `statements.rs` for why). Unconditionally reports `message` on stderr
+    /// and aborts through `tyrus_panic_user`, then terminates the current
+    /// block with `unreachable` — mirrors the `tyrus_panic_validation` call
+    /// site in `validators.rs`, the closest existing precedent for aborting
+    /// on a dynamic (non-`'static`) message.
+    pub(super) fn emit_panic_builtin(&mut self, args: &[Expr]) -> Result<(), String> {
+        let message = args
+            .first()
+            .ok_or_else(|| "error: `panic` expects 1 argument, found 0".to_string())?;
+        let message = self.emit_expr_as(message, &Type::Str)?.into_struct_value();
+        let panic_fn = self.declare_libc_fn("tyrus_panic_user", &[self.string_abi_type()], None);
+        self.builder
+            .build_call(panic_fn, &[message.into()], "")
+            .unwrap();
+        self.builder.build_unreachable().unwrap();
+        Ok(())
+    }
+
     /// `assertThrows(fn)` and `assertThrows(fn, expectedMessage)`.
     ///
     /// Lowered as a real `try`/`catch` over a call to `fn`, so it reuses the
@@ -11526,7 +12633,10 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::BoolLit(_) | ExprKind::Not(_) => Some(Type::Bool),
             ExprKind::Typeof(_) => Some(Type::Str),
             ExprKind::FnCall {
-                callee, type_args, ..
+                callee,
+                type_args,
+                args,
+                ..
             } => crate::cli::cli_prompt_return_type(callee)
                 .or_else(|| (callee == tyrus_core::tasks::CANCEL_TARGET).then_some(Type::Bool))
                 .or_else(|| (callee == "__tyrus_net_supportsIcmp").then_some(Type::Bool))
@@ -11535,6 +12645,150 @@ impl<'ctx> Codegen<'ctx> {
                         name: "Promise".to_string(),
                         args: vec![Type::Void],
                     })
+                })
+                .or_else(|| {
+                    (callee == tyrus_core::tasks::SPAWN_TARGET)
+                        .then(|| args.first())
+                        .flatten()
+                        .and_then(|task| match task.kind() {
+                            ExprKind::ArrowFn {
+                                params, ret_type, ..
+                            } => Some(self.resolve_type(&Type::Function {
+                                params: params.iter().map(|p| p.ty.clone()).collect(),
+                                ret: Box::new(ret_type.clone()),
+                            })),
+                            _ => self
+                                .expr_type_hint(task)
+                                .map(|task_ty| self.resolve_type(&task_ty)),
+                        })
+                        .and_then(|task_ty| match task_ty {
+                            Type::Function { ret, .. } => {
+                                crate::core::promise_payload_type(&ret).cloned()
+                            }
+                            _ => None,
+                        })
+                        .map(|payload| Type::Apply {
+                            name: "JoinHandle".to_string(),
+                            args: vec![payload],
+                        })
+                })
+                .or_else(|| {
+                    // `channel<T>` always needs an explicit type argument —
+                    // its only parameter (`capacity?: usize`) never mentions
+                    // `T`, so there is nothing to infer it from the way
+                    // `spawn`'s task argument lets `spawn` infer its own `T`.
+                    (callee == tyrus_core::tasks::CHANNEL_TARGET)
+                        .then(|| type_args.first())
+                        .flatten()
+                        .map(|payload| {
+                            Type::Tuple(vec![
+                                Type::Apply {
+                                    name: "Sender".to_string(),
+                                    args: vec![payload.clone()],
+                                },
+                                Type::Apply {
+                                    name: "Receiver".to_string(),
+                                    args: vec![payload.clone()],
+                                },
+                            ])
+                        })
+                })
+                .or_else(|| {
+                    (callee == tyrus_core::tasks::JOIN_ALL_TARGET)
+                        .then(|| {
+                            type_args.first().cloned().or_else(|| {
+                                args.first()
+                                    .and_then(|handles| self.expr_type_hint(handles))
+                                    .and_then(|iterable| {
+                                        match transparent_codegen_type(&iterable) {
+                                            Type::Array(element) => {
+                                                crate::core::join_handle_payload(element).cloned()
+                                            }
+                                            _ => None,
+                                        }
+                                    })
+                            })
+                        })
+                        .flatten()
+                        .map(|payload| Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![Type::Array(Box::new(payload))],
+                        })
+                })
+                .or_else(|| {
+                    (callee == tyrus_core::tasks::RACE_TARGET)
+                        .then(|| {
+                            type_args.first().cloned().or_else(|| {
+                                args.first()
+                                    .and_then(|handles| self.expr_type_hint(handles))
+                                    .and_then(|iterable| {
+                                        match transparent_codegen_type(&iterable) {
+                                            Type::Array(element) => {
+                                                crate::core::join_handle_payload(element).cloned()
+                                            }
+                                            _ => None,
+                                        }
+                                    })
+                            })
+                        })
+                        .flatten()
+                        .map(|payload| Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![payload],
+                        })
+                })
+                .or_else(|| {
+                    (callee == tyrus_core::tasks::TIMEOUT_TARGET)
+                        .then(|| {
+                            type_args.first().cloned().or_else(|| {
+                                args.get(1)
+                                    .and_then(|task| self.expr_type_hint(task))
+                                    .and_then(|promise| {
+                                        crate::core::promise_payload_type(transparent_codegen_type(
+                                            &promise,
+                                        ))
+                                        .cloned()
+                                    })
+                            })
+                        })
+                        .flatten()
+                        .map(|payload| Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![payload],
+                        })
+                })
+                .or_else(|| {
+                    (callee == tyrus_core::tasks::MUTEX_TARGET)
+                        .then(|| {
+                            type_args.first().cloned().or_else(|| {
+                                args.first().and_then(|value| self.expr_type_hint(value))
+                            })
+                        })
+                        .flatten()
+                        .map(|payload| Type::Apply {
+                            name: "Mutex".to_string(),
+                            args: vec![payload],
+                        })
+                })
+                .or_else(|| {
+                    (callee == tyrus_core::tasks::RWLOCK_TARGET)
+                        .then(|| {
+                            type_args.first().cloned().or_else(|| {
+                                args.first().and_then(|value| self.expr_type_hint(value))
+                            })
+                        })
+                        .flatten()
+                        .map(|payload| Type::Apply {
+                            name: "RwLock".to_string(),
+                            args: vec![payload],
+                        })
+                })
+                .or_else(|| {
+                    // `Semaphore` protects no value of its own, so unlike
+                    // `Mutex`/`RwLock` above there is no payload type to
+                    // infer from an argument or type argument.
+                    (callee == tyrus_core::tasks::SEMAPHORE_TARGET)
+                        .then_some(Type::Named("Semaphore".to_string()))
                 })
                 .or_else(|| self.algorithm_constructor_type(callee, type_args))
                 // Every other `tyrus:algorithm` builtin answers with its
@@ -12379,6 +13633,83 @@ impl<'ctx> Codegen<'ctx> {
                         };
                         return result;
                     }
+                    if name == "JoinHandle" && promise_args.len() == 1 && method == "join" {
+                        return Some(Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![promise_args[0].clone()],
+                        });
+                    }
+                    if name == "Sender" && promise_args.len() == 1 {
+                        return match method.as_str() {
+                            "send" => Some(Type::Apply {
+                                name: "Promise".to_string(),
+                                args: vec![Type::Void],
+                            }),
+                            "trySend" => Some(Type::Bool),
+                            _ => None,
+                        };
+                    }
+                    if name == "Receiver" && promise_args.len() == 1 {
+                        let payload = promise_args[0].clone();
+                        return match method.as_str() {
+                            "recv" => Some(Type::Apply {
+                                name: "Promise".to_string(),
+                                args: vec![Type::Optional(Box::new(payload))],
+                            }),
+                            "tryRecv" => Some(Type::Optional(Box::new(payload))),
+                            "close" => Some(Type::Void),
+                            _ => None,
+                        };
+                    }
+                    if name == "Mutex" && promise_args.len() == 1 {
+                        let guard = Type::Apply {
+                            name: "MutexGuard".to_string(),
+                            args: vec![promise_args[0].clone()],
+                        };
+                        return match method.as_str() {
+                            "lock" => Some(Type::Apply {
+                                name: "Promise".to_string(),
+                                args: vec![guard],
+                            }),
+                            "tryLock" => Some(Type::Optional(Box::new(guard))),
+                            _ => None,
+                        };
+                    }
+                    if name == "RwLock" && promise_args.len() == 1 {
+                        let read_guard = Type::Apply {
+                            name: "RwReadGuard".to_string(),
+                            args: vec![promise_args[0].clone()],
+                        };
+                        let write_guard = Type::Apply {
+                            name: "RwWriteGuard".to_string(),
+                            args: vec![promise_args[0].clone()],
+                        };
+                        return match method.as_str() {
+                            "read" => Some(Type::Apply {
+                                name: "Promise".to_string(),
+                                args: vec![read_guard],
+                            }),
+                            "write" => Some(Type::Apply {
+                                name: "Promise".to_string(),
+                                args: vec![write_guard],
+                            }),
+                            "tryRead" => Some(Type::Optional(Box::new(read_guard))),
+                            "tryWrite" => Some(Type::Optional(Box::new(write_guard))),
+                            _ => None,
+                        };
+                    }
+                }
+                if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "Semaphore")
+                {
+                    let permit = Type::Named("SemaphorePermit".to_string());
+                    return match method.as_str() {
+                        "acquire" => Some(Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![permit],
+                        }),
+                        "tryAcquire" => Some(Type::Optional(Box::new(permit))),
+                        _ => None,
+                    };
                 }
                 // A native `tyrus:algorithm` type answers its methods through the
                 // interface field list, so the codegen never needs a per-method
@@ -13432,6 +14763,46 @@ impl<'ctx> Codegen<'ctx> {
     /// to the storage slot so a field can be mutated in place. Structs store
     /// their fields inline (nested objects GEP directly); arrays hold a heap
     /// buffer that is loaded before indexing.
+    fn emit_place_ptr_object_field(
+        &mut self,
+        object: &Expr,
+        field: &str,
+    ) -> Result<(PointerValue<'ctx>, Type), String> {
+        let (base_ptr, base_ty) = self.emit_place_ptr(object)?;
+        let resolved = transparent_codegen_type(&base_ty).clone();
+        let (index, field_ty) = match &resolved {
+            Type::Named(name) => {
+                let fields = self
+                    .interfaces
+                    .get(name)
+                    .ok_or_else(|| format!("error: unknown type `{name}` for field assignment"))?;
+                let index = fields
+                    .iter()
+                    .position(|candidate| candidate.name == *field)
+                    .ok_or_else(|| format!("error: interface `{name}` has no field `{field}`"))?;
+                (index, field_storage_type(&fields[index]))
+            }
+            Type::Object(fields) => {
+                let index = fields
+                    .iter()
+                    .position(|candidate| candidate.name == *field)
+                    .ok_or_else(|| format!("error: object has no field `{field}`"))?;
+                (index, field_storage_type(&fields[index]))
+            }
+            other => {
+                return Err(format!(
+                    "error: cannot assign to field `{field}` of `{other}`"
+                ));
+            }
+        };
+        let struct_ty = self.llvm_type(&resolved).into_struct_type();
+        let field_ptr = self
+            .builder
+            .build_struct_gep(struct_ty, base_ptr, index as u32, field)
+            .unwrap();
+        Ok((field_ptr, field_ty))
+    }
+
     pub(super) fn emit_place_ptr(
         &mut self,
         expr: &Expr,
@@ -13440,41 +14811,64 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::Ident(name) => self
                 .load_var(name)
                 .ok_or_else(|| format!("internal: `{name}` not in codegen scope")),
+            ExprKind::FieldAccess { object, field } if field == "value" => {
+                let object_type = self.expr_type_hint(object).map(|ty| self.resolve_type(&ty));
+                if let Some(Type::Apply { name, args }) = object_type {
+                    if name == "MutexGuard" && args.len() == 1 {
+                        // `guard.value` has no backing struct: it reads and
+                        // writes straight through to the storage the guard's
+                        // `Mutex<T>` owns, via a runtime accessor rather than
+                        // a GEP into a real field. Handling it here — instead
+                        // of only in `emit_expr`'s read path — is what lets
+                        // both reads and writes (including compound
+                        // assignment, which re-evaluates the field as a
+                        // place) reach the same storage pointer.
+                        let payload_ty = self.resolve_type(&args[0]);
+                        let guard = self.emit_expr(object)?.into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let storage_fn = self.declare_libc_fn(
+                            "tyrus_mutex_guard_storage",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let storage = self
+                            .builder
+                            .build_call(storage_fn, &[guard.into()], "mutex.guard.storage")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap()
+                            .into_pointer_value();
+                        return Ok((storage, payload_ty));
+                    }
+                    // Only `RwWriteGuard<T>.value` reaches here as a place —
+                    // `RwReadGuard<T>.value` is read-only and the type
+                    // checker's `field_is_readonly` already rejects any
+                    // assignment through it before codegen sees this.
+                    if name == "RwWriteGuard" && args.len() == 1 {
+                        let payload_ty = self.resolve_type(&args[0]);
+                        let guard = self.emit_expr(object)?.into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let storage_fn = self.declare_libc_fn(
+                            "tyrus_rwlock_write_guard_storage",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let storage = self
+                            .builder
+                            .build_call(storage_fn, &[guard.into()], "rwlock.write_guard.storage")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap()
+                            .into_pointer_value();
+                        return Ok((storage, payload_ty));
+                    }
+                }
+                self.emit_place_ptr_object_field(object, field)
+            }
             ExprKind::FieldAccess { object, field } => {
-                let (base_ptr, base_ty) = self.emit_place_ptr(object)?;
-                let resolved = transparent_codegen_type(&base_ty).clone();
-                let (index, field_ty) = match &resolved {
-                    Type::Named(name) => {
-                        let fields = self.interfaces.get(name).ok_or_else(|| {
-                            format!("error: unknown type `{name}` for field assignment")
-                        })?;
-                        let index = fields
-                            .iter()
-                            .position(|candidate| candidate.name == *field)
-                            .ok_or_else(|| {
-                                format!("error: interface `{name}` has no field `{field}`")
-                            })?;
-                        (index, field_storage_type(&fields[index]))
-                    }
-                    Type::Object(fields) => {
-                        let index = fields
-                            .iter()
-                            .position(|candidate| candidate.name == *field)
-                            .ok_or_else(|| format!("error: object has no field `{field}`"))?;
-                        (index, field_storage_type(&fields[index]))
-                    }
-                    other => {
-                        return Err(format!(
-                            "error: cannot assign to field `{field}` of `{other}`"
-                        ));
-                    }
-                };
-                let struct_ty = self.llvm_type(&resolved).into_struct_type();
-                let field_ptr = self
-                    .builder
-                    .build_struct_gep(struct_ty, base_ptr, index as u32, field)
-                    .unwrap();
-                Ok((field_ptr, field_ty))
+                self.emit_place_ptr_object_field(object, field)
             }
             ExprKind::IndexAccess { object, index } => {
                 let (base_ptr, base_ty) = self.emit_place_ptr(object)?;

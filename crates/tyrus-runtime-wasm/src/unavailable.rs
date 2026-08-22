@@ -1015,3 +1015,495 @@ pub extern "C" fn tyrus_tasks_sleep(milliseconds: u64) -> *mut TyrusPromise {
         )
     }
 }
+
+/// `channel<T>`'s `Sender<T>`/`Receiver<T>` handles: never constructed here,
+/// since every channel function below is unavailable in the sandbox. These
+/// exist purely so the stub signatures below type-check against the same
+/// shape codegen declares for the native runtime (see `channel.rs` in
+/// `tyrus-runtime`, which this crate does not share via `#[path]` — a
+/// channel needs the same real OS thread pool `tyrus_async_task_new`/
+/// `tyrus_tasks_sleep` above do, so there is no working implementation to
+/// share in the first place).
+pub struct TyrusChannelSender {
+    _private: (),
+}
+pub struct TyrusChannelReceiver {
+    _private: (),
+}
+#[repr(C)]
+pub struct TyrusChannelPair {
+    pub sender: *const TyrusChannelSender,
+    pub receiver: *const TyrusChannelReceiver,
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_new(_capacity: *const usize, _out: *mut TyrusChannelPair) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `channel` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_sender_retain(
+    _sender: *const TyrusChannelSender,
+) -> *const TyrusChannelSender {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Sender` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_sender_free(_sender: *const TyrusChannelSender) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Sender` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_receiver_retain(
+    _receiver: *const TyrusChannelReceiver,
+) -> *const TyrusChannelReceiver {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Receiver` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_receiver_free(_receiver: *const TyrusChannelReceiver) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Receiver` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_send(
+    _sender: *const TyrusChannelSender,
+    _value: *mut c_void,
+    _drop_value: TyrusPromiseDrop,
+) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `send` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_try_send(
+    _sender: *const TyrusChannelSender,
+    _value: *mut c_void,
+    _drop_value: TyrusPromiseDrop,
+) -> i32 {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `trySend` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_recv(
+    _receiver: *const TyrusChannelReceiver,
+) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `recv` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_try_recv(
+    _receiver: *const TyrusChannelReceiver,
+) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `tryRecv` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_channel_close(_receiver: *const TyrusChannelReceiver) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `close` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// `Mutex<T>`'s `MutexGuard<T>` handle: never constructed here, for the same
+/// reason `TyrusChannelSender`/`TyrusChannelReceiver` above are not — see
+/// their own doc comment.
+pub struct TyrusMutex {
+    _private: (),
+}
+pub struct TyrusMutexGuard {
+    _private: (),
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_mutex_new(
+    _value: *mut c_void,
+    _drop_value: TyrusPromiseDrop,
+) -> *const TyrusMutex {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Mutex` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_mutex_retain(_mutex: *const TyrusMutex) -> *const TyrusMutex {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Mutex` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_mutex_free(_mutex: *const TyrusMutex) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Mutex` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_mutex_lock(_mutex: *const TyrusMutex) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `lock` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_mutex_try_lock(_mutex: *const TyrusMutex) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `tryLock` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_mutex_guard_storage(_guard: *const TyrusMutexGuard) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `MutexGuard` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_mutex_guard_unlock(_guard: *mut TyrusMutexGuard) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `MutexGuard` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// `RwLock<T>`'s `RwReadGuard<T>`/`RwWriteGuard<T>` handles: never
+/// constructed here, for the same reason `TyrusMutex`/`TyrusMutexGuard`
+/// above are not.
+pub struct TyrusRwLock {
+    _private: (),
+}
+pub struct TyrusRwLockReadGuard {
+    _private: (),
+}
+pub struct TyrusRwLockWriteGuard {
+    _private: (),
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_new(
+    _value: *mut c_void,
+    _drop_value: TyrusPromiseDrop,
+) -> *const TyrusRwLock {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `RwLock` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_retain(_rwlock: *const TyrusRwLock) -> *const TyrusRwLock {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `RwLock` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_free(_rwlock: *const TyrusRwLock) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `RwLock` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_read(_rwlock: *const TyrusRwLock) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `read` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_write(_rwlock: *const TyrusRwLock) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `write` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_try_read(_rwlock: *const TyrusRwLock) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `tryRead` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_try_write(_rwlock: *const TyrusRwLock) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `tryWrite` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_read_guard_storage(
+    _guard: *const TyrusRwLockReadGuard,
+) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `RwReadGuard` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_write_guard_storage(
+    _guard: *const TyrusRwLockWriteGuard,
+) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `RwWriteGuard` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_read_guard_unlock(_guard: *mut TyrusRwLockReadGuard) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `RwReadGuard` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_write_guard_unlock(_guard: *mut TyrusRwLockWriteGuard) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `RwWriteGuard` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// `Semaphore`'s `SemaphorePermit` handle: never constructed here, for the
+/// same reason `TyrusMutex`/`TyrusMutexGuard` above are not.
+pub struct TyrusSemaphore {
+    _private: (),
+}
+pub struct TyrusSemaphorePermit {
+    _private: (),
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_semaphore_new(_permits: usize) -> *const TyrusSemaphore {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Semaphore` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_semaphore_retain(
+    _semaphore: *const TyrusSemaphore,
+) -> *const TyrusSemaphore {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Semaphore` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_semaphore_free(_semaphore: *const TyrusSemaphore) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Semaphore` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_semaphore_acquire(
+    _semaphore: *const TyrusSemaphore,
+) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `acquire` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_semaphore_try_acquire(
+    _semaphore: *const TyrusSemaphore,
+) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `tryAcquire` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_semaphore_permit_release(_permit: *mut TyrusSemaphorePermit) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `SemaphorePermit` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}

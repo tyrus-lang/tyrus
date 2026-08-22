@@ -1041,3 +1041,22 @@ pub unsafe extern "C" fn longjmp(_buf: *mut c_void, _val: i32) {
     #[cfg(not(target_arch = "wasm32"))]
     std::process::abort();
 }
+
+// ── Asynchronous runtime configuration ────────────────────────────────────
+//
+// The sandbox runs the program on a single browser thread, so there is no
+// worker pool to size and no executor to shut down. Both calls are emitted
+// unconditionally by codegen, so they exist here as no-ops rather than as
+// unavailable stubs: a program that never spawns anything must not be told it
+// used something the sandbox cannot provide.
+
+#[no_mangle]
+pub extern "C" fn tyrus_runtime_configure_worker_threads(_threads: u64) {}
+
+#[no_mangle]
+pub extern "C" fn tyrus_runtime_pending_tasks() -> u64 {
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn tyrus_runtime_shutdown() {}

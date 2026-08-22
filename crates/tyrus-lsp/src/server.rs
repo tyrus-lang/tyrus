@@ -505,7 +505,10 @@ impl LanguageServer for Backend {
         else {
             return Ok(None);
         };
-        let Some(signature) = self.call_signature(&uri, &analysis, &call.callee).await else {
+        let Some(signature) = self
+            .call_signature_with_receiver(&uri, &analysis, &call.callee, call.receiver.as_deref())
+            .await
+        else {
             return Ok(None);
         };
         let names = signature.parameters;
@@ -882,6 +885,10 @@ impl LanguageServer for Backend {
             }
             if diagnostic_code_is(&diagnostic, "async-await-outside-async") {
                 push_add_async_code_action(&mut actions, &uri, &source, &diagnostic);
+                continue;
+            }
+            if diagnostic_code_is(&diagnostic, "tasks-await-spawn-immediately") {
+                push_call_task_directly_code_action(&mut actions, &uri, &source, &diagnostic);
                 continue;
             }
             if diagnostic_code_is(&diagnostic, tyrus_core::comptime::INVALID_TARGET)
@@ -1721,6 +1728,66 @@ pub(super) fn global_builtin_hover_at(
             None,
         ),
     ))
+}
+
+/// `await spawn(<task>)` → `await <task>()`.
+///
+/// Only the direct form is fixed. `await spawn(...).join()` is reported by the
+/// same diagnostic, but its fix is to store the handle, do other work, then
+/// join — which work goes between them is the author's decision, and a Quick
+/// Fix that guessed would be rewriting the program rather than correcting it.
+///
+/// The diagnostic's range covers the whole `spawn(...)` call, so the argument
+/// is read straight out of the source between the call's own parentheses. An
+/// argument written as a function literal is parenthesised before being
+/// called, which is what makes the result parse; a plain name reads better
+/// without.
+pub(super) fn push_call_task_directly_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    if !diagnostic
+        .message
+        .contains("awaiting `spawn(...)` directly")
+    {
+        return;
+    }
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    let end = position_to_byte_offset(source, diagnostic.range.end);
+    let Some(call) = source.get(start..end) else {
+        return;
+    };
+    let call = call.trim_end();
+    let (Some(open), true) = (call.find('('), call.ends_with(')')) else {
+        return;
+    };
+    let task = call[open + 1..call.len() - 1].trim();
+    if task.is_empty() {
+        return;
+    }
+    let replacement = if task.starts_with('(') || task.starts_with("async") {
+        format!("({task})()")
+    } else {
+        format!("{task}()")
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: "Call the task directly instead of spawning it".to_string(),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: diagnostic.range,
+                    new_text: replacement,
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        ..CodeAction::default()
+    }));
 }
 
 pub(super) fn push_add_async_code_action(

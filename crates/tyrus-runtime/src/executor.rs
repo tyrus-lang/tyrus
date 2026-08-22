@@ -6,7 +6,7 @@ use crate::{
     TYRUS_PROMISE_FULFILLED,
 };
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use tokio::runtime::{Builder, Runtime};
 use tyrus_string::TyrusString;
@@ -20,16 +20,134 @@ const TASK_POLLING: u8 = 2;
 const TASK_NOTIFIED: u8 = 3;
 const TASK_COMPLETE: u8 = 4;
 
+/// Environment variable that overrides the worker-thread count baked into the
+/// program by `runtime.workerThreads`.
+pub const WORKER_THREADS_ENV: &str = "TYRUS_WORKER_THREADS";
+
+/// Environment variable that asks the runtime to report, at shutdown, how many
+/// tasks were still pending when `main` finished.
+pub const REPORT_PENDING_TASKS_ENV: &str = "TYRUS_REPORT_PENDING_TASKS";
+
 static EXECUTOR: OnceLock<Runtime> = OnceLock::new();
+
+/// Worker-thread count read from `runtime.workerThreads` and baked into the
+/// program by the compiler. Zero means "the project did not configure one".
+static CONFIGURED_WORKER_THREADS: AtomicUsize = AtomicUsize::new(0);
+
+/// Tasks created but not yet completed. Read at shutdown to report work the
+/// program abandoned by finishing `main` while it was still pending.
+static LIVE_TASKS: AtomicUsize = AtomicUsize::new(0);
+
+/// Configure how many worker threads the asynchronous runtime may use.
+///
+/// Emitted at the start of `main` from the project's `runtime.workerThreads`.
+/// It has no effect once the executor has started, which cannot happen before
+/// `main` runs, and the `TYRUS_WORKER_THREADS` environment variable still wins
+/// over it: a deployment must be able to shrink a program to the machine it
+/// actually landed on without rebuilding it.
+#[no_mangle]
+pub extern "C" fn tyrus_runtime_configure_worker_threads(threads: u64) {
+    CONFIGURED_WORKER_THREADS.store(threads as usize, Ordering::Relaxed);
+}
+
+/// Logical CPUs visible to this process, or 1 when the platform cannot say.
+fn detected_parallelism() -> usize {
+    std::thread::available_parallelism()
+        .map(|value| value.get())
+        .unwrap_or(1)
+}
+
+/// Resolve the worker-thread count, in precedence order: the
+/// `TYRUS_WORKER_THREADS` environment variable, then the project's
+/// `runtime.workerThreads`, then the number of logical CPUs.
+///
+/// A value well above the detected capacity is honoured but reported on
+/// stderr: oversubscribing the machine is a legitimate (if rare) choice for
+/// blocking-heavy workloads, so this is a warning about a likely mistake, not
+/// a policy the runtime enforces.
+fn resolve_worker_threads() -> usize {
+    let detected = detected_parallelism();
+    let (requested, source) = match std::env::var(WORKER_THREADS_ENV) {
+        Ok(raw) => match raw.trim().parse::<usize>() {
+            Ok(0) | Err(_) => {
+                eprintln!(
+                    "tyrus runtime warning: ignoring {WORKER_THREADS_ENV}={raw:?}, which is not a positive integer; using {detected} worker threads"
+                );
+                return detected;
+            }
+            Ok(threads) => (threads, WORKER_THREADS_ENV),
+        },
+        Err(_) => match CONFIGURED_WORKER_THREADS.load(Ordering::Relaxed) {
+            0 => return detected,
+            threads => (threads, "runtime.workerThreads"),
+        },
+    };
+
+    if requested > detected * 2 {
+        eprintln!(
+            "tyrus runtime warning: {source} requests {requested} worker threads, but only {detected} logical CPUs were detected"
+        );
+    }
+    requested
+}
 
 pub(crate) fn executor() -> &'static Runtime {
     EXECUTOR.get_or_init(|| {
         Builder::new_multi_thread()
+            .worker_threads(resolve_worker_threads())
             .enable_all()
             .thread_name("tyrus-async")
             .build()
             .unwrap_or_else(|error| panic!("failed to initialize tyrus async runtime: {error}"))
     })
+}
+
+/// Asynchronous tasks that were created and never completed.
+#[no_mangle]
+pub extern "C" fn tyrus_runtime_pending_tasks() -> u64 {
+    LIVE_TASKS.load(Ordering::Acquire) as u64
+}
+
+/// Shut the asynchronous runtime down once `main` has settled.
+///
+/// The program's lifetime is `main`'s: when `main`'s Promise settles, every
+/// task still pending is cancelled rather than awaited. A task that outlives
+/// the function that started it is only reachable through its `JoinHandle`, so
+/// the way to keep one alive is to `await handle.join()` before returning —
+/// there is no detached-task lifetime beyond `main`.
+///
+/// The count of what was left pending is reported only when
+/// `TYRUS_REPORT_PENDING_TASKS` asks for it. It is deliberately not a default
+/// warning: `race` and `timeout` cancel the tasks they did not pick, so a
+/// program using them correctly ends with pending tasks by design, and a
+/// warning that fires on correct programs is one people learn to ignore. As an
+/// opt-in it stays useful for the case it was built for — finding the task
+/// that silently never ran because its `join` was forgotten.
+#[no_mangle]
+pub extern "C" fn tyrus_runtime_shutdown() {
+    if !reports_pending_tasks() {
+        return;
+    }
+    // `block_on` returns the moment `main`'s Promise settles, which happens
+    // inside the poll that is about to mark its own task complete. Without a
+    // short grace period that harmless tail would be reported as abandoned
+    // work on every program that ends normally.
+    let mut pending = LIVE_TASKS.load(Ordering::Acquire);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(5);
+    while pending > 0 && std::time::Instant::now() < deadline {
+        std::thread::yield_now();
+        pending = LIVE_TASKS.load(Ordering::Acquire);
+    }
+    if pending > 0 {
+        let plural = if pending == 1 { "task" } else { "tasks" };
+        eprintln!(
+            "tyrus runtime: {pending} asynchronous {plural} still pending when `main` finished; cancelled without completing"
+        );
+    }
+}
+
+fn reports_pending_tasks() -> bool {
+    std::env::var(REPORT_PENDING_TASKS_ENV).is_ok_and(|value| matches!(value.trim(), "1" | "true"))
 }
 
 pub(crate) fn schedule_runtime_callback(
@@ -56,6 +174,12 @@ unsafe impl Sync for TyrusAsyncTask {}
 
 impl Drop for TyrusAsyncTask {
     fn drop(&mut self) {
+        // A task released before it ever reported `TYRUS_ASYNC_READY` is gone,
+        // not pending: nothing can poll it again, so it must leave the live
+        // count here instead of being reported as abandoned work at shutdown.
+        if self.state.swap(TASK_COMPLETE, Ordering::AcqRel) != TASK_COMPLETE {
+            LIVE_TASKS.fetch_sub(1, Ordering::AcqRel);
+        }
         unsafe {
             if let Some(drop_frame) = self.drop_frame {
                 drop_frame(self.frame);
@@ -81,7 +205,9 @@ fn enqueue(task: *mut TyrusAsyncTask) {
         task.state.store(TASK_POLLING, Ordering::Release);
         let status = unsafe { (task.poll)(task.frame, task.result, task_ptr) };
         if status == TYRUS_ASYNC_READY {
-            task.state.store(TASK_COMPLETE, Ordering::Release);
+            if task.state.swap(TASK_COMPLETE, Ordering::AcqRel) != TASK_COMPLETE {
+                LIVE_TASKS.fetch_sub(1, Ordering::AcqRel);
+            }
         } else {
             let previous = task.state.swap(TASK_IDLE, Ordering::AcqRel);
             if previous == TASK_NOTIFIED {
@@ -141,6 +267,7 @@ pub unsafe extern "C" fn tyrus_async_task_new(
     result: *mut TyrusPromise,
 ) -> *mut TyrusAsyncTask {
     tyrus_promise_retain(result);
+    LIVE_TASKS.fetch_add(1, Ordering::AcqRel);
     Arc::into_raw(Arc::new(TyrusAsyncTask {
         poll,
         drop_frame,
