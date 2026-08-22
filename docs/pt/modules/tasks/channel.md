@@ -16,3 +16,5 @@ Payloads de canal ficam restritos ao mesmo subconjunto que a própria `Promise<T
 Um `Sender<T>`/`Receiver<T>` movido para dentro de uma tarefa `spawn` é consumido ali, da mesma forma que qualquer outro valor próprio (owned) — capturá-lo duas vezes, digamos, em duas tarefas separadas, é um erro de move em tempo de compilação, então uma única produtora ou consumidora por ponta é o formato a buscar. O exemplo abaixo move `tx` para dentro de um worker gerado (spawned) que devolve um resultado por host assim que ele resolve, deixando o `main` processar os resultados conforme chegam em vez de esperar que toda busca termine, como `Promise.all` faria — veja a página do Playground em Tooling para entender por que este exemplo não roda lá:
 
 <!-- @include: ../../../.fragments/modules/tasks/channel.md -->
+
+Uma capacidade de `0` é erro de compilação (`tasks-invalid-capacity`): um canal sem espaço não guarda nada, então todo `send` esperaria por um `recv` que não tem de onde tirar o valor. Omita o argumento para usar a capacidade padrão.

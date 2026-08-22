@@ -2982,3 +2982,106 @@ fn print_console_and_assert_cannot_be_redeclared() {
         assert_eq!(error.code, Some("E0003"), "source: {source}");
     }
 }
+
+fn assert_no_diagnostic(source: &str, code: &str) {
+    let diagnostics = diagnostics(source);
+    assert!(
+        !diagnostics.iter().any(|diagnostic| diagnostic.code == code),
+        "expected no {code}, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn warns_about_a_loop_in_an_async_function_that_never_yields() {
+    let source = r#"
+        async function main(): Promise<void> {
+            let total: i32 = 0;
+            while (true) {
+                total += 1;
+            }
+        }
+    "#;
+    let diagnostics = diagnostics(source);
+    let warning = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "tasks-busy-wait-async")
+        .unwrap_or_else(|| panic!("expected tasks-busy-wait-async, got {diagnostics:#?}"));
+    assert_eq!(warning.severity, CheckSeverity::Warning);
+    assert!(
+        warning.help.iter().any(|help| help.contains("`await`")),
+        "expected a help line naming the fix, got {:#?}",
+        warning.help
+    );
+}
+
+#[test]
+fn accepts_a_loop_that_awaits_inside_its_body() {
+    let source = r#"
+        async function tick(): Promise<void> {}
+
+        async function main(): Promise<void> {
+            while (true) {
+                await tick();
+            }
+        }
+    "#;
+    assert_no_diagnostic(source, "tasks-busy-wait-async");
+}
+
+#[test]
+fn accepts_a_loop_that_can_break_out_of_itself() {
+    let source = r#"
+        async function main(): Promise<void> {
+            let total: i32 = 0;
+            while (true) {
+                total += 1;
+                if (total > 3) { break; }
+            }
+        }
+    "#;
+    assert_no_diagnostic(source, "tasks-busy-wait-async");
+}
+
+#[test]
+fn accepts_a_do_while_that_returns_from_its_body() {
+    let source = r#"
+        async function main(): Promise<void> {
+            let total: i32 = 0;
+            do {
+                total += 1;
+                if (total > 3) { return; }
+            } while (true);
+        }
+    "#;
+    assert_no_diagnostic(source, "tasks-busy-wait-async");
+}
+
+/// The lint is about starving the executor, which a synchronous function
+/// cannot do: it never shared a worker thread with anything.
+#[test]
+fn leaves_a_never_ending_loop_in_a_synchronous_function_alone() {
+    let source = r#"
+        function main(): void {
+            let total: i32 = 0;
+            while (true) {
+                total += 1;
+            }
+        }
+    "#;
+    assert_no_diagnostic(source, "tasks-busy-wait-async");
+}
+
+/// A loop with a real condition usually ends, and a lint that fires on
+/// ordinary counting loops is one people turn off.
+#[test]
+fn leaves_a_loop_with_a_real_condition_alone() {
+    let source = r#"
+        async function main(): Promise<void> {
+            let total: i32 = 0;
+            while (total < 10) {
+                total += 1;
+            }
+        }
+    "#;
+    assert_no_diagnostic(source, "tasks-busy-wait-async");
+}

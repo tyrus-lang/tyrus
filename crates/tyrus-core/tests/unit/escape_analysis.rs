@@ -247,3 +247,83 @@ const main = (): void => {
         "an array declared inside a closure is contained by that closure"
     );
 }
+
+/// An `async` function's locals live in a heap frame that outlives the stack
+/// each poll runs on, so nothing declared in one can be contained — reserving
+/// the slot on the stack and reading it back after a suspension was a
+/// use-after-return that ended in SIGSEGV.
+#[test]
+fn an_array_in_an_async_function_is_never_contained() {
+    assert_eq!(
+        contained_count(
+            r#"
+async function main(): Promise<void> {
+    const numbers: i32[] = [1, 2, 3];
+    await sleep(1);
+    console.log(numbers[0]);
+};
+"#,
+        ),
+        0
+    );
+}
+
+#[test]
+fn an_array_in_an_async_arrow_is_never_contained() {
+    assert_eq!(
+        contained_count(
+            r#"
+const main = (): void => {
+    const task = async (): Promise<i32> => {
+        const numbers: i32[] = [1, 2, 3];
+        return numbers[0];
+    };
+};
+"#,
+        ),
+        0
+    );
+}
+
+/// The conservative half of the rule: a synchronous closure declared inside an
+/// async body does have a real stack frame of its own, and gives the
+/// optimization up anyway rather than reasoning about which frame it lands in.
+#[test]
+fn an_array_in_a_closure_nested_in_an_async_function_is_not_contained() {
+    assert_eq!(
+        contained_count(
+            r#"
+async function main(): Promise<void> {
+    const compute = (): i32 => {
+        const numbers: i32[] = [1, 2, 3];
+        return numbers[0];
+    };
+    console.log(compute());
+};
+"#,
+        ),
+        0
+    );
+}
+
+/// And the rule stops at the async body: a synchronous function declared after
+/// one still gets the optimization.
+#[test]
+fn a_synchronous_function_beside_an_async_one_is_still_contained() {
+    assert_eq!(
+        contained_count(
+            r#"
+async function load(): Promise<i32> {
+    const skipped: i32[] = [1, 2, 3];
+    return skipped[0];
+}
+
+const main = (): void => {
+    const numbers: i32[] = [1, 2, 3];
+    console.log(numbers[0]);
+};
+"#,
+        ),
+        1
+    );
+}

@@ -39,6 +39,23 @@ impl<'ctx> Codegen<'ctx> {
     /// start of `main`): load the env file, then require and validate every
     /// declared variable. Emitted exactly once.
     pub(super) fn emit_env_startup(&mut self) -> Result<(), String> {
+        // The worker-thread count has to be configured before anything can
+        // touch the executor, which is exactly the guarantee this position in
+        // `main` provides. It is emitted here, and not in a startup hook of
+        // its own, so both share the "runs once, before user code" property.
+        if let Some(threads) = self.worker_threads.take() {
+            let i64_type = self.context.i64_type();
+            let configure = self.declare_libc_fn(
+                "tyrus_runtime_configure_worker_threads",
+                &[i64_type.into()],
+                None,
+            );
+            let value = i64_type.const_int(u64::from(threads), false);
+            self.builder
+                .build_call(configure, &[value.into()], "")
+                .unwrap();
+        }
+
         let Some(startup) = self.env_startup.take() else {
             return Ok(());
         };

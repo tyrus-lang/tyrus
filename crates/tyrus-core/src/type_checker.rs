@@ -353,7 +353,22 @@ pub struct TypeChecker {
     /// single `*mut TyrusPromise` reference rather than retaining a second
     /// one, so a second `.join()`/an `.abort()` afterward is a real
     /// use-after-free, not just a style issue.
-    joined_handle_names: Vec<HashSet<String>>,
+    /// The value is the span of the call that consumed the name. An expression
+    /// can be checked more than once — an `await` nested inside another
+    /// expression is visited both while its enclosing expression is inferred
+    /// and while it is checked — so recording *where* a handle was consumed is
+    /// what separates the same call seen twice from two different calls.
+    joined_handle_names: Vec<HashMap<String, Span>>,
+    /// Names of `Promise<T>` bindings already consumed by an `await`, one map
+    /// per scope, with the span of the `await` that consumed each.
+    ///
+    /// A `Promise<T>` is consumed exactly once, the same way a `JoinHandle<T>`
+    /// is: `await` takes the runtime's single reference and releases it, so a
+    /// second `await` on the same binding is a use-after-free rather than a
+    /// second read of a settled value. Without this it compiled and died on
+    /// SIGSEGV. The span serves the same purpose it does for handles — see
+    /// `is_join_handle_consumed`.
+    awaited_promise_names: Vec<HashMap<String, Span>>,
     /// Names of `MutexGuard<T>`-typed locals currently in scope, one set per
     /// nested scope — populated on `VarDecl` and consulted at every `await`
     /// (`tasks-guard-across-await`): holding a lock guard across a suspension
@@ -407,7 +422,8 @@ impl TypeChecker {
             topic_stack: Vec::new(),
             async_depth: 0,
             async_function_stack: Vec::new(),
-            joined_handle_names: vec![HashSet::new()],
+            joined_handle_names: vec![HashMap::new()],
+            awaited_promise_names: vec![HashMap::new()],
             mutex_guard_names: vec![HashSet::new()],
         }
     }
@@ -3623,6 +3639,7 @@ impl TypeChecker {
                 self.check_block(body);
                 self.branch_depth -= 1;
                 self.control_stack.pop();
+                self.check_busy_wait_loop(cond, body, statement.span);
             }
             StmtKind::DoWhile { body, cond } => {
                 self.invalidate_loop_mutations(body);
@@ -3635,6 +3652,7 @@ impl TypeChecker {
                 if !is_optional_value(&condition) {
                     self.require_bool(&condition, "do-while condition");
                 }
+                self.check_busy_wait_loop(cond, body, statement.span);
             }
             StmtKind::For {
                 init,
@@ -5484,6 +5502,25 @@ impl TypeChecker {
                         if method == "join" && self.is_spawn_task_call(object)
                 );
                 let actual = self.check_expr(inner);
+                if let ExprKind::Ident(name) = inner.kind() {
+                    if matches!(&actual, ValueType::Known(ty) if promise_payload(ty).is_some()) {
+                        if self.is_promise_awaited(name, inner.span) {
+                            self.error_at_with_help(
+                                "async-promise-already-awaited",
+                                format!(
+                                    "`{name}` was already consumed by an earlier `await`; a `Promise<T>` can only be awaited once"
+                                ),
+                                inner.span,
+                                vec![
+                                    "store the awaited value in a binding and read that instead of awaiting `{name}` again"
+                                        .replace("{name}", name),
+                                ],
+                            );
+                        } else {
+                            self.mark_promise_awaited(name, inner.span);
+                        }
+                    }
+                }
                 if awaits_spawn_directly {
                     self.error_at_with_help(
                         "tasks-await-spawn-immediately",
@@ -6150,6 +6187,13 @@ impl TypeChecker {
                         );
                     }
                 }
+                self.check_positive_capacity(
+                    args.first(),
+                    "channel",
+                    "a capacity of at least 1",
+                    "a channel with no room holds nothing: every `send` would wait for a `recv` that has nowhere to take the value from",
+                    "pass a capacity of at least 1, or omit the argument to use the default",
+                );
             }
             if is_mutex_shaped(&type_params, &params, &ret) {
                 if let Some(payload) = substitutions.get(&type_params[0].name) {
@@ -6183,7 +6227,7 @@ impl TypeChecker {
                         let ExprKind::Ident(name) = element.kind() else {
                             continue;
                         };
-                        if self.is_join_handle_consumed(name) {
+                        if self.is_join_handle_consumed(name, element.span) {
                             self.error_at(
                                 "tasks-join-handle-already-consumed",
                                 format!(
@@ -6192,7 +6236,7 @@ impl TypeChecker {
                                 element.span,
                             );
                         } else {
-                            self.mark_join_handle_consumed(name);
+                            self.mark_join_handle_consumed(name, element.span);
                         }
                     }
                 }
@@ -6218,6 +6262,23 @@ impl TypeChecker {
                 ValueType::Error
             };
         };
+
+        // `Semaphore` is not generic, so it never reaches the shaped checks
+        // above. Its signature is what identifies it, for the same reason
+        // `is_channel_shaped` reads a shape instead of a name: an import can
+        // rename it, and no symbol-table provenance ties the call back to the
+        // module it came from.
+        if matches!(sig_params.as_slice(), [Type::Usize])
+            && matches!(ret.as_ref(), Type::Named(name) if name == "Semaphore")
+        {
+            self.check_positive_capacity(
+                args.first(),
+                callee,
+                "at least 1 permit",
+                "a semaphore with no permits can never be acquired, so every `acquire` would wait forever",
+                "pass a permit count of at least 1",
+            );
+        }
 
         let has_rest = self
             .fn_param_metadata
@@ -9285,16 +9346,17 @@ impl TypeChecker {
             if let Some(payload) = join_handle_payload(ty) {
                 if matches!(method, "join" | "abort") {
                     if let ExprKind::Ident(name) = object.kind() {
-                        if self.is_join_handle_consumed(name) {
+                        let call_span = method_span.unwrap_or(object.span);
+                        if self.is_join_handle_consumed(name, call_span) {
                             self.error_at(
                                 "tasks-join-handle-already-consumed",
                                 format!(
                                     "`{name}` was already consumed by an earlier `.join()`; a `JoinHandle<T>` can only be joined once"
                                 ),
-                                method_span.unwrap_or(object.span),
+                                call_span,
                             );
                         } else if method == "join" {
-                            self.mark_join_handle_consumed(name);
+                            self.mark_join_handle_consumed(name, call_span);
                         }
                     }
                 }
@@ -13832,7 +13894,8 @@ impl TypeChecker {
         self.scopes.push(HashMap::new());
         self.declaration_depths.push(HashMap::new());
         self.validator_facts.push(HashMap::new());
-        self.joined_handle_names.push(HashSet::new());
+        self.joined_handle_names.push(HashMap::new());
+        self.awaited_promise_names.push(HashMap::new());
         self.mutex_guard_names.push(HashSet::new());
     }
 
@@ -13841,23 +13904,43 @@ impl TypeChecker {
         self.declaration_depths.pop();
         self.validator_facts.pop();
         self.joined_handle_names.pop();
+        self.awaited_promise_names.pop();
         self.mutex_guard_names.pop();
     }
 
-    /// Whether `name` was already consumed by a `.join()` call in this or an
-    /// enclosing scope.
-    fn is_join_handle_consumed(&self, name: &str) -> bool {
+    /// Whether `name` was already consumed by a `.join()` call *other than*
+    /// the one at `span`, in this or an enclosing scope.
+    ///
+    /// The span comparison is what makes this safe to run twice over the same
+    /// syntax: re-checking one call must not accuse it of consuming a handle
+    /// the very same call consumed a moment earlier.
+    fn is_join_handle_consumed(&self, name: &str, span: Span) -> bool {
         self.joined_handle_names
             .iter()
             .rev()
-            .any(|scope| scope.contains(name))
+            .any(|scope| scope.get(name).is_some_and(|consumed| *consumed != span))
     }
 
-    /// Records that `name` was just consumed by a `.join()` call, in the
-    /// innermost scope — the same scope a plain declaration would land in.
-    fn mark_join_handle_consumed(&mut self, name: &str) {
+    /// Records that `name` was consumed by the `.join()` call at `span`, in
+    /// the innermost scope — the same scope a plain declaration would land in.
+    fn mark_join_handle_consumed(&mut self, name: &str, span: Span) {
         if let Some(scope) = self.joined_handle_names.last_mut() {
-            scope.insert(name.to_string());
+            scope.insert(name.to_string(), span);
+        }
+    }
+
+    /// Whether `name` was already consumed by an `await` other than the one at
+    /// `span`, in this or an enclosing scope.
+    fn is_promise_awaited(&self, name: &str, span: Span) -> bool {
+        self.awaited_promise_names
+            .iter()
+            .rev()
+            .any(|scope| scope.get(name).is_some_and(|consumed| *consumed != span))
+    }
+
+    fn mark_promise_awaited(&mut self, name: &str, span: Span) {
+        if let Some(scope) = self.awaited_promise_names.last_mut() {
+            scope.insert(name.to_string(), span);
         }
     }
 
@@ -14512,6 +14595,135 @@ impl TypeChecker {
             help: Vec::new(),
             prefer_declaration: false,
         });
+    }
+
+    fn warning_at_with_help(
+        &mut self,
+        code: &'static str,
+        message: String,
+        span: Span,
+        help: Vec<String>,
+    ) {
+        self.diagnostics.push(CheckDiagnostic {
+            code,
+            severity: CheckSeverity::Warning,
+            message,
+            span: (!span.is_dummy()).then_some(span),
+            subject: None,
+            help,
+            prefer_declaration: false,
+        });
+    }
+
+    /// Reject a literal `0` where an API needs room for at least one thing
+    /// (`tasks-invalid-capacity`).
+    ///
+    /// Only a literal is judged. A capacity computed at run time cannot be
+    /// checked here, and guessing would turn a lint into a false accusation —
+    /// the point is to catch the constant somebody wrote by mistake, which is
+    /// the case that would otherwise deadlock with no explanation.
+    fn check_positive_capacity(
+        &mut self,
+        argument: Option<&Expr>,
+        callee: &str,
+        requirement: &str,
+        reason: &str,
+        help: &str,
+    ) {
+        let Some(argument) = argument else {
+            return;
+        };
+        if !matches!(argument.kind(), ExprKind::IntLit(0) | ExprKind::UIntLit(0)) {
+            return;
+        }
+        self.error_at_with_help(
+            "tasks-invalid-capacity",
+            format!("`{callee}` requires {requirement}: {reason}"),
+            argument.span,
+            vec![help.to_string()],
+        );
+    }
+
+    /// Warn about a loop in an `async` function that can neither end nor hand
+    /// control back to the executor (`tasks-busy-wait-async`).
+    ///
+    /// Only a loop whose condition is the literal `true` is considered. The
+    /// rule is deliberately narrow: a loop with a real condition usually ends,
+    /// and a lint that fires on ordinary counting loops is one people turn
+    /// off. `while (true)` with nothing that yields is the obvious case, and
+    /// it starves every other task on the worker thread it captured.
+    fn check_busy_wait_loop(&mut self, cond: &Expr, body: &[Stmt], span: Span) {
+        if self.async_function_stack.last() != Some(&true) {
+            return;
+        }
+        if !matches!(cond.kind(), ExprKind::BoolLit(true)) {
+            return;
+        }
+        if first_await_in_block(body).is_some() || block_can_end(body) {
+            return;
+        }
+        self.warning_at_with_help(
+            "tasks-busy-wait-async",
+            "this loop never yields to the executor: it cannot end and its body never awaits, so it starves every other task sharing its worker thread".to_string(),
+            span,
+            vec![
+                "add an `await` inside the loop — `await sleep(...)` is enough to hand control back — or give it a `break`, `return` or `throw` that can end it".to_string(),
+            ],
+        );
+    }
+}
+
+/// Whether `body` contains a statement that can end the loop it belongs to.
+///
+/// A `break` or `return` nested in an inner loop only ends that inner loop, so
+/// this over-reports on purpose: the cost of missing a warning is a lint that
+/// stayed quiet, and the cost of a false one is a lint people disable.
+fn block_can_end(body: &[Stmt]) -> bool {
+    body.iter().any(statement_can_end_loop)
+}
+
+fn statement_can_end_loop(statement: &Stmt) -> bool {
+    match statement.kind() {
+        StmtKind::Break(_) | StmtKind::Return(_) | StmtKind::Throw(_) => true,
+        StmtKind::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            block_can_end(try_body)
+                || block_can_end(catch_body)
+                || finally_body.as_deref().is_some_and(block_can_end)
+        }
+        StmtKind::While { body, .. }
+        | StmtKind::DoWhile { body, .. }
+        | StmtKind::For { body, .. }
+        | StmtKind::ForOf { body, .. }
+        | StmtKind::ForIn { body, .. } => block_can_end(body),
+        StmtKind::Switch { cases, default, .. } => {
+            cases.iter().any(|case| block_can_end(&case.body))
+                || default.as_deref().is_some_and(block_can_end)
+        }
+        StmtKind::Match { arms, default, .. } => {
+            arms.iter().any(|arm| block_can_end(&arm.body))
+                || default.as_deref().is_some_and(block_can_end)
+        }
+        StmtKind::Expr(expression) => expression_can_end_loop(expression),
+        StmtKind::VarDecl { value, .. } => value.as_ref().is_some_and(expression_can_end_loop),
+        _ => false,
+    }
+}
+
+/// `if` is an expression in this language, so a `break` can be written inside
+/// one without a statement ever carrying it.
+fn expression_can_end_loop(expression: &Expr) -> bool {
+    match expression.kind() {
+        ExprKind::If {
+            then_block,
+            else_block,
+            ..
+        } => block_can_end(then_block) || else_block.as_deref().is_some_and(block_can_end),
+        _ => false,
     }
 }
 

@@ -141,6 +141,14 @@ Atrasa a execução sem bloquear o thread do executor.
 
 <!-- @include: ../../.fragments/language/async-await/promise-combinators-practice.md -->
 
+## Aguardando Uma Vez
+
+Uma `Promise<T>` é consumida pelo `await`. O runtime mantém uma única referência a ela, e o `await` toma essa referência e a libera, então aguardar o mesmo binding duas vezes é erro de compilação (`async-promise-already-awaited`) e não uma segunda leitura de um valor já resolvido:
+
+<!-- @include: ../../.fragments/language/async-await/await-once.md -->
+
+Guarde o valor aguardado num binding e leia o binding. A mesma regra vale para `JoinHandle<T>` e `.join()`.
+
 ## Exemplos de Erro
 
 ::: danger Função async deve retornar Promise

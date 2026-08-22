@@ -3879,3 +3879,163 @@ const token: string = tokens.sign(claims, key);
     assert_eq!(fetch.parameters, ["url", "options"]);
     assert!(fetch.detail.unwrap().contains("Promise<string>"));
 }
+
+/// The diagnostic is built by hand rather than produced by `analyze`: a
+/// single-file analysis does not resolve `tyrus:tasks`, and what is under test
+/// here is the edit the Quick Fix derives from a range and a message.
+fn spawn_quick_fix_edit(
+    source: &str,
+    call: &str,
+    message: &str,
+) -> Option<(String, tower_lsp::lsp_types::Range)> {
+    let start = source
+        .find(call)
+        .expect("the call must appear in the source");
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let diagnostic = Diagnostic {
+        range: byte_range_to_lsp(source, start..start + call.len()),
+        severity: Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR),
+        code: Some(NumberOrString::String(
+            "tasks-await-spawn-immediately".to_string(),
+        )),
+        message: message.to_string(),
+        ..Diagnostic::default()
+    };
+    let mut actions = Vec::new();
+    crate::server::push_call_task_directly_code_action(&mut actions, &uri, source, &diagnostic);
+    let action = match actions.first()? {
+        CodeActionOrCommand::CodeAction(action) => action,
+        CodeActionOrCommand::Command(_) => panic!("expected a code action"),
+    };
+    assert_eq!(
+        action.title,
+        "Call the task directly instead of spawning it"
+    );
+    let edit = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .and_then(|edits| edits.first())
+        .expect("expected edit");
+    Some((edit.new_text.clone(), edit.range))
+}
+
+const AWAIT_SPAWN_DIRECTLY: &str =
+    "awaiting `spawn(...)` directly defeats the purpose of running it in the background";
+
+#[test]
+fn awaiting_spawn_of_a_named_task_offers_calling_it_directly() {
+    let source = "async function main(): Promise<void> { const value = await spawn(work); }\n";
+    let (new_text, range) =
+        spawn_quick_fix_edit(source, "spawn(work)", AWAIT_SPAWN_DIRECTLY).expect("expected a fix");
+    assert_eq!(new_text, "work()");
+    assert_eq!(
+        &source[position_to_byte_offset(source, range.start)
+            ..position_to_byte_offset(source, range.end)],
+        "spawn(work)"
+    );
+}
+
+#[test]
+fn awaiting_spawn_of_a_literal_task_parenthesises_it_before_calling() {
+    let source =
+        "async function main(): Promise<void> { const value = await spawn(async (): Promise<i32> => { return 1; }); }\n";
+    let (new_text, _) = spawn_quick_fix_edit(
+        source,
+        "spawn(async (): Promise<i32> => { return 1; })",
+        AWAIT_SPAWN_DIRECTLY,
+    )
+    .expect("expected a fix");
+    assert_eq!(new_text, "(async (): Promise<i32> => { return 1; })()");
+}
+
+/// The `.join()` form is the same diagnostic, but its correction is a decision
+/// about what work belongs between the spawn and the join — so it gets the
+/// `help:` text and no Quick Fix.
+#[test]
+fn awaiting_a_spawn_join_chain_offers_no_quick_fix() {
+    let source =
+        "async function main(): Promise<void> { const value = await spawn(work).join(); }\n";
+    assert!(spawn_quick_fix_edit(
+        source,
+        "spawn(work).join()",
+        "awaiting `spawn(...).join()` in the same expression defeats the purpose of running it in the background",
+    )
+    .is_none());
+}
+
+#[test]
+fn tasks_method_calls_record_their_receiver_for_signature_help() {
+    let source = concat!(
+        "async function main(): Promise<void> {\n",
+        "    const numbers: i32[] = [1, 2];\n",
+        "    console.log(numbers.join(\", \"));\n",
+        "}\n",
+    );
+    let analysis = analyze(source);
+    let call = analysis
+        .call_sites
+        .iter()
+        .find(|call| call.callee == "join")
+        .expect("expected a `join` call site");
+    assert_eq!(call.receiver.as_deref(), Some("numbers"));
+}
+
+/// The collision the receiver check exists for: `join` is a method on both
+/// `JoinHandle<T>` and an array, and only the receiver's type separates them.
+#[test]
+fn join_signature_help_follows_the_receiver_type() {
+    let handle = Type::Apply {
+        name: "JoinHandle".to_string(),
+        args: vec![Type::I32],
+    };
+    let signature = crate::backend::tasks_instance_call_signature(&handle, "join")
+        .expect("expected a `JoinHandle<T>.join()` signature");
+    assert!(signature.parameters.is_empty());
+    assert_eq!(signature.detail.as_deref(), Some("() => Promise<i32>"));
+
+    assert!(
+        crate::backend::tasks_instance_call_signature(&Type::Array(Box::new(Type::I32)), "join")
+            .is_none(),
+        "an array must keep `Array.prototype.join`'s own signature"
+    );
+}
+
+#[test]
+fn tasks_instance_signature_help_names_payload_parameters() {
+    let sender = Type::Apply {
+        name: "Sender".to_string(),
+        args: vec![Type::Str],
+    };
+    let send = crate::backend::tasks_instance_call_signature(&sender, "send")
+        .expect("expected a `Sender<T>.send()` signature");
+    assert_eq!(send.parameters, vec!["value"]);
+    assert_eq!(
+        send.detail.as_deref(),
+        Some("(value: string) => Promise<void>")
+    );
+
+    let semaphore = Type::Named("Semaphore".to_string());
+    let acquire = crate::backend::tasks_instance_call_signature(&semaphore, "acquire")
+        .expect("expected a `Semaphore.acquire()` signature");
+    assert!(acquire.parameters.is_empty());
+
+    assert!(
+        crate::backend::tasks_instance_call_signature(&semaphore, "release").is_none(),
+        "a method the type does not have has no signature"
+    );
+}
+
+#[test]
+fn signature_parameter_names_reads_a_rendered_parameter_list() {
+    assert_eq!(
+        crate::backend::signature_parameter_names("(value: T, retries: i32) => void"),
+        vec!["value", "retries"]
+    );
+    assert!(crate::backend::signature_parameter_names("() => Promise<i32>").is_empty());
+    assert_eq!(
+        crate::backend::signature_parameter_names("(capacity?: usize) => Semaphore"),
+        vec!["capacity"]
+    );
+}

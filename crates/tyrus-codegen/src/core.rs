@@ -119,6 +119,7 @@ impl<'ctx> Codegen<'ctx> {
             catch_error_owned_slots: Vec::new(),
             validation_cleanup_scopes: Vec::new(),
             env_startup: None,
+            worker_threads: None,
             env_var_types: HashMap::new(),
             env_validation_mode: false,
             validation_target_path: Vec::new(),
@@ -134,6 +135,15 @@ impl<'ctx> Codegen<'ctx> {
                 path: schema.env_file.clone(),
             },
         );
+    }
+
+    /// Bake `runtime.workerThreads` into the program.
+    ///
+    /// The value has to travel inside the binary rather than being read from
+    /// `tyrus.json` at startup: a compiled program is expected to run without
+    /// its project directory next to it.
+    pub fn set_worker_threads(&mut self, threads: u32) {
+        self.worker_threads = Some(threads);
     }
 
     pub fn set_sealed_env_schema(
@@ -15522,6 +15532,7 @@ impl<'ctx> Codegen<'ctx> {
             self.builder
                 .build_call(promise_free, &[promise.into()], "")
                 .unwrap();
+            self.emit_runtime_shutdown();
             self.builder.build_return(Some(&status)).unwrap();
         } else {
             self.builder.build_return(Some(&promise)).unwrap();
@@ -18102,6 +18113,16 @@ impl<'ctx> Codegen<'ctx> {
     /// after the block that carries on, so resuming at "the last block" resumes
     /// inside code that has already left the function. That is why a module-level
     /// `const` of a decorated interface used to fail to compile.
+    /// Emit the shutdown call that closes the program's asynchronous lifetime.
+    ///
+    /// `main` owns that lifetime: once it returns, any task still pending is
+    /// cancelled rather than awaited. The runtime reports abandoned work on
+    /// stderr from here, so a missing `join` is visible instead of silent.
+    pub(super) fn emit_runtime_shutdown(&mut self) {
+        let shutdown = self.declare_libc_fn("tyrus_runtime_shutdown", &[], None);
+        self.builder.build_call(shutdown, &[], "").unwrap();
+    }
+
     fn remember_main_continuation(&mut self) {
         let main = self.module.get_function("main");
         if let Some(block) = self.builder.get_insert_block() {
@@ -18216,6 +18237,7 @@ impl<'ctx> Codegen<'ctx> {
         if block.get_terminator().is_none() {
             self.builder.position_at_end(block);
             self.emit_owned_native_cleanups_in_scope(0, None);
+            self.emit_runtime_shutdown();
             self.builder
                 .build_return(Some(&self.context.i32_type().const_zero()))
                 .unwrap();

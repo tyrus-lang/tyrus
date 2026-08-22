@@ -16,3 +16,5 @@ Channel payloads are restricted to the same subset `Promise<T>` itself supports:
 A `Sender<T>`/`Receiver<T>` moved into a `spawn` task is consumed there, the same way any other owned value is: capturing one twice — say, into two separate tasks — is a compile-time move error, so a single producer or consumer per endpoint is the shape to reach for. The example below moves `tx` into one spawned worker that streams a result back for each host as soon as it resolves, letting `main` process results as they arrive instead of waiting for every lookup to finish the way `Promise.all` would — see the Playground page under Tooling for why this example does not run there:
 
 <!-- @include: ../../.fragments/modules/tasks/channel.md -->
+
+A capacity of `0` is a compile error (`tasks-invalid-capacity`): a channel with no room holds nothing, so every `send` would wait for a `recv` that has nowhere to take the value from. Omit the argument to use the default capacity.

@@ -27,3 +27,11 @@ description: Suspend asynchronous tyrus functions without blocking executor thre
 | [`Semaphore`](./semaphore.md) | `(permits: usize) => Semaphore` | Limits how many tasks enter a region of code at the same time. |
 
 `JoinHandle<T>`, like `Promise<T>`, is a native type and never needs to be imported. `Sender<T>`/`Receiver<T>`, the pair `channel` returns, `MutexGuard<T>`, `Mutex<T>.lock()`/`.tryLock()`'s own return type, `RwReadGuard<T>`/`RwWriteGuard<T>`, `RwLock<T>`'s own guard types, and `SemaphorePermit`, `Semaphore.acquire()`/`.tryAcquire()`'s own return type, are native types too.
+
+## The Runtime
+
+Every item here runs on a shared asynchronous runtime that needs no setup. [Runtime](./runtime.md) covers what a project can decide about it: how many worker threads it may use, and what happens to a task still pending when `main` finishes.
+
+## Tasks and Promises
+
+`Promise.*` and `tyrus:tasks.*` share four names and are not interchangeable. [Tasks and Promises](./promises.md) covers which to reach for, and why `tyrus:tasks.race` cancels the losers while `Promise.race` does not.

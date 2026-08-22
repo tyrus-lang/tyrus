@@ -72,6 +72,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     mutex: 'Mutex',
     rwlock: 'RwLock',
     semaphore: 'Semaphore',
+    tasksRuntime: 'Runtime',
+    tasksPromises: 'Tasks and Promises',
     math: 'tyrus:math',
     algorithmTypes: 'Types',
     algorithmAlgorithms: 'Algorithms',
@@ -230,6 +232,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     mutex: 'Mutex',
     rwlock: 'RwLock',
     semaphore: 'Semaphore',
+    tasksRuntime: 'Runtime',
+    tasksPromises: 'Tasks e Promises',
     math: 'tyrus:math',
     algorithmTypes: 'Tipos',
     algorithmAlgorithms: 'Algoritmos',
@@ -388,6 +392,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     mutex: 'Mutex',
     rwlock: 'RwLock',
     semaphore: 'Semaphore',
+    tasksRuntime: 'Runtime',
+    tasksPromises: 'Tasks y Promises',
     math: 'tyrus:math',
     algorithmTypes: 'Tipos',
     algorithmAlgorithms: 'Algoritmos',
@@ -843,7 +849,9 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.timeout, link: withLocale('/modules/tasks/timeout') },
             { text: t.mutex, link: withLocale('/modules/tasks/mutex') },
             { text: t.rwlock, link: withLocale('/modules/tasks/rwlock') },
-            { text: t.semaphore, link: withLocale('/modules/tasks/semaphore') }
+            { text: t.semaphore, link: withLocale('/modules/tasks/semaphore') },
+            { text: t.tasksRuntime, link: withLocale('/modules/tasks/runtime') },
+            { text: t.tasksPromises, link: withLocale('/modules/tasks/promises') }
           ]
         },
         {

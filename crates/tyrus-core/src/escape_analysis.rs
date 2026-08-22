@@ -80,7 +80,7 @@ pub fn analyze(program: &Program) -> ContainedArrays {
     let mut contained = ContainedArrays::default();
     for item in &program.items {
         match item {
-            Item::FnDecl { body, .. } => analyze_body(body, &mut contained),
+            Item::FnDecl { body, is_async, .. } => analyze_body(body, &mut contained, *is_async),
             // A top-level declaration is never contained, and asking would give
             // the wrong answer rather than no answer: `escapes` searches the
             // body it is handed, and here that body is the single statement
@@ -101,7 +101,7 @@ pub fn analyze(program: &Program) -> ContainedArrays {
             // is a `const` bound to an arrow — `const main = (): void => {...}`
             // is an `Item::Stmt`, and its body is where the optimization is
             // actually worth something.
-            Item::Stmt(stmt) => analyze_nested_bodies(stmt, &mut contained),
+            Item::Stmt(stmt) => analyze_nested_bodies(stmt, &mut contained, false),
             Item::InterfaceDecl { .. }
             | Item::BehaviorInterfaceDecl { .. }
             | Item::TypeAlias { .. }
@@ -114,20 +114,28 @@ pub fn analyze(program: &Program) -> ContainedArrays {
 /// Considers every array declaration in `body`, and recurses into the bodies of
 /// any closures it contains — a closure is its own frame, so an array declared
 /// inside one is contained by *it*, not by the function around it.
-fn analyze_body(body: &[Stmt], contained: &mut ContainedArrays) {
-    for stmt in body {
-        if let StmtKind::VarDecl {
-            name, ty, value, ..
-        } = stmt.kind()
-        {
-            if is_fixed_size_array_literal(ty, value.as_ref()) && !escapes(name, body) {
-                contained.spans.insert(stmt.span);
-                contained.names.push(name.clone());
+fn analyze_body(body: &[Stmt], contained: &mut ContainedArrays, in_async: bool) {
+    // An `async` function has no single native frame to be contained by: its
+    // locals live in a heap frame that survives every suspension, while the
+    // stack the poll ran on is gone by the time the next poll resumes. A slot
+    // reserved in that stack would be read back through the frame after the
+    // function returned to the executor — the exact use-after-return this
+    // optimization exists to avoid — so an async body never contains anything.
+    if !in_async {
+        for stmt in body {
+            if let StmtKind::VarDecl {
+                name, ty, value, ..
+            } = stmt.kind()
+            {
+                if is_fixed_size_array_literal(ty, value.as_ref()) && !escapes(name, body) {
+                    contained.spans.insert(stmt.span);
+                    contained.names.push(name.clone());
+                }
             }
         }
     }
     for stmt in body {
-        analyze_nested_bodies(stmt, contained);
+        analyze_nested_bodies(stmt, contained, in_async);
     }
 }
 
@@ -136,12 +144,17 @@ fn analyze_body(body: &[Stmt], contained: &mut ContainedArrays) {
 /// Blocks also hang off *expressions* in this AST — `if` is one, and so is a
 /// closure — so descending only through statements misses every declaration
 /// inside them. That was two of the holes the tests found.
-fn analyze_nested_bodies(stmt: &Stmt, contained: &mut ContainedArrays) {
+fn analyze_nested_bodies(stmt: &Stmt, contained: &mut ContainedArrays, in_async: bool) {
     for nested in nested_bodies(stmt) {
-        analyze_body(nested, contained);
+        analyze_body(nested, contained, in_async);
     }
-    for nested in expression_bodies(stmt) {
-        analyze_body(&nested, contained);
+    // A closure declared inside an async body keeps the async answer even when
+    // it is synchronous itself. Its own frame would in fact be a real stack
+    // frame, so this gives up an optimization that would have been valid — the
+    // trade the whole analysis is built on, since being wrong costs a
+    // use-after-return and being conservative costs an allocation.
+    for (nested, is_async) in expression_bodies(stmt) {
+        analyze_body(&nested, contained, in_async || is_async);
     }
 }
 
@@ -484,7 +497,7 @@ impl Walker<'_> {
 /// Each is analysed as a body of its own, which is what makes the question
 /// scope-local: a declaration inside an `if` can only be mentioned inside that
 /// `if`, and one inside a closure only inside the closure.
-fn expression_bodies(statement: &Stmt) -> Vec<Vec<Stmt>> {
+fn expression_bodies(statement: &Stmt) -> Vec<(Vec<Stmt>, bool)> {
     let mut bodies = Vec::new();
     let mut collect = |expr: &Expr| collect_expression_bodies(expr, &mut bodies);
     match statement.kind() {
@@ -521,18 +534,19 @@ fn expression_bodies(statement: &Stmt) -> Vec<Vec<Stmt>> {
     bodies
 }
 
-/// Gathers the statement blocks an expression carries, at any depth.
-fn collect_expression_bodies(expr: &Expr, bodies: &mut Vec<Vec<Stmt>>) {
+/// Gathers the statement blocks an expression carries, at any depth, each
+/// paired with whether it is the body of an `async` closure.
+fn collect_expression_bodies(expr: &Expr, bodies: &mut Vec<(Vec<Stmt>, bool)>) {
     match expr.kind() {
-        ExprKind::ArrowFn { body, .. } => bodies.push(body.clone()),
+        ExprKind::ArrowFn { body, is_async, .. } => bodies.push((body.clone(), *is_async)),
         ExprKind::If {
             then_block,
             else_block,
             ..
         } => {
-            bodies.push(then_block.clone());
+            bodies.push((then_block.clone(), false));
             if let Some(else_block) = else_block {
-                bodies.push(else_block.clone());
+                bodies.push((else_block.clone(), false));
             }
         }
         _ => {}

@@ -53,6 +53,14 @@ A `.env` diagnostic never prints the value it rejects. It names the variable and
 
 Runtime values resolve in this order: the real process environment wins, and the `.env` file is the fallback. Startup validates presence, `@type`, and compatible Validator Decorations before user code runs. Failures print to stderr and exit non-zero.
 
+## Reserved Variables
+
+`TYRUS_WORKER_THREADS` is read by the runtime itself, not by your program. It sets how many worker threads the asynchronous runtime may use, and overrides `runtime.workerThreads` from `tyrus.json` — a deployment can shrink a program to the machine it landed on without rebuilding it. When neither is set, the runtime uses one worker per logical CPU.
+
+A value that is not a positive integer is ignored with a warning on stderr rather than being fatal, and a count well above the detected number of logical CPUs is honoured but also reported, since oversubscribing the machine is occasionally deliberate.
+
+`TYRUS_REPORT_PENDING_TASKS=1` asks the runtime to report, on stderr, how many asynchronous tasks were still pending when `main` finished. It is off by default because a correct program can end with pending tasks by design; turn it on when a task seems not to have run at all.
+
 ## Sealed Env
 
 Set `security.envSealed` to `true` to encrypt the env source into `target/.env.sealed` with `age`. The generated binary then requires `.env.sealed` next to the executable and rejects mismatched fingerprints or keys. Use `tyrus build --rotate-seal-key` to generate a new key pair and reseal.

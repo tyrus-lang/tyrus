@@ -9,6 +9,9 @@
   "build": {
     "optimize": false
   },
+  "runtime": {
+    "workerThreads": 4
+  },
   "security": {
     "envFile": ".env",
     "envSealed": false

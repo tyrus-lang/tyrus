@@ -111,6 +111,14 @@ pub struct CallSite {
     /// The full call span, from the callee name through the closing `)`. Used to
     /// find the innermost call enclosing a cursor for signature help.
     pub range: Range<usize>,
+    /// For a method call whose receiver is a plain name (`handle.join()`), that
+    /// name. `None` for a free function and for a receiver that is any other
+    /// expression.
+    ///
+    /// Signature help needs it because a method name alone does not identify a
+    /// signature: `join` is `JoinHandle<T>.join()` and `Array.prototype.join`
+    /// at once, and answering by name would give one of them the other's.
+    pub receiver: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -1701,6 +1709,7 @@ impl<'a> NodeSpanCollector<'a> {
                     arg_offset,
                     piped_value,
                     range: start..self.last_end(),
+                    receiver: None,
                 });
             }
             // A call on an expression has no callee identifier to seek: the
@@ -1745,6 +1754,10 @@ impl<'a> NodeSpanCollector<'a> {
                     arg_offset: 0,
                     piped_value: None,
                     range: start..self.last_end(),
+                    receiver: match object.as_ref().kind() {
+                        ExprKind::Ident(name) => Some(name.clone()),
+                        _ => None,
+                    },
                 });
             }
             ExprKind::ArrowFn { params, body, .. } => {

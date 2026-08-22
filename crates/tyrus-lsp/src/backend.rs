@@ -953,6 +953,30 @@ impl Backend {
         analysis: &DocumentAnalysis,
         callee: &str,
     ) -> Option<CallSignature> {
+        self.call_signature_with_receiver(document_uri, analysis, callee, None)
+            .await
+    }
+
+    /// Signature help for one call, given the name of its receiver when the
+    /// call is a method on a plain binding.
+    ///
+    /// The receiver is consulted first and only for the `tyrus:tasks` types,
+    /// which is what closes the `join` collision: `handle.join()` and
+    /// `array.join(separator)` are one name for two signatures, and the
+    /// name-only dispatch below has to keep answering for the array.
+    pub(super) async fn call_signature_with_receiver(
+        &self,
+        document_uri: &Url,
+        analysis: &DocumentAnalysis,
+        callee: &str,
+        receiver: Option<&str>,
+    ) -> Option<CallSignature> {
+        if let Some(signature) = receiver
+            .and_then(|receiver| receiver_semantic_type(analysis, receiver))
+            .and_then(|ty| tasks_instance_call_signature(&ty, callee))
+        {
+            return Some(signature);
+        }
         if analysis.symbol_named(callee).is_none() {
             if let Some(signature) = global_builtin_call_signature(callee) {
                 return Some(signature);
@@ -1036,6 +1060,78 @@ pub(super) fn native_crypto_call_signature(
         parameters: names.iter().map(|name| (*name).to_string()).collect(),
         detail: Some(field.ty.to_string()),
     })
+}
+
+/// The resolved type of a plain binding, as the analysis recorded it.
+fn receiver_semantic_type(analysis: &DocumentAnalysis, receiver: &str) -> Option<Type> {
+    analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == receiver)
+        .and_then(|symbol| symbol.semantic_type.clone())
+}
+
+/// Signature help for an instance method of a `tyrus:tasks` type.
+///
+/// The signatures are not written again here: they are read off the same
+/// completion items the editor already shows for that receiver, so a method
+/// cannot end up documented one way in completion and another in signature
+/// help. `detail` is the rendered signature (`(value: T) => Promise<void>`),
+/// and the parameter names come straight out of its parameter list.
+pub(super) fn tasks_instance_call_signature(
+    receiver: &Type,
+    method: &str,
+) -> Option<CallSignature> {
+    if !is_tasks_native_type(receiver) {
+        return None;
+    }
+    let detail = crate::completion::member_completion_items_for_type(receiver)?
+        .into_iter()
+        .find(|item| item.label == method)?
+        .detail?;
+    Some(CallSignature {
+        parameters: signature_parameter_names(&detail),
+        detail: Some(detail),
+    })
+}
+
+/// Whether `ty` is one of the types `tyrus:tasks` introduces.
+///
+/// `Promise<T>` is deliberately absent: its methods already have entries in
+/// [`native_promise_call_signature`], and `JoinHandle<T>` is the type whose
+/// method names collide with something else.
+fn is_tasks_native_type(ty: &Type) -> bool {
+    match ty {
+        Type::Apply { name, args } if args.len() == 1 => matches!(
+            name.as_str(),
+            "JoinHandle" | "Sender" | "Receiver" | "Mutex" | "RwLock"
+        ),
+        Type::Named(name) => name == "Semaphore",
+        _ => false,
+    }
+}
+
+/// The parameter names in a rendered signature such as
+/// `(value: T, retries: i32) => Promise<void>`.
+pub(super) fn signature_parameter_names(detail: &str) -> Vec<String> {
+    let Some(open) = detail.find('(') else {
+        return Vec::new();
+    };
+    let Some(close) = detail[open..].find(')').map(|offset| open + offset) else {
+        return Vec::new();
+    };
+    detail[open + 1..close]
+        .split(',')
+        .filter_map(|parameter| {
+            let name = parameter
+                .split(':')
+                .next()
+                .map(str::trim)
+                .unwrap_or_default()
+                .trim_end_matches('?');
+            (!name.is_empty()).then(|| name.to_string())
+        })
+        .collect()
 }
 
 pub(super) fn native_promise_call_signature(callee: &str) -> Option<CallSignature> {

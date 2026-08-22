@@ -53,6 +53,14 @@ Um diagnóstico de `.env` nunca imprime o valor que ele rejeita. Ele nomeia a va
 
 Valores em runtime resolvem nesta ordem: o ambiente real do processo vence, e o arquivo `.env` é fallback. A inicialização valida presença, `@type` e Validator Decorations compatíveis antes do código do usuário rodar. Falhas imprimem em stderr e encerram com status diferente de zero.
 
+## Variáveis Reservadas
+
+`TYRUS_WORKER_THREADS` é lida pelo próprio runtime, não pelo seu programa. Ela define quantas threads de trabalho o runtime assíncrono pode usar e sobrepõe `runtime.workerThreads` do `tyrus.json` — um deploy consegue encolher um programa para a máquina em que ele caiu sem recompilá-lo. Quando nenhuma das duas está definida, o runtime usa uma worker por CPU lógica.
+
+Um valor que não seja um inteiro positivo é ignorado com um aviso em stderr em vez de ser fatal, e uma contagem bem acima do número detectado de CPUs lógicas é respeitada, mas também reportada, já que sobrecarregar a máquina é ocasionalmente deliberado.
+
+`TYRUS_REPORT_PENDING_TASKS=1` pede ao runtime que reporte, em stderr, quantas tarefas assíncronas ainda estavam pendentes quando o `main` terminou. Ela vem desligada porque um programa correto pode terminar com tarefas pendentes de propósito; ligue-a quando uma tarefa parecer não ter rodado nada.
+
 ## Env Sealed
 
 Defina `security.envSealed` como `true` para criptografar a origem do env em `target/.env.sealed` com `age`. O binário gerado passa a exigir `.env.sealed` ao lado do executável e rejeita fingerprints ou chaves incompatíveis. Use `tyrus build --rotate-seal-key` para gerar um novo par de chaves e reseal.

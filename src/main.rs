@@ -1106,6 +1106,16 @@ fn cmd_build(
         .as_ref()
         .is_some_and(|security| security.env_sealed);
 
+    // `runtime.workerThreads` is baked into the binary, so a value that cannot
+    // build a runtime has to be rejected here rather than at startup: the
+    // program would otherwise fail on a machine that no longer has the project
+    // configuration next to it to explain why.
+    let worker_threads = config.runtime.worker_threads;
+    if worker_threads == Some(0) {
+        eprintln!("error: `runtime.workerThreads` must be at least 1");
+        process::exit(1);
+    }
+
     if rotate_seal_key && !env_sealed {
         eprintln!("error: `--rotate-seal-key` requires `security.envSealed` to be true");
         process::exit(1);
@@ -1162,7 +1172,7 @@ fn cmd_build(
     let ll_stem = target_dir.join(project_name);
     let ll_path = format!("{}.ll", ll_stem.display());
 
-    codegen::compile_with_env_options_and_target(
+    codegen::compile_with_runtime_options(
         &program,
         project_name,
         &ll_stem.to_string_lossy(),
@@ -1170,6 +1180,7 @@ fn cmd_build(
         env_schema.as_ref(),
         sealed_env.as_ref(),
         compile_target,
+        worker_threads,
     )
     .unwrap_or_else(|e| {
         eprintln!("error[codegen]: {e}");

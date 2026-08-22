@@ -48,6 +48,18 @@
         }
       }
     },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional asynchronous runtime configuration, baked into the compiled program.",
+      "properties": {
+        "workerThreads": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many worker threads the asynchronous runtime may use. Defaults to the number of logical CPUs. The TYRUS_WORKER_THREADS environment variable overrides this value at startup."
+        }
+      }
+    },
     "scripts": {
       "type": "object",
       "description": "Named scripts runnable through the tyrus CLI.",
