@@ -222,6 +222,27 @@ pub struct Codegen<'ctx> {
     /// The array declarations whose buffers never leave their scope, from
     /// `tyrus_core::escape_analysis`.
     contained_arrays: tyrus_core::escape_analysis::ContainedArrays,
+    /// The closure declarations whose value never leaves the function that
+    /// declared it, from `tyrus_core::escape_analysis`. Those may capture by
+    /// reference; everything else keeps the by-value environment.
+    confined_closures: tyrus_core::escape_analysis::ConfinedClosures,
+    /// Set just before emitting the initializer of a confined closure
+    /// declaration, and read by the arrow-function emitter that follows.
+    ///
+    /// Same arrangement as `stack_array_pending` above, and for the same
+    /// reason: the emitter is reached from several places and none of them
+    /// knows which declaration it is initializing.
+    confined_closure_pending: bool,
+    /// What the closure emitter actually built, as opposed to what it was asked
+    /// to build: `true` when the environment is a stack `alloca` of pointers
+    /// rather than a reference-counted heap struct.
+    ///
+    /// The declaration reads this to decide whether the binding owns anything,
+    /// and the two questions are not the same — the same distinction, and the
+    /// same hazard, as `array_literal_on_stack` above. Releasing a stack
+    /// environment would decrement whatever the first captured pointer happens
+    /// to be and then hand a stack address to `free`.
+    closure_env_on_stack: bool,
     /// Set just before emitting the initializer of a contained declaration, and
     /// taken by the array literal that follows.
     ///

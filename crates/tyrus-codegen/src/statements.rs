@@ -40,6 +40,10 @@ impl<'ctx> Codegen<'ctx> {
                 // was emitted; the flag carries the answer to the array literal
                 // that is about to be built for it.
                 self.stack_array_pending = self.contained_arrays.contains(stmt.span);
+                // A closure that never leaves this function may point at the
+                // slots it captures instead of copying them, which is what
+                // makes a write from inside it reach the binding outside.
+                self.confined_closure_pending = self.confined_closures.contains(stmt.span);
                 // Cleared here rather than trusted: a stale `true` from an
                 // earlier declaration would suppress a claim this one needs.
                 self.array_literal_on_stack = false;
@@ -358,8 +362,12 @@ impl<'ctx> Codegen<'ctx> {
                     self.store_var(name, alloca, ty);
                     if matches!(value.kind(), ExprKind::ArrowFn { .. }) {
                         // A fresh closure: its environment is created with a
-                        // reference count of one, so this scope owns it outright.
-                        self.mark_owned_closure(name);
+                        // reference count of one, so this scope owns it outright
+                        // — unless the environment is on the stack, which has no
+                        // count to own and is reclaimed with the frame.
+                        if !self.closure_env_on_stack {
+                            self.mark_owned_closure(name);
+                        }
                     } else if self
                         .expr_type_hint(value)
                         .map(|hint| self.resolve_type(&hint))

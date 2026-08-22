@@ -11,7 +11,9 @@ tyrus mantém sintaxe TypeScript-like, mas aplica regras de ownership inspiradas
 
 Valores non-Copy como `string` movem em atribuição. O binding original fica inválido depois do move.
 
+::: danger error
 <!-- @include: ../../.fragments/language/ownership/move-copy.md -->
+:::
 
 ::: danger error
 <!-- @include: ../../.fragments/language/ownership/moved-value-diagnostic.md -->

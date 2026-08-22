@@ -75,6 +75,229 @@ impl ContainedArrays {
     }
 }
 
+/// What a walk is asking about, which decides the shapes that do *not* count
+/// as letting the value out.
+///
+/// The traversal is identical for both; only the handful of arms that consume
+/// a mention instead of counting it differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Subject {
+    /// A local array. `name[i]` and `name.length` read it without moving the
+    /// buffer, so they keep it contained.
+    Array,
+    /// A local closure. Calling it — `name()` — runs it inside the frame that
+    /// declared it, so a call keeps it confined. Nothing else does: naming it
+    /// bare hands the closure value to somebody who may outlive the frame.
+    Closure,
+}
+
+/// The closure declarations whose value never leaves the function that
+/// declared it, keyed by the span of the declaration statement.
+///
+/// A closure that stays inside its frame can capture by *reference*: the slots
+/// it points at are guaranteed to still be there whenever it runs. That is
+/// what makes the ordinary counter shape work —
+///
+/// ```text
+/// let counter = 0;
+/// const bump = (): i32 => { counter = counter + 1; return counter; };
+/// ```
+///
+/// — which under a by-value environment silently loses every write, because
+/// each call gets a fresh copy of `counter` and stores back into the copy. The
+/// same snapshot makes *reads* wrong too: `n = 2` after the closure was built
+/// is invisible to it.
+///
+/// A closure that escapes cannot do this, and must not: its environment can
+/// outlive the frame, so a pointer into that frame would dangle. Those keep
+/// the by-value environment, which is sound, and the type checker reports the
+/// captures whose snapshot semantics would be surprising.
+#[derive(Debug, Default, Clone)]
+pub struct ConfinedClosures {
+    spans: HashSet<Span>,
+    /// The spans of the arrow-function literals themselves, rather than of the
+    /// declarations binding them. The codegen asks by declaration, because that
+    /// is the statement it is emitting; the type checker asks by literal,
+    /// because that is the node it is checking.
+    literals: HashSet<Span>,
+    names: Vec<String>,
+}
+
+impl ConfinedClosures {
+    /// Whether the closure declared by the statement at `span` may capture by
+    /// reference.
+    pub fn contains(&self, span: Span) -> bool {
+        self.spans.contains(&span)
+    }
+
+    /// Whether the arrow-function literal at `span` is the initializer of a
+    /// confined declaration.
+    pub fn contains_literal(&self, span: Span) -> bool {
+        self.literals.contains(&span)
+    }
+
+    /// How many declarations qualified, for tests and for reporting.
+    pub fn len(&self) -> usize {
+        self.spans.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.spans.is_empty()
+    }
+
+    /// The names of the qualifying declarations, for tests that mean a
+    /// particular binding rather than a count.
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+}
+
+/// Finds every local closure declaration whose value never leaves its function.
+pub fn analyze_confined_closures(program: &Program) -> ConfinedClosures {
+    let mut confined = ConfinedClosures::default();
+    for item in &program.items {
+        match item {
+            Item::FnDecl { body, .. } => confined_in_body(body, &mut confined),
+            Item::Stmt(stmt) => confined_in_nested_bodies(stmt, &mut confined),
+            Item::InterfaceDecl { .. }
+            | Item::BehaviorInterfaceDecl { .. }
+            | Item::TypeAlias { .. }
+            | Item::EnumDecl { .. } => {}
+        }
+    }
+    confined
+}
+
+/// Judges every closure declaration in `body`, then recurses into the bodies
+/// hanging off it — a closure declared inside another closure is confined by
+/// *that* one, not by the function around them both.
+///
+/// Unlike the array analysis this does not stop at `async`. The question here
+/// is not whether a stack slot outlives a suspension: an `async` function's
+/// locals live in a heap frame that survives every one of them, and a closure
+/// confined to that function is confined to that frame. What is excluded is the
+/// closure being `async` *itself*, which is compiled through a different path
+/// with its own owned environment.
+fn confined_in_body(body: &[Stmt], confined: &mut ConfinedClosures) {
+    for stmt in body {
+        if let StmtKind::VarDecl { name, value, .. } = stmt.kind() {
+            if is_synchronous_closure_literal(value.as_ref())
+                && !leaves_frame(name, body, Subject::Closure)
+            {
+                confined.spans.insert(stmt.span);
+                if let Some(literal) = value.as_ref() {
+                    confined.literals.insert(literal.span);
+                }
+                confined.names.push(name.clone());
+            }
+        }
+    }
+    for stmt in body {
+        confined_in_nested_bodies(stmt, confined);
+    }
+}
+
+fn confined_in_nested_bodies(stmt: &Stmt, confined: &mut ConfinedClosures) {
+    for nested in nested_bodies(stmt) {
+        confined_in_body(nested, confined);
+    }
+    for (nested, _) in expression_bodies(stmt) {
+        confined_in_body(&nested, confined);
+    }
+}
+
+/// The names a closure body assigns to but did not declare — the writes that a
+/// by-value environment silently discards.
+///
+/// Only whole-binding assignment counts (`x = ...`, `x += ...`, `x++`). An
+/// index or field write goes through a pointer the environment copied, so it
+/// reaches the same storage either way and is not lost. Names the body declares
+/// for itself are excluded, since writing one of those is purely local.
+pub fn closure_assigned_captures(
+    params: &[crate::ast::Param],
+    body: &[Stmt],
+) -> Vec<(String, Span)> {
+    let mut declared = HashSet::new();
+    for param in params {
+        for name in param.pattern.binding_names() {
+            declared.insert(name.to_string());
+        }
+    }
+    let mut assigned = Vec::new();
+    collect_assignments(body, &mut declared, &mut assigned);
+    // The write itself is what a diagnostic has to point at, so the first one
+    // per name is kept and the rest dropped: reporting every write to the same
+    // binding would say the same thing several times.
+    assigned.sort_by(|left, right| left.0.cmp(&right.0));
+    assigned.dedup_by(|left, right| left.0 == right.0);
+    assigned
+}
+
+/// Walks statements collecting whole-binding writes to names the body did not
+/// declare, descending into nested blocks but never into a nested closure — a
+/// write in there belongs to *that* closure's environment, not this one's.
+fn collect_assignments(
+    body: &[Stmt],
+    declared: &mut HashSet<String>,
+    assigned: &mut Vec<(String, Span)>,
+) {
+    for stmt in body {
+        match stmt.kind() {
+            StmtKind::VarDecl { name, .. } => {
+                declared.insert(name.clone());
+            }
+            StmtKind::Assign { name, .. } => {
+                if !declared.contains(name) {
+                    assigned.push((name.clone(), stmt.span));
+                }
+            }
+            StmtKind::Expr(expr) => collect_assigning_expr(expr, declared, assigned, stmt.span),
+            _ => {}
+        }
+        for nested in nested_bodies(stmt) {
+            // A nested block may declare shadowing names of its own, so it gets
+            // its own copy of the declared set rather than polluting this one.
+            let mut inner = declared.clone();
+            collect_assignments(nested, &mut inner, assigned);
+        }
+    }
+}
+
+/// `x++`/`x--` as a bare statement is a write like any other.
+fn collect_assigning_expr(
+    expr: &Expr,
+    declared: &HashSet<String>,
+    assigned: &mut Vec<(String, Span)>,
+    span: Span,
+) {
+    if let ExprKind::PrefixIncr(inner)
+    | ExprKind::PrefixDecr(inner)
+    | ExprKind::PostfixIncr(inner)
+    | ExprKind::PostfixDecr(inner) = expr.kind()
+    {
+        if let ExprKind::Ident(name) = inner.kind() {
+            if !declared.contains(name) {
+                assigned.push((name.clone(), span));
+            }
+        }
+    }
+}
+
+/// Whether the declaration binds a synchronous arrow function.
+///
+/// An `async` arrow is compiled through `emit_async_arrow_fn`, which builds an
+/// owned environment that outlives every suspension by design — a different
+/// mechanism this analysis has nothing to say about.
+fn is_synchronous_closure_literal(value: Option<&Expr>) -> bool {
+    matches!(
+        value.map(Expr::kind),
+        Some(ExprKind::ArrowFn {
+            is_async: false,
+            ..
+        })
+    )
+}
+
 /// Finds every local array declaration that never escapes its function.
 pub fn analyze(program: &Program) -> ContainedArrays {
     let mut contained = ContainedArrays::default();
@@ -177,10 +400,17 @@ fn is_fixed_size_array_literal(ty: &Type, value: Option<&Expr>) -> bool {
 /// Whether `name` is mentioned anywhere in `body` in a way that could carry the
 /// array out of the scope.
 fn escapes(name: &str, body: &[Stmt]) -> bool {
+    leaves_frame(name, body, Subject::Array)
+}
+
+/// Whether `name` is mentioned anywhere in `body` in a way that could carry the
+/// value out of the frame that declared it.
+fn leaves_frame(name: &str, body: &[Stmt], subject: Subject) -> bool {
     let mut walker = Walker {
         name,
         escaped: false,
         in_closure: false,
+        subject,
     };
     walker.statements(body);
     walker.escaped
@@ -198,6 +428,9 @@ struct Walker<'a> {
     /// without this flag `captured[0]` in there looked as innocent as
     /// `captured[0]` in the function itself.
     in_closure: bool,
+    /// Which kind of value the walk is about, which decides the arms below
+    /// that consume a mention rather than counting it as an escape.
+    subject: Subject,
 }
 
 impl Walker<'_> {
@@ -225,7 +458,8 @@ impl Walker<'_> {
             // The two contained shapes: the receiver is consumed here rather
             // than walked, so it is not counted as a bare mention.
             ExprKind::IndexAccess { object, index } => {
-                if self.in_closure
+                if self.subject != Subject::Array
+                    || self.in_closure
                     || !matches!(object.kind(), ExprKind::Ident(ident) if ident == self.name)
                 {
                     self.expr(object);
@@ -233,7 +467,8 @@ impl Walker<'_> {
                 self.expr(index);
             }
             ExprKind::FieldAccess { object, field } => {
-                if self.in_closure
+                if self.subject != Subject::Array
+                    || self.in_closure
                     || field != "length"
                     || !matches!(object.kind(), ExprKind::Ident(ident) if ident == self.name)
                 {

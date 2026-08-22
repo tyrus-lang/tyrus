@@ -121,7 +121,7 @@ harmless; the operating system reclaims it.
 
 ### Open
 
-The closed `known/wasm-string-abi.md` record documents the WASM string calling-convention defect that formerly blocked the playground. `scripts/wasm --check` is its real-link regression gate.
+The WASM string calling-convention defect that once blocked the playground is closed, and its record has been removed along with it. `scripts/wasm --check` is what remains of it: a real-link gate that builds the wasm runtime staticlib, rebuilds the compiler so both sides agree, and links a program exercising both a template literal and a runtime string method — the two shapes that failed. Its failure message names where a signature mismatch is usually introduced, since there is no longer a document to point at.
 
 | Case | Leaks | Cause |
 |---|---|---|

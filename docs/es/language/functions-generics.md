@@ -32,7 +32,7 @@ La función devuelta también puede llamarse directamente, sin un binding interm
 <!-- @include: ../../.fragments/language/functions-generics/immediate-call.md -->
 
 ::: warning La captura de dos niveles aún no está soportada
-Una closure que captura un binding de dos niveles arriba, como en `(a) => (b) => (c) => a + b + c`, es rechazada por la closure conversion. `tyrus check` hoy la acepta y la generación de código falla después, así que el fallo aparece en el build y no en la comprobación.
+Una closure que captura un binding de dos niveles arriba, como en `(a) => (b) => (c) => a + b + c`, es rechazada con `E0435`, anclado en la mención que llega demasiado lejos. Una closure solo puede capturar de la función inmediatamente alrededor de ella.
 :::
 
 
@@ -53,6 +53,22 @@ Un parámetro rest (`...nombre: T[]`) debe ser el último parámetro y recolecta
 <!-- @include: ../../.fragments/language/functions-generics/closures.md -->
 
 Los valores de función usan una representación nativa de closure con puntero de función y puntero de entorno. Callbacks síncronos de arrays funcionales pueden capturar valores léxicos sin transferir ownership del recurso capturado.
+
+### Qué Ve una Captura
+
+Una closure que nunca sale de la función que la declaró captura los bindings mismos. Las lecturas ven el valor actual, las escrituras alcanzan el binding de afuera, y el estado se acumula entre llamadas:
+
+<!-- @include: ../../.fragments/language/functions-generics/confined-capture.md -->
+
+Una closure solo permanece dentro de su función cuando toda mención a ella es una llamada. Devolverla, pasarla como argumento, aliasarla con otro nombre o guardarla en cualquier lugar entrega su valor a algo que puede sobrevivir a la función — y entonces los bindings que capturó ya no existen cuando ella corre.
+
+Una closure así captura una *copia*, tomada en el momento en que se construye. Leer una copia está bien definido. Escribirla no sirve de nada: la escritura cae en la copia, y nada de afuera puede observarla. Eso es `E0436`, anclado en la escritura misma:
+
+<!-- @include: ../../.fragments/language/functions-generics/escaping-capture.md -->
+
+::: tip
+La corrección es devolver el valor en lugar de escribirlo, o guardar el estado compartido en un [`Mutex`](../modules/tasks/mutex.md) que ambos lados alcancen. Lo segundo es lo que necesita una task iniciada con [`spawn`](../modules/tasks/spawn.md), y la misma regla es lo que impide que una task comparta estado mutable con el código que la inició.
+:::
 
 ## Generics
 

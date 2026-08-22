@@ -3085,3 +3085,107 @@ fn leaves_a_loop_with_a_real_condition_alone() {
     "#;
     assert_no_diagnostic(source, "tasks-busy-wait-async");
 }
+
+/// A closure that escapes gets a copy of what it captured, so a write inside it
+/// is discarded. The diagnostic has to land on that write — not on the closure,
+/// and not on some later mention of the same name.
+#[test]
+fn e0436_anchors_on_the_discarded_write() {
+    let source = r#"function make(): () => i32 {
+    let counter = 0;
+    const f = (): i32 => {
+        counter = counter + 1;
+        return counter;
+    };
+    return f;
+}
+"#;
+    // `from_source` rather than the shared `diagnostics` helper: only that path
+    // keeps byte offsets, and this test is about the range the editor receives.
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let diagnostics = TypeChecker::new().check_program(&program);
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0436")
+        .unwrap_or_else(|| panic!("expected E0436, got {diagnostics:#?}"));
+    let span = diagnostic
+        .span
+        .expect("E0436 must publish a span for the LSP");
+    assert_eq!(
+        &source[span.start..span.end],
+        "counter = counter + 1;",
+        "the caret belongs on the write, not on a later `counter`"
+    );
+    assert_eq!(diagnostic.subject.as_deref(), Some("counter"));
+    assert_eq!(diagnostic.help.len(), 2);
+    assert!(diagnostic.help[1].contains("Mutex"));
+}
+
+/// A closure that never leaves its function points at the real slot, so the
+/// same write is meaningful and must not be reported.
+#[test]
+fn e0436_leaves_a_confined_closure_alone() {
+    let source = r#"
+        function main(): void {
+            let counter = 0;
+            const bump = (): i32 => {
+                counter = counter + 1;
+                return counter;
+            };
+            console.log(bump());
+        }
+    "#;
+    let diagnostics = diagnostics(source);
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0436"),
+        "confined closure reported: {diagnostics:#?}"
+    );
+}
+
+/// Reading a capture from an escaping closure is well defined — it is the value
+/// at the moment the closure was built — so only writes are reported.
+#[test]
+fn e0436_does_not_fire_on_a_read_only_capture() {
+    let source = r#"
+        function make(): () => i32 {
+            let n = 5;
+            const f = (): i32 => n;
+            return f;
+        }
+    "#;
+    let diagnostics = diagnostics(source);
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0436"),
+        "read-only capture reported: {diagnostics:#?}"
+    );
+}
+
+/// A name the closure declares for itself is not a capture, and writing it is
+/// purely local.
+#[test]
+fn e0436_ignores_a_local_of_the_closure() {
+    let source = r#"
+        function make(): () => i32 {
+            const f = (): i32 => {
+                let local = 0;
+                local = local + 1;
+                return local;
+            };
+            return f;
+        }
+    "#;
+    let diagnostics = diagnostics(source);
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0436"),
+        "closure local reported: {diagnostics:#?}"
+    );
+}

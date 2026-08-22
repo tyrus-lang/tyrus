@@ -10,7 +10,6 @@ interface SignupInput {
     age: i32;
 }
 
-// Validation runs at the HTTP boundary -- no boilerplate
 app.post("/users", {
     body: SignupInput,
     handler: async (req) => {

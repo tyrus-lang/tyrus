@@ -12,6 +12,14 @@ fn contained_names(source: &str) -> Vec<String> {
     analyze(&program).names().to_vec()
 }
 
+fn confined_names(source: &str) -> Vec<String> {
+    let tokens = lexer::lex(source).expect("lexes");
+    let program = Parser::new(tokens).parse_program().expect("parses");
+    let mut names = analyze_confined_closures(&program).names().to_vec();
+    names.sort();
+    names
+}
+
 /// The shape the whole optimization exists for: a fixed-size array read only by
 /// index, inside a loop, so the allocation it avoids happens every iteration.
 #[test]
@@ -326,4 +334,199 @@ const main = (): void => {
         ),
         1
     );
+}
+
+/// The shape the whole thing exists for: a closure that only ever gets called
+/// stays inside the frame, so it can point at what it captured instead of
+/// copying it — which is what makes a write from inside reach the outside.
+#[test]
+fn a_closure_that_is_only_called_is_confined() {
+    assert_eq!(
+        confined_names(
+            r#"
+function main(): void {
+    let counter = 0;
+    const bump = (): i32 => {
+        counter = counter + 1;
+        return counter;
+    };
+    console.log(bump());
+}
+"#,
+        ),
+        vec!["bump".to_string()]
+    );
+}
+
+/// Returning the closure hands its value to a caller that outlives this frame,
+/// so a pointer into the frame would dangle.
+#[test]
+fn a_returned_closure_is_not_confined() {
+    assert!(confined_names(
+        r#"
+function make(): () => i32 {
+    let n = 5;
+    const f = (): i32 => n;
+    return f;
+}
+"#,
+    )
+    .is_empty());
+}
+
+/// Passing it as an argument gives the closure value away, and the callee may
+/// keep it.
+#[test]
+fn a_closure_passed_as_an_argument_is_not_confined() {
+    assert!(confined_names(
+        r#"
+function run(f: () => i32): i32 {
+    return f();
+}
+function main(): void {
+    let n = 1;
+    const f = (): i32 => n;
+    console.log(run(f));
+}
+"#,
+    )
+    .is_empty());
+}
+
+/// Aliasing it to a second name means the alias can outlive this one, so the
+/// original no longer answers for where the value goes.
+#[test]
+fn an_aliased_closure_is_not_confined() {
+    assert!(confined_names(
+        r#"
+function main(): void {
+    let n = 1;
+    const f = (): i32 => n;
+    const g = f;
+    console.log(g());
+}
+"#,
+    )
+    .is_empty());
+}
+
+/// An `async` arrow builds an owned environment of its own that survives every
+/// suspension — a different mechanism, left alone here.
+#[test]
+fn an_async_closure_is_never_confined() {
+    assert!(confined_names(
+        r#"
+async function main(): Promise<void> {
+    let n = 1;
+    const f = async (): Promise<i32> => n;
+    console.log(await f());
+}
+"#,
+    )
+    .is_empty());
+}
+
+/// A closure captured by another closure can be run from wherever that one
+/// ends up, so it is judged by the same rule as any other bare mention.
+#[test]
+fn a_closure_captured_by_another_closure_is_not_confined() {
+    // `inner` is named bare inside `hold`, which is what hands its value to a
+    // body that may outlive this frame; `hold` itself is only called, so it
+    // stays confined.
+    assert_eq!(
+        confined_names(
+            r#"
+function main(): void {
+    let acc = 0;
+    const inner = (): void => { acc = acc + 1; };
+    const hold = (): void => { keep(inner); };
+    hold();
+}
+function keep(f: () => void): void {
+    f();
+}
+"#,
+        ),
+        vec!["hold".to_string()]
+    );
+}
+
+/// A closure declared inside another one is confined by *that* body, not by the
+/// function around them both.
+#[test]
+fn a_closure_nested_in_a_closure_is_judged_by_its_own_body() {
+    assert_eq!(
+        confined_names(
+            r#"
+function main(): void {
+    const outer = (): i32 => {
+        let inner_total = 0;
+        const add = (): void => { inner_total = inner_total + 1; };
+        add();
+        return inner_total;
+    };
+    console.log(outer());
+}
+"#,
+        ),
+        vec!["add".to_string(), "outer".to_string()]
+    );
+}
+
+/// The writes a closure body makes to names it did not declare — the ones a
+/// copied environment discards.
+#[test]
+fn assigned_captures_names_the_writes_and_not_the_reads() {
+    let tokens = lexer::lex(
+        r#"
+function main(): void {
+    let counter = 0;
+    let other = 0;
+    const f = (n: i32): i32 => {
+        let local = 1;
+        local = local + 1;
+        counter = counter + n;
+        return counter + other + local;
+    };
+    console.log(f(1));
+}
+"#,
+    )
+    .expect("lexes");
+    let program = Parser::new(tokens).parse_program().expect("parses");
+    let mut found: Vec<String> = Vec::new();
+    collect_arrow_assignments(&program, &mut found);
+    assert_eq!(found, vec!["counter".to_string()]);
+}
+
+/// Walks the program for the single arrow function above and records the
+/// captures it assigns to. Kept local to this test: nothing else needs to find
+/// an arrow by traversal.
+fn collect_arrow_assignments(program: &Program, found: &mut Vec<String>) {
+    fn from_stmts(stmts: &[Stmt], found: &mut Vec<String>) {
+        for stmt in stmts {
+            if let StmtKind::VarDecl {
+                value: Some(value), ..
+            } = stmt.kind()
+            {
+                if let ExprKind::ArrowFn { params, body, .. } = value.kind() {
+                    found.extend(
+                        closure_assigned_captures(params, body)
+                            .into_iter()
+                            .map(|(name, _)| name),
+                    );
+                }
+            }
+            for nested in nested_bodies(stmt) {
+                from_stmts(nested, found);
+            }
+        }
+    }
+    for item in &program.items {
+        match item {
+            Item::FnDecl { body, .. } => from_stmts(body, found),
+            Item::Stmt(stmt) => from_stmts(std::slice::from_ref(stmt), found),
+            _ => {}
+        }
+    }
 }

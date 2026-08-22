@@ -255,6 +255,11 @@ enum ControlContext {
 }
 
 pub struct TypeChecker {
+    /// The closure declarations whose value never leaves the function that
+    /// declared it. Those capture by reference, so a write from inside one
+    /// reaches the binding outside; every other closure copies, and a write to
+    /// a copy is discarded — which is what the check below reports.
+    confined_closures: crate::escape_analysis::ConfinedClosures,
     /// The item currently being visited by one of the declaration passes, which
     /// run before any statement is checked. It is the base anchor for a diagnostic
     /// raised there — a duplicate interface, for one — where the span stack below
@@ -388,6 +393,7 @@ impl TypeChecker {
     pub fn new() -> Self {
         let interfaces = crate::async_types::error_interfaces();
         Self {
+            confined_closures: crate::escape_analysis::ConfinedClosures::default(),
             item_span: None,
             span_stack: Vec::new(),
             scopes: vec![HashMap::new()],
@@ -615,6 +621,10 @@ impl TypeChecker {
         let mut program = program.clone();
         crate::validators::resolve_membership_decorator_constants(&mut program, import_enums);
         let program = &program;
+        // Answered for the whole program before any statement is checked: the
+        // question is about a closure's whole enclosing function, which the
+        // node-at-a-time walk below never sees.
+        self.confined_closures = crate::escape_analysis::analyze_confined_closures(program);
         self.check_entry_point(program);
         self.fn_throws.extend(import_throws.clone());
         self.interfaces
@@ -4542,6 +4552,51 @@ impl TypeChecker {
                 );
             }
         }
+        // A closure that leaves the frame that built it carries a *copy* of what
+        // it captured, because a pointer into that frame would dangle once the
+        // frame is gone. Reading the copy is well defined; writing it is not
+        // useful — the write lands in the environment and nothing outside can
+        // ever observe it, so the statement looks like it does something and
+        // does nothing. A confined closure points at the real slot instead, and
+        // is left alone.
+        if !self.confined_closures.contains_literal(closure_span) {
+            let declared_here = closure_capture_names(params, body);
+            for (name, write_span) in
+                crate::escape_analysis::closure_assigned_captures(params, body)
+            {
+                if !declared_here.contains(&name) {
+                    continue;
+                }
+                let Some(symbol) = self.lookup(&name) else {
+                    continue;
+                };
+                if !matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Parameter) {
+                    continue;
+                }
+                // Anchored on the write, which is the statement that does
+                // nothing — not on the closure, and not on some later mention
+                // of the same name.
+                self.error_at_with_help(
+                    "E0436",
+                    format!(
+                        "cannot assign to `{name}` from inside a closure that outlives its scope"
+                    ),
+                    write_span,
+                    vec![
+                        format!(
+                            "this closure escapes the function that declared `{name}`, so it captures a copy; the write lands in that copy and nothing can observe it"
+                        ),
+                        format!(
+                            "return the value from the closure instead of writing `{name}`, or hold the state in a `Mutex` both sides can reach"
+                        ),
+                    ],
+                );
+                if let Some(last) = self.diagnostics.last_mut() {
+                    last.subject = Some(name);
+                }
+            }
+        }
+
         // Closure conversion builds one environment per closure and can reach
         // exactly one function outwards. A binding declared two or more
         // functions up is not in that environment, and the backend used to

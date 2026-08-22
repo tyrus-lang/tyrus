@@ -4,5 +4,5 @@ for (const i of 0..5) {
     sum += i;
 }
 console.log(sum);
-// 10 -- 0..5 excludes 5
+// 10 (0..5 excludes 5)
 ```

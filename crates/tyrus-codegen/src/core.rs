@@ -78,6 +78,9 @@ impl<'ctx> Codegen<'ctx> {
             string_array_ownership: vec![HashMap::new()],
             pending_closure_drop_fn: None,
             contained_arrays: tyrus_core::escape_analysis::ContainedArrays::default(),
+            confined_closures: tyrus_core::escape_analysis::ConfinedClosures::default(),
+            confined_closure_pending: false,
+            closure_env_on_stack: false,
             stack_array_pending: false,
             array_literal_on_stack: false,
             fns: HashMap::new(),
@@ -3698,6 +3701,7 @@ impl<'ctx> Codegen<'ctx> {
         // question is about a declaration's whole function, which the
         // statement-at-a-time emitter below never sees.
         self.contained_arrays = tyrus_core::escape_analysis::analyze(program);
+        self.confined_closures = tyrus_core::escape_analysis::analyze_confined_closures(program);
         for item in &program.items {
             if let Item::BehaviorInterfaceDecl { name, targets, .. } = item {
                 self.behavior_targets.insert(name.clone(), targets.clone());

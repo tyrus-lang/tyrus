@@ -17,12 +17,12 @@ Múltiplos argumentos são unidos por um único espaço na mesma linha, com um `
 
 ## Cor em `warn` e `error`
 
-Em um terminal, `console.warn` colore a linha inteira de amarelo e `console.error` colore de vermelho -- aberto antes do primeiro argumento e resetado depois do último, então os espaços entre argumentos também ficam coloridos:
+Em um terminal, `console.warn` colore a linha inteira de amarelo e `console.error` colore de vermelho, aberto antes do primeiro argumento e resetado depois do último, então os espaços entre argumentos também ficam coloridos:
 
 <!-- @include: ../../.fragments/language/console-print/color.md -->
 
 ::: tip Mesma precedência do styleText
-A decisão de colorir é tomada uma vez por processo a partir da detecção de terminal do próprio `stderr`. `NO_COLOR` (não-vazio) vence, depois `FORCE_COLOR`, senão detecção de TTY -- a mesma precedência que [styleText](/pt/modules/utils/style-text) já documenta. `console.log`, `print` e `printRaw` nunca colorem.
+A decisão de colorir é tomada uma vez por processo a partir da detecção de terminal do próprio `stderr`. `NO_COLOR` (não-vazio) vence, depois `FORCE_COLOR`, senão detecção de TTY, a mesma precedência que [styleText](/pt/modules/utils/style-text) já documenta. `console.log`, `print` e `printRaw` nunca colorem.
 :::
 
 ## print
@@ -32,7 +32,7 @@ A decisão de colorir é tomada uma vez por processo a partir da detecção de t
 <!-- @include: ../../.fragments/language/console-print/print.md -->
 
 ::: tip print e console.log compartilham o mesmo caminho de código
-`print` e `console.log` compilam para exatamente a mesma sequência de escritas. Nenhum dos dois é mais rápido que o outro -- escolha o que ler melhor no ponto de chamada.
+`print` e `console.log` compilam para exatamente a mesma sequência de escritas. Nenhum dos dois é mais rápido que o outro, escolha o que ler melhor no ponto de chamada.
 :::
 
 ## printRaw
@@ -42,22 +42,22 @@ A decisão de colorir é tomada uma vez por processo a partir da detecção de t
 <!-- @include: ../../.fragments/language/console-print/print-raw.md -->
 
 ::: tip printRaw dá flush explícito
-`print`/`console.log` nunca precisam: eles sempre terminam em `\n`, e o line buffering do próprio SO já descarrega o buffer sozinho nisso. `printRaw` não termina em `\n`, então o tyrus dá flush explícito no stdout logo depois -- sem isso, o texto poderia ficar parado no buffer, invisível, até algo mais acabar dando flush depois.
+`print`/`console.log` nunca precisam: eles sempre terminam em `\n`, e o line buffering do próprio SO já descarrega o buffer sozinho nisso. `printRaw` não termina em `\n`, então o tyrus dá flush explícito no stdout logo depois, sem isso, o texto poderia ficar parado no buffer, invisível, até algo mais acabar dando flush depois.
 :::
 
 ## printCR
 
-`printCR` é `printRaw` que também apaga o que a chamada *anterior* de `printCR` deixou na linha atual primeiro -- útil pra barra de progresso, spinner ou qualquer saída que atualiza no lugar em vez de rolar:
+`printCR` é `printRaw` que também apaga o que a chamada *anterior* de `printCR` deixou na linha atual primeiro, útil pra barra de progresso, spinner ou qualquer saída que atualiza no lugar em vez de rolar:
 
 <!-- @include: ../../.fragments/language/console-print/print-cr.md -->
 
 ::: tip Sem estado, e seguro fora de um terminal
-Apagar funciona escrevendo `\r` (volta pra coluna 0) seguido do escape ANSI "limpar até o fim da linha" (`\x1B[K`), depois o texto novo -- sem nenhum controle em runtime de quanto media a linha anterior. Essa sequência de escape é pulada inteiramente quando o stdout não é um terminal de verdade (um pipe, um log de CI): ela não limparia nada ali, só corromperia o log com bytes de escape crus, então o `printCR` degrada pra escrever o texto puro, igual `printRaw`, nesse caso.
+Apagar funciona escrevendo `\r` (volta pra coluna 0) seguido do escape ANSI "limpar até o fim da linha" (`\x1B[K`), depois o texto novo, sem nenhum controle em runtime de quanto media a linha anterior. Essa sequência de escape é pulada inteiramente quando o stdout não é um terminal de verdade (um pipe, um log de CI): ela não limparia nada ali, só corromperia o log com bytes de escape crus, então o `printCR` degrada pra escrever o texto puro, igual `printRaw`, nesse caso.
 :::
 
 ## Nomes reservados
 
-`console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual` e `assertThrows` são reservados. Eles lexam como identificadores comuns, não como keywords da linguagem, mas uma declaração que reuse um desses nomes -- função, variável, tipo, parâmetro, catch binding, alias de import ou nome desestruturado -- é rejeitada (`E0003`), exatamente como uma keyword reservada de verdade, tipo `const` ou `throw`. Isso garante que a mesma chamada sempre signifique a mesma coisa, em todo arquivo:
+`console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual` e `assertThrows` são reservados. Eles lexam como identificadores comuns, não como keywords da linguagem, mas uma declaração que reuse um desses nomes, função, variável, tipo, parâmetro, catch binding, alias de import ou nome desestruturado, é rejeitada (`E0003`), exatamente como uma keyword reservada de verdade, tipo `const` ou `throw`. Isso garante que a mesma chamada sempre signifique a mesma coisa, em todo arquivo:
 
 ::: danger error
 <!-- @include: ../../.fragments/language/console-print/reserved-names.md -->

@@ -219,26 +219,48 @@ Walks the AST and enforces Rust-style ownership and borrowing rules at compile t
 
 Closures use TypeScript arrow-function syntax with no explicit capture annotations. The compiler infers the correct capture strategy from the usage context:
 
-| Context | Strategy | Outer binding after |
-|---------|----------|---------------------|
-| Stored in a variable, returned from a function (**escaping**) | Non-Copy captures are **moved** into a heap-allocated environment (`malloc`) | Invalidated — use-after-capture is a compile error |
-| Direct argument to a synchronous array method — `map`, `filter`, `forEach`, `reduce`, … (**non-escaping**) | All captures are **borrowed** via a stack-allocated environment (no `malloc`) | Remains valid — capture does not transfer ownership |
-| Copy types (`i32`, `f64`, `boolean`, …) in either context | Copied by value into the environment | Always valid |
+What decides the strategy is whether the closure's value can outlive the function that built it — not whether it was given a name. A closure whose every mention is a call stays inside that function and captures the bindings themselves; one that is returned, passed as an argument, aliased, or stored anywhere may be run after the frame is gone, so it has to carry copies.
+
+| Context | Strategy | Captured binding seen from inside |
+|---------|----------|-----------------------------------|
+| Every mention of the closure is a call (**confined**) | Stack-allocated environment of pointers into the enclosing frame (no `malloc`) | The binding itself — reads see the current value, writes reach the outside, state accumulates across calls |
+| Direct argument to a synchronous array method — `map`, `filter`, `forEach`, `reduce`, … (**non-escaping**) | Same stack-allocated environment | The binding itself; the outer binding stays valid because nothing was moved |
+| Returned, passed as an argument, aliased, or stored (**escaping**) | Non-Copy captures are **moved** into a heap-allocated environment (`malloc`) | A copy taken when the closure was built; assigning to it is `E0436`, and the outer binding is invalidated for non-Copy captures |
 
 ```typescript
-const label: string = "hello";
+function main(): void {
+    // Confined: `bump` is only ever called, so it points at `counter` itself.
+    let counter: i32 = 0;
+    const bump = (): i32 => {
+        counter = counter + 1;
+        return counter;
+    };
+    console.log(bump());   // 1
+    console.log(bump());   // 2
+    console.log(counter);  // 2 — the write reached the binding out here
 
-// Escaping: label is moved into the closure's heap environment.
-const f: () => void = (): void => { console.log(label); };
-// console.log(label);  // compile error: use of moved value: `label`
+    const prefix: string = "item";
+    const numbers: i32[] = [1, 2, 3];
 
-const prefix: string = "item";
-const numbers: i32[] = [1, 2, 3];
+    // Non-escaping: prefix is borrowed by stack pointer — not moved.
+    numbers.forEach((n: i32): void => { console.log(prefix); });
+    console.log(prefix);  // OK: prefix was borrowed, not moved
+}
 
-// Non-escaping: prefix is borrowed by stack pointer — not moved.
-numbers.forEach((n: i32): void => { console.log(prefix); });
-console.log(prefix);  // OK: prefix was borrowed, not moved
+function make(): () => i32 {
+    let counter: i32 = 0;
+    // Escaping by return: the environment outlives this frame, so it carries a
+    // copy of `counter` and the write below could never be observed.
+    return (): i32 => {
+        counter = counter + 1;  // compile error E0436
+        return counter;
+    };
+}
 ```
+
+The same rule is what keeps a task started with `spawn` from sharing mutable state with the code that started it: a spawned closure always escapes, so a write to anything it captured is rejected, and only a `Mutex` or `RwLock` both sides hold can carry state across.
+
+> **Known limitation.** The borrow checker still treats a non-Copy capture as a move even when the closure is confined and code generation borrows it. The outer binding is therefore invalidated in a case where it need not be — stricter than necessary, never unsound.
 
 **Output:** Either the AST passes (program is safe to compile) or the borrow checker emits diagnostics with stable error codes.
 
@@ -258,7 +280,7 @@ Built on safe Rust bindings to LLVM, the codegen:
 - Implements ownership/move semantics via LLVM `memcpy`/`memmove`
 - Generates runtime checks (bounds checks for arrays, null checks for `T?` unwraps, overflow checks in debug mode, division-by-zero guards)
 - Monomorphizes generic functions — one LLVM function per concrete type combination
-- Emits closures as typed `{ fn_ptr, env_ptr }` structs with two environment strategies: **heap-allocated** (`malloc`) for escaping closures and **stack-allocated** (`alloca`) for non-escaping callbacks, eliminating heap pressure for the common `array.map/filter/forEach` pattern
+- Emits closures as typed `{ fn_ptr, env_ptr }` structs with two environment strategies: **heap-allocated** (`malloc`) for closures whose value escapes the function that built them, and **stack-allocated** (`alloca`) for those confined to it — which covers both the common `array.map/filter/forEach` callback and any closure that is only ever called, eliminating the heap allocation and giving the closure the captured bindings themselves rather than copies
 - Calls the native runtime (`tyrus-runtime`) for console I/O, HTTP, and file operations
 
 The LLVM IR is serialized to a `.ll` file and handed to `clang-17` for optimization and machine-code generation.

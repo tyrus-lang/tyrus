@@ -32,7 +32,7 @@ The returned function can also be called directly, without a binding in between.
 <!-- @include: ../.fragments/language/functions-generics/immediate-call.md -->
 
 ::: warning Capture across two levels is not supported yet
-A closure that captures a binding from two levels out, as in `(a) => (b) => (c) => a + b + c`, is rejected by closure conversion. `tyrus check` currently accepts it and code generation then fails, so the failure surfaces at build time rather than during checking.
+A closure that captures a binding from two levels out, as in `(a) => (b) => (c) => a + b + c`, is rejected with `E0435`, anchored on the mention that reaches too far. A closure can only capture from the function directly around it.
 :::
 
 
@@ -53,6 +53,22 @@ A rest parameter (`...name: T[]`) must be the last parameter and collects the tr
 <!-- @include: ../.fragments/language/functions-generics/closures.md -->
 
 Function values use a native closure representation with a function pointer and an environment pointer. Synchronous functional-array callbacks can capture lexical values without transferring ownership of the captured resource.
+
+### What a Capture Sees
+
+A closure that never leaves the function that declared it captures the bindings themselves. Reads see the current value, writes reach the binding outside, and state accumulates across calls:
+
+<!-- @include: ../.fragments/language/functions-generics/confined-capture.md -->
+
+A closure only stays inside its function when every mention of it is a call. Returning it, passing it as an argument, aliasing it to another name, or storing it anywhere hands its value to something that may outlive the function — and then the bindings it captured are gone before it runs.
+
+Such a closure captures a *copy* instead, taken when the closure is built. Reading a copy is well defined. Writing one is not useful: the write lands in the copy, and nothing outside can ever observe it. That is `E0436`, anchored on the write itself:
+
+<!-- @include: ../.fragments/language/functions-generics/escaping-capture.md -->
+
+::: tip
+The fix is to return the value instead of writing it, or to hold the shared state in a [`Mutex`](../modules/tasks/mutex.md) that both sides can reach. The second is what a task started with [`spawn`](../modules/tasks/spawn.md) needs, and the same rule is what keeps a task from sharing mutable state with the code that started it.
+:::
 
 ## Generics
 

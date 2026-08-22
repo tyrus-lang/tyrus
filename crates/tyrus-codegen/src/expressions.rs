@@ -8149,7 +8149,11 @@ impl<'ctx> Codegen<'ctx> {
                 if *is_async {
                     self.emit_async_arrow_fn(params, ret_type, body)
                 } else {
-                    self.emit_arrow_fn(params, ret_type, body, true)
+                    // Taken, not read: the flag belongs to the one declaration
+                    // that set it, and a closure nested inside this one would
+                    // otherwise inherit an answer computed for its parent.
+                    let confined = std::mem::take(&mut self.confined_closure_pending);
+                    self.emit_arrow_fn(params, ret_type, body, !confined)
                 }
             }
             Expr {
@@ -8780,15 +8784,21 @@ impl<'ctx> Codegen<'ctx> {
                     params: expected_params,
                     ret: expected_return,
                 },
-            ) => self.emit_contextual_arrow_fn(
-                params,
-                ret_type,
-                body,
-                expected_params,
-                expected_return,
-                *is_async,
-                true,
-            ),
+            ) => {
+                // Taken, not read, for the same reason as the untyped arm: the
+                // flag belongs to the declaration that set it, and a closure
+                // nested inside this one must not inherit its answer.
+                let confined = std::mem::take(&mut self.confined_closure_pending);
+                self.emit_contextual_arrow_fn(
+                    params,
+                    ret_type,
+                    body,
+                    expected_params,
+                    expected_return,
+                    *is_async,
+                    !confined,
+                )
+            }
             (
                 Expr {
                     kind:
@@ -10300,6 +10310,9 @@ impl<'ctx> Codegen<'ctx> {
         // owns the closure. Set inside the escaping branch, where the layout it
         // must match is known.
         let mut env_drop: Option<FunctionValue<'ctx>> = None;
+        // Cleared rather than trusted: a stale `true` from an earlier closure
+        // would suppress an ownership claim this one needs.
+        self.closure_env_on_stack = false;
         let (environment_type, environment) = if captures.is_empty() {
             (self.context.struct_type(&[], false), pointer.const_null())
         } else if is_escaping {
@@ -10389,6 +10402,7 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_alloca(env_ty, "closure_env_stack")
                 .unwrap();
+            self.closure_env_on_stack = true;
             for (index, (_, slot, _)) in captures.iter().enumerate() {
                 let field = self
                     .builder
@@ -14379,6 +14393,40 @@ impl<'ctx> Codegen<'ctx> {
             )
     }
 
+    /// The type both ternary arms have to be emitted at, when one of them is a
+    /// bare integer literal and the other is wider.
+    ///
+    /// An integer literal with nothing to pin it down is emitted as `i32`, so
+    /// `n > 3 ? 0 : n` with `n: i64` used to build a `phi i32` fed by an `i64`
+    /// — invalid IR, and a compile error on a program that is perfectly well
+    /// typed. The literal is the arm with no width of its own, so it is the one
+    /// that moves.
+    fn ternary_common_arm_type(&mut self, then_expr: &Expr, else_expr: &Expr) -> Option<Type> {
+        let then_ty = self.expr_type_hint(then_expr)?;
+        let else_ty = self.expr_type_hint(else_expr)?;
+        if then_ty == else_ty || !is_integer_type(&then_ty) || !is_integer_type(&else_ty) {
+            return None;
+        }
+        // Only an untyped literal is retyped. Two arms that each carry a width
+        // of their own disagreeing is a type error, and silently widening one
+        // of them here would hide it instead of reporting it.
+        let then_is_literal = Self::is_bare_integer_literal(then_expr);
+        let else_is_literal = Self::is_bare_integer_literal(else_expr);
+        match (then_is_literal, else_is_literal) {
+            (true, false) => Some(else_ty),
+            (false, true) => Some(then_ty),
+            _ => None,
+        }
+    }
+
+    fn is_bare_integer_literal(expr: &Expr) -> bool {
+        match expr.kind() {
+            ExprKind::IntLit(_) | ExprKind::UIntLit(_) => true,
+            ExprKind::Neg(inner) => Self::is_bare_integer_literal(inner),
+            _ => false,
+        }
+    }
+
     fn emit_ternary(
         &mut self,
         cond: &Expr,
@@ -14391,6 +14439,7 @@ impl<'ctx> Codegen<'ctx> {
             .and_then(|b| b.get_parent())
             .ok_or("internal: ternary outside function")?;
         let cond_val = self.emit_condition_value(cond)?;
+        let arm_ty = self.ternary_common_arm_type(then_expr, else_expr);
 
         // Branchless form: with both arms free of side effects and of the same
         // scalar type, the three basic blocks and the phi collapse into one
@@ -14404,19 +14453,29 @@ impl<'ctx> Codegen<'ctx> {
             && self.ternary_arm_is_branchless(then_expr)
             && self.ternary_arm_is_branchless(else_expr)
         {
-            let then_ty = self.expr_type_hint(then_expr);
-            let else_ty = self.expr_type_hint(else_expr);
-            if let (Some(then_ty), Some(else_ty)) = (then_ty, else_ty) {
-                if then_ty == else_ty && self.ternary_branchless_type(&then_ty) {
-                    let then_val = self.emit_expr(then_expr)?;
-                    let else_val = self.emit_expr(else_expr)?;
+            // Either the arms already agree on a type, or `arm_ty` says what
+            // they agree on once the bare literal among them is widened.
+            let unified = match arm_ty.clone() {
+                Some(ty) => Some(ty),
+                None => match (
+                    self.expr_type_hint(then_expr),
+                    self.expr_type_hint(else_expr),
+                ) {
+                    (Some(then_ty), Some(else_ty)) if then_ty == else_ty => Some(then_ty),
+                    _ => None,
+                },
+            };
+            if let Some(unified) = unified {
+                if self.ternary_branchless_type(&unified) {
+                    let then_val = self.emit_ternary_arm(then_expr, arm_ty.as_ref())?;
+                    let else_val = self.emit_ternary_arm(else_expr, arm_ty.as_ref())?;
                     if then_val.get_type() == else_val.get_type() {
                         return Ok(self
                             .builder
                             .build_select(cond_val, then_val, else_val, "tern.select")
                             .unwrap());
                     }
-                    // The hint agreed and the emitted widths did not. Fall
+                    // The types agreed and the emitted widths did not. Fall
                     // through to the branching form, which coerces per branch;
                     // the two values just emitted are dead loads of live slots.
                 }
@@ -14440,7 +14499,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.store_concrete_type(&name, concrete);
             }
         }
-        let then_val = self.emit_expr(then_expr)?;
+        let then_val = self.emit_ternary_arm(then_expr, arm_ty.as_ref())?;
         // A native call result recorded here is tracked against `then_val`,
         // an SSA value local to `then_bb` — it would not dominate a later
         // use once control reaches `merge_bb` (reachable through `else_bb`
@@ -14452,7 +14511,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_unconditional_branch(merge_bb).unwrap();
 
         self.builder.position_at_end(else_bb);
-        let else_val = self.emit_expr(else_expr)?;
+        let else_val = self.emit_ternary_arm(else_expr, arm_ty.as_ref())?;
         let else_owned = self.take_owned_native_result_with_type(else_val);
         let else_end = self.builder.get_insert_block().unwrap();
         self.builder.build_unconditional_branch(merge_bb).unwrap();
@@ -14483,6 +14542,19 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         Ok(result)
+    }
+
+    /// Emits one ternary arm, at the common arm type when the two arms had to
+    /// be unified and at its own type otherwise.
+    fn emit_ternary_arm(
+        &mut self,
+        expr: &Expr,
+        arm_ty: Option<&Type>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        match arm_ty {
+            Some(ty) => self.emit_expr_as(expr, ty),
+            None => self.emit_expr(expr),
+        }
     }
 
     /// Checks for a pending `tyrus:os` error right after a call that may have

@@ -104,7 +104,16 @@ if (cd "${workspace}" && "${project_dir}/target/debug/tyrus" build --compile-tar
 else
     echo
     echo "The staticlib is current, but the link failed — the compiler and the" >&2
-    echo "runtime disagree about a signature. See" >&2
-    echo "tests/leaks/known/wasm-string-abi.md for the ABI regression record." >&2
+    echo "runtime disagree about a signature. wasm-ld names the symbol above." >&2
+    echo >&2
+    echo "The usual cause is a native runtime function that gained or changed a" >&2
+    echo "signature without its wasm counterpart following. Compare the symbol" >&2
+    echo "against crates/tyrus-runtime-wasm/src/stubs.rs, which has to declare" >&2
+    echo "every symbol the codegen emits with the same argument types, and the" >&2
+    echo "modules that crate shares by #[path] with crates/tyrus-runtime." >&2
+    echo >&2
+    echo "Note that wasm32 passes a struct larger than one register indirectly," >&2
+    echo "so a signature that agrees on the native target can still disagree" >&2
+    echo "here — a string argument is the case that has bitten this before." >&2
     exit 1
 fi

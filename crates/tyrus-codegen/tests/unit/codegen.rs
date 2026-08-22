@@ -7702,13 +7702,68 @@ fn non_escaping_callback_uses_stack_environment_without_malloc() {
 }
 
 #[test]
-fn escaping_closure_heap_allocates_non_copy_capture() {
+fn a_confined_closure_captures_by_reference() {
+    // A closure that only ever gets called stays inside the frame, so its
+    // environment is a stack struct of pointers into that frame — no `malloc`,
+    // no reference count, and a write from inside reaches the binding outside.
     let source = r#"
-        const main = (): void => {
+        function main(): void {
+            let counter = 0;
+            const bump = (): i32 => {
+                counter = counter + 1;
+                return counter;
+            };
+            console.log(bump());
+        }
+    "#;
+    let ir = compile_to_ir(source, "confined-closure");
+    assert!(ir.contains("closure_env_stack"));
+    assert!(!ir.contains("call ptr @malloc"));
+    assert!(!ir.contains("tyrus_closure_release"));
+    // The capture is a pointer into the caller's frame, not a copy of the
+    // value: one `ptr` field, stored straight from the outer slot.
+    assert!(ir.contains("alloca { ptr }"));
+    assert!(ir.contains("capture_ptr"));
+}
+
+#[test]
+fn a_confined_closure_environment_is_never_released() {
+    // Releasing a stack environment would decrement whatever the first captured
+    // pointer happens to be and then hand a stack address to `free`. The
+    // declaration must not claim ownership of one.
+    let source = r#"
+        function main(): void {
+            let counter = 0;
+            const bump = (): void => {
+                counter = counter + 1;
+            };
+            bump();
+            console.log(counter);
+        }
+    "#;
+    let ir = compile_to_ir(source, "confined-closure-release");
+    assert!(ir.contains("closure_env_stack"));
+    assert!(!ir.contains("tyrus_closure_release"));
+    assert!(!ir.contains("tyrus_closure_retain"));
+}
+
+#[test]
+fn escaping_closure_heap_allocates_non_copy_capture() {
+    // `f` is returned, so it outlives the frame that built it: the capture has
+    // to be cloned into a heap environment the closure owns. Merely binding a
+    // closure to a name is not what makes it escape — a closure that stays
+    // inside its function points at the slots it captured instead, which is
+    // what `a_confined_closure_captures_by_reference` covers.
+    let source = r#"
+        function make(): () => void {
             const label: string = "hello";
             const f: () => void = (): void => {
                 console.log(label);
             };
+            return f;
+        }
+        const main = (): void => {
+            make()();
         };
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -9590,6 +9645,25 @@ fn a_ternary_over_scalar_operands_becomes_a_select() {
     assert!(ir.contains("tern.select"));
     assert!(!ir.contains("tern.then"));
     assert!(!ir.contains("tern.phi"));
+}
+
+#[test]
+fn a_ternary_widens_a_bare_literal_arm_to_the_other_arms_width() {
+    // An integer literal with nothing to pin it down is emitted as `i32`, so
+    // this used to build a `phi i32` fed by an `i64` — invalid IR, and a
+    // compile error on a program that is perfectly well typed. The literal is
+    // the arm with no width of its own, so it is the one that moves.
+    let source = r#"
+        function clamp(n: i64): i64 {
+            return n > 3 ? 0 : n;
+        }
+        console.log(clamp(7));
+    "#;
+    let ir = compile_to_ir(source, "ternary-literal-width");
+    assert!(ir.contains("i64"));
+    assert!(!ir.contains("phi i32"));
+    // Both arms qualify as branchless once they agree on a width.
+    assert!(ir.contains("tern.select"));
 }
 
 #[test]
