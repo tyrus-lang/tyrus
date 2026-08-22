@@ -4349,3 +4349,128 @@ fn signature_parameter_names_reads_a_rendered_parameter_list() {
         vec!["capacity"]
     );
 }
+
+/// The minimal "borrow it" fix is only a fix while the binding's type follows
+/// from its initializer. Against an explicit `: string` the borrow contradicts
+/// the annotation and the edit trades `E0382` for `E0308`, so only the
+/// annotated declaration is offered — and it becomes the preferred one.
+#[test]
+fn moved_value_with_an_explicit_annotation_only_offers_the_annotated_declaration() {
+    let source = "const main = (): void => {\n    const a = \"a\";\n    const b: string = a;\n\n    console.log(a);\n    console.log(b);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0382")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        std::path::Path::new("/workspace/src/main.tyr"),
+        &[],
+        &[],
+        &[lsp],
+    );
+    assert_eq!(actions.len(), 1, "actions: {actions:#?}");
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action, got {:#?}", actions[0]);
+    };
+    assert_eq!(
+        action.title,
+        "Replace the declaration with `const b: &string = &a;`"
+    );
+    assert_eq!(action.is_preferred, Some(true));
+
+    let edits = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("action should carry workspace edits");
+    let mut fixed = source.to_string();
+    for edit in edits {
+        let start = position_to_byte_offset(source, edit.range.start);
+        let end = position_to_byte_offset(source, edit.range.end);
+        fixed.replace_range(start..end, &edit.new_text);
+    }
+    assert!(fixed.contains("const b: &string = &a;"), "fixed: {fixed}");
+    // The whole point: the result compiles.
+    let repaired = analyze(&fixed);
+    assert!(
+        repaired.diagnostics.is_empty(),
+        "the applied fix must leave no diagnostics: {:#?}",
+        repaired.diagnostics
+    );
+}
+
+/// The compiler's `help:` names the exact replacement and the diagnostic's own
+/// range is the annotation, so the correction is a straight replacement.
+#[test]
+fn a_binding_annotated_without_a_borrow_offers_changing_the_annotation() {
+    let source = "const main = (): void => {\n    const a = \"a\";\n    const b: string = &a;\n\n    console.log(a);\n    console.log(b);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        std::path::Path::new("/workspace/src/main.tyr"),
+        &[],
+        &[],
+        &[lsp],
+    );
+    let CodeActionOrCommand::CodeAction(action) = actions
+        .iter()
+        .find(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => {
+                action.title == "Change the annotation to `&string`"
+            }
+            CodeActionOrCommand::Command(_) => false,
+        })
+        .unwrap_or_else(|| panic!("actions: {actions:#?}"))
+    else {
+        unreachable!()
+    };
+
+    let edits = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("action should carry workspace edits");
+    let mut fixed = source.to_string();
+    for edit in edits {
+        let start = position_to_byte_offset(source, edit.range.start);
+        let end = position_to_byte_offset(source, edit.range.end);
+        fixed.replace_range(start..end, &edit.new_text);
+    }
+    assert!(fixed.contains("const b: &string = &a;"), "fixed: {fixed}");
+    let repaired = analyze(&fixed);
+    assert!(
+        repaired.diagnostics.is_empty(),
+        "the applied fix must leave no diagnostics: {:#?}",
+        repaired.diagnostics
+    );
+}
+
+#[test]
+fn borrow_annotation_help_is_only_read_from_its_own_message() {
+    assert_eq!(
+        crate::server::diagnostic_change_annotation_to_borrow_help(
+            "change the annotation to `&string` if this binding should store a borrow"
+        )
+        .as_deref(),
+        Some("&string")
+    );
+    assert!(crate::server::diagnostic_change_annotation_to_borrow_help(
+        "change the return type to `Promise<i32>`"
+    )
+    .is_none());
+}
