@@ -1062,6 +1062,8 @@ Rules enforced at compile time:
 4. Borrows cannot outlive the owner.
 ```
 
+Inside an `async` function a borrow may be taken and used like anywhere else, but it may not still be live at an `await`: holding one across a suspension is rejected with "borrow `b` of `a` crosses `await`". That rule is what makes borrows cheap to compile there — the state machine keeps the borrowed bytes in its frame and releases none of them, because the borrow is written and read inside a single resumption and can never outlive the value it points at.
+
 ### Nullable types (`T?`)
 
 `tyrus` has no `undefined`, and the `null` keyword is rejected in user code. Optional values use `T?` or the equivalent `Optional<T>`; write `None` for explicit absence. Absence is also produced by optional fields, optional parameters, and external boundaries:

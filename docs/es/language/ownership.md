@@ -29,6 +29,8 @@ Las llamadas de función pasan argumentos read-only sin consumir bindings comune
 
 Puedes tener muchos borrows inmutables o un borrow mutable, nunca ambos al mismo tiempo. Los borrows temporales terminan al final del statement. Los borrows almacenados siguen activos hasta que el binding sale de scope. Las referencias no pueden vivir más que el valor al que apuntan.
 
+Dentro de una función `async` un préstamo se comporta igual, con una regla más: no puede seguir vivo en un `await`. Sostener uno a través de una suspensión se rechaza — "borrow `b` of `a` crosses `await`" — y eso es justamente lo que hace baratos los préstamos ahí, ya que la máquina de estados guarda los bytes prestados en su frame y no libera ninguno.
+
 ## Valores Nullable
 
 tyrus no tiene `undefined`, y el código de usuario no debe usar `null` como inicializador normal. Los valores nullable usan `T?`, campos opcionales, parámetros opcionales, fronteras externas, narrowing y `??`.

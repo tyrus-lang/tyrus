@@ -29,6 +29,8 @@ Function calls pass read-only arguments without consuming ordinary non-Copy call
 
 You may have many immutable borrows or one mutable borrow, never both at the same time. Temporary borrows end at the end of the statement. Stored borrows remain active until the binding leaves scope. References cannot outlive the value they point to.
 
+Inside an `async` function a borrow behaves the same way, with one added rule: it may not still be live at an `await`. Holding one across a suspension is rejected — "borrow `b` of `a` crosses `await`" — which is also what makes borrows cheap there, since the state machine keeps the borrowed bytes in its frame and releases none of them.
+
 ## Nullable Values
 
 tyrus has no `undefined`, and user code should not use `null` as a normal initializer. Nullable values use `T?`, optional fields, optional parameters, external boundaries, narrowing and `??`.

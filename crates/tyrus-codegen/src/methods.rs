@@ -666,7 +666,14 @@ impl<'ctx> Codegen<'ctx> {
                     // never a fresh allocation — only an integer or a float
                     // actually builds a new buffer here, and nothing ever
                     // claimed it.
-                    if is_integer_type(&scalar) || is_float_type(&scalar) {
+                    //
+                    // Asked through `numeric_to_string_allocates` rather than
+                    // re-tested here, because an `async` frame answers the same
+                    // question from the expression's shape and the two must
+                    // agree: while they disagreed, this registration was
+                    // skipped inside an `async` function and no shape predicate
+                    // recognized the call, so the buffer was never freed.
+                    if self.numeric_to_string_allocates(object, method, args) {
                         self.record_owned_native_result(result.into(), Type::Str);
                     }
                     return Ok(result.into());

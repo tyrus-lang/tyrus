@@ -2182,7 +2182,13 @@ impl<'ctx> Codegen<'ctx> {
                 return !inner.is_copy() && self.async_owned_value_supported(&inner);
             }
         }
-        let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
+        let ExprKind::MethodCall {
+            object,
+            method,
+            args,
+            ..
+        } = expression.kind()
+        else {
             return false;
         };
         if owned_string_frame_method(method)
@@ -2190,6 +2196,9 @@ impl<'ctx> Codegen<'ctx> {
                 .expr_type_hint(object)
                 .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::Str))
         {
+            return true;
+        }
+        if self.numeric_to_string_allocates(object, method, args) {
             return true;
         }
         // A native crypto namespace call (`jwt.sign(...)`,
@@ -2201,6 +2210,41 @@ impl<'ctx> Codegen<'ctx> {
         // or output-param path.
         self.crypto_call_target(object, method)
             .is_some_and(tyrus_core::crypto::method_returns_owned_string)
+    }
+
+    /// Whether `object.method(args)` is a number rendering itself to a string,
+    /// which always builds a fresh buffer.
+    ///
+    /// This is the one ownership proof the async side cannot borrow from the
+    /// synchronous side. Inside an `async` function
+    /// `record_owned_native_result_with` returns without registering anything —
+    /// the frame reconstructs every release from the *shape* of the initializer
+    /// instead — so an allocation whose shape no predicate recognizes is never
+    /// freed at all. `x.toString()` on an integer or a float was exactly that:
+    /// `owned_string_frame_method` covers the string-instance methods and asks
+    /// for a `Str` receiver, so a numeric one fell straight through, and
+    /// `"tag" + n.toString()` in an `async` loop leaked one buffer per
+    /// iteration.
+    ///
+    /// Both sides now ask this same question, which is what keeps them from
+    /// drifting again: the synchronous registration in `emit_method_call` is
+    /// gated on it too, so a shape that registers ownership there is a shape
+    /// the frame knows how to release here.
+    pub(super) fn numeric_to_string_allocates(
+        &self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> bool {
+        if method != "toString" || !args.is_empty() {
+            return false;
+        }
+        // A `string` receiver renders to an alias of its own buffer and a
+        // `boolean` to a static `"true"`/`"false"`; neither allocates.
+        self.expr_type_hint(object).is_some_and(|ty| {
+            let scalar = transparent_codegen_type(&ty);
+            is_integer_type(scalar) || is_float_type(scalar)
+        })
     }
 
     pub(super) fn owned_user_function_call(&self, expression: &Expr) -> bool {

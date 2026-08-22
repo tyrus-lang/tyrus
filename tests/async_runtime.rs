@@ -5135,3 +5135,75 @@ async function main(): Promise<void> {
         "expected the borrow-across-await error:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
+
+/// Inside an `async` function nothing registers an owned allocation: the frame
+/// reconstructs every release from the *shape* of the initializer. A number
+/// rendering itself to a string matched no shape, so its buffer was never freed
+/// — and a `const s: string = n.toString();` local was refused outright, since
+/// the same predicate decides whether the frame can hold it.
+#[test]
+fn an_async_function_owns_a_string_rendered_from_a_number() {
+    let project = AsyncProject::new(
+        r#"import { sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    await sleep(1);
+    let round: i32 = 0;
+    let total: usize = 0;
+    while (round < 3) {
+        const joined: string = "round" + round.toString();
+        const bare: string = round.toString();
+        const ratio: string = (1.5).toString();
+        total += joined.length + bare.length + ratio.length;
+        round += 1;
+    }
+    console.log(total);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let output = project.run();
+    assert!(output.status.success());
+    // "round0"/"round1"/"round2" is 6, the bare digit 1, "1.5" 3 — ten per round.
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "30\n");
+}
+
+/// The boundary of the rule above: only a number rendering itself allocates.
+/// A `string` receiver returns an alias of its own buffer and a `boolean` a
+/// static constant, so neither may ever be claimed by the frame — claiming one
+/// would free a buffer the binding does not own. Neither shape has frame
+/// storage at all today, and this test pins that: whoever gives them one has to
+/// answer the ownership question deliberately rather than inherit the numeric
+/// answer by accident.
+#[test]
+fn an_async_frame_still_refuses_a_string_local_it_cannot_prove_it_owns() {
+    let project = AsyncProject::new(
+        r#"import { sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    await sleep(1);
+    const source: string = "text";
+    const same: string = source.toString();
+    console.log(same);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "an unprovable string local must be refused rather than guessed at"
+    );
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    assert!(
+        stderr.contains("async frame storage") || stdout.contains("async frame storage"),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
