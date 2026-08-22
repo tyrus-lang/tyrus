@@ -14334,6 +14334,51 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Whether a ternary arm can be evaluated unconditionally, which is what
+    /// `select` does: both arms run and the condition only picks the result.
+    ///
+    /// That is sound only for an arm that computes nothing observable. The bar
+    /// is deliberately low — a literal, a scalar already sitting in a slot, a
+    /// constant ordinal — because everything above it can be observed. In
+    /// particular arithmetic is excluded even though it looks pure: the codegen
+    /// guards `+`, `-` and `*` with an overflow check that aborts the program,
+    /// so `flag ? a * b : 0` under a `select` would abort on an overflow the
+    /// branching form never reaches.
+    fn ternary_arm_is_branchless(&self, expr: &Expr) -> bool {
+        match expr.kind() {
+            ExprKind::IntLit(_)
+            | ExprKind::UIntLit(_)
+            | ExprKind::FloatLit(_)
+            | ExprKind::BoolLit(_) => true,
+            // A load from a slot that is live at the branch, so reading it on
+            // the path that would not have taken it observes nothing.
+            ExprKind::Ident(name) => self.load_var(name).is_some(),
+            ExprKind::FieldAccess { object, field } => {
+                let ExprKind::Ident(name) = object.kind() else {
+                    return false;
+                };
+                numeric_constant_type(name, field).is_some()
+                    || self
+                        .enums
+                        .get(name)
+                        .is_some_and(|info| info.members.iter().any(|(member, _)| member == field))
+            }
+            _ => false,
+        }
+    }
+
+    /// The scalar types a branchless ternary is allowed to produce. `f128` is
+    /// left out because it is not a machine register here, and every non-scalar
+    /// type is left out because a `select` over it would move ownership of an
+    /// allocation without anyone deciding which arm owned it.
+    fn ternary_branchless_type(&self, ty: &Type) -> bool {
+        is_integer_type(ty)
+            || matches!(
+                transparent_codegen_type(ty),
+                Type::Bool | Type::Char | Type::F32 | Type::F64
+            )
+    }
+
     fn emit_ternary(
         &mut self,
         cond: &Expr,
@@ -14346,6 +14391,37 @@ impl<'ctx> Codegen<'ctx> {
             .and_then(|b| b.get_parent())
             .ok_or("internal: ternary outside function")?;
         let cond_val = self.emit_condition_value(cond)?;
+
+        // Branchless form: with both arms free of side effects and of the same
+        // scalar type, the three basic blocks and the phi collapse into one
+        // `select`, which the backend lowers to a conditional move. No branch
+        // means nothing for the CPU to mispredict — the win is on unpredictable
+        // conditions, exactly where a branch costs the most.
+        //
+        // A condition that narrows an optional is excluded: the narrowing only
+        // holds inside the truthy branch, and a `select` has no inside.
+        if Self::detect_optional_presence_narrowing(cond).is_none()
+            && self.ternary_arm_is_branchless(then_expr)
+            && self.ternary_arm_is_branchless(else_expr)
+        {
+            let then_ty = self.expr_type_hint(then_expr);
+            let else_ty = self.expr_type_hint(else_expr);
+            if let (Some(then_ty), Some(else_ty)) = (then_ty, else_ty) {
+                if then_ty == else_ty && self.ternary_branchless_type(&then_ty) {
+                    let then_val = self.emit_expr(then_expr)?;
+                    let else_val = self.emit_expr(else_expr)?;
+                    if then_val.get_type() == else_val.get_type() {
+                        return Ok(self
+                            .builder
+                            .build_select(cond_val, then_val, else_val, "tern.select")
+                            .unwrap());
+                    }
+                    // The hint agreed and the emitted widths did not. Fall
+                    // through to the branching form, which coerces per branch;
+                    // the two values just emitted are dead loads of live slots.
+                }
+            }
+        }
 
         let then_bb = self.context.append_basic_block(current_fn, "tern.then");
         let else_bb = self.context.append_basic_block(current_fn, "tern.else");

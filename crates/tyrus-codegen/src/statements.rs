@@ -1460,42 +1460,62 @@ impl<'ctx> Codegen<'ctx> {
                     .as_ref()
                     .map(|_| self.context.append_basic_block(fn_val, "switch.default"));
 
-                for (i, case) in cases.iter().enumerate() {
-                    let next_comparison = if i + 1 < cases.len() {
-                        self.context
-                            .append_basic_block(fn_val, &format!("switch.next.{}", i))
-                    } else {
-                        default_block.unwrap_or(end_block)
-                    };
+                // A jump table needs every label to be a compile-time integer
+                // constant, because that is what the LLVM `switch` instruction
+                // takes. When they all qualify, one instruction replaces the
+                // whole `icmp`/`br` chain and the backend lowers dense labels to
+                // an indirect jump — one bounds check and one load instead of N
+                // comparisons, and the same code size no matter how many cases
+                // there are.
+                let jump_table = self.switch_jump_table_labels(&subject_type, cases)?;
 
-                    // Coerce an integer-literal case to the subject's width so the
-                    // comparison does not mix, say, an `i64` subject with an `i32`
-                    // literal. Enum subjects already share the member's repr.
-                    let case_val = if is_integer_type(&subject_type) {
-                        self.emit_expr_as(&case.value, &subject_type)?
-                    } else {
-                        self.emit_expr(&case.value)?
-                    };
-                    let eq = self
-                        .builder
-                        .build_int_compare(
-                            IntPredicate::EQ,
-                            subject_int,
-                            case_val.into_int_value(),
-                            &format!("switch.cmp.{}", i),
-                        )
-                        .unwrap();
+                if let Some(labels) = jump_table {
+                    let else_block = default_block.unwrap_or(end_block);
+                    let arms = labels
+                        .into_iter()
+                        .zip(case_blocks.iter().copied())
+                        .collect::<Vec<_>>();
                     self.builder
-                        .build_conditional_branch(eq, case_blocks[i], next_comparison)
+                        .build_switch(subject_int, else_block, &arms)
                         .unwrap();
-                    if i + 1 < cases.len() {
-                        self.builder.position_at_end(next_comparison);
+                } else {
+                    for (i, case) in cases.iter().enumerate() {
+                        let next_comparison = if i + 1 < cases.len() {
+                            self.context
+                                .append_basic_block(fn_val, &format!("switch.next.{}", i))
+                        } else {
+                            default_block.unwrap_or(end_block)
+                        };
+
+                        // Coerce an integer-literal case to the subject's width so the
+                        // comparison does not mix, say, an `i64` subject with an `i32`
+                        // literal. Enum subjects already share the member's repr.
+                        let case_val = if is_integer_type(&subject_type) {
+                            self.emit_expr_as(&case.value, &subject_type)?
+                        } else {
+                            self.emit_expr(&case.value)?
+                        };
+                        let eq = self
+                            .builder
+                            .build_int_compare(
+                                IntPredicate::EQ,
+                                subject_int,
+                                case_val.into_int_value(),
+                                &format!("switch.cmp.{}", i),
+                            )
+                            .unwrap();
+                        self.builder
+                            .build_conditional_branch(eq, case_blocks[i], next_comparison)
+                            .unwrap();
+                        if i + 1 < cases.len() {
+                            self.builder.position_at_end(next_comparison);
+                        }
                     }
-                }
-                if cases.is_empty() {
-                    self.builder
-                        .build_unconditional_branch(default_block.unwrap_or(end_block))
-                        .unwrap();
+                    if cases.is_empty() {
+                        self.builder
+                            .build_unconditional_branch(default_block.unwrap_or(end_block))
+                            .unwrap();
+                    }
                 }
 
                 self.push_break_target(end_block);
@@ -3244,6 +3264,93 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(value)
             }
             None => Ok(self.context.i32_type().const_int(0, false).into()),
+        }
+    }
+
+    /// The constant labels a `switch` needs to become a jump table, or `None`
+    /// when even one case does not qualify and the `icmp`/`br` chain has to be
+    /// emitted instead.
+    ///
+    /// The chain evaluates one label per comparison, so a label is only reached
+    /// when every earlier one missed. A jump table has no such order: all the
+    /// labels are operands of a single instruction, which means they are
+    /// materialised together, before the branch. That is only sound for labels
+    /// that do no run-time work — hence the syntactic gate below, which admits
+    /// nothing that could allocate, call, trap or observe mutable state.
+    fn switch_jump_table_labels(
+        &mut self,
+        subject_type: &Type,
+        cases: &[SwitchCase],
+    ) -> Result<Option<Vec<IntValue<'ctx>>>, String> {
+        if cases.is_empty() {
+            return Ok(None);
+        }
+        if !cases
+            .iter()
+            .all(|case| self.switch_label_is_constant(&case.value))
+        {
+            return Ok(None);
+        }
+
+        let mut labels = Vec::with_capacity(cases.len());
+        let mut seen = Vec::with_capacity(cases.len());
+        for case in cases {
+            // The same widening the chain does: an integer literal is coerced to
+            // the subject's width, or LLVM would reject a `switch` whose label
+            // and subject disagree on bit width.
+            let value = if is_integer_type(subject_type) {
+                self.emit_expr_as(&case.value, subject_type)?
+            } else {
+                self.emit_expr(&case.value)?
+            };
+            let BasicValueEnum::IntValue(value) = value else {
+                return Ok(None);
+            };
+            // The syntactic gate says the label does no work; this says the
+            // emitted value really is a constant LLVM will accept as an operand.
+            // They can disagree — a constant the codegen chooses to compute —
+            // and when they do, the chain is the answer.
+            let Some(bits) = value.get_zero_extended_constant() else {
+                return Ok(None);
+            };
+            // LLVM rejects a `switch` carrying the same label twice, and a
+            // duplicate case reaches the codegen as ordinary input. The chain
+            // gives it the reachable meaning (the first arm wins), so fall back
+            // rather than emit invalid IR.
+            if seen.contains(&bits) {
+                return Ok(None);
+            }
+            seen.push(bits);
+            labels.push(value);
+        }
+
+        Ok(Some(labels))
+    }
+
+    /// Whether a `case` label is fixed at compile time and free of side effects,
+    /// so that hoisting it above the branch cannot change what the program does.
+    fn switch_label_is_constant(&self, expr: &Expr) -> bool {
+        match expr.kind() {
+            ExprKind::IntLit(_) | ExprKind::UIntLit(_) | ExprKind::BoolLit(_) => true,
+            ExprKind::Neg(inner) | ExprKind::BitNot(inner) | ExprKind::Not(inner) => {
+                self.switch_label_is_constant(inner)
+            }
+            ExprKind::TypeAssert { value, .. } => self.switch_label_is_constant(value),
+            // `Color.Red` is an ordinal decided at compile time, and `i32.MAX` a
+            // numeric constant. Any other `object.field` is a load from memory
+            // whose value can change between the dispatch point and the case it
+            // labels, so it stays on the chain.
+            ExprKind::FieldAccess { object, field } => {
+                let ExprKind::Ident(name) = object.kind() else {
+                    return false;
+                };
+                numeric_constant_type(name, field).is_some()
+                    || self
+                        .enums
+                        .get(name)
+                        .is_some_and(|info| info.members.iter().any(|(member, _)| member == field))
+            }
+            _ => false,
         }
     }
 

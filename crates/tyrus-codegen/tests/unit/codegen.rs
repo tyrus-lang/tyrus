@@ -11,6 +11,22 @@ fn compile_error(source: &str) -> String {
     compile(&program, "codegen_error", output.to_str().unwrap(), false).unwrap_err()
 }
 
+/// Compiles a program and hands back its LLVM IR as text. `label` only has to
+/// be unique among the tests, so two of them running at once do not write over
+/// each other's file.
+fn compile_to_ir(source: &str, label: &str) -> String {
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-{label}-{}", std::process::id()));
+    compile(&program, label, output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(&output);
+    ir
+}
+
 #[test]
 fn declaration_only_program_emits_a_no_op_main() {
     let source = r#"
@@ -9451,8 +9467,10 @@ fn lowers_a_never_returning_function_to_a_void_signature() {
 #[test]
 fn switch_coerces_case_literals_to_the_subject_width() {
     // A wider subject with narrow integer-literal cases used to emit
-    // `icmp eq i64 ..., i32 ...`, which is invalid IR. The literals must be
-    // widened to the subject type first.
+    // `icmp eq i64 ..., i32 ...`, which is invalid IR. The labels must be
+    // widened to the subject type first. Constant labels now reach the jump
+    // table instead of the comparison chain, so the widening shows up on the
+    // `switch` operands — the same requirement, checked where it now lives.
     let source = r#"
         const value: i64 = 2;
         switch (value) {
@@ -9466,9 +9484,147 @@ fn switch_coerces_case_literals_to_the_subject_width() {
     let output = std::env::temp_dir().join(format!("tyrus-switch-i64-{}", std::process::id()));
     compile(&program, "switch_i64", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("icmp eq i64"));
-    assert!(!ir.contains("icmp eq i32"));
+    assert!(ir.contains("switch i64"));
+    assert!(ir.contains("i64 1, label"));
+    assert!(ir.contains("i64 2, label"));
+    assert!(!ir.contains("i32 1, label"));
+    assert!(!ir.contains("i32 2, label"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn a_switch_over_constant_labels_becomes_a_jump_table() {
+    // The comparison chain costs one `icmp` per case that misses, so the last
+    // case of an N-case switch pays N comparisons. A `switch` instruction costs
+    // the same no matter which label matches.
+    let source = r#"
+        function classify(n: i32): i32 {
+            switch (n) {
+                case 0: return 10;
+                case 1: return 20;
+                case 2: return 30;
+                default: return 0;
+            }
+        }
+        console.log(classify(1));
+    "#;
+    let ir = compile_to_ir(source, "switch-jump-table");
+    assert!(ir.contains("switch i32"));
+    assert!(!ir.contains("switch.cmp"));
+    assert!(ir.contains("i32 0, label"));
+    assert!(ir.contains("i32 1, label"));
+    assert!(ir.contains("i32 2, label"));
+}
+
+#[test]
+fn a_switch_over_enum_members_becomes_a_jump_table() {
+    // An enum member is an ordinal fixed at compile time, so it is a label the
+    // jump table can take even though it is not written as a literal.
+    let source = r#"
+        enum Color { Red, Green, Blue }
+        function name(c: Color): i32 {
+            switch (c) {
+                case Color.Red: return 1;
+                case Color.Green: return 2;
+                case Color.Blue: return 3;
+            }
+            return 0;
+        }
+        console.log(name(Color.Green));
+    "#;
+    let ir = compile_to_ir(source, "switch-jump-table-enum");
+    assert!(ir.contains("switch i32"));
+    assert!(!ir.contains("switch.cmp"));
+}
+
+#[test]
+fn a_switch_with_a_duplicate_label_stays_on_the_comparison_chain() {
+    // LLVM rejects a `switch` carrying the same label twice. The chain gives a
+    // duplicate the reachable meaning — the first arm wins — so it is the
+    // correct fallback rather than an error.
+    let source = r#"
+        function classify(n: i32): i32 {
+            switch (n) {
+                case 1: return 10;
+                case 1: return 20;
+                default: return 0;
+            }
+        }
+        console.log(classify(1));
+    "#;
+    let ir = compile_to_ir(source, "switch-duplicate-label");
+    assert!(!ir.contains("switch i32"));
+    assert!(ir.contains("switch.cmp"));
+}
+
+#[test]
+fn a_string_switch_is_unaffected_by_the_jump_table() {
+    // Text has no ordinal to switch on; the chain of comparisons is the only
+    // form available and must survive untouched.
+    let source = r#"
+        function classify(s: string): i32 {
+            switch (s) {
+                case "a": return 1;
+                case "b": return 2;
+                default: return 0;
+            }
+        }
+        console.log(classify("b"));
+    "#;
+    let ir = compile_to_ir(source, "switch-string");
+    assert!(ir.contains("switch.next"));
+    assert!(!ir.contains("switch i32"));
+}
+
+#[test]
+fn a_ternary_over_scalar_operands_becomes_a_select() {
+    // Three basic blocks and a phi collapse into one instruction, which the
+    // backend lowers to a conditional move: nothing left to mispredict.
+    let source = r#"
+        function pick(a: i32, b: i32): i32 {
+            return a > b ? a : b;
+        }
+        console.log(pick(7, 4));
+    "#;
+    let ir = compile_to_ir(source, "ternary-select");
+    assert!(ir.contains("tern.select"));
+    assert!(!ir.contains("tern.then"));
+    assert!(!ir.contains("tern.phi"));
+}
+
+#[test]
+fn a_ternary_whose_arm_can_abort_keeps_its_branches() {
+    // `select` evaluates both arms. The codegen guards `*` with an overflow
+    // check that aborts the program, so speculating the multiply would abort on
+    // an overflow the branching form never reaches — the arm has to stay behind
+    // its branch.
+    let source = r#"
+        function guarded(a: i32, b: i32): i32 {
+            return b === 0 ? 0 : a * b;
+        }
+        console.log(guarded(6, 7));
+    "#;
+    let ir = compile_to_ir(source, "ternary-guarded");
+    assert!(ir.contains("tern.then"));
+    assert!(ir.contains("tern.phi"));
+}
+
+#[test]
+fn a_ternary_over_strings_keeps_its_branches() {
+    // A `select` over two owned strings would move an allocation without
+    // anyone deciding which arm owned it, so text stays on the branching form
+    // where the existing ownership bookkeeping runs.
+    let source = r#"
+        function label(n: i32): string {
+            const a = "left";
+            const b = "right";
+            return n > 0 ? a : b;
+        }
+        console.log(label(1));
+    "#;
+    let ir = compile_to_ir(source, "ternary-string");
+    assert!(ir.contains("tern.then"));
+    assert!(ir.contains("tern.phi"));
 }
 
 #[test]
