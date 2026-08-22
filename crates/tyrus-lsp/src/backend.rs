@@ -35,6 +35,31 @@ pub(super) fn is_entry_point_uri(uri: &Url) -> bool {
         .is_ok_and(|path| tyrus_core::project::is_entry_module(&path))
 }
 
+/// Feature flags mirrored by the editor client from its own settings through
+/// `initializationOptions`. Each flag gates a capability advertised in
+/// `initialize`, so toggling one requires restarting the language server.
+pub(super) struct InitializationOptions {
+    pub(super) format_enable: bool,
+    pub(super) code_lens_quick_fixes_enable: bool,
+}
+
+impl InitializationOptions {
+    /// Missing or non-boolean values keep every feature enabled.
+    pub(super) fn parse(options: &Option<serde_json::Value>) -> Self {
+        let flag = |key: &str| {
+            options
+                .as_ref()
+                .and_then(|options| options.get(key))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true)
+        };
+        Self {
+            format_enable: flag("formatEnable"),
+            code_lens_quick_fixes_enable: flag("codeLensQuickFixesEnable"),
+        }
+    }
+}
+
 /// A resolved interface, shared by hover and completion.
 pub(super) struct InterfaceInfo {
     pub name: String,
@@ -64,6 +89,7 @@ impl Backend {
             workspace_root: Arc::new(RwLock::new(None)),
             env_state: Arc::new(RwLock::new(None)),
             env_config: Arc::new(RwLock::new(None)),
+            published_diagnostics: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -302,6 +328,12 @@ impl Backend {
                 .iter()
                 .map(|diagnostic| lint_diagnostic_to_lsp(source, diagnostic)),
         );
+        // Keep the last published set so diagnostic-less requests (code lens)
+        // serve the same picture the client displays.
+        self.published_diagnostics
+            .write()
+            .await
+            .insert(uri.clone(), diagnostics.clone());
         self.client
             .publish_diagnostics(uri, diagnostics, version)
             .await;

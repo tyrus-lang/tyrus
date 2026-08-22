@@ -1,6 +1,6 @@
 ---
 title: VS Code
-description: Experiencia de edición de tyrus en VS Code con diagnósticos, completion, hover, inlay hints, semantic tokens y Quick Fixes.
+description: Experiencia de edición de tyrus en VS Code con diagnósticos, completion, hover, inlay hints, semantic tokens, Quick Fixes y code lenses de Quick Fix.
 ---
 
 # VS Code
@@ -71,7 +71,15 @@ Quick Fixes están disponibles cuando la edición es determinística.
 
 <!-- @include: ../../.fragments/tooling/quick-fix.md -->
 
-Ejemplos incluyen importar un símbolo ausente, eliminar imports no usados y aplicar `prefer-const`.
+Ejemplos incluyen importar un símbolo ausente, eliminar imports no usados, aplicar `prefer-const` y tomar prestado un valor que se movería.
+
+## Code Lenses de Quick Fix
+
+Cuando un diagnóstico en `.tyr` ofrece al menos un Quick Fix determinístico, el Language Server también lo expone como un code lens encima de la línea con el problema. El lens muestra exactamente el título del Quick Fix (por ejemplo, `Change let to const`), y hacer clic en él aplica la edición inmediatamente sin abrir el menú de Quick Fix. Cuando un diagnóstico tiene más de una corrección, cada corrección obtiene su propio lens al lado de los demás. Los Quick Fixes de archivos `.env` siguen disponibles solamente mediante la bombilla.
+
+El Quick Fix normal sigue funcionando mediante la bombilla y los comandos estándar del editor; los lenses solo agregan un punto de entrada más cerca del código.
+
+Define `tyrus.codeLens.quickFixes.enable` como `false` en `settings.json` para ocultar los code lenses de Quick Fix sin cambiar los propios Quick Fixes. El cambio en esta configuración surte efecto después de recargar la ventana.
 
 ## Semantic highlighting
 

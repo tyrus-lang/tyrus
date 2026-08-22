@@ -1,8 +1,238 @@
 use super::*;
-use crate::backend::{is_entry_point_uri, is_lint_owned_analysis_diagnostic};
-use crate::server::{inferred_type_inlay_hint, is_valid_inlay_argument_range};
+use crate::backend::{
+    is_entry_point_uri, is_lint_owned_analysis_diagnostic, InitializationOptions,
+};
+use crate::server::{
+    inferred_type_inlay_hint, is_valid_inlay_argument_range, quick_fix_code_lenses,
+    quick_fixes_for_diagnostics,
+};
 use tyrus_core::doc_comments::DocComment;
 use tyrus_core::span::Span;
+
+/// Builds one QUICKFIX code action carrying an edit and bound to a diagnostic
+/// at `range`, the shape every `push_*_code_action` helper produces.
+fn synthetic_quickfix_action(title: &str, range: Range, is_preferred: bool) -> CodeActionOrCommand {
+    CodeActionOrCommand::CodeAction(CodeAction {
+        title: title.to_string(),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![Diagnostic {
+            range,
+            message: format!("diagnostic behind {title}"),
+            ..Diagnostic::default()
+        }]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                Url::parse("file:///workspace/src/main.tyr").unwrap(),
+                vec![TextEdit {
+                    range,
+                    new_text: "fixed".to_string(),
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(is_preferred),
+        ..CodeAction::default()
+    })
+}
+
+#[test]
+fn quick_fix_code_lenses_mirror_action_titles_and_diagnostic_ranges() {
+    let fixed_range = Range {
+        start: Position {
+            line: 2,
+            character: 4,
+        },
+        end: Position {
+            line: 2,
+            character: 7,
+        },
+    };
+    let actions = vec![
+        // Non-QUICKFIX actions never become lenses.
+        CodeActionOrCommand::CodeAction(CodeAction {
+            title: "refactor suggestion".to_string(),
+            kind: Some(CodeActionKind::REFACTOR),
+            edit: Some(WorkspaceEdit::default()),
+            ..CodeAction::default()
+        }),
+        synthetic_quickfix_action("replace `let` with `const`", fixed_range.clone(), false),
+    ];
+    let lenses = quick_fix_code_lenses(&actions);
+    assert_eq!(lenses.len(), 1);
+    assert_eq!(lenses[0].range, fixed_range);
+    let command = lenses[0]
+        .command
+        .as_ref()
+        .expect("lens carries its command");
+    assert_eq!(command.title, "replace `let` with `const`");
+    assert_eq!(command.command, "tyrus.applyFix");
+    let arguments = command.arguments.as_deref().expect("edit argument present");
+    assert_eq!(arguments.len(), 1);
+    assert!(arguments[0].get("changes").is_some());
+}
+
+#[test]
+fn quick_fix_code_lenses_prefer_is_preferred_and_collapse_duplicate_titles() {
+    let shared = Range {
+        start: Position {
+            line: 0,
+            character: 0,
+        },
+        end: Position {
+            line: 0,
+            character: 5,
+        },
+    };
+    let actions = vec![
+        synthetic_quickfix_action("second option", shared.clone(), false),
+        synthetic_quickfix_action("preferred fix", shared.clone(), true),
+    ];
+    let lenses = quick_fix_code_lenses(&actions);
+    assert_eq!(lenses.len(), 2);
+    assert_eq!(
+        lenses[0].command.as_ref().expect("command").title,
+        "preferred fix"
+    );
+    assert_eq!(
+        lenses[1].command.as_ref().expect("command").title,
+        "second option"
+    );
+
+    // Identical titles over the same diagnostic range collapse into one lens.
+    let duplicated = vec![
+        synthetic_quickfix_action("same fix", shared.clone(), false),
+        synthetic_quickfix_action("same fix", shared, false),
+    ];
+    assert_eq!(quick_fix_code_lenses(&duplicated).len(), 1);
+}
+
+#[test]
+fn quick_fix_code_lenses_serve_the_real_dispatch_with_multiple_fixes() {
+    let source = "const main = (): void => {\n    let x = 10;\n};\n";
+    let lints = tyrus_lint::lint_rules_source(source, &tyrus_lint::LintConfig::default());
+    let lint = lints
+        .iter()
+        .find(|lint| lint.code == "prefer-const")
+        .expect("prefer-const should fire for the never-reassigned binding");
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let lsp_diagnostic = lint_diagnostic_to_lsp(source, lint);
+
+    let current_path = std::path::PathBuf::from("/workspace/src/main.tyr");
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        &current_path,
+        &[],
+        &lints,
+        &[lsp_diagnostic.clone()],
+    );
+    let lenses = quick_fix_code_lenses(&actions);
+    assert_eq!(lenses.len(), 1);
+    assert_eq!(lenses[0].range, lsp_diagnostic.range);
+    assert_eq!(
+        lenses[0].command.as_ref().expect("command").title,
+        lint.fix.as_ref().expect("prefer-const is fixable").message
+    );
+
+    // A diagnostic that no dispatch branch recognizes yields neither actions
+    // nor lenses.
+    let unknown = Diagnostic {
+        range: Range {
+            start: Position {
+                line: 0,
+                character: 0,
+            },
+            end: Position {
+                line: 0,
+                character: 1,
+            },
+        },
+        message: "something no quick fix covers".to_string(),
+        ..Diagnostic::default()
+    };
+    let actions = quick_fixes_for_diagnostics(&uri, source, &current_path, &[], &lints, &[unknown]);
+    assert!(quick_fix_code_lenses(&actions).is_empty());
+}
+
+fn initialization_options(json: &str) -> Option<serde_json::Value> {
+    Some(serde_json::from_str(json).unwrap())
+}
+
+#[test]
+fn initialization_options_default_to_enabled_when_missing() {
+    let options = InitializationOptions::parse(&None);
+    assert!(options.format_enable);
+    assert!(options.code_lens_quick_fixes_enable);
+}
+
+#[test]
+fn initialization_options_parse_each_toggle_independently() {
+    let options =
+        InitializationOptions::parse(&initialization_options(r#"{"formatEnable": false}"#));
+    assert!(!options.format_enable);
+    assert!(options.code_lens_quick_fixes_enable);
+
+    let options = InitializationOptions::parse(&initialization_options(
+        r#"{"codeLensQuickFixesEnable": false}"#,
+    ));
+    assert!(options.format_enable);
+    assert!(!options.code_lens_quick_fixes_enable);
+}
+
+#[test]
+fn initialization_options_ignore_non_boolean_values() {
+    let options = InitializationOptions::parse(&initialization_options(
+        r#"{"formatEnable": "no", "codeLensQuickFixesEnable": 0}"#,
+    ));
+    assert!(options.format_enable);
+    assert!(options.code_lens_quick_fixes_enable);
+}
+
+#[test]
+fn quick_fixes_for_diagnostics_dispatches_lint_fixes_and_skips_unknown_codes() {
+    let source = "const main = (): void => {\n    let x = 10;\n};\n";
+    let lints = tyrus_lint::lint_rules_source(source, &tyrus_lint::LintConfig::default());
+    let lint = lints
+        .iter()
+        .find(|lint| lint.code == "prefer-const")
+        .expect("prefer-const should fire for the never-reassigned binding");
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let lsp_diagnostic = lint_diagnostic_to_lsp(source, lint);
+
+    let current_path = std::path::PathBuf::from("/workspace/src/main.tyr");
+    let actions =
+        quick_fixes_for_diagnostics(&uri, source, &current_path, &[], &lints, &[lsp_diagnostic]);
+    assert_eq!(actions.len(), 1);
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action, got {actions:?}");
+    };
+    assert_eq!(
+        action.title,
+        lint.fix.as_ref().expect("prefer-const is fixable").message
+    );
+    assert_eq!(action.kind, Some(CodeActionKind::QUICKFIX));
+    assert!(action.edit.is_some());
+
+    // A diagnostic that no dispatch branch recognizes produces no action.
+    let unknown = Diagnostic {
+        range: Range {
+            start: Position {
+                line: 0,
+                character: 0,
+            },
+            end: Position {
+                line: 0,
+                character: 1,
+            },
+        },
+        message: "something no quick fix covers".to_string(),
+        ..Diagnostic::default()
+    };
+    assert!(
+        quick_fixes_for_diagnostics(&uri, source, &current_path, &[], &lints, &[unknown],)
+            .is_empty()
+    );
+}
 
 /// Creates a scratch project (`tyrus.json` + `src/main.tyr`) on disk under a
 /// unique temp directory, so `is_entry_point_uri` can walk the filesystem the
@@ -395,6 +625,86 @@ fn async_return_type_help_supports_quick_fix_replacement() {
     let mut fixed = source.to_string();
     fixed.replace_range(start..end, &replacement);
     assert!(fixed.contains("async function load(): Promise<i32>"));
+}
+
+#[test]
+fn moved_value_quick_fix_offers_borrow_and_annotated_declaration() {
+    let source = "const main = (): void => {\n    const a = \"a\";\n    const b = a;\n\n    console.log(a);\n    console.log(b);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0382")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        std::path::Path::new("/workspace/src/main.tyr"),
+        &[],
+        &[],
+        &[lsp],
+    );
+    assert_eq!(actions.len(), 2, "actions: {actions:#?}");
+
+    let apply = |action: &CodeAction| -> String {
+        let edits = action
+            .edit
+            .as_ref()
+            .and_then(|edit| edit.changes.as_ref())
+            .and_then(|changes| changes.get(&uri))
+            .expect("action should carry workspace edits");
+        let mut fixed = source.to_string();
+        for edit in edits {
+            let start = position_to_byte_offset(source, edit.range.start);
+            let end = position_to_byte_offset(source, edit.range.end);
+            fixed.replace_range(start..end, &edit.new_text);
+        }
+        fixed
+    };
+
+    // Preferred minimal fix: borrow exactly at the published move-site range.
+    let CodeActionOrCommand::CodeAction(borrow) = &actions[0] else {
+        panic!("expected a code action, got {:#?}", actions[0]);
+    };
+    assert_eq!(borrow.title, "Borrow `a` instead of moving it");
+    assert_eq!(borrow.is_preferred, Some(true));
+    let borrow_edits = borrow
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("borrow action should carry workspace edits");
+    let move_site_start = source.find("= a;").unwrap() + 2;
+    assert_eq!(
+        borrow_edits[0].range,
+        byte_range_to_lsp(source, move_site_start..move_site_start + 1)
+    );
+    assert_eq!(
+        borrow_edits[0].new_text, "&a",
+        "the borrow edit must anchor on `a`, not on another token"
+    );
+    assert!(
+        apply(borrow).contains("const b = &a;"),
+        "fixed: {}",
+        apply(borrow)
+    );
+
+    // Full fix: adopt the compiler's own annotated example verbatim.
+    let CodeActionOrCommand::CodeAction(annotated) = &actions[1] else {
+        panic!("expected a code action, got {:#?}", actions[1]);
+    };
+    assert_eq!(
+        annotated.title,
+        "Replace the declaration with `const b: &string = &a;`"
+    );
+    assert!(annotated.is_preferred.is_none());
+    let replaced = apply(annotated);
+    assert!(
+        replaced.contains("\n    const b: &string = &a;\n"),
+        "replaced: {replaced}"
+    );
 }
 
 #[test]

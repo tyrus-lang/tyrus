@@ -4,6 +4,7 @@ import {
   LanguageClientOptions,
   ServerOptions,
 } from "vscode-languageclient/node";
+import { lspTextEditsByUri, type LspTextEdit } from "./lsp-workspace-edit";
 
 let client: LanguageClient | undefined;
 
@@ -67,6 +68,37 @@ function updateVisibleDiagnosticDecorations(): void {
   }
 }
 
+// Maps an LSP TextEdit onto the document. A full-range replace covers plain
+// edits and pure insertions (empty range) alike.
+function applyLspTextEdits(
+  edit: vscode.WorkspaceEdit,
+  uri: vscode.Uri,
+  textEdits: readonly LspTextEdit[],
+): void {
+  for (const change of textEdits) {
+    edit.replace(
+      uri,
+      new vscode.Range(
+        new vscode.Position(change.range.start.line, change.range.start.character),
+        new vscode.Position(change.range.end.line, change.range.end.character),
+      ),
+      change.newText,
+    );
+  }
+}
+
+function workspaceEditFromLsp(value: unknown): vscode.WorkspaceEdit | undefined {
+  const changes = lspTextEditsByUri(value);
+  if (!changes) {
+    return undefined;
+  }
+  const edit = new vscode.WorkspaceEdit();
+  for (const change of changes) {
+    applyLspTextEdits(edit, vscode.Uri.parse(change.uri), change.edits);
+  }
+  return edit;
+}
+
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   const configuration = vscode.workspace.getConfiguration("tyrus");
   const command = configuration.get<string>("server.path", "tyrus");
@@ -93,8 +125,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     },
     // The server advertises document formatting (via tyrus-fmt) only when this
     // is enabled, so `tyrus.format.enable` keeps working through the LSP.
+    // The same applies to Quick Fix code lenses behind
+    // `tyrus.codeLens.quickFixes.enable`.
     initializationOptions: {
       formatEnable: configuration.get<boolean>("format.enable", true),
+      codeLensQuickFixesEnable: configuration.get<boolean>(
+        "codeLens.quickFixes.enable",
+        true,
+      ),
     },
     outputChannelName: "tyrus Language Server",
   };
@@ -124,6 +162,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (event.affectsConfiguration("tyrus.diagnostics.highlightWholeLine")) {
         updateVisibleDiagnosticDecorations();
       }
+    }),
+    // Applies the edit carried by a Quick Fix code lens. The argument arrives
+    // as protocol JSON from `textDocument/codeLens`, never as a revived
+    // vscode.WorkspaceEdit, hence the explicit conversion.
+    vscode.commands.registerCommand("tyrus.applyFix", async (edit?: unknown) => {
+      const workspaceEdit = workspaceEditFromLsp(edit);
+      if (!workspaceEdit) {
+        return;
+      }
+      await vscode.workspace.applyEdit(workspaceEdit);
     }),
   );
   try {

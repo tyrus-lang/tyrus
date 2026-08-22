@@ -1,6 +1,7 @@
 //! Language Server Protocol request and notification handlers.
 
 use super::*;
+use crate::backend::InitializationOptions;
 
 #[tower_lsp::async_trait]
 impl LanguageServer for Backend {
@@ -13,14 +14,12 @@ impl LanguageServer for Backend {
             .or_else(|| params.root_uri.and_then(|uri| uri.to_file_path().ok()));
         *self.workspace_root.write().await = root;
 
-        // The client mirrors `tyrus.format.enable` here; formatting is only
-        // advertised when enabled, so disabling it removes the capability.
-        let format_enable = params
-            .initialization_options
-            .as_ref()
-            .and_then(|options| options.get("formatEnable"))
-            .and_then(|value| value.as_bool())
-            .unwrap_or(true);
+        // The client mirrors `tyrus.format.enable` and
+        // `tyrus.codeLens.quickFixes.enable` here; capabilities behind these
+        // flags are only advertised when enabled, so disabling one removes it
+        // until the server restarts.
+        let options = InitializationOptions::parse(&params.initialization_options);
+        let format_enable = options.format_enable;
 
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
@@ -49,6 +48,11 @@ impl LanguageServer for Backend {
                 inlay_hint_provider: Some(OneOf::Left(true)),
                 document_formatting_provider: format_enable.then_some(OneOf::Left(true)),
                 code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+                code_lens_provider: options.code_lens_quick_fixes_enable.then_some(
+                    CodeLensOptions {
+                        resolve_provider: Some(false),
+                    },
+                ),
                 semantic_tokens_provider: Some(
                     SemanticTokensServerCapabilities::SemanticTokensOptions(
                         SemanticTokensOptions {
@@ -155,6 +159,10 @@ impl LanguageServer for Backend {
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         self.documents
+            .write()
+            .await
+            .remove(&params.text_document.uri);
+        self.published_diagnostics
             .write()
             .await
             .remove(&params.text_document.uri);
@@ -827,6 +835,52 @@ impl LanguageServer for Backend {
         Ok(Some(hints))
     }
 
+    async fn code_lens(&self, params: CodeLensParams) -> Result<Option<Vec<CodeLens>>> {
+        let uri = params.text_document.uri;
+        // Env documents keep their quick fixes behind the lightbulb only:
+        // their edits comment out decorators in `.env` files, which reads
+        // poorly as a lens floating above the line.
+        if !is_tyrus_uri(&uri) {
+            return Ok(Some(Vec::new()));
+        }
+        let diagnostics = self
+            .published_diagnostics
+            .read()
+            .await
+            .get(&uri)
+            .cloned()
+            .unwrap_or_default();
+        if diagnostics.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let Some(source) = self.source(&uri).await else {
+            return Ok(Some(Vec::new()));
+        };
+        let Some(current_path) = uri.to_file_path().ok() else {
+            return Ok(Some(Vec::new()));
+        };
+        let exports = self.exported_symbols().await;
+        let lint_diagnostics = if diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.source.as_deref() == Some("tyrus-lint"))
+        {
+            let analysis = self.analyze_document(&uri, &source).await;
+            let lint_config = self.lint_config_for(&uri).await;
+            tyrus_lint::lint_rules_source_with_analysis(&source, &analysis, &lint_config)
+        } else {
+            Vec::new()
+        };
+        let actions = quick_fixes_for_diagnostics(
+            &uri,
+            &source,
+            &current_path,
+            &exports,
+            &lint_diagnostics,
+            &diagnostics,
+        );
+        Ok(Some(quick_fix_code_lenses(&actions)))
+    }
+
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
         let uri = params.text_document.uri;
         // Env documents get their own quick fixes (e.g. commenting decorators
@@ -863,134 +917,14 @@ impl LanguageServer for Backend {
         } else {
             Vec::new()
         };
-        let mut actions = Vec::new();
-        for diagnostic in params.context.diagnostics {
-            if diagnostic_code_is(&diagnostic, "result-ambiguous-return") {
-                push_result_variant_code_actions(&mut actions, &uri, &source, &diagnostic);
-                continue;
-            }
-            if diagnostic_code_is(&diagnostic, "optional-presence-comparison") {
-                push_optional_presence_code_action(&mut actions, &uri, &source, &diagnostic);
-                continue;
-            }
-            if is_validator_diagnostic(&diagnostic) {
-                push_validator_code_actions(&mut actions, &uri, &source, &diagnostic);
-            }
-            if let Some(fix) = matching_lint_fix(&lint_fixes, &source, &diagnostic) {
-                push_lint_fix_code_action(&mut actions, &uri, &source, &diagnostic, fix);
-            }
-            if diagnostic_code_is(&diagnostic, "unhandled-throw") {
-                push_unhandled_throw_code_actions(&mut actions, &uri, &source, &diagnostic);
-                continue;
-            }
-            if diagnostic_code_is(&diagnostic, "async-await-outside-async") {
-                push_add_async_code_action(&mut actions, &uri, &source, &diagnostic);
-                continue;
-            }
-            if diagnostic_code_is(&diagnostic, "tasks-await-spawn-immediately") {
-                push_call_task_directly_code_action(&mut actions, &uri, &source, &diagnostic);
-                continue;
-            }
-            if diagnostic_code_is(&diagnostic, tyrus_core::comptime::INVALID_TARGET)
-                || diagnostic_code_is(&diagnostic, tyrus_core::comptime::NON_CONSTANT)
-            {
-                push_remove_comptime_wrapper_code_action(&mut actions, &uri, &source, &diagnostic);
-                continue;
-            }
-            if diagnostic_code_is(&diagnostic, "E0708") {
-                // Text of any other length is a `string`, so the fix retypes the
-                // annotation rather than editing the literal, which is what the
-                // author wrote and meant.
-                if let Some(range) = annotation_range_before(&source, diagnostic.range.start) {
-                    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-                        title: "Change type annotation to `string`".to_string(),
-                        kind: Some(CodeActionKind::QUICKFIX),
-                        diagnostics: Some(vec![diagnostic.clone()]),
-                        edit: Some(WorkspaceEdit {
-                            changes: Some(HashMap::from([(
-                                uri.clone(),
-                                vec![TextEdit {
-                                    range,
-                                    new_text: "string".to_string(),
-                                }],
-                            )])),
-                            ..WorkspaceEdit::default()
-                        }),
-                        is_preferred: Some(true),
-                        ..CodeAction::default()
-                    }));
-                }
-                continue;
-            }
-            if diagnostic_code_is(&diagnostic, "E0706") {
-                push_widen_integer_annotation_code_action(&mut actions, &uri, &source, &diagnostic);
-                continue;
-            }
-            if diagnostic_code_is(&diagnostic, "E0310") {
-                push_annotate_object_literal_code_actions(&mut actions, &uri, &source, &diagnostic);
-                continue;
-            }
-            if let Some(name) = diagnostic
-                .message
-                .strip_prefix("use of undeclared identifier `")
-                .and_then(|value| value.strip_suffix('`'))
-            {
-                for export in exports.iter().filter(|export| export.name == name) {
-                    let Some(module) = import_source_for_export(Some(&current_path), &export.uri)
-                    else {
-                        continue;
-                    };
-                    push_import_code_action(
-                        &mut actions,
-                        &uri,
-                        &source,
-                        &diagnostic,
-                        name,
-                        &module,
-                    );
-                }
-                continue;
-            }
-            for help in diagnostic_help_strings(&diagnostic) {
-                if let Some(ty) = diagnostic_change_callback_parameter_type_help(&help) {
-                    push_replace_diagnostic_range_code_action(
-                        &mut actions,
-                        &uri,
-                        &diagnostic,
-                        format!("Change callback parameter type to `{ty}`"),
-                        ty,
-                    );
-                } else if let Some(ty) = diagnostic_change_async_return_type_help(&help) {
-                    push_replace_diagnostic_range_code_action(
-                        &mut actions,
-                        &uri,
-                        &diagnostic,
-                        format!("Change return type to `{ty}`"),
-                        ty,
-                    );
-                } else if let Some((name, module)) = diagnostic_object_import_help(&help) {
-                    push_object_interface_code_action(
-                        &mut actions,
-                        &uri,
-                        &source,
-                        &diagnostic,
-                        &name,
-                        &module,
-                    );
-                } else if let Some((name, path)) = diagnostic_object_export_help(&help) {
-                    push_export_import_and_annotate_code_action(
-                        &mut actions,
-                        &current_path,
-                        &uri,
-                        &source,
-                        &diagnostic,
-                        &name,
-                        &path,
-                    );
-                }
-            }
-        }
-        Ok(Some(actions))
+        Ok(Some(quick_fixes_for_diagnostics(
+            &uri,
+            &source,
+            &current_path,
+            &exports,
+            &lint_fixes,
+            &params.context.diagnostics,
+        )))
     }
 
     async fn semantic_tokens_full(
@@ -1032,6 +966,301 @@ impl LanguageServer for Backend {
             data: encode_semantic_tokens(&source, entries),
         })))
     }
+}
+
+/// Shared quick fix dispatch behind `codeAction` and the Quick Fix code
+/// lenses, so both requests offer exactly the same actions with identical
+/// titles and edits regardless of which one asked first.
+pub(super) fn quick_fixes_for_diagnostics(
+    uri: &Url,
+    source: &str,
+    current_path: &Path,
+    exports: &[IndexedExport],
+    lint_diagnostics: &[tyrus_lint::LintDiagnostic],
+    diagnostics: &[Diagnostic],
+) -> Vec<CodeActionOrCommand> {
+    let mut actions = Vec::new();
+    for diagnostic in diagnostics {
+        if diagnostic_code_is(diagnostic, "result-ambiguous-return") {
+            push_result_variant_code_actions(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "optional-presence-comparison") {
+            push_optional_presence_code_action(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if is_validator_diagnostic(diagnostic) {
+            push_validator_code_actions(&mut actions, uri, source, diagnostic);
+        }
+        if let Some(fix) = matching_lint_fix(lint_diagnostics, source, diagnostic) {
+            push_lint_fix_code_action(&mut actions, uri, source, diagnostic, fix);
+        }
+        if diagnostic_code_is(diagnostic, "unhandled-throw") {
+            push_unhandled_throw_code_actions(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "async-await-outside-async") {
+            push_add_async_code_action(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "tasks-await-spawn-immediately") {
+            push_call_task_directly_code_action(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, tyrus_core::comptime::INVALID_TARGET)
+            || diagnostic_code_is(diagnostic, tyrus_core::comptime::NON_CONSTANT)
+        {
+            push_remove_comptime_wrapper_code_action(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E0708") {
+            // Text of any other length is a `string`, so the fix retypes the
+            // annotation rather than editing the literal, which is what the
+            // author wrote and meant.
+            if let Some(range) = annotation_range_before(source, diagnostic.range.start) {
+                actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+                    title: "Change type annotation to `string`".to_string(),
+                    kind: Some(CodeActionKind::QUICKFIX),
+                    diagnostics: Some(vec![diagnostic.clone()]),
+                    edit: Some(WorkspaceEdit {
+                        changes: Some(HashMap::from([(
+                            uri.clone(),
+                            vec![TextEdit {
+                                range,
+                                new_text: "string".to_string(),
+                            }],
+                        )])),
+                        ..WorkspaceEdit::default()
+                    }),
+                    is_preferred: Some(true),
+                    ..CodeAction::default()
+                }));
+            }
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E0706") {
+            push_widen_integer_annotation_code_action(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E0310") {
+            push_annotate_object_literal_code_actions(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E0382")
+            && diagnostic.message.contains("use of moved value")
+        {
+            push_borrow_instead_of_move_code_actions(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if let Some(name) = diagnostic
+            .message
+            .strip_prefix("use of undeclared identifier `")
+            .and_then(|value| value.strip_suffix('`'))
+        {
+            for export in exports.iter().filter(|export| export.name == name) {
+                let Some(module) = import_source_for_export(Some(current_path), &export.uri) else {
+                    continue;
+                };
+                push_import_code_action(&mut actions, uri, source, diagnostic, name, &module);
+            }
+            continue;
+        }
+        for help in diagnostic_help_strings(diagnostic) {
+            if let Some(ty) = diagnostic_change_callback_parameter_type_help(&help) {
+                push_replace_diagnostic_range_code_action(
+                    &mut actions,
+                    uri,
+                    diagnostic,
+                    format!("Change callback parameter type to `{ty}`"),
+                    ty,
+                );
+            } else if let Some(ty) = diagnostic_change_async_return_type_help(&help) {
+                push_replace_diagnostic_range_code_action(
+                    &mut actions,
+                    uri,
+                    diagnostic,
+                    format!("Change return type to `{ty}`"),
+                    ty,
+                );
+            } else if let Some((name, module)) = diagnostic_object_import_help(&help) {
+                push_object_interface_code_action(
+                    &mut actions,
+                    uri,
+                    source,
+                    diagnostic,
+                    &name,
+                    &module,
+                );
+            } else if let Some((name, path)) = diagnostic_object_export_help(&help) {
+                push_export_import_and_annotate_code_action(
+                    &mut actions,
+                    current_path,
+                    uri,
+                    source,
+                    diagnostic,
+                    &name,
+                    &path,
+                );
+            }
+        }
+    }
+    actions
+}
+
+/// Builds one Quick Fix lens per code action that carries an edit, positioned
+/// at the range of the diagnostic the action fixes. Actions marked
+/// `is_preferred` come first; identical titles over the same range collapse
+/// into a single lens so the editor never renders duplicates side by side.
+pub(super) fn quick_fix_code_lenses(actions: &[CodeActionOrCommand]) -> Vec<CodeLens> {
+    let mut order: Vec<usize> = (0..actions.len())
+        .filter(|&index| match &actions[index] {
+            CodeActionOrCommand::CodeAction(action) => {
+                action.kind == Some(CodeActionKind::QUICKFIX)
+                    && action.edit.is_some()
+                    && action
+                        .diagnostics
+                        .as_ref()
+                        .is_some_and(|diagnostics| !diagnostics.is_empty())
+            }
+            CodeActionOrCommand::Command(_) => false,
+        })
+        .collect();
+    // Stable sort, so actions keep their generation order within each group.
+    order.sort_by_key(|&index| match &actions[index] {
+        CodeActionOrCommand::CodeAction(action) => !action.is_preferred.unwrap_or(false),
+        CodeActionOrCommand::Command(_) => true,
+    });
+
+    let command_name = "tyrus.applyFix".to_string();
+    let mut seen = std::collections::HashSet::new();
+    let mut lenses = Vec::new();
+    for index in order {
+        let action = match &actions[index] {
+            CodeActionOrCommand::CodeAction(action) => action,
+            CodeActionOrCommand::Command(_) => continue,
+        };
+        let diagnostic_range = action
+            .diagnostics
+            .as_ref()
+            .and_then(|d| d.first())
+            .map(|d| d.range);
+        let Some(range) = diagnostic_range else {
+            continue;
+        };
+        let key = (
+            range.start.line,
+            range.start.character,
+            range.end.line,
+            range.end.character,
+            action.title.clone(),
+        );
+        if !seen.insert(key) {
+            continue;
+        }
+        let Some(edit) = action.edit.clone() else {
+            continue;
+        };
+        let Ok(arguments) = serde_json::to_value(edit) else {
+            continue;
+        };
+        lenses.push(CodeLens {
+            range,
+            command: Some(Command {
+                title: action.title.clone(),
+                command: command_name.clone(),
+                arguments: Some(vec![arguments]),
+            }),
+            data: None,
+        });
+    }
+    lenses
+}
+
+/// Offers deterministic fixes for `use of moved value` (E0382): borrow the
+/// value at the move site, keeping inference intact, or adopt the compiler's
+/// fully annotated declaration from its own `help:` example.
+pub(super) fn push_borrow_instead_of_move_code_actions(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let Some(moved_name) = diagnostic.message.split('`').nth(1) else {
+        return;
+    };
+    let Some(move_site) = diagnostic.related_information.as_ref().and_then(|related| {
+        related
+            .iter()
+            .find(|entry| entry.message.starts_with("value moved here"))
+            .map(|entry| entry.location.range)
+    }) else {
+        return;
+    };
+    let offset = position_to_byte_offset(source, move_site.start);
+
+    // Minimal fix: insert the borrow operator at the exact reference that
+    // moved the value, so `const b = a;` becomes `const b = &a;`.
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Borrow `{moved_name}` instead of moving it"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: move_site,
+                    new_text: format!("&{moved_name}"),
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+
+    // Full fix: replace the declaring statement with the example the
+    // compiler itself produced for this site (`const b: &string = &a;`).
+    let example = diagnostic_help_strings(diagnostic)
+        .into_iter()
+        .find_map(|help| {
+            help.strip_prefix("for example: `")
+                .and_then(|rest| rest.strip_suffix('`'))
+                .map(str::to_string)
+        });
+    let Some(example) = example else {
+        return;
+    };
+    if !example.starts_with("const ") && !example.starts_with("let ") {
+        // The fallback example is just `&name`, already covered above.
+        return;
+    }
+    let line_start = source[..offset].rfind('\n').map_or(0, |index| index + 1);
+    let line_end = source[offset..]
+        .find('\n')
+        .map_or(source.len(), |index| offset + index);
+    let indent_end = source[line_start..line_end]
+        .find(|character: char| !character.is_whitespace())
+        .map_or(line_start, |shift| line_start + shift);
+    let statement = &source[indent_end..line_end];
+    if !statement.contains('=') {
+        return;
+    }
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Replace the declaration with `{example}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: byte_range_to_lsp(source, indent_end..line_end),
+                    new_text: example,
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        ..CodeAction::default()
+    }));
 }
 
 /// Offers the two deterministic ways to disambiguate a plain value returned from
