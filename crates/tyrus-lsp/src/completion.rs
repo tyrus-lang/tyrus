@@ -666,6 +666,7 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::Apply { name, args } if name == "RwWriteGuard" && args.len() == 1 => {
             Some(rwlock_write_guard_completion_items(&args[0]))
         }
+        Type::Named(name) if name == "Semaphore" => Some(semaphore_completion_items()),
         Type::Lit(expr) if matches!(expr.kind(), tyrus_core::ast::ExprKind::StrLit(_)) => {
             Some(string_completion_items())
         }
@@ -908,6 +909,35 @@ pub(super) fn rwlock_write_guard_completion_items(payload: &Type) -> Vec<Complet
         sort_text: Some("0_rwlock_write_guard_instance_value".to_string()),
         ..CompletionItem::default()
     }]
+}
+
+pub(super) fn semaphore_completion_items() -> Vec<CompletionItem> {
+    [
+        (
+            "acquire",
+            "() => Promise<SemaphorePermit>",
+            "acquire()",
+            "Waits for a permit, then resolves with one giving access to the limited region. The permit is released automatically when it goes out of scope — unlike a lock guard, holding it across an `await` is expected and allowed.",
+        ),
+        (
+            "tryAcquire",
+            "() => SemaphorePermit?",
+            "tryAcquire()",
+            "Never waits: the acquired permit if one is currently available, or `None` if every permit is already held.",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text, documentation)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail.to_string()),
+        documentation: Some(Documentation::String(documentation.to_string())),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_semaphore_instance_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
 }
 
 fn declared_receiver_type(source: &str, offset: usize, receiver: &str) -> Option<Type> {

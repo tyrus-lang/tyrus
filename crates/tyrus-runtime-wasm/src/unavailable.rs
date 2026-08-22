@@ -1420,3 +1420,90 @@ pub unsafe extern "C" fn tyrus_rwlock_write_guard_unlock(_guard: *mut TyrusRwLoc
         )
     }
 }
+
+/// `Semaphore`'s `SemaphorePermit` handle: never constructed here, for the
+/// same reason `TyrusMutex`/`TyrusMutexGuard` above are not.
+pub struct TyrusSemaphore {
+    _private: (),
+}
+pub struct TyrusSemaphorePermit {
+    _private: (),
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_semaphore_new(_permits: usize) -> *const TyrusSemaphore {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Semaphore` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_semaphore_retain(
+    _semaphore: *const TyrusSemaphore,
+) -> *const TyrusSemaphore {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Semaphore` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_semaphore_free(_semaphore: *const TyrusSemaphore) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Semaphore` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_semaphore_acquire(
+    _semaphore: *const TyrusSemaphore,
+) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `acquire` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_semaphore_try_acquire(
+    _semaphore: *const TyrusSemaphore,
+) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `tryAcquire` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_semaphore_permit_release(_permit: *mut TyrusSemaphorePermit) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `SemaphorePermit` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}

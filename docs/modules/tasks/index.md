@@ -5,11 +5,11 @@ description: Suspend asynchronous tyrus functions without blocking executor thre
 
 # Tasks
 
-`tyrus:tasks` provides cooperative cancellation, non-blocking delays, concurrent task spawning, typed channels between tasks, combinators for composing multiple tasks together, a mutex for protecting a value shared between tasks, and a reader-writer lock for allowing multiple concurrent readers.
+`tyrus:tasks` provides cooperative cancellation, non-blocking delays, concurrent task spawning, typed channels between tasks, combinators for composing multiple tasks together, a mutex for protecting a value shared between tasks, a reader-writer lock for allowing multiple concurrent readers, and a semaphore for limiting concurrent access to a region of code.
 
 ## Imports
 
-<SignatureBlock>import { cancel, sleep, spawn, channel, joinAll, race, timeout, Mutex, RwLock } from "tyrus:tasks";</SignatureBlock>
+<SignatureBlock>import { cancel, sleep, spawn, channel, joinAll, race, timeout, Mutex, RwLock, Semaphore } from "tyrus:tasks";</SignatureBlock>
 
 ## Exported Items
 
@@ -24,5 +24,6 @@ description: Suspend asynchronous tyrus functions without blocking executor thre
 | [`timeout`](./timeout.md) | `<T>(ms: u64, task: Promise<T>) => Promise<T>` | Bounds how long a `Promise` is allowed to take. |
 | [`Mutex`](./mutex.md) | `<T>(value: T) => Mutex<T>` | Protects exclusive access to a value shared between tasks. |
 | [`RwLock`](./rwlock.md) | `<T>(value: T) => RwLock<T>` | Allows multiple concurrent readers or one exclusive writer over a shared value. |
+| [`Semaphore`](./semaphore.md) | `(permits: usize) => Semaphore` | Limits how many tasks enter a region of code at the same time. |
 
-`JoinHandle<T>`, like `Promise<T>`, is a native type and never needs to be imported. `Sender<T>`/`Receiver<T>`, the pair `channel` returns, `MutexGuard<T>`, `Mutex<T>.lock()`/`.tryLock()`'s own return type, and `RwReadGuard<T>`/`RwWriteGuard<T>`, `RwLock<T>`'s own guard types, are native types too.
+`JoinHandle<T>`, like `Promise<T>`, is a native type and never needs to be imported. `Sender<T>`/`Receiver<T>`, the pair `channel` returns, `MutexGuard<T>`, `Mutex<T>.lock()`/`.tryLock()`'s own return type, `RwReadGuard<T>`/`RwWriteGuard<T>`, `RwLock<T>`'s own guard types, and `SemaphorePermit`, `Semaphore.acquire()`/`.tryAcquire()`'s own return type, are native types too.

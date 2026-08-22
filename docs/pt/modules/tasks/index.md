@@ -5,11 +5,11 @@ description: Suspende funções assíncronas tyrus sem bloquear threads do execu
 
 # Tasks
 
-`tyrus:tasks` fornece cancelamento cooperativo, atrasos sem bloqueio, criação de tarefas concorrentes, canais tipados entre tarefas, combinators para compor várias tarefas juntas, um mutex para proteger um valor compartilhado entre tarefas, e um reader-writer lock para permitir múltiplos leitores concorrentes.
+`tyrus:tasks` fornece cancelamento cooperativo, atrasos sem bloqueio, criação de tarefas concorrentes, canais tipados entre tarefas, combinators para compor várias tarefas juntas, um mutex para proteger um valor compartilhado entre tarefas, um reader-writer lock para permitir múltiplos leitores concorrentes, e um semaphore para limitar o acesso concorrente a uma região de código.
 
 ## Imports
 
-<SignatureBlock>import { cancel, sleep, spawn, channel, joinAll, race, timeout, Mutex, RwLock } from "tyrus:tasks";</SignatureBlock>
+<SignatureBlock>import { cancel, sleep, spawn, channel, joinAll, race, timeout, Mutex, RwLock, Semaphore } from "tyrus:tasks";</SignatureBlock>
 
 ## Itens Exportados
 
@@ -24,5 +24,6 @@ description: Suspende funções assíncronas tyrus sem bloquear threads do execu
 | [`timeout`](./timeout.md) | `<T>(ms: u64, task: Promise<T>) => Promise<T>` | Limita quanto tempo uma `Promise` pode levar. |
 | [`Mutex`](./mutex.md) | `<T>(value: T) => Mutex<T>` | Protege acesso exclusivo a um valor compartilhado entre tarefas. |
 | [`RwLock`](./rwlock.md) | `<T>(value: T) => RwLock<T>` | Permite múltiplos leitores concorrentes ou um escritor exclusivo sobre um valor compartilhado. |
+| [`Semaphore`](./semaphore.md) | `(permits: usize) => Semaphore` | Limita quantas tarefas entram em uma região de código ao mesmo tempo. |
 
-`JoinHandle<T>`, assim como `Promise<T>`, é um tipo nativo e nunca precisa ser importado. `Sender<T>`/`Receiver<T>`, o par que `channel` devolve, `MutexGuard<T>`, o próprio tipo de retorno de `Mutex<T>.lock()`/`.tryLock()`, e `RwReadGuard<T>`/`RwWriteGuard<T>`, os próprios tipos de guard de `RwLock<T>`, também são tipos nativos.
+`JoinHandle<T>`, assim como `Promise<T>`, é um tipo nativo e nunca precisa ser importado. `Sender<T>`/`Receiver<T>`, o par que `channel` devolve, `MutexGuard<T>`, o próprio tipo de retorno de `Mutex<T>.lock()`/`.tryLock()`, `RwReadGuard<T>`/`RwWriteGuard<T>`, os próprios tipos de guard de `RwLock<T>`, e `SemaphorePermit`, o próprio tipo de retorno de `Semaphore.acquire()`/`.tryAcquire()`, também são tipos nativos.

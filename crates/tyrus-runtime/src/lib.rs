@@ -99,6 +99,7 @@ mod rwlock;
 mod search;
 mod segment_tree;
 mod segment_tree_lazy;
+mod semaphore;
 mod set;
 mod skip_list;
 mod sorted_avl;

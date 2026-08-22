@@ -4530,3 +4530,121 @@ export async function main(): Promise<void> {
         "expected `rwlock-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
+
+#[test]
+fn semaphore_acquire_limits_concurrent_access() {
+    let project = AsyncProject::new(
+        r#"import { Semaphore } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const limit = Semaphore(1);
+    const permit = await limit.acquire();
+    const maybePermit = limit.tryAcquire();
+    console.log(!maybePermit);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "true\n");
+}
+
+#[test]
+fn semaphore_allows_up_to_its_own_permit_count_at_once() {
+    let project = AsyncProject::new(
+        r#"import { Semaphore } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const limit = Semaphore(2);
+    const first = await limit.acquire();
+    const second = await limit.acquire();
+    const maybeThird = limit.tryAcquire();
+    console.log(!maybeThird);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "true\n");
+}
+
+#[test]
+fn semaphore_permit_is_allowed_to_stay_alive_across_an_await() {
+    let project = AsyncProject::new(
+        r#"import { Semaphore, sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const limit = Semaphore(1);
+    const permit = await limit.acquire();
+    await sleep(1);
+    console.log("survived");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "survived\n");
+}
+
+#[test]
+fn semaphore_rejects_shadowing_semaphore_and_permit_as_local_names() {
+    let project = AsyncProject::new(
+        r#"import { Semaphore } from "tyrus:tasks";
+
+interface SemaphorePermit {
+    id: i32;
+}
+
+export async function main(): Promise<void> {
+    console.log("unreachable");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for shadowing the native `SemaphorePermit` type"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("semaphore-native-shadow") || stderr.contains("semaphore-native-shadow"),
+        "expected `semaphore-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}

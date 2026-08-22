@@ -8,6 +8,7 @@ pub const SPAWN_TARGET: &str = "__tyrus_tasks_spawn";
 pub const CHANNEL_TARGET: &str = "__tyrus_tasks_channel";
 pub const MUTEX_TARGET: &str = "__tyrus_tasks_mutex_new";
 pub const RWLOCK_TARGET: &str = "__tyrus_tasks_rwlock_new";
+pub const SEMAPHORE_TARGET: &str = "__tyrus_tasks_semaphore_new";
 pub const JOIN_ALL_TARGET: &str = "__tyrus_tasks_joinAll";
 pub const RACE_TARGET: &str = "__tyrus_tasks_race";
 pub const TIMEOUT_TARGET: &str = "__tyrus_tasks_timeout";
@@ -138,6 +139,16 @@ pub fn rwlock_type() -> Type {
             name: "RwLock".to_string(),
             args: vec![Type::Generic("T".to_string())],
         }),
+    }
+}
+
+/// Unlike `Mutex<T>`/`RwLock<T>`, `Semaphore` protects no value of its own —
+/// it only limits concurrency — so it carries no type parameter and is a
+/// plain `Type::Function`, not a `Type::GenericFunction`.
+pub fn semaphore_type() -> Type {
+    Type::Function {
+        params: vec![Type::Usize],
+        ret: Box::new(Type::Named("Semaphore".to_string())),
     }
 }
 

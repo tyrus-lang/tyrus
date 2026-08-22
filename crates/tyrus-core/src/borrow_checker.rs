@@ -823,18 +823,26 @@ impl BorrowChecker {
                             name: "RwLock".to_string(),
                             args: type_args.clone(),
                         }),
+                        // `const limit = Semaphore(2);` — no type argument,
+                        // since `Semaphore` protects no value of its own.
+                        Expr {
+                            kind: ExprKind::FnCall { callee, .. },
+                            ..
+                        } if callee == "Semaphore" => Some(Type::Named("Semaphore".to_string())),
                         Expr {
                             kind: ExprKind::Await(inner),
                             ..
                         } => self
                             .mutex_guard_return_type(inner)
-                            .or_else(|| self.rwlock_guard_return_type(inner)),
+                            .or_else(|| self.rwlock_guard_return_type(inner))
+                            .or_else(|| self.semaphore_permit_return_type(inner)),
                         Expr {
                             kind: ExprKind::MethodCall { .. },
                             ..
                         } => self
                             .mutex_guard_return_type(value)
-                            .or_else(|| self.rwlock_guard_return_type(value)),
+                            .or_else(|| self.rwlock_guard_return_type(value))
+                            .or_else(|| self.semaphore_permit_return_type(value)),
                         // A call that returns a function (`const add5 = makeAdder(5)`)
                         // carries the callee's return type, so the result stays callable
                         // without an explicit annotation.
@@ -1812,6 +1820,34 @@ impl BorrowChecker {
             Type::Optional(Box::new(guard))
         } else {
             guard
+        })
+    }
+
+    /// The `SemaphorePermit` (or `SemaphorePermit?` for `tryAcquire`) a
+    /// `semaphore.acquire()`/`.tryAcquire()` call produces. Mirrors
+    /// `mutex_guard_return_type`, except `Semaphore` is `Type::Named` (no
+    /// type parameter), not `Type::Apply`.
+    fn semaphore_permit_return_type(&self, expr: &Expr) -> Option<Type> {
+        let ExprKind::MethodCall { object, method, .. } = expr.kind() else {
+            return None;
+        };
+        if !matches!(method.as_str(), "acquire" | "tryAcquire") {
+            return None;
+        }
+        let ExprKind::Ident(name) = object.as_ref().kind() else {
+            return None;
+        };
+        let Type::Named(type_name) = &self.lookup(name)?.ty else {
+            return None;
+        };
+        if type_name != "Semaphore" {
+            return None;
+        }
+        let permit = Type::Named("SemaphorePermit".to_string());
+        Some(if method == "tryAcquire" {
+            Type::Optional(Box::new(permit))
+        } else {
+            permit
         })
     }
 

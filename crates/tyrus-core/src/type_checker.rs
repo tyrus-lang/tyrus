@@ -1123,6 +1123,25 @@ impl TypeChecker {
                         Some(&specifier.local),
                     );
                 }
+                // `Semaphore` mirrors `Mutex`/`RwLock`'s own exemption:
+                // both an ambient type name and its own importable
+                // constructor function.
+                if specifier.local == "Semaphore"
+                    && !(import.source == "tyrus:tasks" && specifier.imported == "Semaphore")
+                {
+                    self.error_on_declaration(
+                        "semaphore-native-shadow",
+                        "`Semaphore` is a native concurrency limiter type and cannot be imported or aliased by user code".to_string(),
+                        Some("Semaphore"),
+                    );
+                }
+                if specifier.local == "SemaphorePermit" {
+                    self.error_on_declaration(
+                        "semaphore-native-shadow",
+                        "`SemaphorePermit` is a native permit type returned by `Semaphore.acquire()`/`.tryAcquire()` and cannot be imported or aliased by user code".to_string(),
+                        Some("SemaphorePermit"),
+                    );
+                }
                 if matches!(specifier.local.as_str(), "Error" | "AggregateError") {
                     self.error_on_declaration(
                         "async-error-native-shadow",
@@ -1199,6 +1218,20 @@ impl TypeChecker {
                         "`{name}<T>` is a native lock guard type returned by `RwLock<T>.read()`/`.write()`/`.tryRead()`/`.tryWrite()` and cannot be redeclared by user code"
                     ),
                     Some(name),
+                );
+            }
+            if name.is_some_and(|name| name == "Semaphore") {
+                self.error_on_declaration(
+                    "semaphore-native-shadow",
+                    "`Semaphore` is a native concurrency limiter type and cannot be redeclared by user code".to_string(),
+                    Some("Semaphore"),
+                );
+            }
+            if name.is_some_and(|name| name == "SemaphorePermit") {
+                self.error_on_declaration(
+                    "semaphore-native-shadow",
+                    "`SemaphorePermit` is a native permit type returned by `Semaphore.acquire()`/`.tryAcquire()` and cannot be redeclared by user code".to_string(),
+                    Some("SemaphorePermit"),
                 );
             }
             if let Some(name @ ("Error" | "AggregateError")) = name.map(String::as_str) {
@@ -2640,6 +2673,11 @@ impl TypeChecker {
                 true
             }
             Type::Named(name) if name == "Error" => true,
+            // `Semaphore`/`SemaphorePermit` carry no type parameter (unlike
+            // `Mutex<T>`/`RwLock<T>`), so they are `Type::Named` rather than
+            // `Type::Apply` — otherwise the same reasoning as the channel
+            // endpoint/lock types below.
+            Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit") => true,
             Type::Apply { name, args }
                 if matches!(
                     name.as_str(),
@@ -8984,6 +9022,35 @@ impl TypeChecker {
         }
     }
 
+    fn check_semaphore_instance_method(&mut self, method: &str, args: &[Expr]) -> ValueType {
+        if !args.is_empty() {
+            self.error(
+                "E0061",
+                format!(
+                    "`Semaphore.{method}` expects 0 arguments, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+            for argument in args {
+                self.check_expr(argument);
+            }
+        }
+        let permit = Type::Named("SemaphorePermit".to_string());
+        match method {
+            "acquire" => ValueType::Known(promise_of(permit)),
+            "tryAcquire" => ValueType::Known(Type::Optional(Box::new(permit))),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for type `Semaphore`"),
+                    Some(method),
+                );
+                ValueType::Error
+            }
+        }
+    }
+
     fn check_method_call(
         &mut self,
         object: &Expr,
@@ -9248,6 +9315,10 @@ impl TypeChecker {
             }
             if let Some(payload) = rwlock_payload(ty) {
                 let result = self.check_rwlock_instance_method(payload, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+            if matches!(ty, Type::Named(name) if name == "Semaphore") {
+                let result = self.check_semaphore_instance_method(method, args);
                 return optional_value_type(result, optional_receiver);
             }
         }
@@ -17427,6 +17498,8 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "RwLock"
             | "RwReadGuard"
             | "RwWriteGuard"
+            | "Semaphore"
+            | "SemaphorePermit"
             | "Tuple"
             | "Optional"
             | "Result"

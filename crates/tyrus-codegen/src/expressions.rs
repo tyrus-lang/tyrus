@@ -1632,6 +1632,19 @@ impl<'ctx> Codegen<'ctx> {
             })
     }
 
+    /// Whether `expression` is a fresh `Semaphore(...)` constructor call.
+    /// Mirrors `owned_mutex_expression`, except `Semaphore` is `Type::Named`
+    /// (no type parameter), not `Type::Apply`.
+    pub(super) fn owned_semaphore_expression(&self, expression: &Expr) -> bool {
+        matches!(expression.kind(), ExprKind::FnCall { .. })
+            && self.expr_type_hint(expression).is_some_and(|ty| {
+                matches!(
+                    self.resolve_type(&ty),
+                    Type::Named(name) if name == "Semaphore"
+                )
+            })
+    }
+
     pub(super) fn emit_sender_instance_method(
         &mut self,
         object: &Expr,
@@ -1973,6 +1986,73 @@ impl<'ctx> Codegen<'ctx> {
                     Ok(self
                         .builder
                         .build_call(try_write, &[rwlock.into()], "rwlock.try_write")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+            }
+        })())
+    }
+
+    pub(super) fn emit_semaphore_instance_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Named(name) = object_type else {
+            return None;
+        };
+        if name != "Semaphore" {
+            return None;
+        }
+        if !matches!(method, "acquire" | "tryAcquire") {
+            return Some(Err(format!("error: unknown Semaphore method `{method}`")));
+        }
+        if !args.is_empty() {
+            return Some(Err(format!(
+                "error: `Semaphore.{method}` expects 0 arguments, found {}",
+                args.len()
+            )));
+        }
+        Some((|| {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let semaphore = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "acquire" => {
+                    // `tyrus_semaphore_acquire` already returns a `*mut
+                    // TyrusPromise` synchronously, the same shape `Mutex.lock`
+                    // returns.
+                    let acquire = self.declare_libc_fn(
+                        "tyrus_semaphore_acquire",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(acquire, &[semaphore.into()], "semaphore.acquire")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                _ => {
+                    // Never waits: hands back `null` or the acquired permit's
+                    // own pointer — the `Optional<SemaphorePermit>`
+                    // representation directly, the same way `Mutex.tryLock`
+                    // reuses `T?`'s shape.
+                    let try_acquire = self.declare_libc_fn(
+                        "tyrus_semaphore_try_acquire",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(try_acquire, &[semaphore.into()], "semaphore.try_acquire")
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
@@ -3207,6 +3287,27 @@ impl<'ctx> Codegen<'ctx> {
                                 ],
                                 "rwlock.new",
                             )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_tasks_semaphore_new" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let Some(permits) = args.first() else {
+                            return Err(
+                                "error: `Semaphore` expects a `permits` argument".to_string()
+                            );
+                        };
+                        let permits = self.emit_expr_as(permits, &Type::Usize)?;
+                        let semaphore_new = self.declare_libc_fn(
+                            "tyrus_semaphore_new",
+                            &[self.usize_type().into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(semaphore_new, &[permits.into()], "semaphore.new")
                             .unwrap()
                             .try_as_basic_value()
                             .basic()
@@ -12682,6 +12783,13 @@ impl<'ctx> Codegen<'ctx> {
                             args: vec![payload],
                         })
                 })
+                .or_else(|| {
+                    // `Semaphore` protects no value of its own, so unlike
+                    // `Mutex`/`RwLock` above there is no payload type to
+                    // infer from an argument or type argument.
+                    (callee == tyrus_core::tasks::SEMAPHORE_TARGET)
+                        .then_some(Type::Named("Semaphore".to_string()))
+                })
                 .or_else(|| self.algorithm_constructor_type(callee, type_args))
                 // Every other `tyrus:algorithm` builtin answers with its
                 // declared return type. This matters most where that type is
@@ -13590,6 +13698,18 @@ impl<'ctx> Codegen<'ctx> {
                             _ => None,
                         };
                     }
+                }
+                if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "Semaphore")
+                {
+                    let permit = Type::Named("SemaphorePermit".to_string());
+                    return match method.as_str() {
+                        "acquire" => Some(Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![permit],
+                        }),
+                        "tryAcquire" => Some(Type::Optional(Box::new(permit))),
+                        _ => None,
+                    };
                 }
                 // A native `tyrus:algorithm` type answers its methods through the
                 // interface field list, so the codegen never needs a per-method

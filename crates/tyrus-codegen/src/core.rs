@@ -2930,6 +2930,8 @@ impl<'ctx> Codegen<'ctx> {
                     || name == "TcpStream"
                     || name == "TcpListener"
                     || name == "UdpSocket"
+                    || name == "Semaphore"
+                    || name == "SemaphorePermit"
                 {
                     return self
                         .context
@@ -14542,6 +14544,9 @@ impl<'ctx> Codegen<'ctx> {
                                     | "RwReadGuard"
                                     | "RwWriteGuard"
                             ) && args.len() == 1
+                    ) || matches!(
+                        transparent_codegen_type(&resolved),
+                        Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit")
                     );
                     let local_storage = if channel_endpoint
                         || value.as_ref().is_some_and(|value| {
@@ -15759,6 +15764,10 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name) if name == "TcpStream" => true,
             Type::Named(name) if matches!(name.as_str(), "TcpListener" | "UdpSocket") => true,
             Type::Named(name) if name == "Error" => true,
+            // `Semaphore`/`SemaphorePermit` carry no type parameter, unlike
+            // `Mutex<T>`/`RwLock<T>` below, so they are `Type::Named` — same
+            // "needs real scope-exit cleanup" rationale otherwise.
+            Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit") => true,
             // Unlike `Promise`/`JoinHandle` (see `async_promise_handle`'s doc
             // comment in `type_checker.rs`), a channel endpoint has no single
             // consuming operation, so it needs the same real scope-exit
@@ -16440,6 +16449,9 @@ impl<'ctx> Codegen<'ctx> {
                             | "RwReadGuard"
                             | "RwWriteGuard"
                     ) && args.len() == 1
+            ) || matches!(
+                transparent_codegen_type(&parameter.ty),
+                Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit")
             ) || self.async_object_fields(&parameter.ty).is_some();
             if !generic_owned {
                 continue;
@@ -16931,6 +16943,32 @@ impl<'ctx> Codegen<'ctx> {
                 // Unique, move-only resources, like `MutexGuard<T>` above.
                 self.builder.build_store(destination, value).unwrap();
             }
+            Type::Named(name) if name == "Semaphore" => {
+                // `Semaphore` mirrors `Mutex<T>`/`RwLock<T>` exactly: `Arc`-
+                // refcounted, retained here for the same capture-vs-fresh-
+                // constructor reasoning (see `owned_semaphore_expression`).
+                let retain = self.declare_libc_fn(
+                    "tyrus_semaphore_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.semaphore.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
+            Type::Named(name) if name == "SemaphorePermit" => {
+                // Unique, move-only resource, like `MutexGuard<T>` above.
+                self.builder.build_store(destination, value).unwrap();
+            }
             Type::Str => {
                 let cloned: BasicValueEnum<'ctx> = self
                     .emit_string_clone(value.into_struct_value(), "async.payload.string.clone")?;
@@ -17346,6 +17384,16 @@ impl<'ctx> Codegen<'ctx> {
                     && self.owned_rwlock_expression(expression) =>
             {
                 let free = self.declare_libc_fn("tyrus_rwlock_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into_pointer_value().into()], "")
+                    .unwrap();
+            }
+            // `Semaphore` mirrors `Mutex<T>`/`RwLock<T>` above for the same
+            // reason.
+            Type::Named(name)
+                if name == "Semaphore" && self.owned_semaphore_expression(expression) =>
+            {
+                let free = self.declare_libc_fn("tyrus_semaphore_free", &[pointer.into()], None);
                 self.builder
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
@@ -17784,6 +17832,27 @@ impl<'ctx> Codegen<'ctx> {
                 );
                 self.builder
                     .build_call(unlock, &[value.into()], "")
+                    .unwrap();
+            }
+            Type::Named(name) if name == "Semaphore" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.semaphore")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free = self.declare_libc_fn("tyrus_semaphore_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Named(name) if name == "SemaphorePermit" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.semaphore_permit")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let release =
+                    self.declare_libc_fn("tyrus_semaphore_permit_release", &[pointer.into()], None);
+                self.builder
+                    .build_call(release, &[value.into()], "")
                     .unwrap();
             }
             Type::Named(name) if name == "TcpListener" => {

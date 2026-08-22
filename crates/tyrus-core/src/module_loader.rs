@@ -2095,6 +2095,18 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
                 },
             ),
             (
+                "Semaphore".to_string(),
+                ExportInfo {
+                    target: crate::tasks::SEMAPHORE_TARGET.to_string(),
+                    ty: crate::tasks::semaphore_type(),
+                    interface_fields: None,
+                    behavior_info: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
+            (
                 "joinAll".to_string(),
                 ExportInfo {
                     target: crate::tasks::JOIN_ALL_TARGET.to_string(),
@@ -3581,6 +3593,14 @@ impl Renamer {
     fn rename_type(&mut self, ty: &mut Type) {
         match ty {
             Type::Named(name) => {
+                // `Semaphore` has no type parameter, so it is `Type::Named`
+                // rather than `Type::Apply` — but it is still both the
+                // ambient type name and its own importable constructor
+                // function, exactly like `Mutex`/`RwLock` above, so it needs
+                // the same rename exemption.
+                if name == "Semaphore" {
+                    return;
+                }
                 let renamed = self.rename_global(name);
                 if !crate::algorithm::is_algorithm_type_name(name)
                     || renamed.starts_with("__tyrus_module_")

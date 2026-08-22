@@ -71,6 +71,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     timeout: 'timeout',
     mutex: 'Mutex',
     rwlock: 'RwLock',
+    semaphore: 'Semaphore',
     math: 'tyrus:math',
     algorithmTypes: 'Types',
     algorithmAlgorithms: 'Algorithms',
@@ -228,6 +229,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     timeout: 'timeout',
     mutex: 'Mutex',
     rwlock: 'RwLock',
+    semaphore: 'Semaphore',
     math: 'tyrus:math',
     algorithmTypes: 'Tipos',
     algorithmAlgorithms: 'Algoritmos',
@@ -385,6 +387,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     timeout: 'timeout',
     mutex: 'Mutex',
     rwlock: 'RwLock',
+    semaphore: 'Semaphore',
     math: 'tyrus:math',
     algorithmTypes: 'Tipos',
     algorithmAlgorithms: 'Algoritmos',
@@ -839,7 +842,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.race, link: withLocale('/modules/tasks/race') },
             { text: t.timeout, link: withLocale('/modules/tasks/timeout') },
             { text: t.mutex, link: withLocale('/modules/tasks/mutex') },
-            { text: t.rwlock, link: withLocale('/modules/tasks/rwlock') }
+            { text: t.rwlock, link: withLocale('/modules/tasks/rwlock') },
+            { text: t.semaphore, link: withLocale('/modules/tasks/semaphore') }
           ]
         },
         {
