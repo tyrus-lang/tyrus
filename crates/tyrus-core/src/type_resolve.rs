@@ -308,6 +308,23 @@ impl GenericDefs {
                 });
                 return Type::Unknown;
             }
+            "Mutex" | "MutexGuard" if args.len() == 1 => {
+                return Type::Apply {
+                    name: name.to_string(),
+                    args,
+                }
+            }
+            "Mutex" | "MutexGuard" => {
+                diags.push(ResolveDiag {
+                    code: "mutex-unknown-type",
+                    message: format!(
+                        "type `{name}` expects 1 type argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    subject: Some(name.to_string()),
+                });
+                return Type::Unknown;
+            }
             // Built-in type constructors written with generic syntax.
             // `Array<T>` is lowered by the parser because it also has the `T[]`
             // spelling; the remaining constructors are normalized here.

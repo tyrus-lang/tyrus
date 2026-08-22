@@ -1603,6 +1603,23 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
+    /// Whether `expression` is a fresh `Mutex<T>(...)` constructor call: the
+    /// only shape a plain (non-capture) `const mutex = Mutex<T>(value);`
+    /// ever has. `emit_async_clone_value_into` retains this exact case, so
+    /// the pre-retain reference — `value` here, the register the
+    /// constructor call itself returned — must be freed right back off, or
+    /// the retain becomes a permanent extra reference the `Mutex<T>` can
+    /// never reach zero from.
+    pub(super) fn owned_mutex_expression(&self, expression: &Expr) -> bool {
+        matches!(expression.kind(), ExprKind::FnCall { .. })
+            && self.expr_type_hint(expression).is_some_and(|ty| {
+                matches!(
+                    self.resolve_type(&ty),
+                    Type::Apply { name, args } if name == "Mutex" && args.len() == 1
+                )
+            })
+    }
+
     pub(super) fn emit_sender_instance_method(
         &mut self,
         object: &Expr,
@@ -1778,6 +1795,78 @@ impl<'ctx> Codegen<'ctx> {
                     // `close` is typed `void`; like `JoinHandle.abort()` above,
                     // this dummy value is only ever discarded as a statement.
                     Ok(self.context.i32_type().const_zero().into())
+                }
+            }
+        })())
+    }
+
+    pub(super) fn emit_mutex_instance_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Apply {
+            name,
+            args: mutex_args,
+        } = object_type
+        else {
+            return None;
+        };
+        if name != "Mutex" || mutex_args.len() != 1 {
+            return None;
+        }
+        if !matches!(method, "lock" | "tryLock") {
+            return Some(Err(format!("error: unknown Mutex method `{method}`")));
+        }
+        if !args.is_empty() {
+            return Some(Err(format!(
+                "error: `Mutex.{method}` expects 0 arguments, found {}",
+                args.len()
+            )));
+        }
+        Some((|| {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let mutex = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "lock" => {
+                    // `tyrus_mutex_lock` already returns a `*mut TyrusPromise`
+                    // synchronously — the same shape `Receiver.recv` returns
+                    // above — so the surrounding `await` handles the actual
+                    // suspension; nothing extra is boxed here.
+                    let lock = self.declare_libc_fn(
+                        "tyrus_mutex_lock",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(lock, &[mutex.into()], "mutex.lock")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                _ => {
+                    // `tyrus_mutex_try_lock` hands back `null` (lock held
+                    // elsewhere) or the acquired guard's own pointer — exactly
+                    // the `Optional<MutexGuard<T>>` representation already,
+                    // the same way `Receiver.tryRecv` reuses `T?`'s shape.
+                    let try_lock = self.declare_libc_fn(
+                        "tyrus_mutex_try_lock",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(try_lock, &[mutex.into()], "mutex.try_lock")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
                 }
             }
         })())
@@ -2131,6 +2220,30 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Regex) {
                     return self.emit_regex_field_access(object, field);
+                }
+                if let Type::Apply { name, args } = transparent_codegen_type(&object_type) {
+                    if name == "MutexGuard" && args.len() == 1 && field == "value" {
+                        let payload_ty = self.resolve_type(&args[0]);
+                        let guard = self.emit_expr(object)?.into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let storage_fn = self.declare_libc_fn(
+                            "tyrus_mutex_guard_storage",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let storage = self
+                            .builder
+                            .build_call(storage_fn, &[guard.into()], "mutex.guard.storage")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap()
+                            .into_pointer_value();
+                        return self
+                            .builder
+                            .build_load(self.llvm_type(&payload_ty), storage, "mutex.guard.value")
+                            .map_err(|error| error.to_string());
+                    }
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Map(_, _))
                     && field == "size"
@@ -2836,6 +2949,67 @@ impl<'ctx> Codegen<'ctx> {
                             .builder
                             .build_load(pair_type, out, "channel.pair.value")
                             .map_err(|error| error.to_string())?);
+                    }
+                    "__tyrus_tasks_mutex_new" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let Some(value) = args.first() else {
+                            return Err("error: `Mutex` expects a value argument".to_string());
+                        };
+                        let payload_ty = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| self.expr_type_hint(value))
+                            .ok_or_else(|| {
+                                "error: cannot infer `Mutex` payload type".to_string()
+                            })?;
+                        let emitted = self.emit_expr_as(value, &payload_ty)?;
+                        let emitted = if matches!(transparent_codegen_type(&payload_ty), Type::Str)
+                        {
+                            self.emit_string_clone(
+                                emitted.into_struct_value(),
+                                "mutex.new.string.clone",
+                            )?
+                        } else {
+                            emitted
+                        };
+                        let boxed =
+                            self.heap_alloc(self.llvm_type(&payload_ty), "mutex.new.payload")?;
+                        self.builder
+                            .build_store(boxed, emitted)
+                            .map_err(|error| error.to_string())?;
+                        let drop_symbol = match transparent_codegen_type(&payload_ty) {
+                            Type::Str => "tyrus_drop_async_string",
+                            Type::Array(element) if element.is_copy() => {
+                                "tyrus_drop_async_copy_array"
+                            }
+                            _ if payload_ty.is_copy() => "tyrus_drop_async_box",
+                            _ => {
+                                return Err(format!(
+                                    "error: `Mutex<{payload_ty}>` payload is not supported by native code generation"
+                                ))
+                            }
+                        };
+                        let drop_payload =
+                            self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                        let mutex_new = self.declare_libc_fn(
+                            "tyrus_mutex_new",
+                            &[pointer.into(), pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                mutex_new,
+                                &[
+                                    boxed.into(),
+                                    drop_payload.as_global_value().as_pointer_value().into(),
+                                ],
+                                "mutex.new",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
                     }
                     "__tyrus_tasks_joinAll" => {
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -12281,6 +12455,19 @@ impl<'ctx> Codegen<'ctx> {
                             args: vec![payload],
                         })
                 })
+                .or_else(|| {
+                    (callee == tyrus_core::tasks::MUTEX_TARGET)
+                        .then(|| {
+                            type_args.first().cloned().or_else(|| {
+                                args.first().and_then(|value| self.expr_type_hint(value))
+                            })
+                        })
+                        .flatten()
+                        .map(|payload| Type::Apply {
+                            name: "Mutex".to_string(),
+                            args: vec![payload],
+                        })
+                })
                 .or_else(|| self.algorithm_constructor_type(callee, type_args))
                 // Every other `tyrus:algorithm` builtin answers with its
                 // declared return type. This matters most where that type is
@@ -13149,6 +13336,20 @@ impl<'ctx> Codegen<'ctx> {
                             }),
                             "tryRecv" => Some(Type::Optional(Box::new(payload))),
                             "close" => Some(Type::Void),
+                            _ => None,
+                        };
+                    }
+                    if name == "Mutex" && promise_args.len() == 1 {
+                        let guard = Type::Apply {
+                            name: "MutexGuard".to_string(),
+                            args: vec![promise_args[0].clone()],
+                        };
+                        return match method.as_str() {
+                            "lock" => Some(Type::Apply {
+                                name: "Promise".to_string(),
+                                args: vec![guard],
+                            }),
+                            "tryLock" => Some(Type::Optional(Box::new(guard))),
                             _ => None,
                         };
                     }
@@ -14205,6 +14406,46 @@ impl<'ctx> Codegen<'ctx> {
     /// to the storage slot so a field can be mutated in place. Structs store
     /// their fields inline (nested objects GEP directly); arrays hold a heap
     /// buffer that is loaded before indexing.
+    fn emit_place_ptr_object_field(
+        &mut self,
+        object: &Expr,
+        field: &str,
+    ) -> Result<(PointerValue<'ctx>, Type), String> {
+        let (base_ptr, base_ty) = self.emit_place_ptr(object)?;
+        let resolved = transparent_codegen_type(&base_ty).clone();
+        let (index, field_ty) = match &resolved {
+            Type::Named(name) => {
+                let fields = self
+                    .interfaces
+                    .get(name)
+                    .ok_or_else(|| format!("error: unknown type `{name}` for field assignment"))?;
+                let index = fields
+                    .iter()
+                    .position(|candidate| candidate.name == *field)
+                    .ok_or_else(|| format!("error: interface `{name}` has no field `{field}`"))?;
+                (index, field_storage_type(&fields[index]))
+            }
+            Type::Object(fields) => {
+                let index = fields
+                    .iter()
+                    .position(|candidate| candidate.name == *field)
+                    .ok_or_else(|| format!("error: object has no field `{field}`"))?;
+                (index, field_storage_type(&fields[index]))
+            }
+            other => {
+                return Err(format!(
+                    "error: cannot assign to field `{field}` of `{other}`"
+                ));
+            }
+        };
+        let struct_ty = self.llvm_type(&resolved).into_struct_type();
+        let field_ptr = self
+            .builder
+            .build_struct_gep(struct_ty, base_ptr, index as u32, field)
+            .unwrap();
+        Ok((field_ptr, field_ty))
+    }
+
     pub(super) fn emit_place_ptr(
         &mut self,
         expr: &Expr,
@@ -14213,41 +14454,41 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::Ident(name) => self
                 .load_var(name)
                 .ok_or_else(|| format!("internal: `{name}` not in codegen scope")),
+            ExprKind::FieldAccess { object, field } if field == "value" => {
+                let object_type = self.expr_type_hint(object).map(|ty| self.resolve_type(&ty));
+                if let Some(Type::Apply { name, args }) = object_type {
+                    if name == "MutexGuard" && args.len() == 1 {
+                        // `guard.value` has no backing struct: it reads and
+                        // writes straight through to the storage the guard's
+                        // `Mutex<T>` owns, via a runtime accessor rather than
+                        // a GEP into a real field. Handling it here — instead
+                        // of only in `emit_expr`'s read path — is what lets
+                        // both reads and writes (including compound
+                        // assignment, which re-evaluates the field as a
+                        // place) reach the same storage pointer.
+                        let payload_ty = self.resolve_type(&args[0]);
+                        let guard = self.emit_expr(object)?.into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let storage_fn = self.declare_libc_fn(
+                            "tyrus_mutex_guard_storage",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let storage = self
+                            .builder
+                            .build_call(storage_fn, &[guard.into()], "mutex.guard.storage")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap()
+                            .into_pointer_value();
+                        return Ok((storage, payload_ty));
+                    }
+                }
+                self.emit_place_ptr_object_field(object, field)
+            }
             ExprKind::FieldAccess { object, field } => {
-                let (base_ptr, base_ty) = self.emit_place_ptr(object)?;
-                let resolved = transparent_codegen_type(&base_ty).clone();
-                let (index, field_ty) = match &resolved {
-                    Type::Named(name) => {
-                        let fields = self.interfaces.get(name).ok_or_else(|| {
-                            format!("error: unknown type `{name}` for field assignment")
-                        })?;
-                        let index = fields
-                            .iter()
-                            .position(|candidate| candidate.name == *field)
-                            .ok_or_else(|| {
-                                format!("error: interface `{name}` has no field `{field}`")
-                            })?;
-                        (index, field_storage_type(&fields[index]))
-                    }
-                    Type::Object(fields) => {
-                        let index = fields
-                            .iter()
-                            .position(|candidate| candidate.name == *field)
-                            .ok_or_else(|| format!("error: object has no field `{field}`"))?;
-                        (index, field_storage_type(&fields[index]))
-                    }
-                    other => {
-                        return Err(format!(
-                            "error: cannot assign to field `{field}` of `{other}`"
-                        ));
-                    }
-                };
-                let struct_ty = self.llvm_type(&resolved).into_struct_type();
-                let field_ptr = self
-                    .builder
-                    .build_struct_gep(struct_ty, base_ptr, index as u32, field)
-                    .unwrap();
-                Ok((field_ptr, field_ty))
+                self.emit_place_ptr_object_field(object, field)
             }
             ExprKind::IndexAccess { object, index } => {
                 let (base_ptr, base_ty) = self.emit_place_ptr(object)?;

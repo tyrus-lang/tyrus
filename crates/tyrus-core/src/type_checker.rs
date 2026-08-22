@@ -354,6 +354,13 @@ pub struct TypeChecker {
     /// one, so a second `.join()`/an `.abort()` afterward is a real
     /// use-after-free, not just a style issue.
     joined_handle_names: Vec<HashSet<String>>,
+    /// Names of `MutexGuard<T>`-typed locals currently in scope, one set per
+    /// nested scope — populated on `VarDecl` and consulted at every `await`
+    /// (`tasks-guard-across-await`): holding a lock guard across a suspension
+    /// point is a common source of deadlock and starvation, so it is rejected
+    /// outright rather than left to a runtime hang. Cleared on `pop_scope`,
+    /// the same lifetime a real guard's scope-exit unlock would have.
+    mutex_guard_names: Vec<HashSet<String>>,
 }
 
 impl Default for TypeChecker {
@@ -401,6 +408,7 @@ impl TypeChecker {
             async_depth: 0,
             async_function_stack: Vec::new(),
             joined_handle_names: vec![HashSet::new()],
+            mutex_guard_names: vec![HashSet::new()],
         }
     }
 
@@ -1070,6 +1078,29 @@ impl TypeChecker {
                         Some(&specifier.local),
                     );
                 }
+                // Unlike `Sender`/`Receiver`/`Promise`/`JoinHandle` (ambient
+                // types never imported by name — only their producing
+                // functions `channel`/`spawn` are), `Mutex` names its own
+                // constructor call (`Mutex<T>(value)`), so the legitimate
+                // `import { Mutex } from "tyrus:tasks";` must remain valid.
+                // Only block importing (or aliasing another export as) the
+                // name `Mutex` from anywhere else.
+                if specifier.local == "Mutex"
+                    && !(import.source == "tyrus:tasks" && specifier.imported == "Mutex")
+                {
+                    self.error_on_declaration(
+                        "mutex-native-shadow",
+                        "`Mutex<T>` is a native mutual-exclusion type and cannot be imported or aliased by user code".to_string(),
+                        Some("Mutex"),
+                    );
+                }
+                if specifier.local == "MutexGuard" {
+                    self.error_on_declaration(
+                        "mutex-native-shadow",
+                        "`MutexGuard<T>` is a native lock guard type returned by `Mutex<T>.lock()`/`.tryLock()` and cannot be imported or aliased by user code".to_string(),
+                        Some("MutexGuard"),
+                    );
+                }
                 if matches!(specifier.local.as_str(), "Error" | "AggregateError") {
                     self.error_on_declaration(
                         "async-error-native-shadow",
@@ -1116,6 +1147,20 @@ impl TypeChecker {
                         "`{name}<T>` is a native channel endpoint type returned by `channel` and cannot be redeclared by user code"
                     ),
                     Some(name),
+                );
+            }
+            if name.is_some_and(|name| name == "Mutex") {
+                self.error_on_declaration(
+                    "mutex-native-shadow",
+                    "`Mutex<T>` is a native mutual-exclusion type and cannot be redeclared by user code".to_string(),
+                    Some("Mutex"),
+                );
+            }
+            if name.is_some_and(|name| name == "MutexGuard") {
+                self.error_on_declaration(
+                    "mutex-native-shadow",
+                    "`MutexGuard<T>` is a native lock guard type returned by `Mutex<T>.lock()`/`.tryLock()` and cannot be redeclared by user code".to_string(),
+                    Some("MutexGuard"),
                 );
             }
             if let Some(name @ ("Error" | "AggregateError")) = name.map(String::as_str) {
@@ -2558,7 +2603,10 @@ impl TypeChecker {
             }
             Type::Named(name) if name == "Error" => true,
             Type::Apply { name, args }
-                if matches!(name.as_str(), "Sender" | "Receiver") && args.len() == 1 =>
+                if matches!(
+                    name.as_str(),
+                    "Sender" | "Receiver" | "Mutex" | "MutexGuard"
+                ) && args.len() == 1 =>
             {
                 true
             }
@@ -2657,6 +2705,9 @@ impl TypeChecker {
                 } else {
                     SymbolKind::Variable
                 };
+                if is_mutex_guard_typed(&resolved_ty) {
+                    self.mark_mutex_guard_local(name);
+                }
                 // Record a statically known length (array literal, or a length-
                 // preserving method on another known-length array). It is kept up
                 // to date as the binding is mutated.
@@ -3113,26 +3164,40 @@ impl TypeChecker {
                 value,
             } => {
                 // A `const` binding is deeply immutable, so mutating a field
-                // through it is rejected exactly like an indexed assignment.
+                // through it is rejected exactly like an indexed assignment —
+                // except `guard.value` on a `MutexGuard<T>`: the guard is a
+                // handle to a lock, not the protected value itself, so its
+                // own `const`/`let` binding is orthogonal to whether the
+                // value it guards may be mutated (the same way Rust's own
+                // `MutexGuard` permits `*guard = x` regardless of whether the
+                // guard binding itself is `mut`). This is also the shape the
+                // roadmap's own example uses: `const guard = await m.lock();
+                // guard.value += 1;`.
                 if let Some(root) = crate::ast::place_root_ident(object) {
-                    match self.lookup(root) {
-                        None => {
-                            self.error(
-                                "E0425",
-                                format!("cannot assign to undeclared identifier `{root}`"),
-                                Some(root),
-                            );
-                            self.check_expr(value);
-                            return;
+                    let is_mutex_guard_value = field == "value"
+                        && self.lookup(root).is_some_and(|sym| {
+                            matches!(&sym.ty, ValueType::Known(ty) if is_mutex_guard_typed(ty))
+                        });
+                    if !is_mutex_guard_value {
+                        match self.lookup(root) {
+                            None => {
+                                self.error(
+                                    "E0425",
+                                    format!("cannot assign to undeclared identifier `{root}`"),
+                                    Some(root),
+                                );
+                                self.check_expr(value);
+                                return;
+                            }
+                            Some(sym) if !sym.mutable => {
+                                self.error(
+                                    "E0384",
+                                    format!("cannot assign through immutable `{root}`"),
+                                    Some(root),
+                                );
+                            }
+                            _ => {}
                         }
-                        Some(sym) if !sym.mutable => {
-                            self.error(
-                                "E0384",
-                                format!("cannot assign through immutable `{root}`"),
-                                Some(root),
-                            );
-                        }
-                        _ => {}
                     }
                 }
 
@@ -5308,6 +5373,15 @@ impl TypeChecker {
             ExprKind::Comptime(value) => self.check_expr(value),
             ExprKind::Spread(inner) => self.check_expr(inner),
             ExprKind::Await(inner) => {
+                if let Some(name) = self.live_mutex_guard_name() {
+                    self.error_at(
+                        "tasks-guard-across-await",
+                        format!(
+                            "`{name}` is a `MutexGuard` still holding a lock; it cannot be alive across `await` — holding a lock across a suspension point is a common source of deadlock and starvation"
+                        ),
+                        expr.span,
+                    );
+                }
                 if self.async_depth == 0 {
                     self.error(
                         "async-await-outside-async",
@@ -5983,6 +6057,19 @@ impl TypeChecker {
                             "tasks-channel-unsupported-payload",
                             format!(
                                 "`channel<{payload}>` is not supported yet: channel payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
+                            ),
+                            Some(callee),
+                        );
+                    }
+                }
+            }
+            if is_mutex_shaped(&type_params, &params, &ret) {
+                if let Some(payload) = substitutions.get(&type_params[0].name) {
+                    if !is_supported_mutex_payload(payload) {
+                        self.error(
+                            "tasks-mutex-unsupported-payload",
+                            format!(
+                                "`Mutex<{payload}>` is not supported yet: mutex payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
                             ),
                             Some(callee),
                         );
@@ -8754,6 +8841,43 @@ impl TypeChecker {
         }
     }
 
+    fn check_mutex_instance_method(
+        &mut self,
+        payload: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        if !args.is_empty() {
+            self.error(
+                "E0061",
+                format!(
+                    "`Mutex.{method}` expects 0 arguments, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+            for argument in args {
+                self.check_expr(argument);
+            }
+        }
+        let guard_of = |payload: &Type| Type::Apply {
+            name: "MutexGuard".to_string(),
+            args: vec![payload.clone()],
+        };
+        match method {
+            "lock" => ValueType::Known(promise_of(guard_of(payload))),
+            "tryLock" => ValueType::Known(Type::Optional(Box::new(guard_of(payload)))),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `Mutex<{payload}>`"),
+                    Some(method),
+                );
+                ValueType::Error
+            }
+        }
+    }
+
     fn check_method_call(
         &mut self,
         object: &Expr,
@@ -9010,6 +9134,10 @@ impl TypeChecker {
             }
             if let Some(payload) = receiver_payload(ty) {
                 let result = self.check_receiver_instance_method(payload, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+            if let Some(payload) = mutex_payload(ty) {
+                let result = self.check_mutex_instance_method(payload, method, args);
                 return optional_value_type(result, optional_receiver);
             }
         }
@@ -12067,6 +12195,19 @@ impl TypeChecker {
                 other => other,
             };
         }
+        // `guard.value` reads/writes straight through to the value `Mutex<T>`
+        // protects, in place, while this guard holds the lock — a synthetic
+        // field with no backing struct, the same pattern `Regex.source`/
+        // `.flags` and `.size` below already use for a native type. It is
+        // both readable and assignable: nothing here has to special-case
+        // `FieldAssign`/`field_is_readonly`, since neither consults an
+        // `interfaces`/`Object` entry for it (there is none) and both simply
+        // fall through to whatever this lookup answers.
+        if let Some(Type::Apply { name, args }) = transparent_value_type(&object_ty) {
+            if name == "MutexGuard" && args.len() == 1 && field == "value" {
+                return ValueType::Known(args[0].clone());
+            }
+        }
         if matches!(
             transparent_value_type(&object_ty),
             Some(
@@ -13497,6 +13638,7 @@ impl TypeChecker {
         self.declaration_depths.push(HashMap::new());
         self.validator_facts.push(HashMap::new());
         self.joined_handle_names.push(HashSet::new());
+        self.mutex_guard_names.push(HashSet::new());
     }
 
     fn pop_scope(&mut self) {
@@ -13504,6 +13646,7 @@ impl TypeChecker {
         self.declaration_depths.pop();
         self.validator_facts.pop();
         self.joined_handle_names.pop();
+        self.mutex_guard_names.pop();
     }
 
     /// Whether `name` was already consumed by a `.join()` call in this or an
@@ -13521,6 +13664,26 @@ impl TypeChecker {
         if let Some(scope) = self.joined_handle_names.last_mut() {
             scope.insert(name.to_string());
         }
+    }
+
+    /// Records that `name` is a `MutexGuard<T>`-typed local, in the innermost
+    /// scope — the same scope its own declaration lands in, so it stops
+    /// being tracked exactly when a real guard's scope-exit unlock would run.
+    fn mark_mutex_guard_local(&mut self, name: &str) {
+        if let Some(scope) = self.mutex_guard_names.last_mut() {
+            scope.insert(name.to_string());
+        }
+    }
+
+    /// The name of any `MutexGuard<T>`-typed local currently in scope (this
+    /// scope or an enclosing one), if there is one — used to reject `await`
+    /// while a lock guard is held (`tasks-guard-across-await`).
+    fn live_mutex_guard_name(&self) -> Option<&str> {
+        self.mutex_guard_names
+            .iter()
+            .rev()
+            .find_map(|scope| scope.iter().next())
+            .map(String::as_str)
     }
 
     /// How many function bodies deep `name` was declared, if it is a binding.
@@ -15284,6 +15447,30 @@ fn receiver_payload(ty: &Type) -> Option<&Type> {
     }
 }
 
+fn mutex_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "Mutex" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn mutex_guard_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "MutexGuard" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+/// Whether `ty` is `MutexGuard<T>` directly, or `MutexGuard<T>?` (`tryLock`'s
+/// own return shape) — either way, a local of this type holds a `Mutex<T>`'s
+/// lock and must not be alive across an `await`.
+pub(crate) fn is_mutex_guard_typed(ty: &Type) -> bool {
+    match transparent_type(ty) {
+        Type::Optional(inner) => mutex_guard_payload(inner).is_some(),
+        other => mutex_guard_payload(other).is_some(),
+    }
+}
+
 /// Whether `(type_params, params, ret)` has exactly `spawn`'s shape:
 /// `<T>(task: () => Promise<T>): JoinHandle<T>`. There is no symbol-table
 /// provenance linking a call site back to the specific native `tyrus:tasks`
@@ -15362,6 +15549,40 @@ fn is_channel_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret
                             && matches!(&args[0], Type::Generic(n) if n == type_param)
                 )
     )
+}
+
+/// Whether `(type_params, params, ret)` has exactly `Mutex`'s constructor
+/// shape: `<T>(value: T): Mutex<T>`. Same rationale as `is_channel_shaped`:
+/// no symbol-table provenance ties a call back to the specific native export
+/// it came from, so recognizing `Mutex<T>(...)` for the unsupported-payload
+/// check below is a structural match.
+fn is_mutex_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
+    let [crate::ast::TypeParam {
+        name: type_param, ..
+    }] = type_params
+    else {
+        return false;
+    };
+    let [Type::Generic(param_name)] = params else {
+        return false;
+    };
+    if param_name != type_param {
+        return false;
+    }
+    matches!(
+        ret,
+        Type::Apply { name, args }
+            if name == "Mutex" && args.len() == 1
+                && matches!(&args[0], Type::Generic(n) if n == type_param)
+    )
+}
+
+/// `Mutex<T>` boxes its protected value the exact same way a channel payload
+/// is boxed (`channel.rs`/`mutex.rs` in `tyrus-runtime` share the convention),
+/// so it is restricted to the same subset: strings, arrays of `Copy`
+/// elements, and `Copy` scalars — not arbitrary interfaces.
+fn is_supported_mutex_payload(ty: &Type) -> bool {
+    is_supported_channel_payload(ty)
 }
 
 /// Whether `(type_params, params)` takes exactly one `JoinHandle<T>[]`
@@ -17001,6 +17222,8 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "JoinHandle"
             | "Sender"
             | "Receiver"
+            | "Mutex"
+            | "MutexGuard"
             | "Tuple"
             | "Optional"
             | "Result"

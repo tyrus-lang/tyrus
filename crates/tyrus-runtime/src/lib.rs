@@ -78,6 +78,7 @@ mod linked_list;
 mod map;
 mod math;
 mod mst;
+mod mutex;
 mod net;
 mod net_probe;
 mod net_resolve;

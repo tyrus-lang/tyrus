@@ -2885,7 +2885,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Apply { name, args }
                 if matches!(
                     name.as_str(),
-                    "Promise" | "JoinHandle" | "Sender" | "Receiver"
+                    "Promise" | "JoinHandle" | "Sender" | "Receiver" | "Mutex" | "MutexGuard"
                 ) && args.len() == 1 =>
             {
                 self.context
@@ -14508,13 +14508,14 @@ impl<'ctx> Codegen<'ctx> {
                         && value
                             .as_ref()
                             .is_some_and(|value| matches!(value.kind(), ExprKind::StrLit(_)));
-                    // `Sender<T>`/`Receiver<T>` deliberately do not join this
-                    // bypass — see the doc comment on `async_promise_handle`
-                    // in `type_checker.rs` for why only `Promise`/`JoinHandle`
-                    // belong here. They still need a working *frame slot*
-                    // though (unlike the ownership-cleanup skip `promise_handle`
-                    // governs elsewhere), so `channel_endpoint` below covers
-                    // that narrower need on its own.
+                    // `Sender<T>`/`Receiver<T>`/`Mutex<T>`/`MutexGuard<T>`
+                    // deliberately do not join this bypass — see the doc
+                    // comment on `async_promise_handle` in `type_checker.rs`
+                    // for why only `Promise`/`JoinHandle` belong here. They
+                    // still need a working *frame slot* though (unlike the
+                    // ownership-cleanup skip `promise_handle` governs
+                    // elsewhere), so `channel_endpoint` below covers that
+                    // narrower need on its own.
                     let promise_handle = matches!(
                         transparent_codegen_type(&resolved),
                         Type::Apply { name, args }
@@ -14523,12 +14524,16 @@ impl<'ctx> Codegen<'ctx> {
                     let channel_endpoint = matches!(
                         transparent_codegen_type(&resolved),
                         Type::Apply { name, args }
-                            if matches!(name.as_str(), "Sender" | "Receiver") && args.len() == 1
+                            if matches!(
+                                name.as_str(),
+                                "Sender" | "Receiver" | "Mutex" | "MutexGuard"
+                            ) && args.len() == 1
                     );
-                    let local_storage = if value.as_ref().is_some_and(|value| {
-                        first_await_expression(value).is_some()
-                            && self.async_owned_value_supported(&resolved)
-                    }) {
+                    let local_storage = if channel_endpoint
+                        || value.as_ref().is_some_and(|value| {
+                            first_await_expression(value).is_some()
+                                && self.async_owned_value_supported(&resolved)
+                        }) {
                         AsyncLocalStorage::OwnedValue
                     } else if matches!(transparent_codegen_type(&resolved), Type::Str) {
                         if *mutable {
@@ -15743,8 +15748,16 @@ impl<'ctx> Codegen<'ctx> {
             // Unlike `Promise`/`JoinHandle` (see `async_promise_handle`'s doc
             // comment in `type_checker.rs`), a channel endpoint has no single
             // consuming operation, so it needs the same real scope-exit
-            // cleanup any other owned native handle gets.
-            Type::Apply { name, args } if matches!(name.as_str(), "Sender" | "Receiver") => {
+            // cleanup any other owned native handle gets. `Mutex`/`MutexGuard`
+            // share the same need: a `Mutex<T>` handle moved into a task and
+            // a `MutexGuard<T>` local both need to release something (a
+            // reference, a held lock) exactly once at scope exit.
+            Type::Apply { name, args }
+                if matches!(
+                    name.as_str(),
+                    "Sender" | "Receiver" | "Mutex" | "MutexGuard"
+                ) =>
+            {
                 args.len() == 1
             }
             Type::Lit(_) => true,
@@ -16396,7 +16409,8 @@ impl<'ctx> Codegen<'ctx> {
             ) || matches!(
                 transparent_codegen_type(&parameter.ty),
                 Type::Apply { name, args }
-                    if matches!(name.as_str(), "Sender" | "Receiver") && args.len() == 1
+                    if matches!(name.as_str(), "Sender" | "Receiver" | "Mutex" | "MutexGuard")
+                        && args.len() == 1
             ) || self.async_object_fields(&parameter.ty).is_some();
             if !generic_owned {
                 continue;
@@ -16823,6 +16837,43 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.builder.build_store(destination, retained).unwrap();
             }
+            Type::Apply { name, args } if name == "Mutex" && args.len() == 1 => {
+                // `Mutex<T>` is `Arc`-refcounted like `Sender`/`Receiver`
+                // above, for the same reason: a `Mutex<T>` captured into a
+                // `spawn`ed task needs its own independent reference so the
+                // source binding and the captured copy can each be freed
+                // independently. When this clone instead moves a *fresh*
+                // constructor/method result into a plain local (no separate
+                // source binding survives), `emit_async_cleanup_source_
+                // expression`'s matching `owned_mutex_expression` arm frees
+                // the pre-retain reference right back off, so the net effect
+                // is a plain move rather than a leaked extra reference.
+                let retain = self.declare_libc_fn(
+                    "tyrus_mutex_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.mutex.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
+            Type::Apply { name, args } if name == "MutexGuard" && args.len() == 1 => {
+                // Unlike `Mutex<T>`, a `MutexGuard<T>` is a unique, move-only
+                // resource (like `TcpStream` above): there is never a
+                // scenario where both a source binding and a clone need to
+                // independently outlive each other, so a plain store (moving
+                // the one reference) is always correct.
+                self.builder.build_store(destination, value).unwrap();
+            }
             Type::Str => {
                 let cloned: BasicValueEnum<'ctx> = self
                     .emit_string_clone(value.into_struct_value(), "async.payload.string.clone")?;
@@ -17213,6 +17264,24 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
             }
+            // `Mutex<T>` mirrors the `Promise`/`JoinHandle` arm above for the
+            // same reason: `emit_async_clone_value_into` always retains a
+            // `Mutex<T>` clone, which is correct for capturing an *existing*
+            // binding into a `spawn`ed closure (source and clone each need
+            // their own reference) but leaves a fresh constructor call's
+            // pre-retain reference — this `value` — with nowhere left to go
+            // when the destination is a plain local instead. Freeing it here
+            // turns that case back into a plain move.
+            Type::Apply { name, args }
+                if name == "Mutex"
+                    && args.len() == 1
+                    && self.owned_mutex_expression(expression) =>
+            {
+                let free = self.declare_libc_fn("tyrus_mutex_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into_pointer_value().into()], "")
+                    .unwrap();
+            }
             // `removed_direct` alone already proves this exact value was
             // independently registered as an owned allocation elsewhere
             // (identity-matched above) — a source expression this predicate
@@ -17591,6 +17660,27 @@ impl<'ctx> Codegen<'ctx> {
                 let free =
                     self.declare_libc_fn("tyrus_channel_receiver_free", &[pointer.into()], None);
                 self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Apply { name, args } if name == "Mutex" && args.len() == 1 => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.mutex")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free = self.declare_libc_fn("tyrus_mutex_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Apply { name, args } if name == "MutexGuard" && args.len() == 1 => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.mutex_guard")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let unlock =
+                    self.declare_libc_fn("tyrus_mutex_guard_unlock", &[pointer.into()], None);
+                self.builder
+                    .build_call(unlock, &[value.into()], "")
+                    .unwrap();
             }
             Type::Named(name) if name == "TcpListener" => {
                 let value = self
@@ -18653,7 +18743,7 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         Type::Apply { name, args }
             if matches!(
                 name.as_str(),
-                "Promise" | "JoinHandle" | "Sender" | "Receiver"
+                "Promise" | "JoinHandle" | "Sender" | "Receiver" | "Mutex" | "MutexGuard"
             ) =>
         {
             if args.len() == 1 {

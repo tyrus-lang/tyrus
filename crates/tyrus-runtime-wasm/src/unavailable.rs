@@ -1171,3 +1171,100 @@ pub unsafe extern "C" fn tyrus_channel_close(_receiver: *const TyrusChannelRecei
         )
     }
 }
+
+/// `Mutex<T>`'s `MutexGuard<T>` handle: never constructed here, for the same
+/// reason `TyrusChannelSender`/`TyrusChannelReceiver` above are not — see
+/// their own doc comment.
+pub struct TyrusMutex {
+    _private: (),
+}
+pub struct TyrusMutexGuard {
+    _private: (),
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_mutex_new(
+    _value: *mut c_void,
+    _drop_value: TyrusPromiseDrop,
+) -> *const TyrusMutex {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Mutex` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_mutex_retain(_mutex: *const TyrusMutex) -> *const TyrusMutex {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Mutex` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_mutex_free(_mutex: *const TyrusMutex) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `Mutex` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_mutex_lock(_mutex: *const TyrusMutex) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `lock` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_mutex_try_lock(_mutex: *const TyrusMutex) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `tryLock` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_mutex_guard_storage(_guard: *const TyrusMutexGuard) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `MutexGuard` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_mutex_guard_unlock(_guard: *mut TyrusMutexGuard) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `MutexGuard` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}

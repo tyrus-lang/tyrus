@@ -5,11 +5,11 @@ description: Suspend asynchronous tyrus functions without blocking executor thre
 
 # Tasks
 
-`tyrus:tasks` provides cooperative cancellation, non-blocking delays, concurrent task spawning, typed channels between tasks, and combinators for composing multiple tasks together.
+`tyrus:tasks` provides cooperative cancellation, non-blocking delays, concurrent task spawning, typed channels between tasks, combinators for composing multiple tasks together, and a mutex for protecting a value shared between tasks.
 
 ## Imports
 
-<SignatureBlock>import { cancel, sleep, spawn, channel, joinAll, race, timeout } from "tyrus:tasks";</SignatureBlock>
+<SignatureBlock>import { cancel, sleep, spawn, channel, joinAll, race, timeout, Mutex } from "tyrus:tasks";</SignatureBlock>
 
 ## Exported Items
 
@@ -22,5 +22,6 @@ description: Suspend asynchronous tyrus functions without blocking executor thre
 | [`joinAll`](./join-all.md) | `<T>(handles: JoinHandle<T>[]) => Promise<T[]>` | Waits for every handle in an array to settle. |
 | [`race`](./race.md) | `<T>(handles: JoinHandle<T>[]) => Promise<T>` | Resolves with whichever handle settles first, cancelling the rest. |
 | [`timeout`](./timeout.md) | `<T>(ms: u64, task: Promise<T>) => Promise<T>` | Bounds how long a `Promise` is allowed to take. |
+| [`Mutex`](./mutex.md) | `<T>(value: T) => Mutex<T>` | Protects exclusive access to a value shared between tasks. |
 
-`JoinHandle<T>`, like `Promise<T>`, is a native type and never needs to be imported. `Sender<T>`/`Receiver<T>`, the pair `channel` returns, are native types too.
+`JoinHandle<T>`, like `Promise<T>`, is a native type and never needs to be imported. `Sender<T>`/`Receiver<T>`, the pair `channel` returns, and `MutexGuard<T>`, `Mutex<T>.lock()`/`.tryLock()`'s own return type, are native types too.

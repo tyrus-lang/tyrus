@@ -651,6 +651,12 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::Apply { name, args } if name == "Receiver" && args.len() == 1 => {
             Some(receiver_completion_items(&args[0]))
         }
+        Type::Apply { name, args } if name == "Mutex" && args.len() == 1 => {
+            Some(mutex_completion_items(&args[0]))
+        }
+        Type::Apply { name, args } if name == "MutexGuard" && args.len() == 1 => {
+            Some(mutex_guard_completion_items(&args[0]))
+        }
         Type::Lit(expr) if matches!(expr.kind(), tyrus_core::ast::ExprKind::StrLit(_)) => {
             Some(string_completion_items())
         }
@@ -784,6 +790,48 @@ pub(super) fn receiver_completion_items(payload: &Type) -> Vec<CompletionItem> {
         ..CompletionItem::default()
     })
     .collect()
+}
+
+pub(super) fn mutex_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    [
+        (
+            "lock",
+            format!("() => Promise<MutexGuard<{payload}>>"),
+            "lock()",
+            "Waits for the lock, then resolves with a guard giving exclusive access to the protected value through `guard.value`.",
+        ),
+        (
+            "tryLock",
+            format!("() => MutexGuard<{payload}>?"),
+            "tryLock()",
+            "Never waits: the acquired guard if the lock was free, or `None` if it is currently held elsewhere.",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text, documentation)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail),
+        documentation: Some(Documentation::String(documentation.to_string())),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_mutex_instance_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
+}
+
+pub(super) fn mutex_guard_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    vec![CompletionItem {
+        label: "value".to_string(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some(payload.to_string()),
+        documentation: Some(Documentation::String(
+            "The `Mutex<T>` value this guard holds the lock for. Reads and writes go straight through to the protected storage; the lock releases automatically when the guard goes out of scope.".to_string(),
+        )),
+        sort_text: Some("0_mutex_guard_instance_value".to_string()),
+        ..CompletionItem::default()
+    }]
 }
 
 fn declared_receiver_type(source: &str, offset: usize, receiver: &str) -> Option<Type> {

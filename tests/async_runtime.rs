@@ -4192,3 +4192,160 @@ async function main(): Promise<void> {
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "boom\n");
 }
+
+#[test]
+fn mutex_lock_and_try_lock_read_and_mutate_the_guarded_value() {
+    let project = AsyncProject::new(
+        r#"import { Mutex, spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const counter = Mutex<u32>(0);
+    const handle = spawn(async (): Promise<void> => {
+        const guard = await counter.lock();
+        guard.value += 1;
+        guard.value += 41;
+        console.log(guard.value);
+        const maybeGuard = counter.tryLock();
+        console.log(!maybeGuard);
+    });
+    await handle.join();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "42\ntrue\n");
+}
+
+#[test]
+fn mutex_try_lock_fails_while_a_guard_from_lock_is_still_alive() {
+    let project = AsyncProject::new(
+        r#"import { Mutex, spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const counter = Mutex<u32>(7);
+    const handle = spawn(async (): Promise<void> => {
+        const guard = await counter.lock();
+        console.log(guard.value);
+        const maybeGuard = counter.tryLock();
+        if (maybeGuard) {
+            console.log(maybeGuard.value);
+        } else {
+            console.log(-1);
+        }
+    });
+    await handle.join();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "7\n-1\n");
+}
+
+#[test]
+fn mutex_rejects_a_guard_held_across_an_await() {
+    let project = AsyncProject::new(
+        r#"import { Mutex, sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const counter = Mutex<u32>(0);
+    const guard = await counter.lock();
+    await sleep(1);
+    guard.value += 1;
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for a `MutexGuard` held across an `await`"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-guard-across-await") || stderr.contains("tasks-guard-across-await"),
+        "expected `tasks-guard-across-await` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn mutex_rejects_an_unsupported_payload_type() {
+    let project = AsyncProject::new(
+        r#"import { Mutex } from "tyrus:tasks";
+
+interface Point {
+    x: i32;
+    y: i32;
+}
+
+export async function main(): Promise<void> {
+    const guarded = Mutex<Point>({ x: 1, y: 2 });
+    console.log("unreachable");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for an unsupported `Mutex` payload type"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-mutex-unsupported-payload")
+            || stderr.contains("tasks-mutex-unsupported-payload"),
+        "expected `tasks-mutex-unsupported-payload` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn mutex_rejects_shadowing_mutex_and_mutex_guard_as_local_names() {
+    let project = AsyncProject::new(
+        r#"import { Mutex } from "tyrus:tasks";
+
+interface MutexGuard {
+    value: i32;
+}
+
+export async function main(): Promise<void> {
+    console.log("unreachable");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for shadowing the native `MutexGuard` type"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("mutex-native-shadow") || stderr.contains("mutex-native-shadow"),
+        "expected `mutex-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}

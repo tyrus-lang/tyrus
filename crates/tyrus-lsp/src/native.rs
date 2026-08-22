@@ -653,6 +653,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:tasks", "channel") => {
             Some("<T>(capacity?: usize) => [Sender<T>, Receiver<T>]")
         }
+        ("tyrus:tasks", "Mutex") => Some("<T>(value: T) => Mutex<T>"),
         ("tyrus:tasks", "joinAll") => Some("<T>(handles: JoinHandle<T>[]) => Promise<T[]>"),
         ("tyrus:tasks", "race") => Some("<T>(handles: JoinHandle<T>[]) => Promise<T>"),
         ("tyrus:tasks", "timeout") => Some("<T>(ms: u64, task: Promise<T>) => Promise<T>"),

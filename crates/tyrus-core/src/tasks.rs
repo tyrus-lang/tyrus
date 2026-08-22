@@ -6,6 +6,7 @@ pub const CANCEL_TARGET: &str = "__tyrus_tasks_cancel";
 pub const SLEEP_TARGET: &str = "__tyrus_tasks_sleep";
 pub const SPAWN_TARGET: &str = "__tyrus_tasks_spawn";
 pub const CHANNEL_TARGET: &str = "__tyrus_tasks_channel";
+pub const MUTEX_TARGET: &str = "__tyrus_tasks_mutex_new";
 pub const JOIN_ALL_TARGET: &str = "__tyrus_tasks_joinAll";
 pub const RACE_TARGET: &str = "__tyrus_tasks_race";
 pub const TIMEOUT_TARGET: &str = "__tyrus_tasks_timeout";
@@ -106,6 +107,20 @@ pub fn timeout_type() -> Type {
         ],
         ret: Box::new(Type::Apply {
             name: "Promise".to_string(),
+            args: vec![Type::Generic("T".to_string())],
+        }),
+    }
+}
+
+pub fn mutex_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Generic("T".to_string())],
+        ret: Box::new(Type::Apply {
+            name: "Mutex".to_string(),
             args: vec![Type::Generic("T".to_string())],
         }),
     }
