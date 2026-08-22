@@ -71,7 +71,7 @@ Quick Fixes ficam disponíveis quando a edição é determinística.
 
 <!-- @include: ../../.fragments/tooling/quick-fix.md -->
 
-Exemplos incluem importar um símbolo ausente, remover imports não usados e aplicar `prefer-const`.
+Exemplos incluem importar um símbolo ausente, remover imports não usados, aplicar `prefer-const` e tomar emprestado um valor que seria movido.
 
 ## Code Lenses de Quick Fix
 

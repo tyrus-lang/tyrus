@@ -1046,6 +1046,12 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_annotate_object_literal_code_actions(&mut actions, uri, source, diagnostic);
             continue;
         }
+        if diagnostic_code_is(diagnostic, "E0382")
+            && diagnostic.message.contains("use of moved value")
+        {
+            push_borrow_instead_of_move_code_actions(&mut actions, uri, source, diagnostic);
+            continue;
+        }
         if let Some(name) = diagnostic
             .message
             .strip_prefix("use of undeclared identifier `")
@@ -1168,6 +1174,93 @@ pub(super) fn quick_fix_code_lenses(actions: &[CodeActionOrCommand]) -> Vec<Code
         });
     }
     lenses
+}
+
+/// Offers deterministic fixes for `use of moved value` (E0382): borrow the
+/// value at the move site, keeping inference intact, or adopt the compiler's
+/// fully annotated declaration from its own `help:` example.
+pub(super) fn push_borrow_instead_of_move_code_actions(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let Some(moved_name) = diagnostic.message.split('`').nth(1) else {
+        return;
+    };
+    let Some(move_site) = diagnostic.related_information.as_ref().and_then(|related| {
+        related
+            .iter()
+            .find(|entry| entry.message.starts_with("value moved here"))
+            .map(|entry| entry.location.range)
+    }) else {
+        return;
+    };
+    let offset = position_to_byte_offset(source, move_site.start);
+
+    // Minimal fix: insert the borrow operator at the exact reference that
+    // moved the value, so `const b = a;` becomes `const b = &a;`.
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Borrow `{moved_name}` instead of moving it"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: move_site,
+                    new_text: format!("&{moved_name}"),
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+
+    // Full fix: replace the declaring statement with the example the
+    // compiler itself produced for this site (`const b: &string = &a;`).
+    let example = diagnostic_help_strings(diagnostic)
+        .into_iter()
+        .find_map(|help| {
+            help.strip_prefix("for example: `")
+                .and_then(|rest| rest.strip_suffix('`'))
+                .map(str::to_string)
+        });
+    let Some(example) = example else {
+        return;
+    };
+    if !example.starts_with("const ") && !example.starts_with("let ") {
+        // The fallback example is just `&name`, already covered above.
+        return;
+    }
+    let line_start = source[..offset].rfind('\n').map_or(0, |index| index + 1);
+    let line_end = source[offset..]
+        .find('\n')
+        .map_or(source.len(), |index| offset + index);
+    let indent_end = source[line_start..line_end]
+        .find(|character: char| !character.is_whitespace())
+        .map_or(line_start, |shift| line_start + shift);
+    let statement = &source[indent_end..line_end];
+    if !statement.contains('=') {
+        return;
+    }
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Replace the declaration with `{example}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: byte_range_to_lsp(source, indent_end..line_end),
+                    new_text: example,
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        ..CodeAction::default()
+    }));
 }
 
 /// Offers the two deterministic ways to disambiguate a plain value returned from

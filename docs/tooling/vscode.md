@@ -71,7 +71,7 @@ Quick Fixes are available when the edit is deterministic.
 
 <!-- @include: ../.fragments/tooling/quick-fix.md -->
 
-Examples include importing a missing symbol, removing unused imports, and applying `prefer-const`.
+Examples include importing a missing symbol, removing unused imports, applying `prefer-const`, and borrowing a moved value instead of moving it.
 
 ## Quick Fix Code Lenses
 

@@ -628,6 +628,86 @@ fn async_return_type_help_supports_quick_fix_replacement() {
 }
 
 #[test]
+fn moved_value_quick_fix_offers_borrow_and_annotated_declaration() {
+    let source = "const main = (): void => {\n    const a = \"a\";\n    const b = a;\n\n    console.log(a);\n    console.log(b);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0382")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        std::path::Path::new("/workspace/src/main.tyr"),
+        &[],
+        &[],
+        &[lsp],
+    );
+    assert_eq!(actions.len(), 2, "actions: {actions:#?}");
+
+    let apply = |action: &CodeAction| -> String {
+        let edits = action
+            .edit
+            .as_ref()
+            .and_then(|edit| edit.changes.as_ref())
+            .and_then(|changes| changes.get(&uri))
+            .expect("action should carry workspace edits");
+        let mut fixed = source.to_string();
+        for edit in edits {
+            let start = position_to_byte_offset(source, edit.range.start);
+            let end = position_to_byte_offset(source, edit.range.end);
+            fixed.replace_range(start..end, &edit.new_text);
+        }
+        fixed
+    };
+
+    // Preferred minimal fix: borrow exactly at the published move-site range.
+    let CodeActionOrCommand::CodeAction(borrow) = &actions[0] else {
+        panic!("expected a code action, got {:#?}", actions[0]);
+    };
+    assert_eq!(borrow.title, "Borrow `a` instead of moving it");
+    assert_eq!(borrow.is_preferred, Some(true));
+    let borrow_edits = borrow
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("borrow action should carry workspace edits");
+    let move_site_start = source.find("= a;").unwrap() + 2;
+    assert_eq!(
+        borrow_edits[0].range,
+        byte_range_to_lsp(source, move_site_start..move_site_start + 1)
+    );
+    assert_eq!(
+        borrow_edits[0].new_text, "&a",
+        "the borrow edit must anchor on `a`, not on another token"
+    );
+    assert!(
+        apply(borrow).contains("const b = &a;"),
+        "fixed: {}",
+        apply(borrow)
+    );
+
+    // Full fix: adopt the compiler's own annotated example verbatim.
+    let CodeActionOrCommand::CodeAction(annotated) = &actions[1] else {
+        panic!("expected a code action, got {:#?}", actions[1]);
+    };
+    assert_eq!(
+        annotated.title,
+        "Replace the declaration with `const b: &string = &a;`"
+    );
+    assert!(annotated.is_preferred.is_none());
+    let replaced = apply(annotated);
+    assert!(
+        replaced.contains("\n    const b: &string = &a;\n"),
+        "replaced: {replaced}"
+    );
+}
+
+#[test]
 fn signature_return_type_parser_keeps_promise_payload() {
     assert_eq!(
         crate::server::signature_return_type_from_detail("(value: i32) => Promise<i32>").as_deref(),
