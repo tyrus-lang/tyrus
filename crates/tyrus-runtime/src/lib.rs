@@ -95,6 +95,7 @@ mod promise_capability;
 mod promise_chains;
 mod promise_combinators;
 mod red_black_tree;
+mod rwlock;
 mod search;
 mod segment_tree;
 mod segment_tree_lazy;

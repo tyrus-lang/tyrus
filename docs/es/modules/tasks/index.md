@@ -5,11 +5,11 @@ description: Suspende funciones async de tyrus sin bloquear threads del executor
 
 # Tasks
 
-`tyrus:tasks` provee cancelación cooperativa, retrasos sin bloqueo, creación de tareas concurrentes, canales tipados entre tareas, combinators para componer varias tareas juntas, y un mutex para proteger un valor compartido entre tareas.
+`tyrus:tasks` provee cancelación cooperativa, retrasos sin bloqueo, creación de tareas concurrentes, canales tipados entre tareas, combinators para componer varias tareas juntas, un mutex para proteger un valor compartido entre tareas, y un reader-writer lock para permitir múltiples lectores concurrentes.
 
 ## Imports
 
-<SignatureBlock>import { cancel, sleep, spawn, channel, joinAll, race, timeout, Mutex } from "tyrus:tasks";</SignatureBlock>
+<SignatureBlock>import { cancel, sleep, spawn, channel, joinAll, race, timeout, Mutex, RwLock } from "tyrus:tasks";</SignatureBlock>
 
 ## Elementos Exportados
 
@@ -23,5 +23,6 @@ description: Suspende funciones async de tyrus sin bloquear threads del executor
 | [`race`](./race.md) | `<T>(handles: JoinHandle<T>[]) => Promise<T>` | Resuelve con el handle que se asienta primero, cancelando el resto. |
 | [`timeout`](./timeout.md) | `<T>(ms: u64, task: Promise<T>) => Promise<T>` | Acota cuánto puede tardar una `Promise`. |
 | [`Mutex`](./mutex.md) | `<T>(value: T) => Mutex<T>` | Protege el acceso exclusivo a un valor compartido entre tareas. |
+| [`RwLock`](./rwlock.md) | `<T>(value: T) => RwLock<T>` | Permite múltiples lectores concurrentes o un escritor exclusivo sobre un valor compartido. |
 
-`JoinHandle<T>`, al igual que `Promise<T>`, es un tipo nativo y nunca necesita importarse. `Sender<T>`/`Receiver<T>`, el par que retorna `channel`, y `MutexGuard<T>`, el propio tipo de retorno de `Mutex<T>.lock()`/`.tryLock()`, también son tipos nativos.
+`JoinHandle<T>`, al igual que `Promise<T>`, es un tipo nativo y nunca necesita importarse. `Sender<T>`/`Receiver<T>`, el par que retorna `channel`, `MutexGuard<T>`, el propio tipo de retorno de `Mutex<T>.lock()`/`.tryLock()`, y `RwReadGuard<T>`/`RwWriteGuard<T>`, los propios tipos de guard de `RwLock<T>`, también son tipos nativos.

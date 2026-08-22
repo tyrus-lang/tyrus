@@ -1620,6 +1620,18 @@ impl<'ctx> Codegen<'ctx> {
             })
     }
 
+    /// Whether `expression` is a fresh `RwLock<T>(...)` constructor call.
+    /// Mirrors `owned_mutex_expression` exactly, same rationale.
+    pub(super) fn owned_rwlock_expression(&self, expression: &Expr) -> bool {
+        matches!(expression.kind(), ExprKind::FnCall { .. })
+            && self.expr_type_hint(expression).is_some_and(|ty| {
+                matches!(
+                    self.resolve_type(&ty),
+                    Type::Apply { name, args } if name == "RwLock" && args.len() == 1
+                )
+            })
+    }
+
     pub(super) fn emit_sender_instance_method(
         &mut self,
         object: &Expr,
@@ -1863,6 +1875,104 @@ impl<'ctx> Codegen<'ctx> {
                     Ok(self
                         .builder
                         .build_call(try_lock, &[mutex.into()], "mutex.try_lock")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+            }
+        })())
+    }
+
+    pub(super) fn emit_rwlock_instance_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Apply {
+            name,
+            args: rwlock_args,
+        } = object_type
+        else {
+            return None;
+        };
+        if name != "RwLock" || rwlock_args.len() != 1 {
+            return None;
+        }
+        if !matches!(method, "read" | "write" | "tryRead" | "tryWrite") {
+            return Some(Err(format!("error: unknown RwLock method `{method}`")));
+        }
+        if !args.is_empty() {
+            return Some(Err(format!(
+                "error: `RwLock.{method}` expects 0 arguments, found {}",
+                args.len()
+            )));
+        }
+        Some((|| {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let rwlock = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "read" => {
+                    // `tyrus_rwlock_read` already returns a `*mut TyrusPromise`
+                    // synchronously, the same shape `Mutex.lock` returns.
+                    let read = self.declare_libc_fn(
+                        "tyrus_rwlock_read",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(read, &[rwlock.into()], "rwlock.read")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                "write" => {
+                    let write = self.declare_libc_fn(
+                        "tyrus_rwlock_write",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(write, &[rwlock.into()], "rwlock.write")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                "tryRead" => {
+                    // Never waits: hands back `null` or the acquired guard's
+                    // own pointer — the `Optional<RwReadGuard<T>>`
+                    // representation directly, the same way `Mutex.tryLock`
+                    // reuses `T?`'s shape.
+                    let try_read = self.declare_libc_fn(
+                        "tyrus_rwlock_try_read",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(try_read, &[rwlock.into()], "rwlock.try_read")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                _ => {
+                    let try_write = self.declare_libc_fn(
+                        "tyrus_rwlock_try_write",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(try_write, &[rwlock.into()], "rwlock.try_write")
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
@@ -2242,6 +2352,36 @@ impl<'ctx> Codegen<'ctx> {
                         return self
                             .builder
                             .build_load(self.llvm_type(&payload_ty), storage, "mutex.guard.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    if matches!(name.as_str(), "RwReadGuard" | "RwWriteGuard")
+                        && args.len() == 1
+                        && field == "value"
+                    {
+                        let payload_ty = self.resolve_type(&args[0]);
+                        let guard = self.emit_expr(object)?.into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let storage_symbol = if name == "RwReadGuard" {
+                            "tyrus_rwlock_read_guard_storage"
+                        } else {
+                            "tyrus_rwlock_write_guard_storage"
+                        };
+                        let storage_fn = self.declare_libc_fn(
+                            storage_symbol,
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let storage = self
+                            .builder
+                            .build_call(storage_fn, &[guard.into()], "rwlock.guard.storage")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap()
+                            .into_pointer_value();
+                        return self
+                            .builder
+                            .build_load(self.llvm_type(&payload_ty), storage, "rwlock.guard.value")
                             .map_err(|error| error.to_string());
                     }
                 }
@@ -3005,6 +3145,67 @@ impl<'ctx> Codegen<'ctx> {
                                     drop_payload.as_global_value().as_pointer_value().into(),
                                 ],
                                 "mutex.new",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_tasks_rwlock_new" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let Some(value) = args.first() else {
+                            return Err("error: `RwLock` expects a value argument".to_string());
+                        };
+                        let payload_ty = type_args
+                            .first()
+                            .cloned()
+                            .or_else(|| self.expr_type_hint(value))
+                            .ok_or_else(|| {
+                                "error: cannot infer `RwLock` payload type".to_string()
+                            })?;
+                        let emitted = self.emit_expr_as(value, &payload_ty)?;
+                        let emitted = if matches!(transparent_codegen_type(&payload_ty), Type::Str)
+                        {
+                            self.emit_string_clone(
+                                emitted.into_struct_value(),
+                                "rwlock.new.string.clone",
+                            )?
+                        } else {
+                            emitted
+                        };
+                        let boxed =
+                            self.heap_alloc(self.llvm_type(&payload_ty), "rwlock.new.payload")?;
+                        self.builder
+                            .build_store(boxed, emitted)
+                            .map_err(|error| error.to_string())?;
+                        let drop_symbol = match transparent_codegen_type(&payload_ty) {
+                            Type::Str => "tyrus_drop_async_string",
+                            Type::Array(element) if element.is_copy() => {
+                                "tyrus_drop_async_copy_array"
+                            }
+                            _ if payload_ty.is_copy() => "tyrus_drop_async_box",
+                            _ => {
+                                return Err(format!(
+                                    "error: `RwLock<{payload_ty}>` payload is not supported by native code generation"
+                                ))
+                            }
+                        };
+                        let drop_payload =
+                            self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                        let rwlock_new = self.declare_libc_fn(
+                            "tyrus_rwlock_new",
+                            &[pointer.into(), pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                rwlock_new,
+                                &[
+                                    boxed.into(),
+                                    drop_payload.as_global_value().as_pointer_value().into(),
+                                ],
+                                "rwlock.new",
                             )
                             .unwrap()
                             .try_as_basic_value()
@@ -12468,6 +12669,19 @@ impl<'ctx> Codegen<'ctx> {
                             args: vec![payload],
                         })
                 })
+                .or_else(|| {
+                    (callee == tyrus_core::tasks::RWLOCK_TARGET)
+                        .then(|| {
+                            type_args.first().cloned().or_else(|| {
+                                args.first().and_then(|value| self.expr_type_hint(value))
+                            })
+                        })
+                        .flatten()
+                        .map(|payload| Type::Apply {
+                            name: "RwLock".to_string(),
+                            args: vec![payload],
+                        })
+                })
                 .or_else(|| self.algorithm_constructor_type(callee, type_args))
                 // Every other `tyrus:algorithm` builtin answers with its
                 // declared return type. This matters most where that type is
@@ -13350,6 +13564,29 @@ impl<'ctx> Codegen<'ctx> {
                                 args: vec![guard],
                             }),
                             "tryLock" => Some(Type::Optional(Box::new(guard))),
+                            _ => None,
+                        };
+                    }
+                    if name == "RwLock" && promise_args.len() == 1 {
+                        let read_guard = Type::Apply {
+                            name: "RwReadGuard".to_string(),
+                            args: vec![promise_args[0].clone()],
+                        };
+                        let write_guard = Type::Apply {
+                            name: "RwWriteGuard".to_string(),
+                            args: vec![promise_args[0].clone()],
+                        };
+                        return match method.as_str() {
+                            "read" => Some(Type::Apply {
+                                name: "Promise".to_string(),
+                                args: vec![read_guard],
+                            }),
+                            "write" => Some(Type::Apply {
+                                name: "Promise".to_string(),
+                                args: vec![write_guard],
+                            }),
+                            "tryRead" => Some(Type::Optional(Box::new(read_guard))),
+                            "tryWrite" => Some(Type::Optional(Box::new(write_guard))),
                             _ => None,
                         };
                     }
@@ -14477,6 +14714,29 @@ impl<'ctx> Codegen<'ctx> {
                         let storage = self
                             .builder
                             .build_call(storage_fn, &[guard.into()], "mutex.guard.storage")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap()
+                            .into_pointer_value();
+                        return Ok((storage, payload_ty));
+                    }
+                    // Only `RwWriteGuard<T>.value` reaches here as a place —
+                    // `RwReadGuard<T>.value` is read-only and the type
+                    // checker's `field_is_readonly` already rejects any
+                    // assignment through it before codegen sees this.
+                    if name == "RwWriteGuard" && args.len() == 1 {
+                        let payload_ty = self.resolve_type(&args[0]);
+                        let guard = self.emit_expr(object)?.into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let storage_fn = self.declare_libc_fn(
+                            "tyrus_rwlock_write_guard_storage",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let storage = self
+                            .builder
+                            .build_call(storage_fn, &[guard.into()], "rwlock.write_guard.storage")
                             .unwrap()
                             .try_as_basic_value()
                             .basic()

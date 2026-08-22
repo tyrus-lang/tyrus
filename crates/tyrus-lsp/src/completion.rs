@@ -657,6 +657,15 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::Apply { name, args } if name == "MutexGuard" && args.len() == 1 => {
             Some(mutex_guard_completion_items(&args[0]))
         }
+        Type::Apply { name, args } if name == "RwLock" && args.len() == 1 => {
+            Some(rwlock_completion_items(&args[0]))
+        }
+        Type::Apply { name, args } if name == "RwReadGuard" && args.len() == 1 => {
+            Some(rwlock_read_guard_completion_items(&args[0]))
+        }
+        Type::Apply { name, args } if name == "RwWriteGuard" && args.len() == 1 => {
+            Some(rwlock_write_guard_completion_items(&args[0]))
+        }
         Type::Lit(expr) if matches!(expr.kind(), tyrus_core::ast::ExprKind::StrLit(_)) => {
             Some(string_completion_items())
         }
@@ -830,6 +839,73 @@ pub(super) fn mutex_guard_completion_items(payload: &Type) -> Vec<CompletionItem
             "The `Mutex<T>` value this guard holds the lock for. Reads and writes go straight through to the protected storage; the lock releases automatically when the guard goes out of scope.".to_string(),
         )),
         sort_text: Some("0_mutex_guard_instance_value".to_string()),
+        ..CompletionItem::default()
+    }]
+}
+
+pub(super) fn rwlock_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    [
+        (
+            "read",
+            format!("() => Promise<RwReadGuard<{payload}>>"),
+            "read()",
+            "Waits for read access, then resolves with a guard giving shared, read-only access to the protected value through `guard.value`. Multiple readers may hold the lock at once.",
+        ),
+        (
+            "write",
+            format!("() => Promise<RwWriteGuard<{payload}>>"),
+            "write()",
+            "Waits for exclusive write access, then resolves with a guard giving read-write access to the protected value through `guard.value`.",
+        ),
+        (
+            "tryRead",
+            format!("() => RwReadGuard<{payload}>?"),
+            "tryRead()",
+            "Never waits: the acquired read guard if a writer does not currently hold the lock, or `None` otherwise.",
+        ),
+        (
+            "tryWrite",
+            format!("() => RwWriteGuard<{payload}>?"),
+            "tryWrite()",
+            "Never waits: the acquired write guard if the lock is currently free, or `None` if a reader or writer already holds it.",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text, documentation)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail),
+        documentation: Some(Documentation::String(documentation.to_string())),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_rwlock_instance_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
+}
+
+pub(super) fn rwlock_read_guard_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    vec![CompletionItem {
+        label: "value".to_string(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some(payload.to_string()),
+        documentation: Some(Documentation::String(
+            "The `RwLock<T>` value this guard holds a read lock for. Read-only: this guard cannot write through it. Reads go straight through to the protected storage; the lock releases automatically when the guard goes out of scope.".to_string(),
+        )),
+        sort_text: Some("0_rwlock_read_guard_instance_value".to_string()),
+        ..CompletionItem::default()
+    }]
+}
+
+pub(super) fn rwlock_write_guard_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    vec![CompletionItem {
+        label: "value".to_string(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some(payload.to_string()),
+        documentation: Some(Documentation::String(
+            "The `RwLock<T>` value this guard holds the exclusive write lock for. Reads and writes go straight through to the protected storage; the lock releases automatically when the guard goes out of scope.".to_string(),
+        )),
+        sort_text: Some("0_rwlock_write_guard_instance_value".to_string()),
         ..CompletionItem::default()
     }]
 }

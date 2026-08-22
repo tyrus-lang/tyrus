@@ -2083,6 +2083,18 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
                 },
             ),
             (
+                "RwLock".to_string(),
+                ExportInfo {
+                    target: crate::tasks::RWLOCK_TARGET.to_string(),
+                    ty: crate::tasks::rwlock_type(),
+                    interface_fields: None,
+                    behavior_info: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
+            (
                 "joinAll".to_string(),
                 ExportInfo {
                     target: crate::tasks::JOIN_ALL_TARGET.to_string(),
@@ -3626,20 +3638,24 @@ impl Renamer {
                 }
             }
             Type::Apply { name, args } => {
-                // `Mutex`/`MutexGuard` are the one ambient native type whose
-                // own name doubles as an imported *value* (`Mutex`'s own
-                // constructor call): `symbols` maps that import to its native
-                // target (`__tyrus_tasks_mutex_new`), but a `Type::Apply`
-                // here is the *type* position, which must keep reading
-                // `Mutex`/`MutexGuard` literally — renaming it here is what
-                // corrupted every `Mutex<T>`/`MutexGuard<T>` annotation into
-                // `Type::Unknown` once codegen's own type resolution no
+                // `Mutex`/`MutexGuard`/`RwLock`/`RwReadGuard`/`RwWriteGuard`
+                // are the ambient native types whose own name doubles as an
+                // imported *value* (`Mutex`/`RwLock`'s own constructor call):
+                // `symbols` maps that import to its native target
+                // (`__tyrus_tasks_mutex_new`/`__tyrus_tasks_rwlock_new`), but
+                // a `Type::Apply` here is the *type* position, which must
+                // keep reading these names literally — renaming it here is
+                // what corrupted every `Mutex<T>`/`MutexGuard<T>` annotation
+                // into `Type::Unknown` once codegen's own type resolution no
                 // longer recognized the substituted name. `Sender`/
                 // `Receiver`/`Promise`/`JoinHandle` never hit this because
                 // none of them are ever imported by name (only the functions
                 // that produce them, `channel`/`spawn`, are), so `symbols`
                 // never has an entry keyed by their own name to begin with.
-                if !matches!(name.as_str(), "Mutex" | "MutexGuard") {
+                if !matches!(
+                    name.as_str(),
+                    "Mutex" | "MutexGuard" | "RwLock" | "RwReadGuard" | "RwWriteGuard"
+                ) {
                     let renamed = self.rename_global(name);
                     if !crate::algorithm::is_algorithm_type_name(name)
                         || renamed.starts_with("__tyrus_module_")

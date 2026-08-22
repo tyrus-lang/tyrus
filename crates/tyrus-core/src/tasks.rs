@@ -7,6 +7,7 @@ pub const SLEEP_TARGET: &str = "__tyrus_tasks_sleep";
 pub const SPAWN_TARGET: &str = "__tyrus_tasks_spawn";
 pub const CHANNEL_TARGET: &str = "__tyrus_tasks_channel";
 pub const MUTEX_TARGET: &str = "__tyrus_tasks_mutex_new";
+pub const RWLOCK_TARGET: &str = "__tyrus_tasks_rwlock_new";
 pub const JOIN_ALL_TARGET: &str = "__tyrus_tasks_joinAll";
 pub const RACE_TARGET: &str = "__tyrus_tasks_race";
 pub const TIMEOUT_TARGET: &str = "__tyrus_tasks_timeout";
@@ -121,6 +122,20 @@ pub fn mutex_type() -> Type {
         params: vec![Type::Generic("T".to_string())],
         ret: Box::new(Type::Apply {
             name: "Mutex".to_string(),
+            args: vec![Type::Generic("T".to_string())],
+        }),
+    }
+}
+
+pub fn rwlock_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![Type::Generic("T".to_string())],
+        ret: Box::new(Type::Apply {
+            name: "RwLock".to_string(),
             args: vec![Type::Generic("T".to_string())],
         }),
     }

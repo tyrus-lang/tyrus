@@ -4349,3 +4349,184 @@ export async function main(): Promise<void> {
         "expected `mutex-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
+
+#[test]
+fn rwlock_read_returns_the_guarded_value() {
+    let project = AsyncProject::new(
+        r#"import { RwLock, spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const config = RwLock<u32>(10);
+    const handle = spawn(async (): Promise<void> => {
+        const read = await config.read();
+        console.log(read.value);
+        const maybeWriter = config.tryWrite();
+        console.log(!maybeWriter);
+    });
+    await handle.join();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "10\ntrue\n");
+}
+
+#[test]
+fn rwlock_write_mutates_the_guarded_value_exclusively() {
+    let project = AsyncProject::new(
+        r#"import { RwLock, spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const config = RwLock<u32>(10);
+    const handle = spawn(async (): Promise<void> => {
+        const write = await config.write();
+        write.value += 32;
+        console.log(write.value);
+        const maybeReader = config.tryRead();
+        console.log(!maybeReader);
+    });
+    await handle.join();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "42\ntrue\n");
+}
+
+#[test]
+fn rwlock_rejects_assigning_through_a_read_guard() {
+    let project = AsyncProject::new(
+        r#"import { RwLock, spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const config = RwLock<u32>(10);
+    const handle = spawn(async (): Promise<void> => {
+        const read = await config.read();
+        read.value += 1;
+        console.log(read.value);
+    });
+    await handle.join();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for assigning through an `RwReadGuard`"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("E2542") || stderr.contains("E2542"),
+        "expected `E2542` (readonly property) in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn rwlock_rejects_a_guard_held_across_an_await() {
+    let project = AsyncProject::new(
+        r#"import { RwLock, sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const config = RwLock<u32>(0);
+    const write = await config.write();
+    await sleep(1);
+    write.value += 1;
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for an `RwWriteGuard` held across an `await`"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-guard-across-await") || stderr.contains("tasks-guard-across-await"),
+        "expected `tasks-guard-across-await` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn rwlock_rejects_an_unsupported_payload_type() {
+    let project = AsyncProject::new(
+        r#"import { RwLock } from "tyrus:tasks";
+
+interface Point {
+    x: i32;
+    y: i32;
+}
+
+export async function main(): Promise<void> {
+    const guarded = RwLock<Point>({ x: 1, y: 2 });
+    console.log("unreachable");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for an unsupported `RwLock` payload type"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("tasks-rwlock-unsupported-payload")
+            || stderr.contains("tasks-rwlock-unsupported-payload"),
+        "expected `tasks-rwlock-unsupported-payload` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn rwlock_rejects_shadowing_rwlock_and_guard_types_as_local_names() {
+    let project = AsyncProject::new(
+        r#"import { RwLock } from "tyrus:tasks";
+
+interface RwWriteGuard {
+    value: i32;
+}
+
+export async function main(): Promise<void> {
+    console.log("unreachable");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "expected a compile error for shadowing the native `RwWriteGuard` type"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("rwlock-native-shadow") || stderr.contains("rwlock-native-shadow"),
+        "expected `rwlock-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}

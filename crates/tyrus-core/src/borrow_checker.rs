@@ -811,14 +811,30 @@ impl BorrowChecker {
                             name: "Mutex".to_string(),
                             args: type_args.clone(),
                         }),
+                        // `const config = RwLock<string>("production");` mirrors
+                        // the `Mutex` arm above, same rationale.
+                        Expr {
+                            kind:
+                                ExprKind::FnCall {
+                                    callee, type_args, ..
+                                },
+                            ..
+                        } if callee == "RwLock" && type_args.len() == 1 => Some(Type::Apply {
+                            name: "RwLock".to_string(),
+                            args: type_args.clone(),
+                        }),
                         Expr {
                             kind: ExprKind::Await(inner),
                             ..
-                        } => self.mutex_guard_return_type(inner),
+                        } => self
+                            .mutex_guard_return_type(inner)
+                            .or_else(|| self.rwlock_guard_return_type(inner)),
                         Expr {
                             kind: ExprKind::MethodCall { .. },
                             ..
-                        } => self.mutex_guard_return_type(value),
+                        } => self
+                            .mutex_guard_return_type(value)
+                            .or_else(|| self.rwlock_guard_return_type(value)),
                         // A call that returns a function (`const add5 = makeAdder(5)`)
                         // carries the callee's return type, so the result stays callable
                         // without an explicit annotation.
@@ -935,9 +951,10 @@ impl BorrowChecker {
                     // (and its rationale) in `type_checker.rs`'s own
                     // `StmtKind::FieldAssign` check.
                     let is_mutex_guard_value = field == "value"
-                        && self
-                            .lookup(name)
-                            .is_some_and(|v| crate::type_checker::is_mutex_guard_typed(&v.ty));
+                        && self.lookup(name).is_some_and(|v| {
+                            crate::type_checker::is_mutex_guard_typed(&v.ty)
+                                || crate::type_checker::is_rwlock_write_guard_typed(&v.ty)
+                        });
                     if !is_mutex_guard_value {
                         match self.lookup(name) {
                             None => self.error(format!(
@@ -1753,6 +1770,45 @@ impl BorrowChecker {
             args: vec![args[0].clone()],
         };
         Some(if method == "tryLock" {
+            Type::Optional(Box::new(guard))
+        } else {
+            guard
+        })
+    }
+
+    /// The `RwReadGuard<T>`/`RwWriteGuard<T>` (or their `?` shape for
+    /// `tryRead`/`tryWrite`) an `rwlock.read()`/`.write()`/`.tryRead()`/
+    /// `.tryWrite()` call produces. Mirrors `mutex_guard_return_type` exactly.
+    fn rwlock_guard_return_type(&self, expr: &Expr) -> Option<Type> {
+        let ExprKind::MethodCall { object, method, .. } = expr.kind() else {
+            return None;
+        };
+        if !matches!(method.as_str(), "read" | "write" | "tryRead" | "tryWrite") {
+            return None;
+        }
+        let ExprKind::Ident(name) = object.as_ref().kind() else {
+            return None;
+        };
+        let Type::Apply {
+            name: type_name,
+            args,
+        } = &self.lookup(name)?.ty
+        else {
+            return None;
+        };
+        if type_name != "RwLock" || args.len() != 1 {
+            return None;
+        }
+        let guard_name = if matches!(method.as_str(), "read" | "tryRead") {
+            "RwReadGuard"
+        } else {
+            "RwWriteGuard"
+        };
+        let guard = Type::Apply {
+            name: guard_name.to_string(),
+            args: vec![args[0].clone()],
+        };
+        Some(if matches!(method.as_str(), "tryRead" | "tryWrite") {
             Type::Optional(Box::new(guard))
         } else {
             guard

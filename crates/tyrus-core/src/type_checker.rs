@@ -1101,6 +1101,28 @@ impl TypeChecker {
                         Some("MutexGuard"),
                     );
                 }
+                // `RwLock` mirrors `Mutex`'s own exemption above: it is also
+                // both an ambient type name and its own importable
+                // constructor function.
+                if specifier.local == "RwLock"
+                    && !(import.source == "tyrus:tasks" && specifier.imported == "RwLock")
+                {
+                    self.error_on_declaration(
+                        "rwlock-native-shadow",
+                        "`RwLock<T>` is a native reader-writer lock type and cannot be imported or aliased by user code".to_string(),
+                        Some("RwLock"),
+                    );
+                }
+                if matches!(specifier.local.as_str(), "RwReadGuard" | "RwWriteGuard") {
+                    self.error_on_declaration(
+                        "rwlock-native-shadow",
+                        format!(
+                            "`{}<T>` is a native lock guard type returned by `RwLock<T>.read()`/`.write()`/`.tryRead()`/`.tryWrite()` and cannot be imported or aliased by user code",
+                            specifier.local
+                        ),
+                        Some(&specifier.local),
+                    );
+                }
                 if matches!(specifier.local.as_str(), "Error" | "AggregateError") {
                     self.error_on_declaration(
                         "async-error-native-shadow",
@@ -1161,6 +1183,22 @@ impl TypeChecker {
                     "mutex-native-shadow",
                     "`MutexGuard<T>` is a native lock guard type returned by `Mutex<T>.lock()`/`.tryLock()` and cannot be redeclared by user code".to_string(),
                     Some("MutexGuard"),
+                );
+            }
+            if name.is_some_and(|name| name == "RwLock") {
+                self.error_on_declaration(
+                    "rwlock-native-shadow",
+                    "`RwLock<T>` is a native reader-writer lock type and cannot be redeclared by user code".to_string(),
+                    Some("RwLock"),
+                );
+            }
+            if let Some(name @ ("RwReadGuard" | "RwWriteGuard")) = name.map(String::as_str) {
+                self.error_on_declaration(
+                    "rwlock-native-shadow",
+                    format!(
+                        "`{name}<T>` is a native lock guard type returned by `RwLock<T>.read()`/`.write()`/`.tryRead()`/`.tryWrite()` and cannot be redeclared by user code"
+                    ),
+                    Some(name),
                 );
             }
             if let Some(name @ ("Error" | "AggregateError")) = name.map(String::as_str) {
@@ -2605,7 +2643,13 @@ impl TypeChecker {
             Type::Apply { name, args }
                 if matches!(
                     name.as_str(),
-                    "Sender" | "Receiver" | "Mutex" | "MutexGuard"
+                    "Sender"
+                        | "Receiver"
+                        | "Mutex"
+                        | "MutexGuard"
+                        | "RwLock"
+                        | "RwReadGuard"
+                        | "RwWriteGuard"
                 ) && args.len() == 1 =>
             {
                 true
@@ -2705,7 +2749,7 @@ impl TypeChecker {
                 } else {
                     SymbolKind::Variable
                 };
-                if is_mutex_guard_typed(&resolved_ty) {
+                if is_mutex_guard_typed(&resolved_ty) || is_rwlock_guard_typed(&resolved_ty) {
                     self.mark_mutex_guard_local(name);
                 }
                 // Record a statically known length (array literal, or a length-
@@ -3174,9 +3218,15 @@ impl TypeChecker {
                 // roadmap's own example uses: `const guard = await m.lock();
                 // guard.value += 1;`.
                 if let Some(root) = crate::ast::place_root_ident(object) {
+                    // `RwWriteGuard<T>.value` gets the same exemption as
+                    // `MutexGuard<T>.value` above, for the same reason —
+                    // but `RwReadGuard<T>.value` deliberately does NOT: a
+                    // read guard's whole purpose is read-only access, so
+                    // `field_is_readonly` rejects an assignment through it
+                    // below regardless of this exemption.
                     let is_mutex_guard_value = field == "value"
                         && self.lookup(root).is_some_and(|sym| {
-                            matches!(&sym.ty, ValueType::Known(ty) if is_mutex_guard_typed(ty))
+                            matches!(&sym.ty, ValueType::Known(ty) if is_mutex_guard_typed(ty) || is_rwlock_write_guard_typed(ty))
                         });
                     if !is_mutex_guard_value {
                         match self.lookup(root) {
@@ -5377,7 +5427,7 @@ impl TypeChecker {
                     self.error_at(
                         "tasks-guard-across-await",
                         format!(
-                            "`{name}` is a `MutexGuard` still holding a lock; it cannot be alive across `await` — holding a lock across a suspension point is a common source of deadlock and starvation"
+                            "`{name}` is a lock guard still holding a lock; it cannot be alive across `await` — holding a lock across a suspension point is a common source of deadlock and starvation"
                         ),
                         expr.span,
                     );
@@ -6070,6 +6120,19 @@ impl TypeChecker {
                             "tasks-mutex-unsupported-payload",
                             format!(
                                 "`Mutex<{payload}>` is not supported yet: mutex payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
+                            ),
+                            Some(callee),
+                        );
+                    }
+                }
+            }
+            if is_rwlock_shaped(&type_params, &params, &ret) {
+                if let Some(payload) = substitutions.get(&type_params[0].name) {
+                    if !is_supported_rwlock_payload(payload) {
+                        self.error(
+                            "tasks-rwlock-unsupported-payload",
+                            format!(
+                                "`RwLock<{payload}>` is not supported yet: RwLock payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
                             ),
                             Some(callee),
                         );
@@ -8878,6 +8941,49 @@ impl TypeChecker {
         }
     }
 
+    fn check_rwlock_instance_method(
+        &mut self,
+        payload: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        if !args.is_empty() {
+            self.error(
+                "E0061",
+                format!(
+                    "`RwLock.{method}` expects 0 arguments, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+            for argument in args {
+                self.check_expr(argument);
+            }
+        }
+        let read_guard_of = |payload: &Type| Type::Apply {
+            name: "RwReadGuard".to_string(),
+            args: vec![payload.clone()],
+        };
+        let write_guard_of = |payload: &Type| Type::Apply {
+            name: "RwWriteGuard".to_string(),
+            args: vec![payload.clone()],
+        };
+        match method {
+            "read" => ValueType::Known(promise_of(read_guard_of(payload))),
+            "write" => ValueType::Known(promise_of(write_guard_of(payload))),
+            "tryRead" => ValueType::Known(Type::Optional(Box::new(read_guard_of(payload)))),
+            "tryWrite" => ValueType::Known(Type::Optional(Box::new(write_guard_of(payload)))),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `RwLock<{payload}>`"),
+                    Some(method),
+                );
+                ValueType::Error
+            }
+        }
+    }
+
     fn check_method_call(
         &mut self,
         object: &Expr,
@@ -9138,6 +9244,10 @@ impl TypeChecker {
             }
             if let Some(payload) = mutex_payload(ty) {
                 let result = self.check_mutex_instance_method(payload, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+            if let Some(payload) = rwlock_payload(ty) {
+                let result = self.check_rwlock_instance_method(payload, method, args);
                 return optional_value_type(result, optional_receiver);
             }
         }
@@ -12156,6 +12266,17 @@ impl TypeChecker {
     /// Whether `field` is declared `readonly` on the interface or object type
     /// backing `object_ty`. Used to reject reassignment of a readonly property.
     fn field_is_readonly(&self, object_ty: &ValueType, field: &str) -> bool {
+        // `RwReadGuard<T>.value` is read-only by design — the whole point of
+        // a read guard is shared, non-exclusive read access — unlike
+        // `MutexGuard<T>.value`/`RwWriteGuard<T>.value`, which are both
+        // read-write.
+        if field == "value" {
+            if let ValueType::Known(ty) = object_ty {
+                if is_rwlock_read_guard_typed(ty) {
+                    return true;
+                }
+            }
+        }
         let fields = match object_ty {
             ValueType::Known(Type::Named(name)) => self.interfaces.get(name),
             ValueType::Known(Type::Object(fields)) => Some(fields),
@@ -12204,7 +12325,10 @@ impl TypeChecker {
         // `interfaces`/`Object` entry for it (there is none) and both simply
         // fall through to whatever this lookup answers.
         if let Some(Type::Apply { name, args }) = transparent_value_type(&object_ty) {
-            if name == "MutexGuard" && args.len() == 1 && field == "value" {
+            if matches!(name.as_str(), "MutexGuard" | "RwReadGuard" | "RwWriteGuard")
+                && args.len() == 1
+                && field == "value"
+            {
                 return ValueType::Known(args[0].clone());
             }
         }
@@ -15471,6 +15595,53 @@ pub(crate) fn is_mutex_guard_typed(ty: &Type) -> bool {
     }
 }
 
+fn rwlock_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "RwLock" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn rwlock_read_guard_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "RwReadGuard" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn rwlock_write_guard_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "RwWriteGuard" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+/// Whether `ty` is `RwReadGuard<T>` directly, or `RwReadGuard<T>?`
+/// (`tryRead`'s own return shape).
+pub(crate) fn is_rwlock_read_guard_typed(ty: &Type) -> bool {
+    match transparent_type(ty) {
+        Type::Optional(inner) => rwlock_read_guard_payload(inner).is_some(),
+        other => rwlock_read_guard_payload(other).is_some(),
+    }
+}
+
+/// Whether `ty` is `RwWriteGuard<T>` directly, or `RwWriteGuard<T>?`
+/// (`tryWrite`'s own return shape).
+pub(crate) fn is_rwlock_write_guard_typed(ty: &Type) -> bool {
+    match transparent_type(ty) {
+        Type::Optional(inner) => rwlock_write_guard_payload(inner).is_some(),
+        other => rwlock_write_guard_payload(other).is_some(),
+    }
+}
+
+/// Whether `ty` is any `RwLock<T>` guard — read or write — directly or
+/// through the `Optional<T>` shape `tryRead`/`tryWrite` return. Either kind
+/// of guard must not be alive across an `await`, the same way a
+/// `MutexGuard<T>` must not.
+fn is_rwlock_guard_typed(ty: &Type) -> bool {
+    is_rwlock_read_guard_typed(ty) || is_rwlock_write_guard_typed(ty)
+}
+
 /// Whether `(type_params, params, ret)` has exactly `spawn`'s shape:
 /// `<T>(task: () => Promise<T>): JoinHandle<T>`. There is no symbol-table
 /// provenance linking a call site back to the specific native `tyrus:tasks`
@@ -15582,6 +15753,35 @@ fn is_mutex_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: 
 /// so it is restricted to the same subset: strings, arrays of `Copy`
 /// elements, and `Copy` scalars — not arbitrary interfaces.
 fn is_supported_mutex_payload(ty: &Type) -> bool {
+    is_supported_channel_payload(ty)
+}
+
+/// Whether `(type_params, params, ret)` has exactly `RwLock`'s constructor
+/// shape: `<T>(value: T): RwLock<T>`. Same rationale as `is_mutex_shaped`.
+fn is_rwlock_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
+    let [crate::ast::TypeParam {
+        name: type_param, ..
+    }] = type_params
+    else {
+        return false;
+    };
+    let [Type::Generic(param_name)] = params else {
+        return false;
+    };
+    if param_name != type_param {
+        return false;
+    }
+    matches!(
+        ret,
+        Type::Apply { name, args }
+            if name == "RwLock" && args.len() == 1
+                && matches!(&args[0], Type::Generic(n) if n == type_param)
+    )
+}
+
+/// `RwLock<T>` boxes its protected value the same way `Mutex<T>` does, so it
+/// is restricted to the same payload subset.
+fn is_supported_rwlock_payload(ty: &Type) -> bool {
     is_supported_channel_payload(ty)
 }
 
@@ -17224,6 +17424,9 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "Receiver"
             | "Mutex"
             | "MutexGuard"
+            | "RwLock"
+            | "RwReadGuard"
+            | "RwWriteGuard"
             | "Tuple"
             | "Optional"
             | "Result"

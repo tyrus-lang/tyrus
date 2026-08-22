@@ -2885,7 +2885,15 @@ impl<'ctx> Codegen<'ctx> {
             Type::Apply { name, args }
                 if matches!(
                     name.as_str(),
-                    "Promise" | "JoinHandle" | "Sender" | "Receiver" | "Mutex" | "MutexGuard"
+                    "Promise"
+                        | "JoinHandle"
+                        | "Sender"
+                        | "Receiver"
+                        | "Mutex"
+                        | "MutexGuard"
+                        | "RwLock"
+                        | "RwReadGuard"
+                        | "RwWriteGuard"
                 ) && args.len() == 1 =>
             {
                 self.context
@@ -14526,7 +14534,13 @@ impl<'ctx> Codegen<'ctx> {
                         Type::Apply { name, args }
                             if matches!(
                                 name.as_str(),
-                                "Sender" | "Receiver" | "Mutex" | "MutexGuard"
+                                "Sender"
+                                    | "Receiver"
+                                    | "Mutex"
+                                    | "MutexGuard"
+                                    | "RwLock"
+                                    | "RwReadGuard"
+                                    | "RwWriteGuard"
                             ) && args.len() == 1
                     );
                     let local_storage = if channel_endpoint
@@ -15751,11 +15765,18 @@ impl<'ctx> Codegen<'ctx> {
             // cleanup any other owned native handle gets. `Mutex`/`MutexGuard`
             // share the same need: a `Mutex<T>` handle moved into a task and
             // a `MutexGuard<T>` local both need to release something (a
-            // reference, a held lock) exactly once at scope exit.
+            // reference, a held lock) exactly once at scope exit. `RwLock`/
+            // `RwReadGuard`/`RwWriteGuard` mirror `Mutex`/`MutexGuard` exactly.
             Type::Apply { name, args }
                 if matches!(
                     name.as_str(),
-                    "Sender" | "Receiver" | "Mutex" | "MutexGuard"
+                    "Sender"
+                        | "Receiver"
+                        | "Mutex"
+                        | "MutexGuard"
+                        | "RwLock"
+                        | "RwReadGuard"
+                        | "RwWriteGuard"
                 ) =>
             {
                 args.len() == 1
@@ -16409,8 +16430,16 @@ impl<'ctx> Codegen<'ctx> {
             ) || matches!(
                 transparent_codegen_type(&parameter.ty),
                 Type::Apply { name, args }
-                    if matches!(name.as_str(), "Sender" | "Receiver" | "Mutex" | "MutexGuard")
-                        && args.len() == 1
+                    if matches!(
+                        name.as_str(),
+                        "Sender"
+                            | "Receiver"
+                            | "Mutex"
+                            | "MutexGuard"
+                            | "RwLock"
+                            | "RwReadGuard"
+                            | "RwWriteGuard"
+                    ) && args.len() == 1
             ) || self.async_object_fields(&parameter.ty).is_some();
             if !generic_owned {
                 continue;
@@ -16874,6 +16903,34 @@ impl<'ctx> Codegen<'ctx> {
                 // the one reference) is always correct.
                 self.builder.build_store(destination, value).unwrap();
             }
+            Type::Apply { name, args } if name == "RwLock" && args.len() == 1 => {
+                // `RwLock<T>` mirrors `Mutex<T>` exactly: `Arc`-refcounted,
+                // retained here for the same capture-vs-fresh-constructor
+                // reasoning (see `owned_rwlock_expression`).
+                let retain = self.declare_libc_fn(
+                    "tyrus_rwlock_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.rwlock.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
+            Type::Apply { name, args }
+                if matches!(name.as_str(), "RwReadGuard" | "RwWriteGuard") && args.len() == 1 =>
+            {
+                // Unique, move-only resources, like `MutexGuard<T>` above.
+                self.builder.build_store(destination, value).unwrap();
+            }
             Type::Str => {
                 let cloned: BasicValueEnum<'ctx> = self
                     .emit_string_clone(value.into_struct_value(), "async.payload.string.clone")?;
@@ -17282,6 +17339,17 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
             }
+            // `RwLock<T>` mirrors `Mutex<T>` above for the same reason.
+            Type::Apply { name, args }
+                if name == "RwLock"
+                    && args.len() == 1
+                    && self.owned_rwlock_expression(expression) =>
+            {
+                let free = self.declare_libc_fn("tyrus_rwlock_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into_pointer_value().into()], "")
+                    .unwrap();
+            }
             // `removed_direct` alone already proves this exact value was
             // independently registered as an owned allocation elsewhere
             // (identity-matched above) — a source expression this predicate
@@ -17678,6 +17746,42 @@ impl<'ctx> Codegen<'ctx> {
                     .into_pointer_value();
                 let unlock =
                     self.declare_libc_fn("tyrus_mutex_guard_unlock", &[pointer.into()], None);
+                self.builder
+                    .build_call(unlock, &[value.into()], "")
+                    .unwrap();
+            }
+            Type::Apply { name, args } if name == "RwLock" && args.len() == 1 => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.rwlock")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free = self.declare_libc_fn("tyrus_rwlock_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Apply { name, args } if name == "RwReadGuard" && args.len() == 1 => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.rwlock_read_guard")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let unlock =
+                    self.declare_libc_fn("tyrus_rwlock_read_guard_unlock", &[pointer.into()], None);
+                self.builder
+                    .build_call(unlock, &[value.into()], "")
+                    .unwrap();
+            }
+            Type::Apply { name, args } if name == "RwWriteGuard" && args.len() == 1 => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.rwlock_write_guard")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let unlock = self.declare_libc_fn(
+                    "tyrus_rwlock_write_guard_unlock",
+                    &[pointer.into()],
+                    None,
+                );
                 self.builder
                     .build_call(unlock, &[value.into()], "")
                     .unwrap();
@@ -18743,7 +18847,15 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         Type::Apply { name, args }
             if matches!(
                 name.as_str(),
-                "Promise" | "JoinHandle" | "Sender" | "Receiver" | "Mutex" | "MutexGuard"
+                "Promise"
+                    | "JoinHandle"
+                    | "Sender"
+                    | "Receiver"
+                    | "Mutex"
+                    | "MutexGuard"
+                    | "RwLock"
+                    | "RwReadGuard"
+                    | "RwWriteGuard"
             ) =>
         {
             if args.len() == 1 {

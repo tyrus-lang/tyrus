@@ -1268,3 +1268,155 @@ pub unsafe extern "C" fn tyrus_mutex_guard_unlock(_guard: *mut TyrusMutexGuard) 
         )
     }
 }
+
+/// `RwLock<T>`'s `RwReadGuard<T>`/`RwWriteGuard<T>` handles: never
+/// constructed here, for the same reason `TyrusMutex`/`TyrusMutexGuard`
+/// above are not.
+pub struct TyrusRwLock {
+    _private: (),
+}
+pub struct TyrusRwLockReadGuard {
+    _private: (),
+}
+pub struct TyrusRwLockWriteGuard {
+    _private: (),
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_new(
+    _value: *mut c_void,
+    _drop_value: TyrusPromiseDrop,
+) -> *const TyrusRwLock {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `RwLock` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_retain(_rwlock: *const TyrusRwLock) -> *const TyrusRwLock {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `RwLock` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_free(_rwlock: *const TyrusRwLock) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `RwLock` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_read(_rwlock: *const TyrusRwLock) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `read` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_write(_rwlock: *const TyrusRwLock) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `write` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_try_read(_rwlock: *const TyrusRwLock) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `tryRead` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_try_write(_rwlock: *const TyrusRwLock) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `tryWrite` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_read_guard_storage(
+    _guard: *const TyrusRwLockReadGuard,
+) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `RwReadGuard` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_write_guard_storage(
+    _guard: *const TyrusRwLockWriteGuard,
+) -> *mut c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `RwWriteGuard` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_read_guard_unlock(_guard: *mut TyrusRwLockReadGuard) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `RwReadGuard` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox — see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_rwlock_write_guard_unlock(_guard: *mut TyrusRwLockWriteGuard) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `RwWriteGuard` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
