@@ -79,6 +79,7 @@ impl<'ctx> Codegen<'ctx> {
             string_array_ownership: vec![HashMap::new()],
             pending_closure_drop_fn: None,
             contained_arrays: tyrus_core::escape_analysis::ContainedArrays::default(),
+            constant_global_arrays: tyrus_core::escape_analysis::ConstantGlobalArrays::default(),
             checked_indexes: tyrus_core::bounds_check::CheckedIndexes::default(),
             confined_closures: tyrus_core::escape_analysis::ConfinedClosures::default(),
             confined_closure_pending: false,
@@ -3894,6 +3895,8 @@ impl<'ctx> Codegen<'ctx> {
         // question is about a declaration's whole function, which the
         // statement-at-a-time emitter below never sees.
         self.contained_arrays = tyrus_core::escape_analysis::analyze(program);
+        self.constant_global_arrays =
+            tyrus_core::escape_analysis::analyze_constant_global_arrays(program);
         self.checked_indexes = tyrus_core::bounds_check::analyze(program);
         self.confined_closures = tyrus_core::escape_analysis::analyze_confined_closures(program);
         for item in &program.items {
@@ -18442,6 +18445,83 @@ impl<'ctx> Codegen<'ctx> {
         Ok(main_fn)
     }
 
+    /// Emits a global `const` array as a constant buffer plus a constant
+    /// header pointing at it, returning whether the promotion happened.
+    ///
+    /// Returns `Ok(false)` rather than failing when any element does not emit
+    /// to an LLVM constant. The analysis that selected this declaration is
+    /// syntactic — it recognizes literal shapes — and this is the check that
+    /// the shapes actually produced constants, so the two disagreeing costs the
+    /// optimization and never correctness.
+    fn emit_constant_global_array(
+        &mut self,
+        name: &str,
+        value: &Expr,
+        ty: &Type,
+        global: inkwell::values::GlobalValue<'ctx>,
+    ) -> Result<bool, String> {
+        let Type::Array(element) = transparent_codegen_type(ty).clone() else {
+            return Ok(false);
+        };
+        let ExprKind::ArrayLit(elements) = value.kind() else {
+            return Ok(false);
+        };
+        if elements.is_empty() {
+            return Ok(false);
+        }
+        let element_ty = self.resolve_type(&element);
+        let mut emitted = Vec::with_capacity(elements.len());
+        for expression in elements {
+            let element_value = self.emit_expr_as(expression, &element_ty)?;
+            if !constant_basic_value(element_value) {
+                return Ok(false);
+            }
+            emitted.push(element_value);
+        }
+        let data = match self.llvm_type(&element_ty) {
+            BasicTypeEnum::IntType(int_type) => {
+                let values: Vec<_> = emitted.iter().map(|v| v.into_int_value()).collect();
+                int_type.const_array(&values)
+            }
+            BasicTypeEnum::FloatType(float_type) => {
+                let values: Vec<_> = emitted.iter().map(|v| v.into_float_value()).collect();
+                float_type.const_array(&values)
+            }
+            // A `string` element is `{ptr, i64}` whose pointer already refers to
+            // a constant global, so the whole element is a constant expression
+            // and the array of them is too.
+            BasicTypeEnum::StructType(struct_type) => {
+                let values: Vec<_> = emitted.iter().map(|v| v.into_struct_value()).collect();
+                struct_type.const_array(&values)
+            }
+            _ => return Ok(false),
+        };
+        let data_global = self
+            .module
+            .add_global(data.get_type(), None, &format!("{name}.data"));
+        data_global.set_initializer(&data);
+        data_global.set_constant(true);
+        data_global.set_linkage(inkwell::module::Linkage::Private);
+        data_global.set_unnamed_addr(true);
+        let header = self.llvm_type(ty).into_struct_type();
+        let length = self
+            .context
+            .i64_type()
+            .const_int(elements.len() as u64, false);
+        // Capacity equals length, which is what the run-time construction
+        // already produced. It is also the only honest answer: there is no
+        // spare room after a constant buffer, and the checker rejects every
+        // way of asking for more from a `const`.
+        let initializer = header.const_named_struct(&[
+            data_global.as_pointer_value().into(),
+            length.into(),
+            length.into(),
+        ]);
+        global.set_initializer(&initializer);
+        global.set_constant(true);
+        Ok(true)
+    }
+
     pub(super) fn ensure_main_and_emit_global_var(&mut self, stmt: &Stmt) -> Result<(), String> {
         let Stmt {
             kind: StmtKind::VarDecl {
@@ -18457,6 +18537,22 @@ impl<'ctx> Codegen<'ctx> {
             .module
             .get_global(name)
             .ok_or_else(|| format!("internal: global `{name}` was not forward-declared"))?;
+        // A constant table needs no `main` at all: no `malloc`, no element
+        // stores, no release. `escape_analysis` has already proved that nothing
+        // in the program can move or grow this buffer, so it can be a constant
+        // global the loader maps read-only.
+        if self.constant_global_arrays.contains(stmt.span) {
+            if let Some(value) = value {
+                let resolved_ty = self.resolve_binding_type(ty, Some(value))?;
+                if self.emit_constant_global_array(name, value, &resolved_ty, global)? {
+                    // Nothing is registered as owned: the buffer is not an
+                    // allocation, and the end of `main` must not free it.
+                    self.discard_owned_native_result();
+                    self.remember_main_continuation();
+                    return Ok(());
+                }
+            }
+        }
         // Deferred initialization keeps the global's zero initializer until the
         // first assignment (guaranteed before any read by the checker).
         if let Some(value) = value {
@@ -18501,6 +18597,20 @@ impl<'ctx> Codegen<'ctx> {
                 .build_return(Some(&self.context.i32_type().const_zero()))
                 .unwrap();
         }
+    }
+}
+
+/// Whether an emitted value is an LLVM constant, across the shapes an array
+/// element can take.
+fn constant_basic_value(value: BasicValueEnum<'_>) -> bool {
+    match value {
+        BasicValueEnum::IntValue(v) => v.is_const(),
+        BasicValueEnum::FloatValue(v) => v.is_const(),
+        BasicValueEnum::StructValue(v) => v.is_const(),
+        BasicValueEnum::PointerValue(v) => v.is_const(),
+        BasicValueEnum::ArrayValue(v) => v.is_const(),
+        BasicValueEnum::VectorValue(v) => v.is_const(),
+        BasicValueEnum::ScalableVectorValue(v) => v.is_const(),
     }
 }
 

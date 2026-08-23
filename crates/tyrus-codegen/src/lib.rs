@@ -242,6 +242,8 @@ pub struct Codegen<'ctx> {
     /// The array declarations whose buffers never leave their scope, from
     /// `tyrus_core::escape_analysis`.
     contained_arrays: tyrus_core::escape_analysis::ContainedArrays,
+    /// Top-level `const` arrays whose buffer is emitted into read-only memory.
+    constant_global_arrays: tyrus_core::escape_analysis::ConstantGlobalArrays,
     /// The index expressions a surrounding loop already proved are in range,
     /// from `tyrus_core::bounds_check`. Those skip the bounds check the
     /// emitter would otherwise write around every element access.

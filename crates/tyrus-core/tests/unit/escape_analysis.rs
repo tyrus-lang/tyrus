@@ -574,3 +574,102 @@ const main = (): void => {
         0
     );
 }
+
+fn constant_global_names(source: &str) -> Vec<String> {
+    let tokens = lexer::lex(source).expect("lexes");
+    let program = Parser::new(tokens).parse_program().expect("parses");
+    let mut names = analyze_constant_global_arrays(&program).names().to_vec();
+    names.sort();
+    names
+}
+
+/// The shape the promotion exists for: a lookup table read by index and length,
+/// which needs no `malloc`, no element stores and no release.
+#[test]
+fn a_global_const_table_read_by_index_is_constant() {
+    assert_eq!(
+        constant_global_names(
+            r#"
+const PRIMES: i32[] = [2, 3, 5];
+const NAMES: string[] = ["alpha", "beta"];
+const main = (): void => {
+    console.log(PRIMES[1]);
+    console.log(PRIMES.length);
+    console.log(NAMES[0]);
+};
+"#
+        ),
+        vec!["NAMES".to_string(), "PRIMES".to_string()]
+    );
+}
+
+/// Moving the table into a mutable binding is the shape that must never be
+/// promoted: `push` reallocates, and reallocating a pointer into read-only
+/// memory is not a leak but a fault.
+#[test]
+fn a_global_moved_into_a_binding_is_not_constant() {
+    assert!(constant_global_names(
+        r#"
+const PRIMES: i32[] = [2, 3, 5];
+const main = (): void => {
+    let xs: i32[] = PRIMES;
+    xs.push(9);
+    console.log(xs.length);
+};
+"#
+    )
+    .is_empty());
+}
+
+/// The mention that disqualifies does not have to be in the same item as the
+/// declaration. This is the whole difference from `analyze`, which refuses to
+/// judge a top-level declaration precisely because its narrow search would look
+/// in the wrong body and answer "never leaves" by not looking.
+#[test]
+fn a_global_moved_inside_another_function_is_not_constant() {
+    assert!(constant_global_names(
+        r#"
+const PRIMES: i32[] = [2, 3, 5];
+function steal(): usize {
+    let xs: i32[] = PRIMES;
+    xs.push(9);
+    return xs.length;
+}
+const main = (): void => {
+    console.log(steal());
+};
+"#
+    )
+    .is_empty());
+}
+
+/// A `let` global can be reassigned and grown, so its buffer is an allocation
+/// however constant its initializer looks.
+#[test]
+fn a_mutable_global_is_never_constant() {
+    assert!(constant_global_names(
+        r#"
+let PRIMES: i32[] = [2, 3, 5];
+const main = (): void => {
+    PRIMES.push(9);
+    console.log(PRIMES.length);
+};
+"#
+    )
+    .is_empty());
+}
+
+/// An element that has to be computed is not known when the binary is written,
+/// whatever the declaration says.
+#[test]
+fn a_global_of_computed_elements_is_not_constant() {
+    assert!(constant_global_names(
+        r#"
+const NAMES: string[] = ["a".toUpperCase(), "b"];
+const main = (): void => {
+    console.log(NAMES[0]);
+};
+"#
+    )
+    .is_empty());
+}

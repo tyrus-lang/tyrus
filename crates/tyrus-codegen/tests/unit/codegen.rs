@@ -12308,3 +12308,50 @@ fn a_move_hands_the_release_to_the_destination_binding() {
         "expected the moved-from source to release nothing:\n{ir}"
     );
 }
+
+#[test]
+fn a_global_const_table_needs_no_run_time_construction() {
+    // A global `const` array used to be built by the top of `main`: a `malloc`,
+    // one store per element, and a `free` at the end. None of it is necessary
+    // for a value that is constant, deeply immutable and known now — the buffer
+    // becomes a constant global the loader maps read-only, and the header a
+    // constant pointing at it.
+    //
+    // The gate is `escape_analysis::analyze_constant_global_arrays`, which
+    // reuses the containment question: what survives it is indexing and reading
+    // `.length`, neither of which can move or grow the buffer. A `.rodata`
+    // pointer reaching `free` or `realloc` is a fault, not a leak, so the
+    // analysis errs toward refusing.
+    let ir = compile_to_ir(
+        r#"
+        const PRIMES: i32[] = [2, 3, 5, 7];
+
+        const main = (): void => {
+            console.log(PRIMES[2]);
+            console.log(PRIMES.length);
+        };
+        "#,
+        "constant-global-array-promotion",
+    );
+    assert!(
+        ir.contains("private unnamed_addr constant [4 x i32] [i32 2, i32 3, i32 5, i32 7]"),
+        "expected the table itself to be a constant global:\n{ir}"
+    );
+    assert!(
+        ir.contains(".data, i64 4, i64 4 }"),
+        "expected a constant header pointing at the table:\n{ir}"
+    );
+    let main_body = ir
+        .split("define i32 @main()")
+        .nth(1)
+        .expect("a main definition");
+    let main_body = main_body.split("\n}").next().expect("a closing brace");
+    assert!(
+        !main_body.contains("@malloc"),
+        "expected no run-time construction of the table:\n{main_body}"
+    );
+    assert!(
+        !main_body.contains("@free"),
+        "expected nothing to release a table that was never allocated:\n{main_body}"
+    );
+}

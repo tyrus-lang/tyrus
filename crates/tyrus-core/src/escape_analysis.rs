@@ -305,6 +305,146 @@ fn is_synchronous_closure_literal(value: Option<&Expr>) -> bool {
 }
 
 /// Finds every local array declaration that never escapes its function.
+/// The top-level `const` array declarations whose buffer can live in read-only
+/// memory, keyed by the span of the declaration.
+///
+/// A global `const` table is built at run time today: the top of `main` calls
+/// `malloc`, stores every element one by one, and the end of `main` frees it.
+/// None of that is necessary for a value that is constant, deeply immutable and
+/// known at compile time — the buffer can be a constant global the loader maps
+/// read-only, and the header can point at it.
+#[derive(Debug, Default, Clone)]
+pub struct ConstantGlobalArrays {
+    spans: HashSet<Span>,
+    names: Vec<String>,
+}
+
+impl ConstantGlobalArrays {
+    /// Whether the global declared at `span` can be emitted as a constant.
+    pub fn contains(&self, span: Span) -> bool {
+        self.spans.contains(&span)
+    }
+
+    pub fn len(&self) -> usize {
+        self.spans.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.spans.is_empty()
+    }
+
+    /// The names that qualified, for tests that mean a particular table rather
+    /// than a count.
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+}
+
+/// Which global `const` arrays may be emitted into read-only memory.
+///
+/// # Why this reuses `Subject::Array` rather than relaxing it
+///
+/// The question is not the same one [`analyze`] asks — nothing here is going on
+/// a stack frame — but the property needed is strictly weaker, so the stricter
+/// answer is sound as-is. A buffer in `.rodata` must never be freed and never
+/// be reallocated. `Subject::Array` already refuses every mention that could
+/// carry the buffer anywhere: binding it to another name, returning it, passing
+/// it to a function, capturing it, or calling any method on it. What survives
+/// is indexing and reading `.length`, and neither moves nor grows anything.
+///
+/// That costs real promotions — `TABLE.map(...)` cannot move or reallocate
+/// `TABLE`, and is refused anyway — and buys not having to prove, arm by arm,
+/// which of fifty-three expression shapes can reach a `realloc`. The trade is
+/// the same one the module header describes: being wrong in the permissive
+/// direction hands a `.rodata` pointer to `free` or `realloc`.
+///
+/// # The one shape `Subject::Array` allows that would be fatal here
+///
+/// It permits `name[i]` on the left of an assignment, because writing an
+/// element does not move a local's buffer. Writing into `.rodata` is a fault,
+/// not a write — but it cannot occur: the declaration is `const`, and `const`
+/// in tyrus is deep immutability the checker enforces, rejecting `TABLE[0] = x`
+/// with `E0384`/`E0500` before code generation is reached. Verified against the
+/// compiler rather than assumed, along with `push`, a mutating method through a
+/// callee, and moving into a `let`.
+pub fn analyze_constant_global_arrays(program: &Program) -> ConstantGlobalArrays {
+    let mut constant = ConstantGlobalArrays::default();
+    // Top-level statements are one body for the purpose of the walk: a global
+    // is mentioned across items, so every item has to be searched, not just the
+    // one that declares it. This is the difference from `analyze`, which
+    // deliberately refuses to judge a top-level declaration at all — there the
+    // narrow search would answer "never leaves" by not looking.
+    let top_level: Vec<Stmt> = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Stmt(stmt) => Some(stmt.clone()),
+            _ => None,
+        })
+        .collect();
+    for item in &program.items {
+        let Item::Stmt(stmt) = item else {
+            continue;
+        };
+        let StmtKind::VarDecl {
+            mutable,
+            name,
+            ty,
+            value: Some(value),
+        } = stmt.kind()
+        else {
+            continue;
+        };
+        if *mutable || !is_constant_array_literal(ty, value) {
+            continue;
+        }
+        let escapes_anywhere = leaves_frame(name, &top_level, Subject::Array)
+            || program.items.iter().any(|other| match other {
+                Item::FnDecl { body, .. } => leaves_frame(name, body, Subject::Array),
+                _ => false,
+            });
+        if !escapes_anywhere {
+            constant.spans.insert(stmt.span);
+            constant.names.push(name.clone());
+        }
+    }
+    constant
+}
+
+/// Whether the initializer is an array literal every element of which is a
+/// literal value.
+///
+/// Deliberately syntactic. Code generation checks again that each element
+/// actually emitted is an LLVM constant and declines the promotion if any is
+/// not, so this pass only has to be cheap and conservative, not exact.
+fn is_constant_array_literal(ty: &Type, value: &Expr) -> bool {
+    if !matches!(ty, Type::Array(_)) {
+        return false;
+    }
+    let ExprKind::ArrayLit(elements) = value.kind() else {
+        return false;
+    };
+    !elements.is_empty() && elements.iter().all(is_constant_element)
+}
+
+fn is_constant_element(element: &Expr) -> bool {
+    match element.kind() {
+        ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::StrLit(_) => true,
+        // `-1` is a negation of a literal, which is most of what a table of
+        // offsets or deltas is made of. Folding is code generation's job; this
+        // only has to recognize the shape.
+        ExprKind::Neg(inner) => matches!(
+            inner.kind(),
+            ExprKind::IntLit(_) | ExprKind::UIntLit(_) | ExprKind::FloatLit(_)
+        ),
+        _ => false,
+    }
+}
+
 pub fn analyze(program: &Program) -> ContainedArrays {
     let mut contained = ContainedArrays::default();
     for item in &program.items {
