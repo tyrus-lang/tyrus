@@ -1066,7 +1066,15 @@ pub(super) fn quick_fixes_for_diagnostics(
             continue;
         }
         for help in diagnostic_help_strings(diagnostic) {
-            if let Some(ty) = diagnostic_change_callback_parameter_type_help(&help) {
+            if let Some(ty) = diagnostic_change_annotation_to_borrow_help(&help) {
+                push_replace_diagnostic_range_code_action(
+                    &mut actions,
+                    uri,
+                    diagnostic,
+                    format!("Change the annotation to `{ty}`"),
+                    ty,
+                );
+            } else if let Some(ty) = diagnostic_change_callback_parameter_type_help(&help) {
                 push_replace_diagnostic_range_code_action(
                     &mut actions,
                     uri,
@@ -1197,26 +1205,46 @@ pub(super) fn push_borrow_instead_of_move_code_actions(
         return;
     };
     let offset = position_to_byte_offset(source, move_site.start);
+    let line_start = source[..offset].rfind('\n').map_or(0, |index| index + 1);
+    let line_end = source[offset..]
+        .find('\n')
+        .map_or(source.len(), |index| offset + index);
+    let indent_end = source[line_start..line_end]
+        .find(|character: char| !character.is_whitespace())
+        .map_or(line_start, |shift| line_start + shift);
+    let statement = &source[indent_end..line_end];
+
+    // Borrowing at the move site alone only *is* a fix while the binding's
+    // type still follows from its initializer. Against an explicit `: string`
+    // the borrow contradicts the annotation, and the edit trades one error for
+    // another (`E0308: expected \`string\`, found \`&string\``) — so the
+    // annotated declaration is the only fix offered there, and it becomes the
+    // preferred one. Found by a user clicking the CodeLens on
+    // `const b: string = a;`.
+    let annotated_without_borrow = declaration_annotation(statement)
+        .is_some_and(|annotation| !annotation.trim_start().starts_with('&'));
 
     // Minimal fix: insert the borrow operator at the exact reference that
     // moved the value, so `const b = a;` becomes `const b = &a;`.
-    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
-        title: format!("Borrow `{moved_name}` instead of moving it"),
-        kind: Some(CodeActionKind::QUICKFIX),
-        diagnostics: Some(vec![diagnostic.clone()]),
-        edit: Some(WorkspaceEdit {
-            changes: Some(HashMap::from([(
-                uri.clone(),
-                vec![TextEdit {
-                    range: move_site,
-                    new_text: format!("&{moved_name}"),
-                }],
-            )])),
-            ..WorkspaceEdit::default()
-        }),
-        is_preferred: Some(true),
-        ..CodeAction::default()
-    }));
+    if !annotated_without_borrow {
+        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+            title: format!("Borrow `{moved_name}` instead of moving it"),
+            kind: Some(CodeActionKind::QUICKFIX),
+            diagnostics: Some(vec![diagnostic.clone()]),
+            edit: Some(WorkspaceEdit {
+                changes: Some(HashMap::from([(
+                    uri.clone(),
+                    vec![TextEdit {
+                        range: move_site,
+                        new_text: format!("&{moved_name}"),
+                    }],
+                )])),
+                ..WorkspaceEdit::default()
+            }),
+            is_preferred: Some(true),
+            ..CodeAction::default()
+        }));
+    }
 
     // Full fix: replace the declaring statement with the example the
     // compiler itself produced for this site (`const b: &string = &a;`).
@@ -1234,14 +1262,6 @@ pub(super) fn push_borrow_instead_of_move_code_actions(
         // The fallback example is just `&name`, already covered above.
         return;
     }
-    let line_start = source[..offset].rfind('\n').map_or(0, |index| index + 1);
-    let line_end = source[offset..]
-        .find('\n')
-        .map_or(source.len(), |index| offset + index);
-    let indent_end = source[line_start..line_end]
-        .find(|character: char| !character.is_whitespace())
-        .map_or(line_start, |shift| line_start + shift);
-    let statement = &source[indent_end..line_end];
     if !statement.contains('=') {
         return;
     }
@@ -1259,8 +1279,26 @@ pub(super) fn push_borrow_instead_of_move_code_actions(
             )])),
             ..WorkspaceEdit::default()
         }),
+        is_preferred: annotated_without_borrow.then_some(true),
         ..CodeAction::default()
     }));
+}
+
+/// The type annotation of a `const`/`let` declaration written on one line, as
+/// the text between `:` and `=`.
+///
+/// Deliberately syntactic and line-bound: it decides whether an edit would
+/// contradict an annotation the author wrote, and a declaration split across
+/// lines simply answers `None` — which keeps the minimal fix on offer, exactly
+/// as before this check existed.
+fn declaration_annotation(statement: &str) -> Option<&str> {
+    let rest = statement
+        .strip_prefix("const ")
+        .or_else(|| statement.strip_prefix("let "))?;
+    let (binding, _) = rest.split_once('=')?;
+    let (_, annotation) = binding.split_once(':')?;
+    let annotation = annotation.trim();
+    (!annotation.is_empty()).then_some(annotation)
 }
 
 /// Offers the two deterministic ways to disambiguate a plain value returned from
@@ -2536,6 +2574,19 @@ pub(super) fn diagnostic_change_async_return_type_help(message: &str) -> Option<
     message
         .strip_prefix("change the return type to `")
         .and_then(|value| value.strip_suffix('`'))
+        .map(str::to_string)
+}
+
+/// The type named by ``change the annotation to `&T` if this binding should
+/// store a borrow``, which the compiler emits when a binding annotated `T` is
+/// initialized with a borrow.
+///
+/// The diagnostic's own range is the annotation, so the correction is a
+/// straight replacement of it — nothing to guess.
+pub(super) fn diagnostic_change_annotation_to_borrow_help(message: &str) -> Option<String> {
+    message
+        .strip_prefix("change the annotation to `")
+        .and_then(|value| value.strip_suffix("` if this binding should store a borrow"))
         .map(str::to_string)
 }
 

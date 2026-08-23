@@ -929,6 +929,20 @@ interface User {
 const user: User = { id: 1 };  // the interface is named, not guessed
 ```
 
+A `for` counter is the one integer literal that does not simply infer `i32`: it takes its type from the bound in the loop condition, so `for (let i = 0; i < items.length; i++)` gives `i` the `usize` that `length` yields and indexes the array with no annotation at all. The bound decides rather than one type being forced on every counter, because a counter is not always an index — one measured against a signed bound stays `i32`, so `takes(i)` against `takes(n: i32)` and an intermediate `i - 5` remain valid. An explicit annotation still wins over the bound.
+
+```typescript
+const items = [10, 20, 30];
+
+for (let i = 0; i < items.length; i++) {  // i: usize, from `length`
+    console.log(items[i]);
+}
+
+for (let i = 0; i < 3; i++) {             // i: i32, as any integer literal
+    console.log(i - 5);
+}
+```
+
 The editor renders the inferred type as an inlay hint (`: i32`) after the binding name, so the type stays visible without cluttering the source. An explicit annotation is required when there is no initializer (`let x: i32;`), when the type cannot be inferred (an empty array literal `[]`), and for every object literal.
 
 ### String literals
@@ -1094,6 +1108,8 @@ Rules enforced at compile time:
 3. You may have N immutable borrows (&T) OR one mutable borrow (&mut T) — never both.
 4. Borrows cannot outlive the owner.
 ```
+
+Inside an `async` function a borrow may be taken and used like anywhere else, but it may not still be live at an `await`: holding one across a suspension is rejected with "borrow `b` of `a` crosses `await`". That rule is what makes borrows cheap to compile there — the state machine keeps the borrowed bytes in its frame and releases none of them, because the borrow is written and read inside a single resumption and can never outlive the value it points at.
 
 ### Nullable types (`T?`)
 

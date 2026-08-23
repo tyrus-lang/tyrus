@@ -3189,3 +3189,79 @@ fn e0436_ignores_a_local_of_the_closure() {
         "closure local reported: {diagnostics:#?}"
     );
 }
+
+#[test]
+fn infers_a_for_counter_from_the_loop_bound() {
+    let source = r#"
+        const nums = [10, 20, 30];
+        const text = "tyrus";
+        const limit: usize = 2;
+        for (let i = 0; i < nums.length; i++) {
+            print(nums[i]);
+        }
+        for (let i = 0; i < text.length; i++) {
+            print(i);
+        }
+        for (let i = 0; i < nums.length - 1; i++) {
+            print(nums[i]);
+        }
+        for (let i = 0; i < limit; i++) {
+            print(i);
+        }
+        for (let i = 0; nums.length > i; i++) {
+            print(i);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn keeps_inferring_i32_for_a_counter_with_a_signed_bound() {
+    // The counter is not always an index. One bounded by an `i32` keeps the
+    // type it has always had, so a negative intermediate value and a call
+    // expecting `i32` both stay valid.
+    let source = r#"
+        const takes = (n: i32): void => { print(n); };
+        const limit: i32 = 3;
+        for (let i = 0; i < 3; i++) {
+            const below: i32 = i - 5;
+            takes(i);
+            print(below);
+        }
+        for (let i = 0; i < limit; i++) {
+            takes(i);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn leaves_an_annotated_for_counter_alone() {
+    // An explicit annotation still wins over the bound, so `i` is the `i32`
+    // it was declared as and the comparison against `usize` is still an error.
+    assert_error(
+        r#"
+        const nums = [10, 20, 30];
+        for (let i: i32 = 0; i < nums.length; i++) {
+            print(i);
+        }
+        "#,
+        "E0369",
+    );
+}
+
+#[test]
+fn does_not_infer_a_for_counter_from_an_unrecognised_bound() {
+    // Nothing is guessed from a bound whose type is not readable from the
+    // symbol table: the counter stays `i32` and the mismatch is still reported.
+    assert_error(
+        r#"
+        const size = (): usize => { return 3; };
+        const nums = [10, 20, 30];
+        for (let i = 0; i < size(); i++) {
+            print(nums[i]);
+        }
+        "#,
+        "E0369",
+    );
+}

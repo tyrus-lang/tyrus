@@ -5067,3 +5067,143 @@ async function main(): Promise<void> {
     let output = project.run();
     assert_eq!(String::from_utf8_lossy(&output.stdout), "7\n7\n");
 }
+
+/// A borrow owns nothing, so an `async` frame can hold one: it stores the bytes
+/// and releases none of them. Codegen used to refuse outright, with "async
+/// frame storage for non-Copy local `b` of type `&string` is not implemented
+/// yet", because the classifier looks through the `&` and then asks an
+/// ownership question a borrow has no answer to.
+#[test]
+fn an_async_function_accepts_a_borrow_that_does_not_cross_an_await() {
+    let project = AsyncProject::new(
+        r#"import { sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    await sleep(1);
+    const owner: string = "Ada Lovelace";
+    const borrowed: &string = &owner;
+    console.log(borrowed);
+    console.log(borrowed.length);
+
+    let counter: i32 = 41;
+    const slot: &mut i32 = &mut counter;
+    console.log(slot);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let output = project.run();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "Ada Lovelace\n12\n41\n"
+    );
+}
+
+/// The exemption above is only sound because a borrow can never be live at a
+/// suspension point, so the frame slot is written and read inside one poll.
+/// That rule has to keep firing.
+#[test]
+fn an_async_function_still_rejects_a_borrow_held_across_an_await() {
+    let project = AsyncProject::new(
+        r#"import { sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const owner: string = "Ada";
+    const borrowed: &string = &owner;
+    await sleep(1);
+    console.log(borrowed);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "a borrow must not be allowed to cross an `await`"
+    );
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stdout.contains("crosses `await`") || stderr.contains("crosses `await`"),
+        "expected the borrow-across-await error:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}
+
+/// Inside an `async` function nothing registers an owned allocation: the frame
+/// reconstructs every release from the *shape* of the initializer. A number
+/// rendering itself to a string matched no shape, so its buffer was never freed
+/// — and a `const s: string = n.toString();` local was refused outright, since
+/// the same predicate decides whether the frame can hold it.
+#[test]
+fn an_async_function_owns_a_string_rendered_from_a_number() {
+    let project = AsyncProject::new(
+        r#"import { sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    await sleep(1);
+    let round: i32 = 0;
+    let total: usize = 0;
+    while (round < 3) {
+        const joined: string = "round" + round.toString();
+        const bare: string = round.toString();
+        const ratio: string = (1.5).toString();
+        total += joined.length + bare.length + ratio.length;
+        round += 1;
+    }
+    console.log(total);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let output = project.run();
+    assert!(output.status.success());
+    // "round0"/"round1"/"round2" is 6, the bare digit 1, "1.5" 3 — ten per round.
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "30\n");
+}
+
+/// The boundary of the rule above: only a number rendering itself allocates.
+/// A `string` receiver returns an alias of its own buffer and a `boolean` a
+/// static constant, so neither may ever be claimed by the frame — claiming one
+/// would free a buffer the binding does not own. Neither shape has frame
+/// storage at all today, and this test pins that: whoever gives them one has to
+/// answer the ownership question deliberately rather than inherit the numeric
+/// answer by accident.
+#[test]
+fn an_async_frame_still_refuses_a_string_local_it_cannot_prove_it_owns() {
+    let project = AsyncProject::new(
+        r#"import { sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    await sleep(1);
+    const source: string = "text";
+    const same: string = source.toString();
+    console.log(same);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "an unprovable string local must be refused rather than guessed at"
+    );
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    let stdout = String::from_utf8_lossy(&build.stdout);
+    assert!(
+        stderr.contains("async frame storage") || stdout.contains("async frame storage"),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+}

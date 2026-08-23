@@ -39,6 +39,8 @@ La condición es un `boolean`, o un `T?` usado como test de presencia: un opcion
 
 <!-- @include: ../../.fragments/language/control-flow/classic-for-loop.md -->
 
+Un contador escrito sin anotación toma el tipo del límite del bucle: la `i` de arriba es el `usize` que produce `length`, así que indexa el array directamente y no necesita anotación propia. Un contador medido contra un límite con signo sigue siendo `i32`, lo que mantiene válida la aritmética que baja de cero. Anota el contador cuando quieras elegir el tipo tú mismo; la anotación siempre gana.
+
 ## for...of
 
 <!-- @include: ../../.fragments/language/control-flow/for-of.md -->

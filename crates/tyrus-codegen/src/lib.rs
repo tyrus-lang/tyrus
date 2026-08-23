@@ -156,6 +156,10 @@ pub struct Codegen<'ctx> {
     /// Synchronous locals that own a native allocation, and how to release each.
     owned_native_vars: Vec<HashMap<String, ReleasePlan>>,
     /// Native temporaries awaiting transfer or end-of-expression cleanup.
+    /// The type a `for` counter should be declared with, parked here by
+    /// [`Codegen::emit_for`] for the initializer that is about to be emitted.
+    /// Mirrors `TypeChecker::for_index_hint`, which documents the rule.
+    for_index_hint: Option<Type>,
     pending_owned_native_results: Vec<(BasicValueEnum<'ctx>, Type, ReleasePlan)>,
     /// Stack of pending-list ranges protected by a statement that owns them.
     /// `discard_owned_native_result` normally drains the whole pending list;

@@ -370,3 +370,59 @@ fn a_binding_in_a_hot_loop_does_not_grow_the_stack() {
         "499999500000\n499999500000\n"
     );
 }
+
+/// The code generation half of the counter inference: the checker never writes
+/// the inferred type back into the AST, so `emit_for` has to reach the same
+/// answer on its own. A disagreement is not a diagnostic — it is an `i32`
+/// counter compared against a `usize` bound in the emitted IR — so only running
+/// the program proves the two sides agree.
+#[test]
+fn for_counter_takes_its_type_from_the_loop_bound() {
+    let project = LoopProject::new(
+        r#"function takes(n: i32): void {
+    console.log(n);
+}
+
+function main(): void {
+    const nums: i32[] = [10, 20, 30];
+
+    // No annotation: the `usize` bound decides, so `nums[i]` indexes cleanly.
+    for (let i = 0; i < nums.length; i++) {
+        console.log(nums[i]);
+    }
+
+    // An arithmetic bound keeps the bound's type.
+    for (let i = 0; i < nums.length - 1; i++) {
+        console.log(nums[i]);
+    }
+
+    // A signed bound leaves the counter `i32`, so a negative intermediate
+    // value and a call expecting `i32` both still work.
+    for (let i = 0; i < 3; i++) {
+        takes(i - 5);
+    }
+}
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "10\n20\n30\n10\n20\n-5\n-4\n-3\n"
+    );
+    assert!(output.stderr.is_empty());
+}

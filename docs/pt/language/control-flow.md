@@ -39,6 +39,8 @@ A condição é um `boolean`, ou um `T?` usado como teste de presença: um opcio
 
 <!-- @include: ../../.fragments/language/control-flow/classic-for-loop.md -->
 
+Um contador escrito sem anotação assume o tipo do limite do laço: o `i` acima é o `usize` que `length` produz, então ele indexa o array diretamente e não precisa de anotação própria. Um contador medido contra um limite sinalizado continua `i32`, o que mantém válida a aritmética que passa abaixo de zero. Anote o contador quando quiser escolher o tipo você mesmo; a anotação sempre vence.
+
 ## for...of
 
 <!-- @include: ../../.fragments/language/control-flow/for-of.md -->

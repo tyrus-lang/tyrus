@@ -70,6 +70,7 @@ impl<'ctx> Codegen<'ctx> {
             owned_closure_drop_fns: vec![HashMap::new()],
             owned_native_vars: vec![HashMap::new()],
             optional_chain_depth: 0,
+            for_index_hint: None,
             pending_owned_native_results: Vec::new(),
             pending_owned_native_guard: Vec::new(),
             pending_conditionally_owned_results: Vec::new(),
@@ -2186,7 +2187,13 @@ impl<'ctx> Codegen<'ctx> {
                 return !inner.is_copy() && self.async_owned_value_supported(&inner);
             }
         }
-        let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
+        let ExprKind::MethodCall {
+            object,
+            method,
+            args,
+            ..
+        } = expression.kind()
+        else {
             return false;
         };
         if owned_string_frame_method(method)
@@ -2194,6 +2201,9 @@ impl<'ctx> Codegen<'ctx> {
                 .expr_type_hint(object)
                 .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::Str))
         {
+            return true;
+        }
+        if self.numeric_to_string_allocates(object, method, args) {
             return true;
         }
         // A native crypto namespace call (`jwt.sign(...)`,
@@ -2205,6 +2215,41 @@ impl<'ctx> Codegen<'ctx> {
         // or output-param path.
         self.crypto_call_target(object, method)
             .is_some_and(tyrus_core::crypto::method_returns_owned_string)
+    }
+
+    /// Whether `object.method(args)` is a number rendering itself to a string,
+    /// which always builds a fresh buffer.
+    ///
+    /// This is the one ownership proof the async side cannot borrow from the
+    /// synchronous side. Inside an `async` function
+    /// `record_owned_native_result_with` returns without registering anything —
+    /// the frame reconstructs every release from the *shape* of the initializer
+    /// instead — so an allocation whose shape no predicate recognizes is never
+    /// freed at all. `x.toString()` on an integer or a float was exactly that:
+    /// `owned_string_frame_method` covers the string-instance methods and asks
+    /// for a `Str` receiver, so a numeric one fell straight through, and
+    /// `"tag" + n.toString()` in an `async` loop leaked one buffer per
+    /// iteration.
+    ///
+    /// Both sides now ask this same question, which is what keeps them from
+    /// drifting again: the synchronous registration in `emit_method_call` is
+    /// gated on it too, so a shape that registers ownership there is a shape
+    /// the frame knows how to release here.
+    pub(super) fn numeric_to_string_allocates(
+        &self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> bool {
+        if method != "toString" || !args.is_empty() {
+            return false;
+        }
+        // A `string` receiver renders to an alias of its own buffer and a
+        // `boolean` to a static `"true"`/`"false"`; neither allocates.
+        self.expr_type_hint(object).is_some_and(|ty| {
+            let scalar = transparent_codegen_type(&ty);
+            is_integer_type(scalar) || is_float_type(scalar)
+        })
     }
 
     pub(super) fn owned_user_function_call(&self, expression: &Expr) -> bool {
@@ -14564,11 +14609,29 @@ impl<'ctx> Codegen<'ctx> {
                         transparent_codegen_type(&resolved),
                         Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit")
                     );
-                    let local_storage = if channel_endpoint
+                    // A borrow owns nothing, so the frame stores its bytes and
+                    // releases none of them. This arm comes first for that
+                    // reason: `transparent_codegen_type` looks straight through
+                    // the `&`, so without it a `&string` initialized from an
+                    // owned call would be classified `OwnedString` and the frame
+                    // would free a buffer belonging to the value it borrowed.
+                    //
+                    // Keeping the bytes in the frame at all is only sound
+                    // because the borrow checker refuses to let a
+                    // reference-typed local be live at an `await`
+                    // (`validate_no_borrow_across_await`, `borrow_checker.rs`):
+                    // the slot is written and read inside a single poll, never
+                    // carried across a suspension the referent might not
+                    // survive.
+                    let borrowed_local = matches!(resolved, Type::Ref(_) | Type::MutRef(_));
+                    let local_storage = if borrowed_local {
+                        AsyncLocalStorage::None
+                    } else if channel_endpoint
                         || value.as_ref().is_some_and(|value| {
                             first_await_expression(value).is_some()
                                 && self.async_owned_value_supported(&resolved)
-                        }) {
+                        })
+                    {
                         AsyncLocalStorage::OwnedValue
                     } else if matches!(transparent_codegen_type(&resolved), Type::Str) {
                         if *mutable {
@@ -14651,6 +14714,7 @@ impl<'ctx> Codegen<'ctx> {
                             self.async_copy_object_expression(&resolved, value)
                         });
                     if !resolved.is_copy()
+                        && !borrowed_local
                         && !promise_handle
                         && !channel_endpoint
                         && !supported_string

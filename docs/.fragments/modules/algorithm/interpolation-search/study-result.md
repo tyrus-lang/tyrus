@@ -10,7 +10,7 @@ import { InterpolationSearchInfo, interpolationSearchInfo } from "tyrus:algorith
 const info: InterpolationSearchInfo = interpolationSearchInfo([1, 2, 4, 7, 9], 4);
 print(info.values); // [1, 2, 4, 7, 9]
 print(info.index ?? 99); // 2
-print(info.comparisonCount); // 1
-print(info.probeCount); // 1
-print(info.estimatedPositions); // [1]
+print(info.comparisonCount); // 2
+print(info.probeCount); // 2
+print(info.estimatedPositions); // [1, 2]
 ```
