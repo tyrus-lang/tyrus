@@ -12245,3 +12245,33 @@ fn a_literal_of_static_strings_in_an_object_still_frees_only_once() {
         "expected exactly one deep release of the static literal:\n{ir}"
     );
 }
+
+#[test]
+fn an_owned_temporary_in_an_await_free_async_statement_is_released() {
+    // Inside an `async` function `record_owned_native_result` used to be a
+    // no-op for every statement, so a temporary consumed by a borrowing
+    // operation had nobody to release it: the frame never took it, and the
+    // statement-end sweep that releases exactly this synchronously was off.
+    //
+    // The blanket rule only ever protected a value moved into the heap frame
+    // across a suspension. This statement contains no `await`, so it is emitted
+    // as straight-line code in a single state-machine block and the sweep
+    // dominates the concatenation it allocated.
+    //
+    // `tests/leaks/clean/async-owned-temporary-never-bound.tyr` asserts that
+    // this and its four sibling shapes actually reach zero bytes.
+    let ir = compile_to_ir(
+        r#"
+        export async function main(): Promise<void> {
+            const base: string = "payload";
+            const total: usize = (base + "!").length;
+            console.log(total);
+        }
+        "#,
+        "async-owned-temporary-never-bound",
+    );
+    assert!(
+        ir.contains("@tyrus_string_release_buffer"),
+        "expected the discarded concatenation to be released:\n{ir}"
+    );
+}

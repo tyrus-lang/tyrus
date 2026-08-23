@@ -307,6 +307,20 @@ pub struct Codegen<'ctx> {
     return_types: Vec<Type>,
     /// Result Promise for the currently emitted async poll function.
     async_results: Vec<PointerValue<'ctx>>,
+    /// Nesting depth of `await`-free statements currently being emitted inside
+    /// an async function.
+    ///
+    /// Inside an async function `record_owned_native_result` is otherwise a
+    /// no-op, because a value *moved* into the heap frame must not also be
+    /// freed at its source. The cost of that blanket rule was that an owned
+    /// temporary which never becomes a binding — `(base + "x").length`,
+    /// `take(a + b)`, `(maybe ?? "").length` — had nobody to release it, and
+    /// leaked once per evaluation. A statement with no `await` anywhere in it,
+    /// including its nested blocks, is emitted as straight-line code within a
+    /// single state-machine block, so the statement-end sweep dominates every
+    /// value the statement produced and the ordinary synchronous bookkeeping
+    /// applies unchanged. A statement that does suspend keeps the blanket rule.
+    async_temporaries_tracked: usize,
     /// Heap-frame slots reserved for locals that cross an async suspension.
     async_frame_slots: Vec<HashMap<String, (PointerValue<'ctx>, Type)>>,
     /// Ownership bits paired with mutable string locals stored in async frames.

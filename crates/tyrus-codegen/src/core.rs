@@ -102,6 +102,7 @@ impl<'ctx> Codegen<'ctx> {
             type_substitutions: Vec::new(),
             return_types: Vec::new(),
             async_results: Vec::new(),
+            async_temporaries_tracked: 0,
             async_frame_slots: Vec::new(),
             async_frame_string_ownership: Vec::new(),
             async_frame_tracked_copy_arrays: Vec::new(),
@@ -1504,7 +1505,9 @@ impl<'ctx> Codegen<'ctx> {
         ty: Type,
         plan: ReleasePlan,
     ) {
-        if !self.async_results.is_empty() || self.optional_chain_depth > 0 {
+        if (!self.async_results.is_empty() && self.async_temporaries_tracked == 0)
+            || self.optional_chain_depth > 0
+        {
             return;
         }
         self.pending_owned_native_results.push((value, ty, plan));
@@ -1564,11 +1567,21 @@ impl<'ctx> Codegen<'ctx> {
         else {
             return;
         };
+        // The entry leaves the pending list either way: this value now belongs
+        // to a binding, and the statement-end sweep must not free it. Only
+        // where it goes differs. Synchronously it becomes an `owned_native_vars`
+        // entry, so scope exit releases it — the plan travels with the binding,
+        // since scope cleanup looks the value up by name and reads its declared
+        // type, which cannot say whether the parts were allocated. Inside an
+        // async function the heap frame's own drop glue already owns the slot,
+        // so the registration is simply dropped.
+        //
+        // Leaving it pending in the async case was a use-after-free waiting for
+        // `async_temporaries_tracked` to start recording anything at all: the
+        // frame freed the array at scope exit and the sweep freed it again at
+        // the end of the very statement that declared it.
+        let (_, _, plan) = self.pending_owned_native_results.remove(index);
         if self.async_results.is_empty() {
-            // The plan travels with the binding: scope cleanup looks the value
-            // up by name and reads its declared type, which cannot say whether
-            // the parts were allocated.
-            let (_, _, plan) = self.pending_owned_native_results.remove(index);
             if let Some(scope) = self.owned_native_vars.last_mut() {
                 scope.insert(name.to_string(), plan);
             }
@@ -1608,8 +1621,10 @@ impl<'ctx> Codegen<'ctx> {
         else {
             return;
         };
+        // Mirrors `transfer_owned_native_result`: the pending entry goes in
+        // both cases, and only an async frame keeps the release to itself.
+        let (_, _, bit) = self.pending_conditionally_owned_results.remove(index);
         if self.async_results.is_empty() {
-            let (_, _, bit) = self.pending_conditionally_owned_results.remove(index);
             if let Some(scope) = self.conditionally_owned_vars.last_mut() {
                 scope.insert(name.to_string(), bit);
             }
@@ -19444,7 +19459,7 @@ fn first_await_in_simple_async_statement(statement: &Stmt) -> Option<&Expr> {
 /// to route a `finally` body that contains an `await` to the suspending path
 /// instead of the inline one. Awaits inside nested arrow functions do not count,
 /// because `first_await_expression` stops at function boundaries.
-fn first_await_in_block(body: &[Stmt]) -> Option<&Expr> {
+pub(crate) fn first_await_in_block(body: &[Stmt]) -> Option<&Expr> {
     let mut statements = Vec::new();
     collect_nested_async_block(body, &mut statements);
     statements

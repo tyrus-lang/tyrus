@@ -14,7 +14,6 @@ const first: i32? = findFirst(numbers, n => n > 3);
 
 console.log(first ?? -1); // 4
 
-// Optional chaining through nested access
 interface Company {
     ceo?: User;
 }
@@ -22,5 +21,5 @@ interface Company {
 const company: Company = {};
 const ceoName: string? = company.ceo?.name;
 
-console.log(ceoName ?? "no CEO"); // "no CEO"
+console.log(ceoName ?? "no CEO"); // no CEO
 ```

@@ -5301,3 +5301,44 @@ export async function main(): Promise<void> {
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "24\n");
 }
+
+#[test]
+fn an_async_loop_rebinding_an_owned_array_frees_it_exactly_once() {
+    // The other half of re-enabling temporary tracking inside async functions.
+    // `transfer_owned_native_result` located the pending entry of a value being
+    // bound to a name and then, inside an async function, returned without
+    // removing it — harmless only while nothing was ever recorded. With
+    // recording on for `await`-free statements it became a use-after-free: the
+    // heap frame's drop glue released `numbers` at scope exit and the
+    // statement-end sweep released it again at the end of the declaration that
+    // introduced it, every iteration.
+    //
+    // The array is redeclared each iteration so a stale free is read back by
+    // the next one rather than only at exit.
+    let project = AsyncProject::new(
+        r#"export async function main(): Promise<void> {
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 4; i += 1) {
+        const numbers: i32[] = [1, 2, 3];
+        total += numbers.concat([4]).length + numbers.length;
+    }
+    console.log(total);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "28\n");
+}

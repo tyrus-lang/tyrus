@@ -24,11 +24,41 @@ struct DiscriminantNarrowing {
 }
 
 impl<'ctx> Codegen<'ctx> {
+    /// Emits one statement, marking it as a place where owned temporaries can
+    /// be tracked when it cannot suspend.
+    ///
+    /// See `async_temporaries_tracked`: inside an async function the ordinary
+    /// pending-result bookkeeping is switched off, because a value moved into
+    /// the heap frame must not also be freed at its source. That rule is only
+    /// needed for a statement whose emission is split across state-machine
+    /// blocks by an `await`. A statement with no `await` anywhere in it — its
+    /// own expressions and every nested block — becomes straight-line code in
+    /// one block, so the statement-end sweep dominates whatever the statement
+    /// allocated, and the synchronous rules are both sound and necessary: they
+    /// are the only thing that releases a temporary which never becomes a
+    /// binding.
+    ///
+    /// The counter is a depth rather than a flag because statements nest. An
+    /// outer `for` that suspends leaves it at zero for itself while each
+    /// await-free statement in its body still raises it for its own emission.
     pub(super) fn emit_stmt(
         &mut self,
         stmt: &Stmt,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
+        let tracked = !self.async_results.is_empty()
+            && crate::core::first_await_in_block(std::slice::from_ref(stmt)).is_none();
+        if tracked {
+            self.async_temporaries_tracked += 1;
+        }
+        let result = self.emit_stmt_kind(stmt, fn_val);
+        if tracked {
+            self.async_temporaries_tracked -= 1;
+        }
+        result
+    }
+
+    fn emit_stmt_kind(&mut self, stmt: &Stmt, fn_val: FunctionValue<'ctx>) -> Result<(), String> {
         match stmt.kind() {
             StmtKind::VarDecl {
                 mutable,
@@ -595,6 +625,13 @@ impl<'ctx> Codegen<'ctx> {
                             "error: assignment to mutable async string local `{name}` requires a value with known ownership"
                         ));
                     };
+                    // The frame slot takes this value over: its ownership
+                    // bit (or mode) now decides the single release, at scope
+                    // exit. Dropping the pending registration is what keeps the
+                    // statement-end sweep from releasing it a second time, the
+                    // same discipline the `mutable_string_ownership` branch
+                    // below has always applied on the synchronous side.
+                    self.forget_owned_native_result(val);
                     self.replace_async_string_local(
                         fn_val,
                         name,
@@ -609,6 +646,13 @@ impl<'ctx> Codegen<'ctx> {
                             "error: assignment to mutable async array local `{name}` requires a fresh owned buffer"
                         ));
                     }
+                    // The frame slot takes this value over: its ownership
+                    // bit (or mode) now decides the single release, at scope
+                    // exit. Dropping the pending registration is what keeps the
+                    // statement-end sweep from releasing it a second time, the
+                    // same discipline the `mutable_string_ownership` branch
+                    // below has always applied on the synchronous side.
+                    self.forget_owned_native_result(val);
                     self.replace_async_copy_array_local(fn_val, name, ptr, val.into_struct_value());
                 } else if let Some(ownership) = string_array_ownership {
                     let new_mode = self.async_string_array_ownership_mode(value).ok_or_else(|| {
@@ -616,6 +660,13 @@ impl<'ctx> Codegen<'ctx> {
                             "error: assignment to mutable async string-array local `{name}` requires known element ownership"
                         )
                     })?;
+                    // The frame slot takes this value over: its ownership
+                    // bit (or mode) now decides the single release, at scope
+                    // exit. Dropping the pending registration is what keeps the
+                    // statement-end sweep from releasing it a second time, the
+                    // same discipline the `mutable_string_ownership` branch
+                    // below has always applied on the synchronous side.
+                    self.forget_owned_native_result(val);
                     self.replace_async_string_array_local(
                         fn_val,
                         name,
