@@ -17620,18 +17620,20 @@ impl<'ctx> Codegen<'ctx> {
             // it: the frame clones the box and releases the clone, leaving the
             // original with no owner. Eight bytes per receive.
             //
-            // Restricted to a `Copy` payload, where the box is the whole
-            // allocation and freeing it releases everything. A payload that
-            // owns memory of its own would need that released first, and
-            // proving which side owns it after a hand-off through the channel
-            // is a separate question this does not answer.
-            Type::Optional(inner)
-                if inner.is_copy() && self.owned_channel_receive_expression(expression) =>
-            {
-                let free = self.declare_libc_fn("free", &[pointer.into()], None);
-                self.builder
-                    .build_call(free, &[value.into_pointer_value().into()], "")
-                    .unwrap();
+            // Released through the ordinary drop glue rather than a bare
+            // `free`, so a payload that owns memory has that released too and a
+            // `Copy` one still costs nothing: the glue loads the box, drops the
+            // value inside under its own type, then frees the box.
+            //
+            // Balanced because this runs only *after* the destination has been
+            // cloned — that is what this function is for — and cloning a
+            // `string` shares its buffer, taking a reference of its own. The
+            // source's reference is then this one's to drop. A payload that
+            // owns nothing (a literal over `.rodata`, any number) makes the
+            // inner release a no-op through the same ownership bit that already
+            // decides it everywhere else.
+            Type::Optional(_) if self.owned_channel_receive_expression(expression) => {
+                self.emit_owned_native_value_free(value, &ty);
             }
             Type::Optional(inner)
                 if !matches!(

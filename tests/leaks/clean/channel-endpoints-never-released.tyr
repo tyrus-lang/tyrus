@@ -33,6 +33,11 @@
 // fired — and the leak stayed byte-for-byte identical, because in an `async`
 // function that redistribution path is inert by construction. It was reverted
 // rather than kept as a no-op that reads like a fix.
+// A `string` payload is covered too: the message box the sender allocated is
+// released through the ordinary drop glue, so the text inside goes with it.
+// Narrowing rather than `??` on purpose — `??` has its own, unrelated leak,
+// recorded in `known/optional-coalesce-of-a-string.tyr`, and using it here
+// would measure that instead of this.
 import { channel } from "tyrus:tasks";
 
 export async function main(): Promise<void> {
@@ -43,7 +48,15 @@ export async function main(): Promise<void> {
         const drained = rx.tryRecv();
         total += (drained ?? 0) + (accepted ? 1 : 0);
         rx.close();
+
+        const [wtx, wrx] = channel<string>(1);
+        wtx.trySend("payload");
+        const text = wrx.tryRecv();
+        if (text) {
+            total += text.length as u64;
+        }
+        wrx.close();
     }
     console.log(total);
-    console.log("assert:", 400);
+    console.log("assert:", 1800);
 }

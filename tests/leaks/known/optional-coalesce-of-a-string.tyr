@@ -1,0 +1,35 @@
+// `maybe ?? fallback` on a `string?` leaks the value it produces: 15 bytes per
+// evaluation for a seven-character payload, once per iteration, forever.
+//
+// It has nothing to do with where the optional came from. This was found while
+// closing `channel-endpoints-never-released` and was misattributed to the
+// channel for a while, because the arithmetic matched exactly — the same 15
+// bytes per message. Removing the `??` from that program and narrowing with
+// `if (drained)` instead drops it to zero, and reproducing it with a plain
+// `const maybe: string? = "payload";` and no channel at all leaks the identical
+// amount. The channel is clean; the coalesce is not.
+//
+// What the IR shows: `emit_null_coalesce` shares the payload out of the box to
+// produce its result (`tyrus_string_share`), which for a value over `.rodata`
+// is a real allocation rather than a refcount bump — a static string has no
+// header to count. Nothing releases that result. The present branch and the
+// fallback branch merge into a phi, and the ownership of what comes out of that
+// phi depends on which side ran, which is exactly the shape `emit_optional_box`
+// documents as having defeated two earlier attempts at registration: a release
+// recorded before the merge does not dominate a later free of it.
+//
+// A fix needs the phi's own ownership answered at run time — the pattern
+// `mutable_string_ownership` already uses for a `let` string reassigned in a
+// loop, and `tyrus.return.owned` uses across a call boundary — rather than a
+// static plan chosen on one side of a branch. Registering either branch's value
+// directly is what must not be done: the fallback here is a literal, and freeing
+// it corrupts `.rodata`.
+export async function main(): Promise<void> {
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const maybe: string? = "payload";
+        total += (maybe ?? "").length;
+    }
+    console.log(total);
+    console.log("assert:", 1400);
+}
