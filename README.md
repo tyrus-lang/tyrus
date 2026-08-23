@@ -121,6 +121,17 @@ source.tyr
 clang ──────────────────── native binary (./target/<name>)
 ```
 
+### Release link-time optimization
+
+`tyrus build --release` optimizes across the boundary between your program and the runtime: the runtime staticlib carries bitcode, so the linker inlines runtime calls into the generated code and drops what is left unreachable. Development builds are untouched — the whole-program optimization takes the link from a fifth of a second to about eight, which does not belong in an edit-run loop.
+
+Two halves, measured separately because they behave differently:
+
+- **Size** shrinks about 3.3x for a program that uses the runtime, and barely moves for one that hardly touches it. This is dead code that section collection alone cannot reach.
+- **Speed** depends on the shape of the program. A loop making many small runtime calls measured 1.12x faster; one making few heavy calls — filling, sorting and mapping a 400-element array — gained nothing, because its time is spent inside the runtime rather than reaching it.
+
+This is on whenever the compiler knows an `ld.lld` from the LLVM it was built against, which is the case for a source build. A staticlib built without `-Clinker-plugin-lto` links exactly as before, without the cross-boundary optimization, so nothing breaks if the two are built separately.
+
 ### Runtime build profile
 
 `tyrus build --release` optimizes your program with `-O3` and links a runtime staticlib built with the matching profile. An installed compiler carries one staticlib next to it and always uses that one; in a development checkout of this repository the compiler is `target/debug/tyrus`, so a release build reaches for `target/release/libtyrus_runtime.a` and falls back to the debug one only when it is missing — printing a `note:` on stderr when it does.

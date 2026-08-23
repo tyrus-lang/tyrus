@@ -186,8 +186,19 @@ fn record_toolchain_clang() {
     let Ok(prefix) = std::env::var("LLVM_SYS_221_PREFIX") else {
         return;
     };
-    let clang = std::path::PathBuf::from(prefix).join("bin").join("clang");
+    let bin = std::path::PathBuf::from(prefix).join("bin");
+    let clang = bin.join("clang");
     if clang.is_file() {
         println!("cargo:rustc-env=TYRUS_TOOLCHAIN_CLANG={}", clang.display());
+    }
+    // `ld.lld` from the same toolchain, which is what makes link-time
+    // optimization across the generated code and the runtime possible: it reads
+    // the bitcode the runtime staticlib carries natively, where the system
+    // linker would need a plugin. Recorded rather than searched for the same
+    // reason as `clang` — a release tarball puts it under its own prefix, and
+    // it is deliberately not on `PATH`.
+    let lld = bin.join("ld.lld");
+    if lld.is_file() {
+        println!("cargo:rustc-env=TYRUS_TOOLCHAIN_LLD={}", lld.display());
     }
 }

@@ -29,7 +29,18 @@ if [ "${test_status}" -ne 0 ]; then
 fi
 
 echo "==> Building in release mode"
-cargo build --release --package tyrus --package tyrus-runtime
+# `-Clinker-plugin-lto` makes the runtime staticlib carry bitcode instead of
+# object code, which is what lets a `tyrus build --release` optimize across the
+# boundary between the generated program and the runtime. It is applied here
+# rather than in a profile because `lto` in Cargo is a whole-profile setting and
+# this must reach only the runtime.
+#
+# Safe to skip: a staticlib without it links exactly as before, just without the
+# cross-boundary optimization. It is the reverse pairing that would not work — a
+# bitcode staticlib needs a linker that reads bitcode, which is why the compiler
+# only passes `-flto` when it knows an `ld.lld` from its own toolchain.
+RUSTFLAGS="${RUSTFLAGS:-} -Clinker-plugin-lto" \
+    cargo build --release --package tyrus --package tyrus-runtime
 
 echo "==> Updating ${destination}"
 mkdir -p "${install_dir}"

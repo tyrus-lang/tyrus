@@ -1198,6 +1198,7 @@ fn cmd_build(
             if optimized {
                 clang_command.args(["-O3", "-DNDEBUG"]);
                 compile::configure_release_debug_stripping(&mut clang_command);
+                compile::configure_release_link_time_optimization(&mut clang_command);
             } else {
                 clang_command.arg("-O0");
             }

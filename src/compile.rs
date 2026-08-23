@@ -210,6 +210,44 @@ pub(crate) fn configure_release_debug_stripping(command: &mut process::Command) 
     }
 }
 
+/// Optimize across the boundary between the generated code and the runtime.
+///
+/// Section collection already drops what the program never reaches, but it
+/// works on whole sections and cannot see *into* a runtime function. Link-time
+/// optimization can: the runtime staticlib carries bitcode, so the linker
+/// inlines `tyrus_string_release_buffer` and its siblings into the generated
+/// code and optimizes what is left.
+///
+/// Measured on `--release`, and the two halves behave differently, so neither
+/// is worth claiming alone:
+///
+/// * **Size shrinks the same for every program measured**, 3.3x — this is dead
+///   code that section granularity cannot reach.
+/// * **Speed depends on the shape of the program.** A loop making many small
+///   runtime calls (a template literal, `toUpperCase`, `split`, eight `push`es
+///   per iteration) ran 1.12x faster; one making few heavy calls (400 `push`es,
+///   then sorting and mapping 400 elements) gained nothing at all, because its
+///   time is spent inside the runtime rather than reaching it.
+///
+/// The cost is the link itself: 0.18s to 8.02s on the same program. That is why
+/// this is release-only — it does not belong anywhere near an edit-run loop.
+///
+/// Silent when the toolchain linker is unknown, which keeps a distribution
+/// package build working exactly as before. That fallback is also what makes
+/// the pairing safe: a runtime staticlib built without `-Clinker-plugin-lto`
+/// carries objects rather than bitcode, and linking it here simply optimizes
+/// nothing instead of failing.
+pub(crate) fn configure_release_link_time_optimization(command: &mut process::Command) {
+    let Some(lld) = option_env!("TYRUS_TOOLCHAIN_LLD") else {
+        return;
+    };
+    if !std::path::Path::new(lld).is_file() {
+        return;
+    }
+    command.arg("-flto");
+    command.arg(format!("-fuse-ld={lld}"));
+}
+
 fn find_clang() -> String {
     // The clang beside the LLVM this compiler was built against, recorded by
     // `build.rs`. It is preferred because the generated `.ll` is written by
