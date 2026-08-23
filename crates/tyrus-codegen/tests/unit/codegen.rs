@@ -12275,3 +12275,36 @@ fn an_owned_temporary_in_an_await_free_async_statement_is_released() {
         "expected the discarded concatenation to be released:\n{ir}"
     );
 }
+
+#[test]
+fn a_move_hands_the_release_to_the_destination_binding() {
+    // `let xs = src;` copies the array header and shares the buffer, so exactly
+    // one of the two names may release it. The release used to stay with the
+    // source, which is invisible until one of them reallocates: `push` frees the
+    // old buffer, `xs` gets a new one, and scope exit then frees `src`'s stale
+    // pointer. ASan reported that as a double free, and the checker's `E0382`
+    // guarantees `src` is never read again, so the destination is the only
+    // sound survivor.
+    //
+    // `tests/leaks/clean/array-moved-into-a-mutable-binding.tyr` asserts the
+    // same thing by measurement, across `i32[]`, `string[]` and a global source.
+    let ir = compile_to_ir(
+        r#"
+        const main = (): void => {
+            const src: i32[] = [2, 3, 5];
+            let xs: i32[] = src;
+            xs.push(9);
+            console.log(xs.length);
+        };
+        "#,
+        "array-move-release-transfer",
+    );
+    assert!(
+        ir.contains("drop.copy.array = load { ptr, i64, i64 }, ptr %xs"),
+        "expected the destination binding to own the release:\n{ir}"
+    );
+    assert!(
+        !ir.contains("drop.copy.array = load { ptr, i64, i64 }, ptr %src"),
+        "expected the moved-from source to release nothing:\n{ir}"
+    );
+}

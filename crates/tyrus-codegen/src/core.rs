@@ -1682,6 +1682,55 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Hands the release of `source` over to `name`, for a move that copied a
+    /// header and shared the buffer underneath it.
+    ///
+    /// Only one of the two names may release that buffer, and after a move the
+    /// checker rejects every later use of `source` (`E0382`), so the survivor
+    /// has to be the destination — the source's pointer can go stale the moment
+    /// the destination reallocates.
+    ///
+    /// Silent when `source` owns nothing: a borrowed parameter and a `Copy`
+    /// binding both reach here and neither has a release to give away.
+    pub(super) fn transfer_owned_binding(&mut self, source: &str, name: &str) {
+        if !self.async_results.is_empty() {
+            return;
+        }
+        let Some(scope_index) = (0..self.vars.len())
+            .rev()
+            .find(|index| self.vars[*index].contains_key(source))
+        else {
+            return;
+        };
+        // A binding's release lives in exactly one of four registries,
+        // depending on how its ownership is described: a static plan, a runtime
+        // mode byte for a `string[]`, a runtime bit for a `string`, or a
+        // conditional bit from a call. Whichever holds `source`, the entry moves
+        // to `name` unchanged — for the two runtime forms that means sharing the
+        // very slot the source read, since the slot is what answers "release
+        // what?" and the answer does not change by being renamed.
+        if let Some(plan) = self.owned_native_vars[scope_index].remove(source) {
+            if let Some(scope) = self.owned_native_vars.last_mut() {
+                scope.insert(name.to_string(), plan);
+            }
+        }
+        if let Some(mode_slot) = self.string_array_ownership[scope_index].remove(source) {
+            if let Some(scope) = self.string_array_ownership.last_mut() {
+                scope.insert(name.to_string(), mode_slot);
+            }
+        }
+        if let Some(bit_slot) = self.mutable_string_ownership[scope_index].remove(source) {
+            if let Some(scope) = self.mutable_string_ownership.last_mut() {
+                scope.insert(name.to_string(), bit_slot);
+            }
+        }
+        if let Some(bit) = self.conditionally_owned_vars[scope_index].remove(source) {
+            if let Some(scope) = self.conditionally_owned_vars.last_mut() {
+                scope.insert(name.to_string(), bit);
+            }
+        }
+    }
+
     pub(super) fn dispose_owned_native_binding(&mut self, name: &str) {
         let Some(scope_index) = (0..self.vars.len())
             .rev()

@@ -358,6 +358,25 @@ impl<'ctx> Codegen<'ctx> {
                         self.mark_owned_synchronous_value(name);
                     } else {
                         self.builder.build_store(alloca, val).unwrap();
+                        // A bare identifier initializer on this path is a move:
+                        // the header is copied and the buffer is not, so exactly
+                        // one of the two names may release it. The release used
+                        // to stay with the source, which is only harmless while
+                        // both names keep pointing at the same block. A `push`
+                        // that reallocates breaks that: the source's pointer is
+                        // freed by `realloc`, the destination gets a new one,
+                        // and scope exit frees the source's stale pointer while
+                        // the destination's buffer leaks. ASan reports it as a
+                        // double free, and it reproduced identically for a
+                        // `const` local and for a `const` global.
+                        //
+                        // Restricted to this branch on purpose: the two above
+                        // clone into the destination rather than move, so there
+                        // the source still owns its own copy and must keep its
+                        // release.
+                        if let ExprKind::Ident(source) = value.kind() {
+                            self.transfer_owned_binding(source, name);
+                        }
                     }
                     if !nested_owned {
                         self.transfer_owned_native_result(name, val);
