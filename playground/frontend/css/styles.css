@@ -68,7 +68,7 @@ header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 0 1rem;
+    padding: 0.2rem 2rem;
     background: var(--bg-secondary);
     border-bottom: 1px solid var(--border);
 }
@@ -78,11 +78,11 @@ header h1 {
     font-weight: 600;
     display: flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 1rem;
 }
 
 header h1 img {
-    height: 40px;
+    height: 64px;
     width: auto;
 }
 
@@ -97,7 +97,7 @@ header h1 img {
 
 .controls {
     display: flex;
-    gap: 0.5rem;
+    gap: 1.5rem;
     align-items: center;
 }
 
@@ -113,11 +113,24 @@ header h1 img {
 }
 
 .controls select {
+    appearance: none;
+    padding-right: 1.6rem;
     cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2390908a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.55rem center;
+}
+
+#share-btn {
+    min-width: 7.5rem;
+}
+
+[data-theme="light"] .controls select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2375715e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 .controls select:hover {
-    background: var(--bg-tertiary);
+    background-color: var(--bg-tertiary);
     color: var(--text-primary);
     box-shadow: none;
     transform: none;
@@ -213,6 +226,7 @@ main {
     flex-shrink: 0;
     position: relative;
     transition: background 0.15s;
+    touch-action: none;
 }
 
 #resize-handle:hover,
@@ -294,6 +308,15 @@ main {
     color: var(--text-secondary);
     display: flex;
     justify-content: space-between;
+}
+
+.footer-link {
+    color: var(--text-secondary);
+    text-decoration: none;
+}
+
+.footer-link:hover {
+    color: var(--text-primary);
 }
 
 .status-bar .status {
@@ -401,7 +424,6 @@ main {
     font-size: 0.9rem;
 }
 
-/* Responsive */
 @media (max-width: 768px) {
     main {
         flex-direction: column;
@@ -423,7 +445,6 @@ main {
     #output-container {
         border-left: none;
         border-top: 1px solid var(--border);
-        max-height: 40vh;
     }
 
     header {
@@ -432,7 +453,19 @@ main {
     }
 
     .controls {
-        width: 100%;
-        justify-content: flex-end;
+        width: 95%;
+        justify-content: space-between;
+        gap: 0.5rem;
+    }
+
+    .controls select,
+    .controls button {
+        padding: 0.35rem 0.55rem;
+        font-size: 0.8rem;
+        min-width: 0;
+    }
+
+    #share-btn {
+        min-width: 0;
     }
 }

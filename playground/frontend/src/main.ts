@@ -332,6 +332,8 @@ function setStatus(text: string, state: string): void {
     el.className = 'status' + (state ? ' ' + state : '');
 }
 
+const isColumnLayout = (): boolean => window.matchMedia('(max-width: 768px)').matches;
+
 function initResizeHandle(): void {
     const handle = $('resize-handle');
     const main = document.querySelector<HTMLElement>('main');
@@ -341,42 +343,67 @@ function initResizeHandle(): void {
 
     if (!main) return;
 
-    handle.addEventListener('mousedown', (e) => {
+
+    handle.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         dragging = true;
         handle.classList.add('active');
-        document.body.style.cursor = 'col-resize';
+        document.body.style.cursor = isColumnLayout() ? 'row-resize' : 'col-resize';
         document.body.style.userSelect = 'none';
     });
 
-    document.addEventListener('mousemove', (e) => {
+    document.addEventListener('pointermove', (e) => {
         if (!dragging) return;
         const rect = main.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const total = rect.width;
-        const handleW = handle.offsetWidth;
-        const minEditor = 200;
-        const minOutput = 250;
-        const maxEditor = total - minOutput - handleW;
 
-        const editorW = Math.max(minEditor, Math.min(maxEditor, x));
-        const outputW = total - editorW - handleW;
+        if (isColumnLayout()) {
+            const total = rect.height;
+            const handleH = handle.offsetHeight;
+            const minEditor = Math.round(total * 0.2);
+            const minOutput = Math.round(total * 0.15);
+            const maxEditor = total - minOutput - handleH;
 
-        editorContainer.style.flex = 'none';
-        editorContainer.style.width = editorW + 'px';
-        outputContainer.style.flex = 'none';
-        outputContainer.style.width = outputW + 'px';
+            const editorH = Math.max(minEditor, Math.min(maxEditor, e.clientY - rect.top));
+            const outputH = total - editorH - handleH;
+
+            editorContainer.style.flex = 'none';
+            editorContainer.style.height = editorH + 'px';
+            editorContainer.style.width = '';
+            outputContainer.style.flex = 'none';
+            outputContainer.style.height = outputH + 'px';
+            outputContainer.style.width = '';
+        } else {
+            const x = e.clientX - rect.left;
+            const total = rect.width;
+            const handleW = handle.offsetWidth;
+            const minEditor = 200;
+            const minOutput = 250;
+            const maxEditor = total - minOutput - handleW;
+
+            const editorW = Math.max(minEditor, Math.min(maxEditor, x));
+            const outputW = total - editorW - handleW;
+
+            editorContainer.style.flex = 'none';
+            editorContainer.style.width = editorW + 'px';
+            editorContainer.style.height = '';
+            outputContainer.style.flex = 'none';
+            outputContainer.style.width = outputW + 'px';
+            outputContainer.style.height = '';
+        }
 
         if (editor) editor.layout();
     });
 
-    document.addEventListener('mouseup', () => {
+    const endDrag = (): void => {
         if (!dragging) return;
         dragging = false;
         handle.classList.remove('active');
         document.body.style.cursor = '';
         document.body.style.userSelect = '';
-    });
+    };
+
+    document.addEventListener('pointerup', endDrag);
+    document.addEventListener('pointercancel', endDrag);
 }
 
 if (document.readyState === 'loading') {
