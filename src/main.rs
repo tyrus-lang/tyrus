@@ -1197,6 +1197,7 @@ fn cmd_build(
             clang_command.arg(&ll_path);
             if optimized {
                 clang_command.args(["-O3", "-DNDEBUG"]);
+                compile::configure_release_debug_stripping(&mut clang_command);
             } else {
                 clang_command.arg("-O0");
             }
@@ -1206,6 +1207,7 @@ fn cmd_build(
                 clang_command.args(["-lpthread", "-ldl", "-lrt", "-lutil"]);
             }
             compile::configure_sanitizer_linking(&mut clang_command);
+            compile::configure_dead_code_stripping(&mut clang_command);
             let binary_arg = binary_path.to_string_lossy().to_string();
             let status = clang_command
                 .args(["-o", &binary_arg])
