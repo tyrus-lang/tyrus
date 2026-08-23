@@ -108,7 +108,7 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| error.to_string())?
                 .into_struct_value();
         }
-        let slot = self.builder.build_alloca(llvm_array_type, name).unwrap();
+        let slot = self.entry_alloca(llvm_array_type, name).unwrap();
         self.builder.build_store(slot, value).unwrap();
         Ok(ArrayView {
             slot,
@@ -149,8 +149,7 @@ impl<'ctx> Codegen<'ctx> {
         } else {
             let value = self.emit_expr(object)?;
             let slot = self
-                .builder
-                .build_alloca(llvm_array_type, "functional_array_receiver")
+                .entry_alloca(llvm_array_type, "functional_array_receiver")
                 .unwrap();
             self.builder.build_store(slot, value).unwrap();
             slot
@@ -371,7 +370,12 @@ impl<'ctx> Codegen<'ctx> {
         name: &str,
     ) -> (PointerValue<'ctx>, BasicTypeEnum<'ctx>) {
         let array_type = self.llvm_type(&Type::Array(Box::new(element.clone())));
-        let slot = self.builder.build_alloca(array_type, name).unwrap();
+        // The slot is reserved once per call; only the zeroing belongs where the
+        // caller stands, so every iteration starts from an empty array without
+        // reserving another slot for it.
+        let slot = self
+            .entry_alloca(array_type, name)
+            .expect("a stack slot needs an enclosing function");
         self.builder
             .build_store(slot, array_type.const_zero())
             .unwrap();
@@ -482,9 +486,8 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or("internal: array method outside function")?;
         let index_type = self.context.i64_type();
         let index_slot = self
-            .builder
-            .build_alloca(index_type, &format!("{label}_index"))
-            .unwrap();
+            .entry_alloca(index_type, &format!("{label}_index"))
+            .expect("a stack slot needs an enclosing function");
         self.builder
             .build_store(index_slot, index_type.const_zero())
             .unwrap();
@@ -789,10 +792,7 @@ impl<'ctx> Codegen<'ctx> {
         // on a garbage pointer — and a leak, since the slice replaced the
         // buffer it had just allocated.
         let window_type = self.llvm_type(&output_element);
-        let window = self
-            .builder
-            .build_alloca(window_type, "windows_window")
-            .unwrap();
+        let window = self.entry_alloca(window_type, "windows_window").unwrap();
         self.emit_forward_loop(count, "array.windows", |this, index| {
             let end = this
                 .builder
@@ -882,8 +882,7 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_callback(&args[1], &available, &accumulator_type)?;
         let (output, output_type) = self.empty_array_slot(&accumulator_type, "scan_output");
         let accumulator = self
-            .builder
-            .build_alloca(self.llvm_type(&accumulator_type), "scan_accumulator")
+            .entry_alloca(self.llvm_type(&accumulator_type), "scan_accumulator")
             .unwrap();
         let initial = self.emit_expr_as(&args[0], &accumulator_type)?;
         self.builder.build_store(accumulator, initial).unwrap();
@@ -926,10 +925,7 @@ impl<'ctx> Codegen<'ctx> {
     fn emit_unique(&mut self, view: &ArrayView<'ctx>) -> Result<BasicValueEnum<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let output_type = self.llvm_type(&Type::Array(Box::new(view.element_type.clone())));
-        let output = self
-            .builder
-            .build_alloca(output_type, "unique_output")
-            .unwrap();
+        let output = self.entry_alloca(output_type, "unique_output").unwrap();
         self.builder
             .build_store(output, output_type.const_zero())
             .unwrap();
@@ -1495,8 +1491,7 @@ impl<'ctx> Codegen<'ctx> {
         let (callback, callback_params) =
             self.emit_callback(&predicate, &available, &Type::Bool)?;
         let result = self
-            .builder
-            .build_alloca(self.context.bool_type(), "predicate_result")
+            .entry_alloca(self.context.bool_type(), "predicate_result")
             .unwrap();
         self.builder
             .build_store(
@@ -1586,8 +1581,7 @@ impl<'ctx> Codegen<'ctx> {
                 let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                 let i32_type = self.context.i32_type();
                 let value_slot = self
-                    .builder
-                    .build_alloca(self.llvm_type(&view.element_type), "count_value")
+                    .entry_alloca(self.llvm_type(&view.element_type), "count_value")
                     .unwrap();
                 let value = self.emit_expr_as(arg, &view.element_type)?;
                 self.builder.build_store(value_slot, value).unwrap();
@@ -1637,7 +1631,7 @@ impl<'ctx> Codegen<'ctx> {
                 let synthetic = implicit_count_condition(&free_name, arg.clone());
                 let (callback, callback_params) =
                     self.emit_callback(&synthetic, &available, &Type::Bool)?;
-                let counter = self.builder.build_alloca(i64_type, "count_result").unwrap();
+                let counter = self.entry_alloca(i64_type, "count_result").unwrap();
                 self.builder
                     .build_store(counter, i64_type.const_zero())
                     .unwrap();
@@ -1708,10 +1702,7 @@ impl<'ctx> Codegen<'ctx> {
         } else {
             pointer.into()
         };
-        let result = self
-            .builder
-            .build_alloca(result_type, "find_result")
-            .unwrap();
+        let result = self.entry_alloca(result_type, "find_result").unwrap();
         let initial_result: BasicValueEnum<'ctx> = if return_index {
             i64_type.const_int(u64::MAX, true).into()
         } else {
@@ -1729,7 +1720,7 @@ impl<'ctx> Codegen<'ctx> {
         let body = self.context.append_basic_block(function, "find.body");
         let found = self.context.append_basic_block(function, "find.found");
         let advance = self.context.append_basic_block(function, "find.advance");
-        let index_slot = self.builder.build_alloca(i64_type, "find_index").unwrap();
+        let index_slot = self.entry_alloca(i64_type, "find_index").unwrap();
         let start = if reverse {
             self.builder
                 .build_int_sub(view.length, i64_type.const_int(1, false), "find_last_start")
@@ -1851,12 +1842,10 @@ impl<'ctx> Codegen<'ctx> {
         // each iteration, the same fix `mutable-string-reassignment-in-loop`
         // already needed for the identical reason.
         let owned_slot = self
-            .builder
-            .build_alloca(self.context.bool_type(), "reduce_accumulator_owned")
+            .entry_alloca(self.context.bool_type(), "reduce_accumulator_owned")
             .unwrap();
         let accumulator = self
-            .builder
-            .build_alloca(self.llvm_type(&accumulator_type), "reduce_accumulator")
+            .entry_alloca(self.llvm_type(&accumulator_type), "reduce_accumulator")
             .unwrap();
         let start = if let Some(initial) = args.get(1) {
             let value = self.emit_expr_as(initial, &accumulator_type)?;
@@ -1930,8 +1919,7 @@ impl<'ctx> Codegen<'ctx> {
             .get_parent()
             .unwrap();
         let index_slot = self
-            .builder
-            .build_alloca(self.context.i64_type(), "reduce_index")
+            .entry_alloca(self.context.i64_type(), "reduce_index")
             .unwrap();
         self.builder.build_store(index_slot, start).unwrap();
         let condition = self
@@ -2091,8 +2079,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let target = if copy {
             let output = self
-                .builder
-                .build_alloca(view.llvm_array_type, "sorted_output")
+                .entry_alloca(view.llvm_array_type, "sorted_output")
                 .unwrap();
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let i64_type = self.context.i64_type();
@@ -2171,26 +2158,11 @@ impl<'ctx> Codegen<'ctx> {
         let i64_type = self.context.i64_type();
         let zero = i64_type.const_zero();
         let one = i64_type.const_int(1, false);
-        let width_slot = self
-            .builder
-            .build_alloca(i64_type, "stable_sort_width")
-            .unwrap();
-        let left_slot = self
-            .builder
-            .build_alloca(i64_type, "stable_sort_left")
-            .unwrap();
-        let left_cursor = self
-            .builder
-            .build_alloca(i64_type, "stable_sort_i")
-            .unwrap();
-        let right_cursor = self
-            .builder
-            .build_alloca(i64_type, "stable_sort_j")
-            .unwrap();
-        let output_cursor = self
-            .builder
-            .build_alloca(i64_type, "stable_sort_k")
-            .unwrap();
+        let width_slot = self.entry_alloca(i64_type, "stable_sort_width").unwrap();
+        let left_slot = self.entry_alloca(i64_type, "stable_sort_left").unwrap();
+        let left_cursor = self.entry_alloca(i64_type, "stable_sort_i").unwrap();
+        let right_cursor = self.entry_alloca(i64_type, "stable_sort_j").unwrap();
+        let output_cursor = self.entry_alloca(i64_type, "stable_sort_k").unwrap();
         self.builder.build_store(width_slot, one).unwrap();
 
         let pass_condition = self
@@ -2774,8 +2746,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let target = if copy {
             let output = self
-                .builder
-                .build_alloca(view.llvm_array_type, "sorted_output")
+                .entry_alloca(view.llvm_array_type, "sorted_output")
                 .unwrap();
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let i64_type = self.context.i64_type();
@@ -2836,14 +2807,8 @@ impl<'ctx> Codegen<'ctx> {
             .get_parent()
             .unwrap();
         let i64_type = self.context.i64_type();
-        let outer_index = self
-            .builder
-            .build_alloca(i64_type, "sort_outer_index")
-            .unwrap();
-        let inner_index = self
-            .builder
-            .build_alloca(i64_type, "sort_inner_index")
-            .unwrap();
+        let outer_index = self.entry_alloca(i64_type, "sort_outer_index").unwrap();
+        let inner_index = self.entry_alloca(i64_type, "sort_inner_index").unwrap();
         self.builder
             .build_store(outer_index, i64_type.const_int(1, false))
             .unwrap();

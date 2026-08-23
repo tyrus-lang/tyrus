@@ -277,9 +277,8 @@ impl<'ctx> Codegen<'ctx> {
                 let pattern = self.emit_expr(&args[0])?.into_struct_value();
                 let array_type = self.llvm_type(&Type::Array(Box::new(Type::Str)));
                 let out_slot = self
-                    .builder
-                    .build_alloca(array_type, "regex_match_out")
-                    .unwrap();
+                    .entry_alloca(array_type, "regex_match_out")
+                    .expect("a stack slot needs an enclosing function");
                 let function = self.declare_libc_fn(
                     "tyrus_regex_exec",
                     &[str_ty, str_ty, ptr_type.into()],
@@ -524,9 +523,8 @@ impl<'ctx> Codegen<'ctx> {
                 let outer_array_type =
                     self.llvm_type(&Type::Array(Box::new(Type::Array(Box::new(Type::Str)))));
                 let out_slot = self
-                    .builder
-                    .build_alloca(outer_array_type, "match_all_out")
-                    .unwrap();
+                    .entry_alloca(outer_array_type, "match_all_out")
+                    .expect("a stack slot needs an enclosing function");
                 let function = self.declare_libc_fn(
                     "tyrus_regex_exec_all",
                     &[str_ty, str_ty, ptr_type.into()],
@@ -548,7 +546,9 @@ impl<'ctx> Codegen<'ctx> {
 
             "chars" => {
                 let array_type = self.llvm_type(&Type::Array(Box::new(Type::Char)));
-                let out_slot = self.builder.build_alloca(array_type, "chars_out").unwrap();
+                let out_slot = self
+                    .entry_alloca(array_type, "chars_out")
+                    .expect("a stack slot needs an enclosing function");
                 let function =
                     self.declare_libc_fn("tyrus_string_chars", &[str_ty, ptr_type.into()], None);
                 self.builder
@@ -563,7 +563,9 @@ impl<'ctx> Codegen<'ctx> {
 
             "split" => {
                 let array_type = self.llvm_type(&Type::Array(Box::new(Type::Str)));
-                let out_slot = self.builder.build_alloca(array_type, "split_out").unwrap();
+                let out_slot = self
+                    .entry_alloca(array_type, "split_out")
+                    .expect("a stack slot needs an enclosing function");
                 let is_regex = matches!(self.expr_type_hint(&args[0]), Some(Type::Regex));
                 if is_regex {
                     let pattern = self.emit_expr(&args[0])?.into_struct_value();

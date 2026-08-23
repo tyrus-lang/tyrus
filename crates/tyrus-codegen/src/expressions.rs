@@ -12092,9 +12092,8 @@ impl<'ctx> Codegen<'ctx> {
         let fallback_source = self.emit_expr_as(right, &inner)?;
         let fallback_value = if owned_result {
             let slot = self
-                .builder
-                .build_alloca(self.llvm_type(&inner), "coalesce.fallback.owned")
-                .unwrap();
+                .entry_alloca(self.llvm_type(&inner), "coalesce.fallback.owned")
+                .expect("a stack slot needs an enclosing function");
             self.emit_async_clone_value_into(slot, fallback_source, &inner)?;
             self.emit_async_cleanup_source_expression(fallback_source, &inner, right)?;
             self.builder
@@ -12119,9 +12118,8 @@ impl<'ctx> Codegen<'ctx> {
         }
         let present_value = if owned_result {
             let slot = self
-                .builder
-                .build_alloca(self.llvm_type(&inner), "coalesce.present.owned")
-                .unwrap();
+                .entry_alloca(self.llvm_type(&inner), "coalesce.present.owned")
+                .expect("a stack slot needs an enclosing function");
             self.emit_async_clone_value_into(slot, present_source, &inner)?;
             if present_payload_is_provably_owned {
                 // The clone gives the merged result its own copy, so the box's
@@ -12132,9 +12130,8 @@ impl<'ctx> Codegen<'ctx> {
                 // which already releases its own source after cloning —
                 // closes exactly that gap, for the one shape it is provable.
                 let discard_slot = self
-                    .builder
-                    .build_alloca(self.llvm_type(&inner), "coalesce.present.discard")
-                    .unwrap();
+                    .entry_alloca(self.llvm_type(&inner), "coalesce.present.discard")
+                    .expect("a stack slot needs an enclosing function");
                 self.builder
                     .build_store(discard_slot, present_source)
                     .unwrap();

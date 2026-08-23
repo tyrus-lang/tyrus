@@ -12355,3 +12355,92 @@ fn a_global_const_table_needs_no_run_time_construction() {
         "expected nothing to release a table that was never allocated:\n{main_body}"
     );
 }
+
+#[test]
+fn no_scratch_slot_is_reserved_inside_a_loop() {
+    // LLVM only reuses a stack slot when its `alloca` is in the entry block. An
+    // `alloca` emitted where the caller happens to stand reserves fresh space on
+    // every pass, so a long-running loop walks off the end of the stack: a loop
+    // calling `split` crashed at 400,000 iterations and survived 200,000, with a
+    // flat heap the whole way, and AddressSanitizer named it `stack-overflow`.
+    //
+    // The fix is `entry_alloca`, which already existed for exactly this; the
+    // sites had drifted back to `build_alloca`. Only the reservation moves — a
+    // store that resets the slot stays where it was, so each iteration still
+    // starts from a cleared value.
+    //
+    // This asserts the property rather than the sites, because there are still
+    // hundreds of `build_alloca` calls across code generation and any of them
+    // can reintroduce it. Every construct below was one that failed.
+    let ir = compile_to_ir(
+        r#"
+        interface Point { x: i32; y: i32; }
+
+        const main = (): void => {
+            let acc: usize = 0;
+            for (let round: i32 = 0; round < 4; round += 1) {
+                const label: string = `item-${round}`;
+                acc += label.split("-").length + label.chars().length;
+                acc += label.toUpperCase().length + label.trim().length;
+                acc += label.replace("i", "y").length;
+                const numbers: i32[] = [5, 3, 1, 4];
+                acc += numbers.map((x: i32): i32 => x + 1).length;
+                acc += numbers.filter((x: i32): boolean => x > 1).length;
+                acc += numbers.reduce((a: i32, b: i32): i32 => a + b, 0) as usize;
+                acc += numbers.toSorted().length;
+                acc += numbers.toReversed().length;
+                acc += numbers.slice(1).length;
+                acc += numbers.concat([9]).length;
+                acc += label.split("-").join(",").length;
+                acc += numbers.indexOf(3) as usize;
+                const point: Point = { x: round, y: round };
+                acc += (point.x + point.y) as usize;
+                const maybe: string? = "x";
+                acc += (maybe ?? "").length;
+                acc += numbers.some((x: i32): boolean => x > 3) ? 1 : 0;
+                acc += numbers.findIndex((x: i32): boolean => x > 3) as usize;
+            }
+            console.log(acc);
+        };
+        "#,
+        "no-scratch-slot-inside-a-loop",
+    );
+    let mut offenders = Vec::new();
+    for definition in ir.split("\ndefine ").skip(1) {
+        let name = definition
+            .split('(')
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .last()
+            .unwrap_or("<unnamed>")
+            .to_string();
+        let body = definition.split("\n}").next().unwrap_or("");
+        let mut block = "entry".to_string();
+        for line in body.lines() {
+            let trimmed = line.trim_end();
+            if let Some(label) = trimmed.strip_suffix(':') {
+                if !label.contains(char::is_whitespace) {
+                    block = label.to_string();
+                }
+            } else if let Some(label) = trimmed.split_once(":").map(|(head, _)| head) {
+                if !label.is_empty()
+                    && !label.starts_with(' ')
+                    && trimmed.contains("; preds =")
+                    && !label.contains(char::is_whitespace)
+                {
+                    block = label.to_string();
+                }
+            }
+            if line.contains(" = alloca ") && block != "entry" {
+                offenders.push(format!("{name} [{block}] {}", line.trim()));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "these stack slots are reserved outside the entry block, so a loop \
+         around them grows the stack every iteration:\n{}",
+        offenders.join("\n")
+    );
+}
