@@ -119,6 +119,12 @@ source.tyr
 clang-17 ───────────────── native binary (./target/<name>)
 ```
 
+### Runtime build profile
+
+`tyrus build --release` optimizes your program with `-O3` and links a runtime staticlib built with the matching profile. An installed compiler carries one staticlib next to it and always uses that one; in a development checkout of this repository the compiler is `target/debug/tyrus`, so a release build reaches for `target/release/libtyrus_runtime.a` and falls back to the debug one only when it is missing — printing a `note:` on stderr when it does.
+
+The note is worth acting on before measuring anything: an unoptimized runtime keeps `debug_assert`s and overflow checks, and it is not a small difference. On a loop of 300,000 awaited async calls the same program took **4.63 s against 0.40 s** — about **11.6×** — from that one choice. Run `cargo build --release -p tyrus-runtime` first.
+
 ### Memory allocator
 
 Every tyrus binary — the compiler itself included — allocates through [mimalloc](https://github.com/microsoft/mimalloc) rather than the system allocator. The dependency carries mimalloc's `override` feature, which is required rather than optional: without it only the runtime's own Rust allocations would be covered, while the raw `malloc` calls the generated LLVM IR makes for `string` and array values would still go to libc. The `#[global_allocator]` is declared once in `crates/tyrus-runtime/src/lib.rs`, and both the compiler and every program it produces link that same staticlib, so neither has to opt in.

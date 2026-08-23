@@ -1201,7 +1201,7 @@ fn cmd_build(
                 clang_command.arg("-O0");
             }
             clang_command.arg("-lm");
-            if let Some(runtime) = find_runtime_library() {
+            if let Some(runtime) = find_runtime_library(optimized) {
                 clang_command.arg(runtime);
                 clang_command.args(["-lpthread", "-ldl", "-lrt", "-lutil"]);
             }
@@ -1366,7 +1366,21 @@ fn parse_run_args(args: &[String]) -> Result<(Option<PathBuf>, bool, bool, Vec<S
     Ok((entry, release, rotate_seal_key, forwarded))
 }
 
-fn find_runtime_library() -> Option<PathBuf> {
+/// The runtime staticlib to link, preferring one built with the same
+/// optimization profile the user asked for.
+///
+/// An installed compiler sits next to a single staticlib (`scripts/tyrus`
+/// installs the release one), so the first candidate answers and the profile
+/// question never arises. It arises in a development checkout, where the
+/// compiler is `target/debug/tyrus` and `target/debug/libtyrus_runtime.a` sits
+/// right beside it: without the release candidate below, `tyrus build
+/// --release` optimized the user's own code with `-O3` and then linked an
+/// **unoptimized** runtime carrying debug assertions and overflow checks.
+///
+/// Measured on a loop of 300 000 awaited async calls: 4,63 s against 0,40 s —
+/// **11,6×** — from that one difference. Every benchmark run out of a
+/// development checkout was measuring the debug runtime.
+fn find_runtime_library(optimized: bool) -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("TYRUS_RUNTIME_LIB").map(PathBuf::from) {
         if path.is_file() {
             return Some(path);
@@ -1374,14 +1388,46 @@ fn find_runtime_library() -> Option<PathBuf> {
     }
     let executable = std::env::current_exe().ok()?;
     let executable_dir = executable.parent()?;
-    let candidates = [
-        executable_dir.join("libtyrus_runtime.a"),
-        executable_dir.join("../lib/tyrus/libtyrus_runtime.a"),
-    ];
-    candidates
+    let mut candidates = Vec::new();
+    candidates.push(executable_dir.join("libtyrus_runtime.a"));
+    candidates.push(executable_dir.join("../lib/tyrus/libtyrus_runtime.a"));
+    if optimized {
+        // The sibling profile directory of the one the compiler was built into,
+        // so this can never reach outside the build tree. Built from `parent()`
+        // rather than joining `..`, which would leave a `debug` component in a
+        // path that resolves to `release` and fool the check below.
+        if let Some(profiles) = executable_dir.parent() {
+            candidates.insert(0, profiles.join("release").join("libtyrus_runtime.a"));
+        }
+    }
+    let chosen = candidates
         .into_iter()
         .find(|path| path.is_file())
-        .or_else(|| find_development_runtime_library(executable_dir))
+        .or_else(|| find_development_runtime_library(executable_dir))?;
+    // The fallback above is silent by design everywhere except here: a release
+    // build that ends up on a debug runtime is a measurement nobody can trust,
+    // and it looks exactly like a correct one. This is the note that would have
+    // saved a whole benchmarking session.
+    if optimized && runtime_library_is_unoptimized(&chosen) {
+        eprintln!(
+            "  note: linking an unoptimized runtime ({}); run `cargo build --release -p tyrus-runtime` for a representative release build",
+            chosen.display()
+        );
+    }
+    Some(chosen)
+}
+
+/// Whether the staticlib sits directly in a Cargo `debug/` profile directory.
+///
+/// Path-shaped on purpose: the archive itself carries no profile marker. Only
+/// the directory holding it is read, never the whole path — an ancestor may be
+/// named `debug` for unrelated reasons. An installed compiler never reaches
+/// here anyway: its staticlib answers as the first candidate, from a directory
+/// named neither `debug` nor `release`.
+fn runtime_library_is_unoptimized(path: &Path) -> bool {
+    path.parent()
+        .and_then(Path::file_name)
+        .is_some_and(|directory| directory == "debug")
 }
 
 fn find_development_runtime_library(executable_dir: &Path) -> Option<PathBuf> {
@@ -1487,6 +1533,28 @@ fn find_wasm_runtime_library() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The check that decides whether a release build is about to link an
+    /// unoptimized runtime. Only the directory holding the archive counts: the
+    /// release candidate is built from `parent()` precisely so a `debug`
+    /// component cannot survive in a path that resolves to `release`.
+    #[test]
+    fn an_unoptimized_runtime_is_recognized_by_its_own_directory() {
+        assert!(runtime_library_is_unoptimized(Path::new(
+            "/w/target/debug/libtyrus_runtime.a"
+        )));
+        assert!(!runtime_library_is_unoptimized(Path::new(
+            "/w/target/release/libtyrus_runtime.a"
+        )));
+        // An installed compiler's staticlib sits in neither profile directory.
+        assert!(!runtime_library_is_unoptimized(Path::new(
+            "/home/user/.local/lib/tyrus/libtyrus_runtime.a"
+        )));
+        // An ancestor named `debug` is not the profile directory.
+        assert!(!runtime_library_is_unoptimized(Path::new(
+            "/home/debug/target/release/libtyrus_runtime.a"
+        )));
+    }
 
     #[test]
     fn target_parses_known_values_and_round_trips() {
