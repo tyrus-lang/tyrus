@@ -7014,3 +7014,274 @@ const main = (): void => {
     );
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn a_collection_returned_from_a_function_is_released_by_its_caller() {
+    // A `tyrus:algorithm` handle returned out of a function used to leak: the
+    // constructor registered its result correctly, but nothing carried that
+    // ownership across the call boundary, so the caller's binding claimed
+    // nothing and no scope exit ever freed it
+    // (`tests/leaks/clean/algorithm-collection-escaping-by-return.tyr`).
+    //
+    // The risk in fixing it is the opposite failure, which is worse than the
+    // leak: a caller that claims a handle it does not own frees memory the
+    // callee's caller still holds. `passthrough` is here for exactly that —
+    // it returns its own parameter, so the handle it hands back is borrowed,
+    // and a claim on it would be a double free of `made` at scope exit. The
+    // program using both afterwards is what proves the two are told apart.
+    let project = AlgorithmProject::new(
+        r#"
+import { SortedSet, Deque } from "tyrus:algorithm";
+
+function makeSet(): SortedSet<i32> {
+    const fresh: SortedSet<i32> = SortedSet<i32>();
+    fresh.insert(4);
+    return fresh;
+}
+
+function passthrough(borrowed: SortedSet<i32>): SortedSet<i32> {
+    return borrowed;
+}
+
+function makeDeque(): Deque<i32> {
+    const fresh: Deque<i32> = Deque<i32>();
+    fresh.pushBack(7);
+    return fresh;
+}
+
+function runChecks(): void {
+    const made: SortedSet<i32> = makeSet();
+    const same: SortedSet<i32> = passthrough(made);
+    const queue: Deque<i32> = makeDeque();
+
+    console.log(made.contains(4));
+    console.log("assert:", true);
+    console.log(same.contains(4));
+    console.log("assert:", true);
+    console.log(queue.peekBack() ?? 0);
+    console.log("assert:", 7);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n\
+         true\nassert: true\n\
+         7\nassert: 7\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn returning_out_of_a_for_of_over_a_native_iterable_keeps_the_element_alive() {
+    // The array behind `g.nodes()` is released when the loop ends, and a
+    // `return` inside the loop never reaches that block — it leaked
+    // (`tests/leaks/clean/for-of-return-native-iterable.tyr`). Releasing it on
+    // the return path instead raises the opposite question, which is what this
+    // asserts: the value being returned lives *inside* the array about to be
+    // freed, so the answer has to be a clone, not the original pointer. A
+    // wrong answer here is a use-after-free, and the returned name comes back
+    // empty or garbled rather than as the node it read.
+    let project = AlgorithmProject::new(
+        r#"
+import { Graph } from "tyrus:algorithm";
+
+function firstNode(g: Graph<string, i32>): string {
+    for (const node of g.nodes()) {
+        return node;
+    }
+    return "";
+}
+
+function countNodes(g: Graph<string, i32>): i32 {
+    let seen: i32 = 0;
+    for (const node of g.nodes()) {
+        seen += 1;
+        if (seen === 2) {
+            return seen;
+        }
+    }
+    return seen;
+}
+
+function runChecks(): void {
+    const g: Graph<string, i32> = Graph<string, i32>();
+    g.addNode("alpha");
+    g.addNode("beta");
+    g.addNode("gamma");
+
+    console.log(firstNode(g));
+    console.log("assert:", "alpha");
+    console.log(countNodes(g));
+    console.log("assert:", 2);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "alpha\nassert: alpha\n2\nassert: 2\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn a_closure_inside_a_for_of_does_not_release_its_callers_iterable() {
+    // Releasing the `for...of` iterable on the return path introduced a hazard
+    // the other ownership stacks already guard against: a closure body is
+    // emitted while the enclosing function's loop is still on the stack, so a
+    // `return` inside the closure would emit that release into a *different*
+    // LLVM function — a cross-function reference. Confirmed by building a
+    // compiler without the swap: `invalid LLVM IR: "Instruction does not
+    // dominate all uses"` on exactly this program.
+    let project = AlgorithmProject::new(
+        r#"
+import { Graph } from "tyrus:algorithm";
+
+const firstNode = (g: Graph<string, i32>): string => {
+    for (const node of g.nodes()) {
+        const pick = (): string => {
+            return node;
+        };
+        return pick();
+    }
+    return "";
+};
+
+const main = (): void => {
+    let total: i32 = 0;
+    for (let i: i32 = 0; i < 3; i += 1) {
+        const g = Graph<string, i32>();
+        g.addNode("alpha");
+        g.addNode("beta");
+        total += firstNode(g).length as i32;
+    }
+    console.log(total);
+    console.log("assert:", 15);
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "15\nassert: 15\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn a_throw_caught_in_the_same_function_leaves_outer_bindings_alone() {
+    // `emit_throw` released every owned binding in the function, including
+    // those declared outside the `try` that catches it — and the code after
+    // the `catch` released them again. Two `free` calls on one buffer, with a
+    // read of that buffer in between. The assertion that matters is the one
+    // after the `catch`: reading `items.length` there was a use-after-free,
+    // and it now reports the length the array actually has.
+    let project = AlgorithmProject::new(
+        r#"
+function boom(): void throws string {
+    let owned: i32[] = [];
+    owned.push(1);
+    throw "left";
+}
+
+function runChecks(): void {
+    let items: i32[] = [];
+    items.push(1);
+    items.push(2);
+
+    try {
+        throw "caught";
+    } catch (e: string) {
+        console.log(e);
+        console.log("assert:", "caught");
+    }
+
+    console.log(items.length);
+    console.log("assert:", 2);
+
+    try {
+        boom();
+    } catch (e: string) {
+        console.log(e);
+        console.log("assert:", "left");
+    }
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "caught\nassert: caught\n2\nassert: 2\nleft\nassert: left\n"
+    );
+    assert!(output.stderr.is_empty());
+}

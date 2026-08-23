@@ -821,6 +821,11 @@ impl<'ctx> Codegen<'ctx> {
         let previous_owned_native =
             std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
+        // A `for...of` in the *caller* must not be released from inside this
+        // body: its array is a value in another LLVM function, and emitting
+        // that release here is a cross-function reference — invalid IR, the
+        // same reason every stack above is swapped.
+        let previous_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
         // The handler body gets a `vars` stack of its own, and a `string[]`
         // local's ownership mode is indexed by scope number against that stack:
         // leaving the enclosing stack in place would have the two disagree
@@ -879,6 +884,7 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_closure_drop_fns = previous_owned_closure_drops;
         self.owned_native_vars = previous_owned_native;
         self.pending_owned_native_results = previous_native_results;
+        self.for_of_iterable_cleanups = previous_for_of_iterables;
         self.string_array_ownership = previous_string_array_ownership;
         self.var_concrete_types = previous_concrete;
         self.non_zero_vars = previous_non_zero;

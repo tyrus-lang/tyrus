@@ -90,6 +90,7 @@ impl<'ctx> Codegen<'ctx> {
             extension_methods: Vec::new(),
             behavior_targets: HashMap::new(),
             fn_owned_returns: HashSet::new(),
+            for_of_iterable_cleanups: Vec::new(),
             fn_conditionally_owned_returns: HashSet::new(),
             fn_throws: HashMap::new(),
             next_assert_throws_id: 0,
@@ -503,6 +504,24 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_store(*catch_top, *previous).unwrap();
         }
         Ok(())
+    }
+
+    /// The scope depth a throw unwinds to: the innermost `try` active in the
+    /// function being emitted, or zero when there is none and the throw really
+    /// does leave the function.
+    ///
+    /// `catch_context_restores` is not swapped at a function boundary, so a
+    /// closure body emitted inside a `try` still sees the enclosing function's
+    /// entry — but `owned_native_vars` *is* swapped, so that depth is past the
+    /// end of this function's scopes. A depth that cannot name a scope here
+    /// cannot be describing this function, and the throw is treated as leaving
+    /// it.
+    pub(super) fn enclosing_catch_scope_depth(&self) -> usize {
+        self.catch_context_restores
+            .last()
+            .map(|(_, _, depth)| *depth)
+            .filter(|depth| *depth < self.owned_native_vars.len())
+            .unwrap_or(0)
     }
 
     /// Releases temporaries and bindings in the scopes a recoverable native
@@ -1812,6 +1831,21 @@ impl<'ctx> Codegen<'ctx> {
                 continue;
             };
             self.emit_conditionally_owned_release(value, &ty, bit, function);
+        }
+    }
+
+    /// Releases the iterable array of every `for...of` the current statement
+    /// is nested inside, without consuming the bookkeeping.
+    ///
+    /// Emitted on each `return` inside such a loop: that path never reaches
+    /// the loop's exit block, where the release otherwise lives. The entries
+    /// survive the call because every other `return`, and the exit block
+    /// itself, is a separate block that needs its own release — releasing the
+    /// same value in two blocks neither of which reaches the other is one
+    /// release at run time.
+    pub(super) fn emit_for_of_iterable_cleanups(&mut self) {
+        for (value, ty, plan) in self.for_of_iterable_cleanups.clone().into_iter().rev() {
+            self.emit_owned_native_release(value, &ty, &plan);
         }
     }
 
@@ -4455,6 +4489,11 @@ impl<'ctx> Codegen<'ctx> {
         let previous_owned_native =
             std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
+        // A `for...of` in the *caller* must not be released from inside this
+        // body: its array is a value in another LLVM function, and emitting
+        // that release here is a cross-function reference — invalid IR, the
+        // same reason every stack above is swapped.
+        let previous_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
         let previous_non_zero_vars =
             std::mem::replace(&mut self.non_zero_vars, vec![HashSet::new()]);
         self.type_substitutions.push(substitutions);
@@ -4618,6 +4657,7 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_closure_drop_fns = previous_owned_closure_drops;
         self.owned_native_vars = previous_owned_native;
         self.pending_owned_native_results = previous_native_results;
+        self.for_of_iterable_cleanups = previous_for_of_iterables;
         self.non_zero_vars = previous_non_zero_vars;
         if let Some(block) = previous_block {
             self.builder.position_at_end(block);
@@ -18475,6 +18515,10 @@ fn returns_owned_container_analysis(
             expr.kind(),
             ExprKind::NewMap { .. } | ExprKind::NewSet { .. }
         ) || matches!(expr.kind(), ExprKind::FnCall { callee, .. } if owned_returning_fns.contains(callee))
+            // A `tyrus:algorithm` constructor allocates exactly as `NewMap`
+            // and `NewSet` do; by this point the callee is the runtime symbol
+            // the import resolved to, not the public name.
+            || matches!(expr.kind(), ExprKind::FnCall { callee, .. } if tyrus_core::algorithm::is_collection_constructor_target(callee))
     }
 
     fn forwards_conditional(

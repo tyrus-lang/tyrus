@@ -1905,6 +1905,26 @@ pub fn algorithm_target_return_type(target: &str) -> Option<Type> {
     })
 }
 
+/// Whether `target` is the runtime symbol of a native collection constructor —
+/// a call that always hands back a freshly allocated handle the caller owns.
+///
+/// Derived from [`algorithm_builtins`] rather than listed by hand: a
+/// constructor is exactly the entry whose declared return type is the
+/// builtin's own name (`SortedSet(): SortedSet`), which is true of every
+/// collection in this module and of nothing else in it — the free functions
+/// return arrays, numbers or booleans. A collection added later is recognized
+/// the day it is registered, with nothing here to update.
+pub fn is_collection_constructor_target(target: &str) -> bool {
+    algorithm_builtins().iter().any(|(name, info)| {
+        info.target == target
+            && matches!(
+                &info.ty,
+                Type::Function { ret, .. }
+                    if matches!(&**ret, Type::Named(returned) if returned == name)
+            )
+    })
+}
+
 pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
     let mut builtins = HashMap::new();
     builtins.insert(

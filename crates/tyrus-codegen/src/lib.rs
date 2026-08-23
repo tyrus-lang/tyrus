@@ -68,7 +68,7 @@ mod validators;
 use helpers::{
     closure_captures, const_float_literal, field_storage_type, infer_codegen_generics,
     is_float_type, is_functional_array_method, is_integer_type, is_unsigned_int_type, mangle_type,
-    numeric_constant_type, substitute_type, transparent_codegen_type,
+    native_collection_handle, numeric_constant_type, substitute_type, transparent_codegen_type,
 };
 
 /// How to release something the current scope owns.
@@ -161,6 +161,19 @@ pub struct Codegen<'ctx> {
     /// Mirrors `TypeChecker::for_index_hint`, which documents the rule.
     for_index_hint: Option<Type>,
     pending_owned_native_results: Vec<(BasicValueEnum<'ctx>, Type, ReleasePlan)>,
+    /// The iterable arrays of the `for...of` loops currently being emitted,
+    /// outermost first.
+    ///
+    /// A `for...of` over an owned native result releases that array in the
+    /// loop's exit block, which `break` reaches and `return` does not — the
+    /// return path jumps straight out of the function. The array cannot simply
+    /// stay in `pending_owned_native_results` instead: the per-statement sweep
+    /// inside the loop body would free it on the first iteration, while the
+    /// loop is still reading from it. So it is parked here, invisible to that
+    /// sweep, and every `return` nested inside the loop releases it on its way
+    /// out. Entries stay after being emitted, because each `return` sits in its
+    /// own block and the exit block still needs its own release.
+    for_of_iterable_cleanups: Vec<(BasicValueEnum<'ctx>, Type, ReleasePlan)>,
     /// Stack of pending-list ranges protected by a statement that owns them.
     /// `discard_owned_native_result` normally drains the whole pending list;
     /// a `for...of` whose iterable is an owned native result (a direct

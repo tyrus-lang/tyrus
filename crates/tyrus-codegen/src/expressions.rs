@@ -8014,15 +8014,12 @@ impl<'ctx> Codegen<'ctx> {
                         .map(|ty| self.resolve_type(&ty))
                         .filter(|ty| {
                             self.async_owned_value_supported(ty)
+                                // Every native collection handle, not just the
+                                // five this once listed: the rest leaked the
+                                // moment a function returned one, since nothing
+                                // here claimed what the callee had allocated.
                                 || ((owned_container || conditionally_owned_container)
-                                    && matches!(
-                                        transparent_codegen_type(ty),
-                                        Type::Map(_, _)
-                                            | Type::Set(_)
-                                            | Type::BinaryHeap(_)
-                                            | Type::BinomialHeap(_)
-                                            | Type::UnionFind(_)
-                                    ))
+                                    && native_collection_handle(transparent_codegen_type(ty)))
                         })
                     {
                         if conditionally_owned_container {
@@ -10426,6 +10423,11 @@ impl<'ctx> Codegen<'ctx> {
         let outer_owned_native =
             std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
+        // A `for...of` in the *caller* must not be released from inside this
+        // body: its array is a value in another LLVM function, and emitting
+        // that release here is a cross-function reference — invalid IR, the
+        // same reason every stack above is swapped.
+        let outer_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
         // A closure's own body needs its own conditionally-owned bookkeeping
         // exactly like every other scope-shaped field above it — without
         // this, a `.reduce()` callback compiled while the *outer* scope
@@ -10646,6 +10648,7 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_closure_drop_fns = outer_owned_closure_drops;
         self.owned_native_vars = outer_owned_native;
         self.pending_owned_native_results = outer_native_results;
+        self.for_of_iterable_cleanups = outer_for_of_iterables;
         self.conditionally_owned_vars = outer_conditionally_owned_vars;
         self.pending_conditionally_owned_results = outer_conditionally_owned_results;
         self.mutable_string_ownership = outer_mutable_string_ownership;
@@ -10825,6 +10828,11 @@ impl<'ctx> Codegen<'ctx> {
         let outer_owned_native =
             std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
+        // A `for...of` in the *caller* must not be released from inside this
+        // body: its array is a value in another LLVM function, and emitting
+        // that release here is a cross-function reference — invalid IR, the
+        // same reason every stack above is swapped.
+        let outer_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
         let outer_conditionally_owned_vars =
             std::mem::replace(&mut self.conditionally_owned_vars, vec![HashMap::new()]);
         let outer_conditionally_owned_results =
@@ -10839,6 +10847,7 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_closure_drop_fns = outer_owned_closure_drops;
         self.owned_native_vars = outer_owned_native;
         self.pending_owned_native_results = outer_native_results;
+        self.for_of_iterable_cleanups = outer_for_of_iterables;
         self.conditionally_owned_vars = outer_conditionally_owned_vars;
         self.pending_conditionally_owned_results = outer_conditionally_owned_results;
         self.mutable_string_ownership = outer_mutable_string_ownership;

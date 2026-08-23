@@ -1041,6 +1041,7 @@ impl<'ctx> Codegen<'ctx> {
                             // the loop's exit block (where that array would
                             // otherwise be released) is ever reached.
                             self.discard_all_owned_native_results();
+                            self.emit_for_of_iterable_cleanups();
                             self.builder.build_return(Some(&owned)).unwrap();
                         } else {
                             self.emit_pending_validation_cleanups(None);
@@ -1071,6 +1072,7 @@ impl<'ctx> Codegen<'ctx> {
                             self.transfer_owned_native_return(val);
                             self.emit_conditional_return_owned_bit(fn_val, e);
                             self.emit_owned_closure_cleanups(transferred_local)?;
+                            self.emit_for_of_iterable_cleanups();
                             self.builder.build_return(Some(&val)).unwrap();
                         }
                     }
@@ -1081,6 +1083,7 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         self.emit_pending_validation_cleanups(None);
                         self.emit_owned_closure_cleanups(None)?;
+                        self.emit_for_of_iterable_cleanups();
                         let returns_optional = matches!(
                             self.return_types.last(),
                             Some(ty) if matches!(transparent_codegen_type(ty), Type::Optional(_))
@@ -2304,7 +2307,19 @@ impl<'ctx> Codegen<'ctx> {
             .build_extract_value(array, 1, "forof_length")
             .unwrap()
             .into_int_value();
-        self.emit_for_of_indexed(name, data, element_llvm, element_type, length, body, fn_val)?;
+        // Parked for the duration of the body so a `return` inside it releases
+        // the array on its way out — the exit block below is unreachable from
+        // there. See `for_of_iterable_cleanups`.
+        if let Some(plan) = release_plan.clone() {
+            self.for_of_iterable_cleanups
+                .push((array.into(), release_type.clone(), plan));
+        }
+        let result =
+            self.emit_for_of_indexed(name, data, element_llvm, element_type, length, body, fn_val);
+        if release_plan.is_some() {
+            self.for_of_iterable_cleanups.pop();
+        }
+        result?;
         if let Some(plan) = release_plan {
             self.emit_owned_native_release(array.into(), &release_type, &plan);
         }
@@ -4175,7 +4190,19 @@ impl<'ctx> Codegen<'ctx> {
         // Whether the *handler* may release the thrown value once it is done
         // with it — see `emit_thrown_value_owned_bit`.
         let owned = self.emit_thrown_value_owned_bit(thrown, expr);
-        self.emit_owned_value_cleanups(thrown_local)?;
+        // Only the scopes this throw actually abandons. A throw caught by a
+        // `try` in this same function does not leave the function: control
+        // resumes in the `catch` and then continues past it, where every
+        // binding declared *outside* that `try` is still live and still owned.
+        // Unwinding to zero here released them anyway, and the code after the
+        // `catch` released them a second time — `let items: i32[] = [];
+        // items.push(1); try { throw "x"; } catch (e: string) {}` emitted two
+        // `free` calls on one buffer, and read `items.length` in between.
+        //
+        // This is the rule `emit_recoverable_runtime_error_cleanups` already
+        // follows for a native recoverable error, from the same source of
+        // truth; a `throw` statement simply never asked.
+        self.emit_owned_value_cleanups_to_depth(self.enclosing_catch_scope_depth(), thrown_local)?;
         let async_throw = self.async_throw_rejection(expr, value, thrown)?;
         self.emit_throw_value_in_async(value, thrown, fn_val, async_throw, owned)
     }

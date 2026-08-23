@@ -42,7 +42,10 @@ struct PromiseData {
     state: PromiseState,
     value: *mut c_void,
     drop_value: TyrusPromiseDrop,
-    error: Option<PromiseError>,
+    /// Boxed rather than inline: the payload is three collections wide, and a
+    /// Promise that settles successfully — the overwhelming majority — would
+    /// otherwise carry that space for a value it never stores.
+    error: Option<Box<PromiseError>>,
     waiters: Vec<(unsafe extern "C" fn(*mut c_void), *mut c_void)>,
 }
 
@@ -54,28 +57,28 @@ struct PromiseError {
 }
 
 impl PromiseError {
-    fn single(message: impl Into<String>) -> Self {
-        Self {
+    fn single(message: impl Into<String>) -> Box<Self> {
+        Box::new(Self {
             message: cstring_lossy(message),
             code: None,
             errors: Vec::new(),
-        }
+        })
     }
 
-    fn structured(code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
+    fn structured(code: impl Into<String>, message: impl Into<String>) -> Box<Self> {
+        Box::new(Self {
             message: cstring_lossy(message),
             code: Some(cstring_lossy(code)),
             errors: Vec::new(),
-        }
+        })
     }
 
-    fn aggregate(messages: Vec<String>) -> Self {
-        Self {
+    fn aggregate(messages: Vec<String>) -> Box<Self> {
+        Box::new(Self {
             message: cstring_lossy("All promises were rejected"),
             code: None,
             errors: messages.into_iter().map(cstring_lossy).collect(),
-        }
+        })
     }
 }
 
@@ -637,6 +640,17 @@ mod tests {
     unsafe extern "C" fn count_wake(context: *mut c_void) {
         let counter = &*(context as *const AtomicUsize);
         counter.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn a_promise_pays_only_a_pointer_for_the_error_it_may_never_hold() {
+        // The niche in `Box` makes the absent case free, so a fulfilled Promise
+        // carries one pointer instead of the whole three-collection payload.
+        assert_eq!(
+            std::mem::size_of::<Option<Box<PromiseError>>>(),
+            std::mem::size_of::<*const c_void>()
+        );
+        assert!(std::mem::size_of::<PromiseError>() > std::mem::size_of::<*const c_void>());
     }
 
     #[test]
