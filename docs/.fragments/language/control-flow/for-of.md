@@ -1,7 +1,7 @@
 ```tyrus
-const names: string[] = ["Ada", "Grace", "Linus"];
+const names: string[] = ["Neo", "Trinity", "Morpheus"];
 
 for (const name of names) {
-    console.log(name); // "Ada", "Grace", "Linus"
+    console.log(name); // "Neo", "Trinity", "Morpheus"
 }
 ```

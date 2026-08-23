@@ -490,3 +490,46 @@ function main(): void {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// String equality settles on the pointers when two values share a buffer, and
+/// that fast path must not change a single answer. Assigning a `string` shares
+/// its buffer rather than copying, and identical literals resolve to one
+/// global, so the shortcut fires constantly — a wrong answer here would be a
+/// silent, widespread miscompare rather than a crash.
+///
+/// The cases that matter are the ones where pointer identity and text equality
+/// disagree in either direction: equal text over different buffers (built at
+/// run time), unequal text of the same length, unequal text of different
+/// lengths, and text carrying an interior NUL, which the length-delimited
+/// representation stores as an ordinary character.
+#[test]
+fn string_equality_agrees_whether_or_not_the_buffers_are_shared() {
+    let stdout = run_program(
+        "string-equality-shared-buffer",
+        r#"const main = (): void => {
+    const original = "shared";
+    const alias = original;
+    console.log(alias === "shared");
+
+    const built = "sha" + "red";
+    console.log(built === "shared");
+
+    console.log("abc" === "abd");
+    console.log("abc" === "ab");
+    console.log("" === "");
+
+    const accented = "héllo";
+    const accentedAlias = accented;
+    console.log(accentedAlias === "héllo");
+
+    const withNul = "a\u{0}b";
+    console.log(withNul === "a\u{0}b");
+    console.log(withNul === "a\u{0}c");
+};
+"#,
+    );
+    assert_eq!(
+        stdout,
+        "true\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\nfalse\n"
+    );
+}

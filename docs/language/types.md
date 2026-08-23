@@ -5,7 +5,7 @@ description: Primitive, numeric, optional, object, array, tuple, union, and func
 
 # Types
 
-tyrus uses TypeScript-shaped type annotations with native semantics enforced by the compiler. Values can often be inferred from initializers, but explicit annotations are encouraged at API boundaries and when numeric width matters.
+Tyrus uses TypeScript-shaped type annotations with native semantics enforced by the compiler. Values can often be inferred from initializers, but explicit annotations are encouraged at API boundaries and when numeric width matters.
 
 ::: tip Inference is local and predictable
 `const answer = 42;` is inferred from the literal. Use `const answer: i64 = 42;` when the width is part of the contract.
@@ -75,7 +75,7 @@ Numeric types expose `MIN` and `MAX` constants through type-name property syntax
 Unsigned integer `MIN` is always zero. `isize` and `usize` are as wide as a pointer on the machine the program is built for, so their bounds are not fixed by the language: they expose no `MIN` or `MAX`, and a fixed-width type should be used when the limit itself matters.
 
 
-::: warning An integer literal must fit its type
+::: danger An integer literal must fit its type
 `const byte: u8 = 300;` is a compile error (`E0706`) anchored on the literal, never a value that wraps silently. The editor offers a quick fix that widens the type to the narrowest one holding the value.
 :::
 Numeric literals may carry an explicit integer or floating-point type suffix. The suffix fixes the literal type, participates in inference, and is distinct from an explicit `as` conversion.
@@ -87,9 +87,9 @@ A `char` holds exactly one Unicode character and is never inferred: it arrives t
 
 <!-- @include: ../.fragments/language/types/char.md -->
 
-The quotes carry no meaning — the annotation is what makes a value a `char` — but `tyrus fmt` writes a `char` with single quotes and a `string` with the configured quote style, so the two read differently at a glance.
+The quotes carry no meaning, the annotation is what makes a value a `char`, but `tyrus fmt` writes a `char` with single quotes and a `string` with the configured quote style, so the two read differently at a glance.
 
-"One Unicode character" means one Unicode scalar value — a single code point — not a grapheme cluster, which is what a reader perceives as one symbol. Some emoji are a single scalar value and fit in a `char`; many are written with several code points and must be a `string`:
+"One Unicode character" means one Unicode scalar value, a single code point, not a grapheme cluster, which is what a reader perceives as one symbol. Some emoji are a single scalar value and fit in a `char`; many are written with several code points and must be a `string`:
 
 | Emoji | Code points | Count | `char` |
 |-------|-------------|-------|--------|
@@ -99,7 +99,7 @@ The quotes carry no meaning — the annotation is what makes a value a `char` �
 | 👍🏽 | thumbs up plus skin-tone modifier | 2 | ❌ |
 | 👨‍👩‍👧‍👦 | family, a ZWJ sequence | 7 | ❌ |
 
-So `const emoji: char = '😀';` is accepted, while a composed emoji such as `'🇧🇷'` fails at compile time — `a char holds exactly one character, but 🇧🇷 has 2` — and the diagnostic points you to `string`.
+So `const emoji: char = '😀';` is accepted, while a composed emoji such as `'🇧🇷'` fails at compile time, `a char holds exactly one character, but 🇧🇷 has 2`, and the diagnostic points you to `string`.
 
 `char` carries `toUpperCase`, `toLowerCase`, `isDigit`, `isAlphabetic`, `isAlphanumeric`, `isWhitespace` and `toString`. Case and classification follow Unicode's rules, not ASCII's, so `'ç'.toUpperCase()` is `'Ç'`. Converting an integer into a `char` is checked: a value that is not a Unicode character aborts, and `as char?` yields absence instead.
 

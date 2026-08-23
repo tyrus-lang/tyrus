@@ -91,6 +91,7 @@ impl<'ctx> Codegen<'ctx> {
             behavior_targets: HashMap::new(),
             fn_owned_returns: HashSet::new(),
             for_of_iterable_cleanups: Vec::new(),
+            interned_strings: std::cell::RefCell::new(HashMap::new()),
             fn_conditionally_owned_returns: HashSet::new(),
             fn_throws: HashMap::new(),
             next_assert_throws_id: 0,
@@ -3449,7 +3450,39 @@ impl<'ctx> Codegen<'ctx> {
 
         let function = self.module.add_function(name, function_type, None);
         self.describe_allocator(name, function);
+        self.describe_abort(name, function);
         function
+    }
+
+    /// Tells LLVM that the runtime's abort helpers never come back, and that
+    /// the code reaching them is cold.
+    ///
+    /// All three are `-> !` on the Rust side, and the generated IR already puts
+    /// an `unreachable` after each call — which is where LLVM was getting the
+    /// information from, by inference, one call site at a time. Saying it on
+    /// the declaration says it once, for the *function*: a branch into a `cold`
+    /// callee is weighted against, so the safety check the compiler inserts
+    /// around every arithmetic operation stops competing with the arithmetic
+    /// for layout and registers.
+    ///
+    /// `nounwind` belongs here for the same reason it belongs on the
+    /// allocator: these abort the process, they do not unwind, and a caller
+    /// that believes otherwise keeps landing pads nothing will ever use.
+    fn describe_abort(&self, name: &str, function: FunctionValue<'ctx>) {
+        if !matches!(
+            name,
+            "tyrus_panic" | "tyrus_panic_user" | "tyrus_panic_validation"
+        ) {
+            return;
+        }
+        use inkwell::attributes::AttributeLoc;
+        for key in ["noreturn", "cold", "nounwind"] {
+            let id = inkwell::attributes::Attribute::get_named_enum_kind_id(key);
+            function.add_attribute(
+                AttributeLoc::Function,
+                self.context.create_enum_attribute(id, 0),
+            );
+        }
     }
 
     fn declare_wasm_string_abi_thunk(

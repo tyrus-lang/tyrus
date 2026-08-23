@@ -5,7 +5,7 @@ description: Tipos primitivos, numéricos, opcionales, objeto, array, tupla, uni
 
 # Tipos
 
-tyrus usa anotaciones de tipo con forma TypeScript y semántica nativa aplicada por el compilador. Los valores normalmente pueden inferirse desde los inicializadores, pero las anotaciones explícitas son recomendables en fronteras de API y cuando el ancho numérico importa.
+Tyrus usa anotaciones de tipo con forma TypeScript y semántica nativa aplicada por el compilador. Los valores normalmente pueden inferirse desde los inicializadores, pero las anotaciones explícitas son recomendables en fronteras de API y cuando el ancho numérico importa.
 
 ::: tip La inferencia es local y predecible
 `const answer = 42;` se infiere desde el literal. Usa `const answer: i64 = 42;` cuando el ancho forma parte del contrato.
@@ -75,7 +75,7 @@ Los tipos numéricos exponen constantes `MIN` y `MAX` mediante sintaxis de propi
 `MIN` de entero unsigned siempre es cero. `isize` y `usize` tienen el ancho de un puntero en la máquina para la que se compila el programa, así que sus límites no los fija el lenguaje: no exponen `MIN` ni `MAX`, y conviene usar un tipo de ancho fijo cuando el límite en sí importa.
 
 
-::: warning Un literal entero debe caber en su tipo
+::: danger Un literal entero debe caber en su tipo
 `const byte: u8 = 300;` es un error de compilación (`E0706`) anclado en el literal, nunca un valor que da la vuelta en silencio. El editor ofrece un quick fix que ensancha el tipo al más estrecho que sostiene el valor.
 :::
 Los literales numéricos pueden llevar un sufijo explícito de tipo entero o de punto flotante. El sufijo fija el tipo del literal, participa en la inferencia y es distinto de una conversión explícita con `as`.
@@ -87,9 +87,9 @@ Un `char` guarda exactamente un carácter Unicode y nunca se infiere: llega por 
 
 <!-- @include: ../../.fragments/language/types/char.md -->
 
-Las comillas no tienen significado — lo que hace que un valor sea un `char` es la anotación —, pero `tyrus fmt` escribe un `char` con comillas simples y un `string` con el estilo de comillas configurado, así que ambos se distinguen a simple vista.
+Las comillas no tienen significado, lo que hace que un valor sea un `char` es la anotación, pero `tyrus fmt` escribe un `char` con comillas simples y un `string` con el estilo de comillas configurado, así que ambos se distinguen a simple vista.
 
-"Un carácter Unicode" significa un único valor escalar Unicode — un único punto de código —, no un grafema, que es lo que el lector percibe como un símbolo. Algunos emoji son un único valor escalar y caben en un `char`; muchos se escriben con varios puntos de código y deben ser `string`:
+"Un carácter Unicode" significa un único valor escalar Unicode, un único punto de código, no un grafema, que es lo que el lector percibe como un símbolo. Algunos emoji son un único valor escalar y caben en un `char`; muchos se escriben con varios puntos de código y deben ser `string`:
 
 | Emoji | Puntos de código | Cantidad | `char` |
 |-------|------------------|----------|--------|
@@ -99,7 +99,7 @@ Las comillas no tienen significado — lo que hace que un valor sea un `char` es
 | 👍🏽 | pulgar más modificador de tono de piel | 2 | ❌ |
 | 👨‍👩‍👧‍👦 | familia, una secuencia ZWJ | 7 | ❌ |
 
-Así `const emoji: char = '😀';` se acepta, mientras que un emoji compuesto como `'🇧🇷'` falla en tiempo de compilación — `a char holds exactly one character, but 🇧🇷 has 2` — y el diagnóstico apunta a `string`.
+Así `const emoji: char = '😀';` se acepta, mientras que un emoji compuesto como `'🇧🇷'` falla en tiempo de compilación, `a char holds exactly one character, but 🇧🇷 has 2`, y el diagnóstico apunta a `string`.
 
 `char` ofrece `toUpperCase`, `toLowerCase`, `isDigit`, `isAlphabetic`, `isAlphanumeric`, `isWhitespace` y `toString`. Mayúsculas y clasificación siguen las reglas de Unicode, no las de ASCII, así que `'ç'.toUpperCase()` es `'Ç'`. Convertir un entero en `char` está comprobado: un valor que no es un carácter Unicode aborta, y `as char?` devuelve ausencia.
 

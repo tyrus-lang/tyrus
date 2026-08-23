@@ -1,0 +1,46 @@
+// `const [tx, rx] = channel<T>(n);` leaks the whole channel: the sender Arc
+// (32 bytes), the receiver Arc (72), the boxed capacity (8) and tokio's own
+// message block (544 indirect) — 1176 bytes in 6 allocations for a single
+// channel, none of it scaling with use, all of it permanent.
+//
+// Found by `scripts/sanitizers` only after the `tryWrite`/`tryLock` segfault
+// ahead of it was fixed; that crash aborted the async suite before these tests
+// were reached. It is a leak, not corruption: the endpoints work correctly for
+// as long as the program runs.
+//
+// The mechanism is visible and narrow. `StmtKind::ArrayDestructure`'s tuple
+// branch already knows how to hand each destructured binding its own ownership
+// — it calls `take_owned_native_result` on the tuple and redistributes the
+// plan per element, so each endpoint would be released at its own binding's
+// scope exit. But that redistribution is gated on `tuple_owned`, and the
+// channel constructor (`__tyrus_tasks_channel` in `expressions.rs`) registers
+// no ownership at all: it writes the pair through an out-param, loads it, and
+// returns the struct value bare. With nothing registered, `tuple_owned` is
+// false and neither binding claims anything.
+//
+// The obvious fix — registering the loaded pair as an owned
+// `[Sender<T>, Receiver<T>]` tuple at the construction site — was attempted and
+// measured as changing nothing: the leak stayed byte-for-byte identical, which
+// says the registration never reached the destructure (most likely `type_args`
+// is empty for the inferred `channel<T>(...)` call at that point, so the guard
+// added around it never fired). It was reverted rather than left in as a
+// no-op that would read like a fix.
+//
+// What a correct fix needs, then, is to establish where the pair's element
+// types actually come from at that call site before registering anything —
+// and to confirm the registration is the one the destructure consumes, rather
+// than assuming it from the shape of the code.
+import { channel } from "tyrus:tasks";
+
+export async function main(): Promise<void> {
+    let total: u64 = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const [tx, rx] = channel<u64>(1);
+        const accepted = tx.trySend(1);
+        const drained = rx.tryRecv();
+        total += (drained ?? 0) + (accepted ? 1 : 0);
+        rx.close();
+    }
+    console.log(total);
+    console.log("assert:", 400);
+}

@@ -5207,3 +5207,54 @@ async function main(): Promise<void> {
         "stdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
+
+/// A `tryLock`/`tryRead`/`tryWrite` result stored in an `async` frame local
+/// used to segfault, deterministically, in an ordinary debug build.
+///
+/// The three runtime entry points hand back the acquired guard's own pointer,
+/// or null — described at the call sites as "exactly the `Optional<Guard>`
+/// representation already". It is not one: a `T?` here is a heap box holding
+/// the payload, which is what every consumer of an optional dereferences.
+/// Cloning the bare pointer into an async frame therefore read the guard
+/// struct's *first field* — the lock handle — and stored that as the guard, so
+/// the frame's drop glue later unlocked a `TyrusRwLock` as a
+/// `TyrusRwLockWriteGuard` and dropped a permit that was never there.
+///
+/// Capturing the lock into a `spawn` is what puts the guard in a frame, which
+/// is why this shape crashed and a plain `const g = lock.tryWrite();` at top
+/// level did not. Both locks are covered because both share the entry points.
+#[test]
+fn a_try_lock_guard_stored_in_an_async_frame_is_a_real_optional() {
+    let project = AsyncProject::new(
+        r#"import { RwLock, Mutex, spawn } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const config = RwLock<u32>(10);
+    const counter = Mutex<u32>(7);
+
+    const handle = spawn(async (): Promise<void> => {
+        const maybeWriter = config.tryWrite();
+        console.log(!maybeWriter);
+        const maybeGuard = counter.tryLock();
+        console.log(!maybeGuard);
+    });
+    await handle.join();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "false\nfalse\n");
+}

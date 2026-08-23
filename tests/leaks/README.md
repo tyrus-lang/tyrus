@@ -127,7 +127,11 @@ harmless; the operating system reclaims it.
 
 The WASM string calling-convention defect that once blocked the playground is closed, and its record has been removed along with it. `scripts/wasm --check` is what remains of it: a real-link gate that builds the wasm runtime staticlib, rebuilds the compiler so both sides agree, and links a program exercising both a template literal and a runtime string method — the two shapes that failed. Its failure message names where a signature mismatch is usually introduced, since there is no longer a document to point at.
 
-Nothing is open. `known/` is empty, which is this corpus's definition of done — every category it has ever recorded now reports zero bytes leaked and no corruption. It stays meaningful only if the next leak found is written here before it is fixed.
+One category is open, recorded before any attempt to fix it.
+
+| Case | Leaks | Cause |
+|---|---|---|
+| `channel-endpoints-never-released` | 40 B/iter, plus a one-time 544 B tokio block | `const [tx, rx] = channel<T>(n);` leaks both endpoints and tokio's own message buffer with them. `ArrayDestructure`'s tuple branch already knows how to give each destructured binding its own ownership — it takes the tuple's registration and redistributes it per element — but that is gated on the tuple having been registered at all, and the channel constructor registers nothing: it writes the pair through an out-param, loads it, and returns the struct bare. Registering the loaded pair as an owned `[Sender<T>, Receiver<T>]` there was attempted and left the leak byte-for-byte identical, which says the registration never reached the destructure (most likely the call's `type_args` are empty at that point, so the guard around it never fired); it was reverted rather than kept as a no-op that reads like a fix. A correct fix has to establish where the pair's element types actually come from at that site, and confirm the registration is the one the destructure consumes. Found by `scripts/sanitizers` only after the `tryWrite`/`tryLock` segfault ahead of it was fixed — that crash aborted the async suite before these tests ran. |
 
 <!-- Historical root-cause analysis retained for regression context.
 

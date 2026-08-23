@@ -5,7 +5,7 @@ description: Escribiendo en stdout y stderr con console.log, console.error, cons
 
 # Console / Print
 
-tyrus ofrece dos formas equivalentes de escribir en la terminal: el objeto `console`, familiar de TypeScript/JavaScript, y las funciones ambiente `print`/`printRaw`/`printCR`, disponibles sin ningún import.
+Tyrus ofrece dos formas equivalentes de escribir en la terminal: el objeto `console`, familiar de TypeScript/JavaScript, y las funciones ambiente `print`/`printRaw`/`printCR`, disponibles sin ningún import.
 
 ## console.log, console.error, console.warn
 
@@ -27,7 +27,7 @@ La decisión de colorear se toma una vez por proceso a partir de la detección d
 
 ## print
 
-`print` es una función global ambiente — no requiere import, igual que `assert` siempre está disponible. Se comporta exactamente igual que `console.log`: los mismos tipos de argumento aceptados, los mismos argumentos unidos por espacio, el mismo `\n` final y el mismo destino (stdout).
+`print` es una función global ambiente, no requiere import, igual que `assert` siempre está disponible. Se comporta exactamente igual que `console.log`: los mismos tipos de argumento aceptados, los mismos argumentos unidos por espacio, el mismo `\n` final y el mismo destino (stdout).
 
 <!-- @include: ../../.fragments/language/console-print/print.md -->
 

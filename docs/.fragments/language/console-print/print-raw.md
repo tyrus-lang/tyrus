@@ -1,6 +1,6 @@
 ```tyrus
-printRaw("Loading");
-printRaw(".");
-printRaw(".");
-printRaw(".\n"); // "Loading...\n" on one line, no gap between calls
+printRaw("Loading"); // Loading
+printRaw("."); // Loading.
+printRaw("."); // Loading..
+printRaw(".\n"); // Loading...\n
 ```

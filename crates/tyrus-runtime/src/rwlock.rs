@@ -203,6 +203,11 @@ pub unsafe extern "C" fn tyrus_rwlock_try_read(rwlock: *const TyrusRwLock) -> *m
 /// guard's pointer directly, or null if the lock is currently held (by a
 /// reader or a writer) elsewhere.
 ///
+/// The pointer is the guard itself, not a box holding it, so it is not yet a
+/// `T?` in the generated code's representation — the caller wraps it (see
+/// `emit_optional_pointer_box`). Treating it as an optional directly read the
+/// guard's first field, which is the lock handle, and unlocked that instead.
+///
 /// # Safety
 ///
 /// `rwlock` must be a valid handle returned by `tyrus_rwlock_new`.

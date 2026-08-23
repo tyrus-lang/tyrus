@@ -113,10 +113,42 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_int_compare(inkwell::IntPredicate::EQ, left_len, right_len, name)
             .map_err(|error| error.to_string())?;
+        // Two values over the *same buffer* are equal without reading a byte of
+        // it, and that is not a rare case: assigning a `string` shares the
+        // buffer rather than copying it, and identical literals resolve to one
+        // global. Comparing them used to walk the whole text to conclude what
+        // the pointers already said.
+        //
+        // Expressed as another way to reach a count of zero rather than as a
+        // branch, for the reason the length guard above is: `memcmp` with a
+        // count of zero reads nothing and answers zero, so `bytes_match` comes
+        // out true and the `and` with `same_length` below decides the result on
+        // its own. Same pointer with different lengths — which nothing in this
+        // representation can produce, since there is no slicing — still answers
+        // false through that guard.
+        let same_data = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                self.string_data_ptr(left)?,
+                self.string_data_ptr(right)?,
+                name,
+            )
+            .map_err(|error| error.to_string())?;
+        let must_compare = self
+            .builder
+            .build_and(
+                same_length,
+                self.builder
+                    .build_not(same_data, name)
+                    .map_err(|error| error.to_string())?,
+                name,
+            )
+            .map_err(|error| error.to_string())?;
         let count = self
             .builder
             .build_select(
-                same_length,
+                must_compare,
                 left_len,
                 self.context.i64_type().const_zero(),
                 name,
@@ -551,15 +583,43 @@ impl<'ctx> Codegen<'ctx> {
     /// from every other constant in the module.
     pub(super) fn const_string_named(&self, text: &str, name: &str) -> StructValue<'ctx> {
         let bytes = text.as_bytes();
-        let global = self.module.add_global(
-            self.context.i8_type().array_type(bytes.len() as u32),
-            None,
-            name,
-        );
-        global.set_initializer(&self.context.const_string(bytes, false));
-        global.set_constant(true);
-        global.set_linkage(inkwell::module::Linkage::Private);
-        global.set_unnamed_addr(true);
+        // Identical text gets one address. That is what makes the shared-buffer
+        // shortcut in `emit_string_equals` fire for two separately written
+        // literals — comparing `"ready"` against `"ready"` settles on the
+        // pointers instead of walking the text.
+        //
+        // Only the two generic names are interned: `str`, which every string
+        // literal in the source asks for, and `str_data`, the default. A global
+        // asked for by a *specific* name (`@bool.true`, `@panic.message`,
+        // `@regex`) is asked for because something reads the IR by that name,
+        // and handing back a differently named global for the same text would
+        // break that quietly. `-O3`'s constant merging reaches those anyway;
+        // what it does not reach is a development build, which is exactly where
+        // this now holds too.
+        let interned = matches!(name, "str" | "str_data");
+        let global = match interned
+            .then(|| self.interned_strings.borrow().get(text).copied())
+            .flatten()
+        {
+            Some(global) => global,
+            None => {
+                let global = self.module.add_global(
+                    self.context.i8_type().array_type(bytes.len() as u32),
+                    None,
+                    name,
+                );
+                global.set_initializer(&self.context.const_string(bytes, false));
+                global.set_constant(true);
+                global.set_linkage(inkwell::module::Linkage::Private);
+                global.set_unnamed_addr(true);
+                if interned {
+                    self.interned_strings
+                        .borrow_mut()
+                        .insert(text.to_string(), global);
+                }
+                global
+            }
+        };
 
         let packed = Self::packed_lengths(bytes.len(), text.chars().count(), false);
         self.string_type().const_named_struct(&[

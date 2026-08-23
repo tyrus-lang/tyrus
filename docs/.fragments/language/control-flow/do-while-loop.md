@@ -1,5 +1,5 @@
 ```tyrus
-let attempts: u32 = 0;
+let attempts = 0;
 
 do {
     attempts += 1;

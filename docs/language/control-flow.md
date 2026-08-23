@@ -5,13 +5,13 @@ description: Conditionals, loops, switch, match, return, throw, and try/catch/fi
 
 # Control Flow
 
-tyrus supports familiar statement forms for branching, looping, and early exits. The syntax is TypeScript-like, while the checker validates initialization, ownership, and return paths.
+Tyrus supports familiar statement forms for branching, looping, and early exits. The syntax is TypeScript-like, while the checker validates initialization, ownership, and return paths.
 
 ## Conditionals
 
 <!-- @include: ../.fragments/language/control-flow/conditionals.md -->
 
-The condition is a `boolean`, or a `T?` used as a presence test: an optional is truthy when it holds a value. The same applies to `while`, `for`, the ternary `? :`, `&&`, `||`, and `!`. In the branch where the optional is known present — an `if` body, the truthy side of a ternary, or the right side of `&&` — it narrows to its non-optional type.
+The condition is a `boolean`, or a `T?` used as a presence test: an optional is truthy when it holds a value. The same applies to `while`, `for`, the ternary `? :`, `&&`, `||`, and `!`. In the branch where the optional is known present, an `if` body, the truthy side of a ternary, or the right side of `&&`, it narrows to its non-optional type.
 
 ## Conditions and short-circuit statements
 
@@ -49,7 +49,7 @@ Use `for...of` for arrays and iterable runtime values. The binding may destructu
 
 <!-- @include: ../.fragments/language/control-flow/for-of-destructuring.md -->
 
-`for...of` also iterates a `Range` directly, binding each of its numeric values in turn — `a..b` excludes `b`, `a..=b` includes it.
+`for...of` also iterates a `Range` directly, binding each of its numeric values in turn, `a..b` excludes `b`, `a..=b` includes it.
 
 <!-- @include: ../.fragments/language/control-flow/for-of-range.md -->
 

@@ -174,6 +174,9 @@ pub struct Codegen<'ctx> {
     /// out. Entries stay after being emitted, because each `return` sits in its
     /// own block and the exit block still needs its own release.
     for_of_iterable_cleanups: Vec<(BasicValueEnum<'ctx>, Type, ReleasePlan)>,
+    /// One global per distinct literal text, so two separately written literals
+    /// of the same text share an address. See `const_string_named`.
+    interned_strings: std::cell::RefCell<HashMap<String, inkwell::values::GlobalValue<'ctx>>>,
     /// Stack of pending-list ranges protected by a statement that owns them.
     /// `discard_owned_native_result` normally drains the whole pending list;
     /// a `for...of` whose iterable is an owned native result (a direct

@@ -1877,21 +1877,31 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 _ => {
                     // `tyrus_mutex_try_lock` hands back `null` (lock held
-                    // elsewhere) or the acquired guard's own pointer — exactly
-                    // the `Optional<MutexGuard<T>>` representation already,
-                    // the same way `Receiver.tryRecv` reuses `T?`'s shape.
+                    // elsewhere) or the acquired guard's own pointer. That is
+                    // *not* an `Optional<MutexGuard<T>>` — this comment used to
+                    // claim it was, and the claim cost a segfault: a `T?` here
+                    // is a heap box holding the payload, so the bare pointer
+                    // has to be wrapped before anything treats it as optional.
+                    // `Receiver.tryRecv` genuinely does reuse `T?`'s shape,
+                    // because the payload it hands back is already boxed by
+                    // `send`; that is the difference this once conflated.
                     let try_lock = self.declare_libc_fn(
                         "tyrus_mutex_try_lock",
                         &[pointer.into()],
                         Some(pointer.into()),
                     );
-                    Ok(self
+                    let acquired = self
                         .builder
                         .build_call(try_lock, &[mutex.into()], "mutex.try_lock")
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap())
+                        .unwrap();
+                    let guard = Type::Apply {
+                        name: "MutexGuard".to_string(),
+                        args: mutex_args.clone(),
+                    };
+                    self.emit_optional_pointer_box(acquired, &guard)
                 }
             }
         })())
@@ -1969,13 +1979,18 @@ impl<'ctx> Codegen<'ctx> {
                         &[pointer.into()],
                         Some(pointer.into()),
                     );
-                    Ok(self
+                    let acquired = self
                         .builder
                         .build_call(try_read, &[rwlock.into()], "rwlock.try_read")
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap())
+                        .unwrap();
+                    let guard = Type::Apply {
+                        name: "RwReadGuard".to_string(),
+                        args: rwlock_args.clone(),
+                    };
+                    self.emit_optional_pointer_box(acquired, &guard)
                 }
                 _ => {
                     let try_write = self.declare_libc_fn(
@@ -1983,13 +1998,18 @@ impl<'ctx> Codegen<'ctx> {
                         &[pointer.into()],
                         Some(pointer.into()),
                     );
-                    Ok(self
+                    let acquired = self
                         .builder
                         .build_call(try_write, &[rwlock.into()], "rwlock.try_write")
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap())
+                        .unwrap();
+                    let guard = Type::Apply {
+                        name: "RwWriteGuard".to_string(),
+                        args: rwlock_args.clone(),
+                    };
+                    self.emit_optional_pointer_box(acquired, &guard)
                 }
             }
         })())
@@ -9124,6 +9144,74 @@ impl<'ctx> Codegen<'ctx> {
     /// Moves `value` into the heap storage an optional payload lives in. An
     /// optional is a nullable pointer to a boxed payload, so a present value is
     /// always behind one allocation.
+    /// Wraps a native "pointer, or null when absent" result in the ordinary
+    /// `T?` box.
+    ///
+    /// `tyrus_mutex_try_lock` and the two `RwLock` try-methods hand back the
+    /// acquired guard's own pointer, or null. That was described at those call
+    /// sites as "exactly the `Optional<Guard>` representation already", and it
+    /// is not one: a `T?` here is a heap box holding the payload — that is what
+    /// `emit_optional_box` builds and what every consumer of an optional
+    /// dereferences. There is no null-pointer optimization for this shape.
+    ///
+    /// Handing a bare guard pointer to `emit_async_clone_value_into`'s optional
+    /// arm therefore made it read the *first field* of the guard struct — which
+    /// is the `RwLock` pointer — and store that as if it were the guard. The
+    /// frame's drop glue then unlocked a `TyrusRwLock` as a
+    /// `TyrusRwLockWriteGuard`, dropping a permit that was never there:
+    /// `fetch_sub` on `0x2`, a segfault from a nine-line program, on every run.
+    ///
+    /// The absent case stays a plain null rather than a box holding null, which
+    /// is what every presence test in the compiler already checks for.
+    fn emit_optional_pointer_box(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        inner: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: optional pointer box outside a function")?;
+        let present_block = self
+            .context
+            .append_basic_block(function, "optional.handle.present");
+        let empty_block = self
+            .context
+            .append_basic_block(function, "optional.handle.empty");
+        let merge_block = self
+            .context
+            .append_basic_block(function, "optional.handle.merge");
+        let present = self
+            .builder
+            .build_is_not_null(value.into_pointer_value(), "optional.handle.is_present")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(present, present_block, empty_block)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(present_block);
+        let boxed = self.emit_optional_box(value, inner)?;
+        let present_end = self.builder.get_insert_block().unwrap();
+        self.builder
+            .build_unconditional_branch(merge_block)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(empty_block);
+        self.builder
+            .build_unconditional_branch(merge_block)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(merge_block);
+        let result = self
+            .builder
+            .build_phi(pointer, "optional.handle")
+            .map_err(|error| error.to_string())?;
+        result.add_incoming(&[(&boxed, present_end), (&pointer.const_null(), empty_block)]);
+        Ok(result.as_basic_value())
+    }
+
     pub(super) fn emit_optional_box(
         &mut self,
         value: BasicValueEnum<'ctx>,
