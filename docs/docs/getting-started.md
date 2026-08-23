@@ -10,7 +10,7 @@ tyrus is a native compiled language with TypeScript-like syntax and Rust-inspire
 ## Prerequisites
 
 - Rust and Cargo from `rustup`.
-- LLVM 17 and Clang 17.
+- LLVM 22 and Clang 22.
 - The `tyrus` CLI built from this repository.
 
 ## Build the Compiler

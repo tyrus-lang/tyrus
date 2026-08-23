@@ -165,4 +165,29 @@ fn main() {
     // Export all symbols so LLVM MCJIT can resolve them via dlsym(3).
     println!("cargo:rustc-link-arg-bins=-Wl,--export-dynamic");
     println!("cargo:rustc-link-arg-tests=-Wl,--export-dynamic");
+
+    record_toolchain_clang();
+}
+
+/// Bake in the `clang` that sits beside the LLVM this compiler was built
+/// against, so the binary it produces is linked by a matching version.
+///
+/// The generated `.ll` is written by the LLVM `inkwell` is linked to, and an
+/// older clang cannot be relied on to read a newer LLVM's textual IR. Searching
+/// `PATH` for `clang-<n>` does not settle it either: a build against an LLVM
+/// installed under its own prefix — the ordinary case for a release tarball —
+/// has no matching `clang` on `PATH` at all, and putting one there would
+/// capture every other project's `clang` calls too.
+///
+/// Absent when the prefix is unset, which is the distribution-package case:
+/// `find_clang` then falls back to searching, as it always did.
+fn record_toolchain_clang() {
+    println!("cargo:rerun-if-env-changed=LLVM_SYS_221_PREFIX");
+    let Ok(prefix) = std::env::var("LLVM_SYS_221_PREFIX") else {
+        return;
+    };
+    let clang = std::path::PathBuf::from(prefix).join("bin").join("clang");
+    if clang.is_file() {
+        println!("cargo:rustc-env=TYRUS_TOOLCHAIN_CLANG={}", clang.display());
+    }
 }

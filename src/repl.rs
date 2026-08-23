@@ -10,8 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crossterm::event::{Event, KeyEvent};
 use nu_ansi_term::{Color, Style};
 use reedline::{
-    default_emacs_keybindings, ColumnarMenu, Completer, EditCommand, EditMode, Emacs,
-    FileBackedHistory, Highlighter, History, KeyCode, KeyModifiers, MenuBuilder, Prompt,
+    default_emacs_keybindings, ColumnarMenu, Completer, CompletionResult, EditCommand, EditMode,
+    Emacs, FileBackedHistory, Highlighter, History, KeyCode, KeyModifiers, MenuBuilder, Prompt,
     PromptEditMode, PromptHistorySearch, Reedline, ReedlineEvent, ReedlineMenu, ReedlineRawEvent,
     Signal, Span, StyledText, Suggestion,
 };
@@ -662,8 +662,17 @@ impl ReplCompleter {
     }
 }
 
-impl Completer for ReplCompleter {
-    fn complete(&mut self, line: &str, pos: usize) -> Vec<Suggestion> {
+impl ReplCompleter {
+    /// The suggestions themselves, separate from the trait method that hands
+    /// them to the line editor.
+    ///
+    /// `Completer::complete` answers with a `CompletionResult`, which also
+    /// carries whether the set is final and what prefix it was computed
+    /// against — reedline can now ask for completions without blocking. None of
+    /// that concerns the tyrus side, which computes synchronously and always
+    /// has a final answer, and the tests want the suggestions rather than the
+    /// wrapper. So the work stays here and the trait impl is the adapter.
+    pub(crate) fn suggestions_for(&mut self, line: &str, pos: usize) -> Vec<Suggestion> {
         let line_before = &line[..pos];
         let trimmed = line_before.trim_start();
 
@@ -711,6 +720,8 @@ impl Completer for ReplCompleter {
                     extra: None,
                     span: Span::new(span_start, pos),
                     append_whitespace: false,
+                    display_override: None,
+                    match_indices: None,
                 })
                 .collect();
         }
@@ -737,6 +748,12 @@ impl Completer for ReplCompleter {
         }
 
         suggestions
+    }
+}
+
+impl Completer for ReplCompleter {
+    fn complete(&mut self, line: &str, pos: usize) -> CompletionResult {
+        CompletionResult::fresh(self.suggestions_for(line, pos))
     }
 }
 
@@ -789,6 +806,8 @@ fn member_completions(
             style: None,
             span,
             append_whitespace: false,
+            display_override: None,
+            match_indices: None,
         });
     };
 
@@ -895,6 +914,8 @@ fn add_symbol_completions(
                 style: None,
                 span: Span::new(word_abs_start, pos),
                 append_whitespace: false,
+                display_override: None,
+                match_indices: None,
             });
         }
     }
@@ -933,6 +954,8 @@ fn code_completions(trimmed: &str, pos: usize) -> Vec<Suggestion> {
             style: None,
             span: Span::new(word_abs_start, pos),
             append_whitespace: false,
+            display_override: None,
+            match_indices: None,
         })
         .collect();
 
@@ -944,6 +967,8 @@ fn code_completions(trimmed: &str, pos: usize) -> Vec<Suggestion> {
             style: None,
             span: Span::new(word_abs_start, pos),
             append_whitespace: false,
+            display_override: None,
+            match_indices: None,
         });
     }
 
@@ -998,6 +1023,8 @@ fn complete_path(partial: &str, pos: usize) -> Vec<Suggestion> {
                 extra: None,
                 span: Span::new(path_start, pos),
                 append_whitespace: !is_dir,
+                display_override: None,
+                match_indices: None,
             }
         })
         .collect()
@@ -1025,6 +1052,8 @@ fn complete_saved_sessions(partial: &str, pos: usize, dir: &Path) -> Vec<Suggest
             extra: None,
             span: Span::new(span_start, pos),
             append_whitespace: false,
+            display_override: None,
+            match_indices: None,
         })
         .collect()
 }
@@ -1805,7 +1834,7 @@ mod tests {
     #[test]
     fn completer_offers_all_commands_on_colon() {
         let mut c = make_completer();
-        let suggestions = c.complete(":", 1);
+        let suggestions = c.suggestions_for(":", 1);
         assert_eq!(suggestions.len(), COMMANDS.len());
         for cmd in COMMANDS {
             assert!(
@@ -1818,7 +1847,7 @@ mod tests {
     #[test]
     fn completer_filters_by_prefix() {
         let mut c = make_completer();
-        let suggestions = c.complete(":sa", 3);
+        let suggestions = c.suggestions_for(":sa", 3);
         assert_eq!(suggestions.len(), 1);
         assert_eq!(suggestions[0].value, ":save ");
     }
@@ -1826,7 +1855,7 @@ mod tests {
     #[test]
     fn completer_offers_doc() {
         let mut c = make_completer();
-        let suggestions = c.complete(":do", 3);
+        let suggestions = c.suggestions_for(":do", 3);
         assert_eq!(suggestions.len(), 1);
         assert_eq!(suggestions[0].value, ":doc ");
     }
@@ -1834,7 +1863,7 @@ mod tests {
     #[test]
     fn completer_offers_help() {
         let mut c = make_completer();
-        let suggestions = c.complete(":he", 3);
+        let suggestions = c.suggestions_for(":he", 3);
         assert_eq!(suggestions.len(), 1);
         assert_eq!(suggestions[0].value, ":help ");
     }
@@ -1842,14 +1871,14 @@ mod tests {
     #[test]
     fn completer_no_match_returns_empty() {
         let mut c = make_completer();
-        let suggestions = c.complete(":zzz", 4);
+        let suggestions = c.suggestions_for(":zzz", 4);
         assert!(suggestions.is_empty());
     }
 
     #[test]
     fn completer_span_covers_colon_prefix() {
         let mut c = make_completer();
-        let suggestions = c.complete("  :he", 5);
+        let suggestions = c.suggestions_for("  :he", 5);
         assert_eq!(suggestions.len(), 1);
         assert_eq!(suggestions[0].span.start, 2); // ':' position
         assert_eq!(suggestions[0].span.end, 5); // cursor position
@@ -1858,7 +1887,7 @@ mod tests {
     #[test]
     fn completer_suggests_keywords() {
         let mut c = make_completer();
-        let suggestions = c.complete("con", 3);
+        let suggestions = c.suggestions_for("con", 3);
         assert!(
             !suggestions.is_empty(),
             "expected keyword completions for `con`"
@@ -1872,7 +1901,7 @@ mod tests {
     #[test]
     fn completer_suggests_primitives() {
         let mut c = make_completer();
-        let suggestions = c.complete("st", 2);
+        let suggestions = c.suggestions_for("st", 2);
         assert!(
             suggestions.iter().any(|s| s.value.starts_with("string")),
             "expected `string` in results"
@@ -1882,7 +1911,7 @@ mod tests {
     #[test]
     fn completer_suggests_console_members_after_dot() {
         let mut c = make_completer();
-        let suggestions = c.complete("console.l", 9);
+        let suggestions = c.suggestions_for("console.l", 9);
         assert_eq!(suggestions.len(), 1, "got: {suggestions:?}");
         assert_eq!(suggestions[0].value, "log(");
         assert_eq!(
@@ -1897,7 +1926,7 @@ mod tests {
     #[test]
     fn completer_suggests_all_console_members_after_dot() {
         let mut c = make_completer();
-        let suggestions = c.complete("console.", 8);
+        let suggestions = c.suggestions_for("console.", 8);
         let values: Vec<&str> = suggestions.iter().map(|s| s.value.as_str()).collect();
         assert_eq!(values, vec!["log(", "error(", "warn("]);
     }
@@ -1905,7 +1934,7 @@ mod tests {
     #[test]
     fn completer_suggests_console_members_with_optional_chain() {
         let mut c = make_completer();
-        let suggestions = c.complete("console?.e", 10);
+        let suggestions = c.suggestions_for("console?.e", 10);
         assert_eq!(suggestions.len(), 1);
         assert_eq!(suggestions[0].value, "error(");
     }
@@ -1914,7 +1943,7 @@ mod tests {
     fn completer_does_not_offer_keywords_inside_member_context() {
         let mut c = make_completer();
         // Inside `console.` only members are suggested — no `let`/`lo*` keywords.
-        let suggestions = c.complete("console.l", 9);
+        let suggestions = c.suggestions_for("console.l", 9);
         assert!(
             suggestions.iter().all(|s| s.value != "let "),
             "keyword `let` leaked into member completion: {suggestions:?}"
@@ -1927,14 +1956,14 @@ mod tests {
             "enum Status { Ok, NotFound, InternalError }\n".to_string(),
         ));
         let mut c = ReplCompleter::new(buf);
-        let suggestions = c.complete("Status.N", 8);
+        let suggestions = c.suggestions_for("Status.N", 8);
         assert_eq!(suggestions.len(), 1, "got: {suggestions:?}");
         assert_eq!(suggestions[0].value, "NotFound");
         assert_eq!(
             suggestions[0].description.as_deref(),
             Some("(Status) NotFound")
         );
-        let suggestions = c.complete("Status.", 7);
+        let suggestions = c.suggestions_for("Status.", 7);
         let values: Vec<&str> = suggestions.iter().map(|s| s.value.as_str()).collect();
         assert_eq!(values, vec!["Ok", "NotFound", "InternalError"]);
     }
@@ -1945,7 +1974,7 @@ mod tests {
             "import { HttpStatus } from \"tyrus:http\";\n".to_string(),
         ));
         let mut c = ReplCompleter::new(buf);
-        let suggestions = c.complete("HttpStatus.N", 12);
+        let suggestions = c.suggestions_for("HttpStatus.N", 12);
         assert!(
             suggestions.iter().any(|s| s.value == "NotFound"),
             "expected native enum member `NotFound`, got: {suggestions:?}"
@@ -1955,7 +1984,7 @@ mod tests {
     #[test]
     fn completer_unknown_receiver_offers_no_members() {
         let mut c = make_completer();
-        let suggestions = c.complete("unknownThing.", 13);
+        let suggestions = c.suggestions_for("unknownThing.", 13);
         assert!(suggestions.is_empty());
     }
 
@@ -1963,7 +1992,7 @@ mod tests {
     fn completer_suggests_buffer_symbols() {
         let buf = Arc::new(Mutex::new("const myVar: i32 = 42;\n".to_string()));
         let mut c = ReplCompleter::new(buf);
-        let suggestions = c.complete("my", 2);
+        let suggestions = c.suggestions_for("my", 2);
         assert!(
             suggestions.iter().any(|s| s.value == "myVar"),
             "expected `myVar` in symbol completions, got: {:?}",
@@ -1977,7 +2006,7 @@ mod tests {
             "const __tyrus_internal: i32 = 0;\nconst userVar: string = \"hi\";\n".to_string(),
         ));
         let mut c = ReplCompleter::new(buf);
-        let suggestions = c.complete("__", 2);
+        let suggestions = c.suggestions_for("__", 2);
         // __tyrus_ symbols should be filtered out
         assert!(
             !suggestions.iter().any(|s| s.value.starts_with("__tyrus")),
@@ -1988,7 +2017,7 @@ mod tests {
     #[test]
     fn completer_empty_buffer_returns_keywords() {
         let mut c = make_completer();
-        let suggestions = c.complete("co", 2);
+        let suggestions = c.suggestions_for("co", 2);
         assert!(!suggestions.is_empty(), "expected keyword completions");
         assert!(
             suggestions.iter().any(|s| s.value.starts_with("const")),
@@ -1999,7 +2028,7 @@ mod tests {
     #[test]
     fn completer_load_save_restore_have_path_completion() {
         let mut c = make_completer();
-        let suggestions = c.complete(":load ", 6);
+        let suggestions = c.suggestions_for(":load ", 6);
         assert!(
             !suggestions.is_empty(),
             "expected path completions for :load "
@@ -3434,6 +3463,12 @@ pub fn run() {
                     break;
                 }
                 Ok(Signal::CtrlD) => return,
+                // Neither can reach this REPL: `HostCommand` is only produced
+                // by `ReedlineEvent::ExecuteHostCommand`, which nothing here
+                // binds, and `ExternalBreak` by an external interrupt this
+                // session never installs. Named anyway, so the reason they are
+                // ignored is written down rather than inferred from a silence.
+                Ok(Signal::HostCommand(_)) | Ok(Signal::ExternalBreak(_)) => continue,
                 Ok(Signal::Success(line)) => {
                     let trimmed = line.trim();
 
@@ -3551,6 +3586,15 @@ pub fn run() {
                         }
                     }
                 }
+                // `Signal` is `#[non_exhaustive]`, so this arm is required
+                // whatever is named above, and a variant added upstream lands
+                // here without breaking the build. That is a real gap rather
+                // than a decision: a future signal this REPL ought to handle
+                // would be ignored in silence, and only a review at the next
+                // reedline upgrade would notice. It sits last so it cannot
+                // shadow a real arm — placed before `Success` it swallowed
+                // every line the user typed, and the REPL answered nothing.
+                Ok(_) => continue,
                 Err(e) => {
                     eprintln!("error reading input: {e}");
                     break;

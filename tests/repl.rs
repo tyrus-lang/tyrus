@@ -251,7 +251,12 @@ fn spawn_repl() -> ReplSession {
     cmd.arg("repl").env("HOME", home.path());
     let mut process = PtyProcess::new(cmd).unwrap();
     process.set_kill_timeout(Some(2000));
-    let master = process.get_file_handle();
+    // `get_file_handle` reports failure since rexpect 0.6 instead of panicking
+    // inside itself; there is nothing to recover to here, so the test fails
+    // with the reason rather than on a later unexplained read.
+    let master = process
+        .get_file_handle()
+        .expect("the PTY master handle should be available");
     let mut session = ReplSession {
         _process: process,
         _home: home,

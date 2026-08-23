@@ -27,6 +27,7 @@ use std::mem::forget;
 use super::CompileTarget;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
+use llvm_sys::core::{LLVMContextCreate, LLVMContextDispose};
 use llvm_sys::error::{LLVMDisposeErrorMessage, LLVMErrorRef, LLVMGetErrorMessage};
 use llvm_sys::orc2::lljit::{
     LLVMOrcCreateLLJIT, LLVMOrcCreateLLJITBuilder, LLVMOrcDisposeLLJIT,
@@ -34,11 +35,12 @@ use llvm_sys::orc2::lljit::{
     LLVMOrcLLJITGetMainJITDylib, LLVMOrcLLJITLookup, LLVMOrcLLJITRef,
 };
 use llvm_sys::orc2::{
-    LLVMOrcCreateDynamicLibrarySearchGeneratorForProcess, LLVMOrcCreateNewThreadSafeContext,
-    LLVMOrcCreateNewThreadSafeModule, LLVMOrcDisposeThreadSafeContext, LLVMOrcJITDylibAddGenerator,
-    LLVMOrcJITDylibRef, LLVMOrcJITTargetMachineBuilderDetectHost,
-    LLVMOrcThreadSafeContextGetContext, LLVMOrcThreadSafeContextRef,
+    LLVMOrcCreateDynamicLibrarySearchGeneratorForProcess,
+    LLVMOrcCreateNewThreadSafeContextFromLLVMContext, LLVMOrcCreateNewThreadSafeModule,
+    LLVMOrcDisposeThreadSafeContext, LLVMOrcJITDylibAddGenerator, LLVMOrcJITDylibRef,
+    LLVMOrcJITTargetMachineBuilderDetectHost, LLVMOrcThreadSafeContextRef,
 };
+use llvm_sys::prelude::LLVMContextRef;
 use llvm_sys::target::{
     LLVM_InitializeNativeAsmParser, LLVM_InitializeNativeAsmPrinter, LLVM_InitializeNativeTarget,
 };
@@ -54,6 +56,16 @@ use crate::Codegen;
 /// `available_externally` so the new module references the existing
 /// definitions, and only the requested step function is run.
 pub struct ReplJitSession {
+    /// The context every module of this session is built in, kept because
+    /// LLVM 22 removed `LLVMOrcThreadSafeContextGetContext` — a thread-safe
+    /// context no longer hands out the context it guards. The direction is
+    /// inverted instead: the context is created first and the thread-safe
+    /// wrapper is built around it, so this is the same pointer the wrapper
+    /// holds rather than a second one.
+    ///
+    /// Ownership moved to `ts_context` at construction, so nothing here may
+    /// dispose it; `Drop` disposes the wrapper, which disposes this.
+    context: LLVMContextRef,
     ts_context: LLVMOrcThreadSafeContextRef,
     jit: LLVMOrcLLJITRef,
     main_dylib: LLVMOrcJITDylibRef,
@@ -77,8 +89,16 @@ impl ReplJitSession {
             LLVM_InitializeNativeAsmPrinter();
             LLVM_InitializeNativeAsmParser();
 
-            let ts_context = LLVMOrcCreateNewThreadSafeContext();
+            let context = LLVMContextCreate();
+            if context.is_null() {
+                return Err("failed to create the JIT context".to_string());
+            }
+            // Takes ownership of `context`: the thread-safe wrapper holds it
+            // and disposes it, which is why the failure path below is the last
+            // place allowed to dispose it directly.
+            let ts_context = LLVMOrcCreateNewThreadSafeContextFromLLVMContext(context);
             if ts_context.is_null() {
+                LLVMContextDispose(context);
                 return Err("failed to create the JIT context".to_string());
             }
 
@@ -121,6 +141,7 @@ impl ReplJitSession {
             LLVMOrcJITDylibAddGenerator(main_dylib, generator);
 
             Ok(Self {
+                context,
                 ts_context,
                 jit,
                 main_dylib,
@@ -153,7 +174,7 @@ impl ReplJitSession {
     /// validated and whose symbols must be registered for later evaluations.
     pub fn add_module(&mut self, program: &Program, project_name: &str) -> Result<(), String> {
         unsafe {
-            let raw_context = LLVMOrcThreadSafeContextGetContext(self.ts_context);
+            let raw_context = self.context;
             // `context` does not own `raw_context`: it is borrowed from
             // `self.ts_context`, which disposes it in `Drop for
             // ReplJitSession`. `Context::new` builds an *owning* wrapper

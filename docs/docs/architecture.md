@@ -5,7 +5,7 @@ description: Compiler pipeline, workspace structure, runtime linkage, and editor
 
 # Architecture
 
-tyrus is implemented as a native compiler pipeline. Source code is lexed, parsed, analyzed, checked for ownership, lowered to LLVM IR, linked with the native runtime, and compiled to a platform binary with `clang-17`.
+tyrus is implemented as a native compiler pipeline. Source code is lexed, parsed, analyzed, checked for ownership, lowered to LLVM IR, linked with the native runtime, and compiled to a platform binary with `clang`.
 
 ## Compiler Pipeline
 

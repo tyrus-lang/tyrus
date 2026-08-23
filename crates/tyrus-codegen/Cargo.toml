@@ -9,7 +9,11 @@ description = "LLVM code generation for the Tyrus programming language."
 [dependencies]
 inkwell.workspace = true
 libc = "0.2"
-llvm-sys = "170.2.0"
+# Must track the version `inkwell` resolves to, since the ORC JIT calls in
+# `repl_session.rs` hand inkwell-owned pointers to it: two `llvm-sys` versions
+# in the graph are two distinct opaque types, and the mismatch surfaces as a
+# type error rather than as a version complaint.
+llvm-sys = "221.0.1"
 tyrus-core = { path = "../tyrus-core" }
 tyrus-decimal = { path = "../tyrus-decimal" }
 

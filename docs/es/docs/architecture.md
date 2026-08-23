@@ -5,7 +5,7 @@ description: Pipeline del compilador, estructura del workspace, enlace del runti
 
 # Arquitectura
 
-tyrus se implementa como un pipeline de compilador nativo. El código fuente pasa por lexer, parser, análisis semántico, comprobación de ownership, lowering a LLVM IR, enlace con el runtime nativo y compilación a binario de plataforma con `clang-17`.
+tyrus se implementa como un pipeline de compilador nativo. El código fuente pasa por lexer, parser, análisis semántico, comprobación de ownership, lowering a LLVM IR, enlace con el runtime nativo y compilación a binario de plataforma con `clang`.
 
 ## Pipeline del Compilador
 

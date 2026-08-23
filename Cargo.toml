@@ -49,7 +49,7 @@ anstyle = "1"
 age = "0.12"
 arboard = { version = "3", default-features = false }
 bytesize = "2"
-crossterm = "0.28"
+crossterm = "0.29"
 dark-light = "3"
 jiff = "0.2"
 directories = "6"
@@ -58,7 +58,7 @@ fontdb = "0"
 hostname = "0.4"
 if-addrs = "0.10"
 inquire = "0.9"
-inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm17-0"] }
+inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm22-1"] }
 libc = "0.2"
 logos = "0.16"
 mimalloc = { version = "0.1", features = ["override"] }
@@ -108,8 +108,8 @@ age.workspace = true
 directories.workspace = true
 figlet-rs.workspace = true
 inquire.workspace = true
-crossterm = "0.28"
-reedline = "0.37"
+crossterm = "0.29"
+reedline = "0.50"
 nu-ansi-term = "0.50"
 serde.workspace = true
 serde_json.workspace = true
@@ -118,7 +118,7 @@ tempfile = "3"
 zeroize.workspace = true
 
 [dev-dependencies]
-rexpect = "0.5"
+rexpect = "0.7"
 libc = "0.2"
 
 [build-dependencies]

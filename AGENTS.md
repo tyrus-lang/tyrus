@@ -53,7 +53,7 @@
 
 ## Toolchain
 
-- A versão de referência do Rust para o projeto é `v1.96.0`.
+- A versão de referência do Rust para o projeto é `v1.98.0`, que traz LLVM 22.1.8 embutido — a mesma versão que o compilador do tyrus deve usar via `inkwell`/`llvm-sys`, e é o que torna possível o LTO cross-language entre o código gerado e o runtime.
 - O ambiente de desenvolvimento de referência possui `rustfmt`, Clippy, `cargo-audit`, `cargo-deny`, `cargo-llvm-cov`, `cargo-fuzz`, `cargo-geiger`, `cargo-nextest`, `cargo-outdated`, `cargo-mutants`, `cargo-bloat`, `cargo-flamegraph`, `cargo-machete`, `cargo-semver-checks`, Miri, Sanitizers LLVM, Valgrind, Hyperfine, Clang 17 e `llvm-symbolizer-17`; consulte `../tyrus-roadmaps/tyrus-devtools.md` para finalidade, instalação, execução, limitações e cadência recomendada de cada ferramenta.
 
 ## Runtime e código gerado

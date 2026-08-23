@@ -78,7 +78,7 @@ impl ReplCompiler {
             .status()
             .map_err(|_| {
                 format!(
-                    "error: `{}` not found. Install LLVM 17 (sudo apt install clang-17).",
+                    "error: `{}` not found. Install LLVM 22 (sudo apt install clang-22).",
                     self.clang
                 )
             })?;
@@ -211,7 +211,22 @@ pub(crate) fn configure_release_debug_stripping(command: &mut process::Command) 
 }
 
 fn find_clang() -> String {
-    for candidate in &["clang-17", "clang-16", "clang-15", "clang"] {
+    // The clang beside the LLVM this compiler was built against, recorded by
+    // `build.rs`. It is preferred because the generated `.ll` is written by
+    // that same LLVM, and an older clang is not guaranteed to read a newer
+    // LLVM's textual IR. `TYRUS_CLANG` overrides it for anyone who needs a
+    // different one.
+    if let Some(clang) = std::env::var_os("TYRUS_CLANG") {
+        return clang.to_string_lossy().into_owned();
+    }
+    if let Some(clang) = option_env!("TYRUS_TOOLCHAIN_CLANG") {
+        if std::path::Path::new(clang).is_file() {
+            return clang.to_string();
+        }
+    }
+    for candidate in &[
+        "clang-22", "clang-21", "clang-20", "clang-19", "clang-18", "clang",
+    ] {
         if process::Command::new(candidate)
             .arg("--version")
             .output()

@@ -37,14 +37,16 @@ The commands below are for contributors building the compiler from source. A sup
 ### Prerequisites
 
 - Rust toolchain (`cargo`) — https://rustup.rs
-- LLVM 17 with clang
+- LLVM 22 with clang
 
 ```bash
 # Ubuntu / Linux Mint / Debian
-sudo apt install llvm-17 llvm-17-dev clang-17 libclang-17-dev
+sudo apt install llvm-22 llvm-22-dev clang-22 libclang-22-dev
 ```
 
-The build links against LLVM 17 through `llvm-sys`. If LLVM 17 is not on the default path, set `LLVM_SYS_170_PREFIX` to your installation prefix (for example `/usr/lib/llvm-17`), either as an environment variable or in a local `.cargo/config.toml` (copy `.cargo/config.toml.example` as a starting point).
+The build links against LLVM 22 through `llvm-sys`. If LLVM 22 is not on the default path — which is the case for an official release tarball, and for any installation outside the distribution's own — set `LLVM_SYS_221_PREFIX` to your installation prefix (for example `/usr/lib/llvm-22`, or wherever you extracted the tarball). Prefer a local `.cargo/config.toml` over an environment variable (copy `.cargo/config.toml.example` as a starting point): it travels with the checkout and also applies to builds an editor or IDE starts, which do not read an interactive shell's profile.
+
+The compiler records the `clang` that sits beside the LLVM it was built against and prefers it when linking your program, so the binary is linked by a version that matches the IR the compiler emits. Set `TYRUS_CLANG` to override that choice.
 
 ### Build from Source
 
@@ -116,7 +118,7 @@ source.tyr
  Codegen ────────────────── LLVM IR (.ll)
     │
     ▼
-clang-17 ───────────────── native binary (./target/<name>)
+clang ──────────────────── native binary (./target/<name>)
 ```
 
 ### Runtime build profile
@@ -300,7 +302,7 @@ Built on safe Rust bindings to LLVM, the codegen:
 - Emits closures as typed `{ fn_ptr, env_ptr }` structs with two environment strategies: **heap-allocated** (`malloc`) for closures whose value escapes the function that built them, and **stack-allocated** (`alloca`) for those confined to it — which covers both the common `array.map/filter/forEach` callback and any closure that is only ever called, eliminating the heap allocation and giving the closure the captured bindings themselves rather than copies
 - Calls the native runtime (`tyrus-runtime`) for console I/O, HTTP, and file operations
 
-The LLVM IR is serialized to a `.ll` file and handed to `clang-17` for optimization and machine-code generation.
+The LLVM IR is serialized to a `.ll` file and handed to `clang` for optimization and machine-code generation.
 
 **Output:** `target/<name>.ll` (LLVM IR text) → linked by clang into a native binary.
 

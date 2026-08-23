@@ -4354,9 +4354,12 @@ impl<'ctx> Codegen<'ctx> {
         let module = self.codegen_and_verify(program)?;
 
         // Run mem2reg (promote alloca to SSA registers) and instcombine before
-        // passing to MCJIT. Without these passes, MCJIT in LLVM 17 can crash
-        // with SIGSEGV on functions that use local variables (alloca) or have
-        // cross-function calls within the same module.
+        // passing to MCJIT. Without these passes, MCJIT crashed with SIGSEGV on
+        // functions that use local variables (alloca) or have cross-function
+        // calls within the same module. That was observed on LLVM 17 and has
+        // not been re-tested since the move to 22 — the passes stay because
+        // they are cheap and the failure they avoided was a hard crash, not
+        // because the crash is known to still be there.
         Self::optimize_module(&module);
 
         use inkwell::OptimizationLevel;
@@ -4390,9 +4393,11 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Run optimization passes on the module to enable MCJIT compatibility.
-    /// MCJIT in LLVM 17 can crash with SIGSEGV on unoptimized IR that uses
-    /// alloca (local variables) or cross-function calls. Running mem2reg and
-    /// instcombine eliminates allocas and simplifies the IR before JIT.
+    ///
+    /// MCJIT crashed with SIGSEGV on unoptimized IR that uses alloca (local
+    /// variables) or cross-function calls; `mem2reg` eliminates the allocas and
+    /// `instcombine` simplifies what is left before the JIT sees it. Measured
+    /// on LLVM 17 and not re-verified on 22.
     pub(crate) fn optimize_module(module: &Module<'_>) {
         let target_triple = TargetMachine::get_default_triple();
         if let Ok(target) = Target::from_triple(&target_triple) {
@@ -4405,7 +4410,23 @@ impl<'ctx> Codegen<'ctx> {
                 CodeModel::Default,
             ) {
                 let opts = PassBuilderOptions::create();
-                let _ = module.run_passes("mem2reg,instcombine", &target_machine, opts);
+                // `no-verify-fixpoint` disables a check LLVM 22 added to
+                // InstCombine, which aborts the process when a single run does
+                // not converge in one iteration. It verifies InstCombine's own
+                // convergence, not the validity of what it is given: this IR
+                // has already passed the LLVM verifier in
+                // `codegen_and_verify`, and the default pipeline reaches a
+                // fixpoint by iterating the pass, which a two-pass pipeline
+                // like this one has no way to do. LLVM's own error message
+                // names this flag as the remedy.
+                //
+                // Left as a hard `LLVM ERROR`, it took down the whole REPL
+                // process — not the evaluation — on a second array declaration.
+                let _ = module.run_passes(
+                    "mem2reg,instcombine<no-verify-fixpoint>",
+                    &target_machine,
+                    opts,
+                );
             }
         }
     }
