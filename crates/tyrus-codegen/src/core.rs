@@ -70,6 +70,7 @@ impl<'ctx> Codegen<'ctx> {
             owned_closure_drop_fns: vec![HashMap::new()],
             owned_native_vars: vec![HashMap::new()],
             optional_chain_depth: 0,
+            for_index_hint: None,
             pending_owned_native_results: Vec::new(),
             pending_owned_native_guard: Vec::new(),
             pending_conditionally_owned_results: Vec::new(),

@@ -39,6 +39,9 @@ impl<'ctx> Codegen<'ctx> {
                 // The analysis answered for this declaration before anything
                 // was emitted; the flag carries the answer to the array literal
                 // that is about to be built for it.
+                // Taken before anything else so it is consumed exactly once,
+                // by the declaration `emit_for` parked it for.
+                let index_hint = self.for_index_hint.take();
                 self.stack_array_pending = self.contained_arrays.contains(stmt.span);
                 // Cleared here rather than trusted: a stale `true` from an
                 // earlier declaration would suppress a claim this one needs.
@@ -99,7 +102,10 @@ impl<'ctx> Codegen<'ctx> {
                     self.store_var(name, alloca, resolved);
                     return Ok(());
                 };
-                let ty = self.resolve_binding_type(ty, Some(value))?;
+                let ty = match index_hint {
+                    Some(hint) if matches!(ty, Type::Infer) => self.resolve_type(&hint),
+                    _ => self.resolve_binding_type(ty, Some(value))?,
+                };
                 if let Type::Union(variants) = transparent_codegen_type(&ty).clone() {
                     let union_ty = self.union_llvm_type(&variants);
                     let alloca = self
@@ -2057,6 +2063,75 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    /// The type a `for` counter should be declared with, read off the loop
+    /// condition.
+    ///
+    /// This is the code generation half of `TypeChecker::for_index_hint`, which
+    /// carries the rationale. The two must answer identically for every loop:
+    /// the checker does not write the counter's inferred type back into the
+    /// AST, so a disagreement here is not a diagnostic but an `i32` counter
+    /// compared against a `usize` bound in the emitted IR. Keep the shapes
+    /// matched below in step with that function.
+    fn for_index_hint(&self, init: &Stmt, cond: &Expr) -> Option<Type> {
+        let StmtKind::VarDecl {
+            name,
+            ty: Type::Infer,
+            value: Some(value),
+            ..
+        } = init.kind()
+        else {
+            return None;
+        };
+        // A counter that starts negative cannot take an unsigned bound's type.
+        if !matches!(value.kind(), ExprKind::IntLit(start) if *start >= 0) {
+            return None;
+        }
+        let ExprKind::BinOp { op, left, right } = cond.kind() else {
+            return None;
+        };
+        if !matches!(
+            op,
+            BinOp::Lt | BinOp::Lte | BinOp::Gt | BinOp::Gte | BinOp::Eq | BinOp::Neq
+        ) {
+            return None;
+        }
+        let bound = match (left.kind(), right.kind()) {
+            (ExprKind::Ident(counter), _) if counter == name => right.as_ref(),
+            (_, ExprKind::Ident(counter)) if counter == name => left.as_ref(),
+            _ => return None,
+        };
+        let bound_ty = self.for_bound_type(bound)?;
+        is_integer_type(&bound_ty).then_some(bound_ty)
+    }
+
+    /// The type of a `for` bound, resolved from the variables in scope alone.
+    /// The checker's `for_bound_type` recognises exactly these shapes.
+    fn for_bound_type(&self, expr: &Expr) -> Option<Type> {
+        match expr.kind() {
+            ExprKind::Ident(name) => {
+                let (_, ty) = self.load_var(name)?;
+                Some(transparent_codegen_type(&ty).clone())
+            }
+            ExprKind::FieldAccess { object, field }
+                if matches!(field.as_str(), "length" | "capacity") =>
+            {
+                let object_ty = self.for_bound_type(object)?;
+                matches!(object_ty, Type::Array(_) | Type::Tuple(_) | Type::Str)
+                    .then_some(Type::Usize)
+            }
+            ExprKind::BinOp { op, left, right }
+                if matches!(
+                    op,
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod
+                ) =>
+            {
+                self.for_bound_type(left)
+                    .or_else(|| self.for_bound_type(right))
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn emit_for(
         &mut self,
         init: &Stmt,
@@ -2066,7 +2141,17 @@ impl<'ctx> Codegen<'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
         self.push_scope();
+        // Mirrors the checker: a counter written without an annotation takes
+        // its type from the loop bound, so `for (let i = 0; i < xs.length; i++)`
+        // allocates a `usize` here and not the `i32` the bare literal would
+        // otherwise infer. The checker never writes that type back into the
+        // AST, so this side has to reach the same answer on its own — see
+        // `TypeChecker::for_index_hint`.
+        self.for_index_hint = self.for_index_hint(init, cond);
         self.emit_stmt(init, fn_val)?;
+        // Cleared unconditionally: an initializer that is not a declaration
+        // never consumes the hint.
+        self.for_index_hint = None;
 
         let cond_bb = self.context.append_basic_block(fn_val, "for.cond");
         let body_bb = self.context.append_basic_block(fn_val, "for.body");

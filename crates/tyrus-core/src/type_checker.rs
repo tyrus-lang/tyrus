@@ -289,6 +289,10 @@ pub struct TypeChecker {
     /// it must not be reported — an editor would flag valid code.
     unresolved_namespaces: Vec<String>,
     validator_facts: Vec<HashMap<String, ValidatorFacts>>,
+    /// The type a `for` counter should be declared with, parked here by the
+    /// `for` arm for the initializer that is about to be checked. See
+    /// [`TypeChecker::for_index_hint`].
+    for_index_hint: Option<Type>,
     diagnostics: Vec<CheckDiagnostic>,
     expected_return: Option<Type>,
     inferred_returns: Vec<Vec<ValueType>>,
@@ -397,6 +401,7 @@ impl TypeChecker {
             pending_entry_point_return_check: None,
             unresolved_namespaces: Vec::new(),
             validator_facts: vec![HashMap::new()],
+            for_index_hint: None,
             diagnostics: Vec::new(),
             expected_return: None,
             inferred_returns: Vec::new(),
@@ -2754,6 +2759,9 @@ impl TypeChecker {
                 ty,
                 value,
             } => {
+                // Taken before anything else so it is consumed exactly once,
+                // by the declaration the `for` arm parked it for.
+                let index_hint = self.for_index_hint.take();
                 self.reject_bare_literal_annotation(ty, Some(name));
                 let anchor = self.current_span().unwrap_or(statement.span);
                 self.check_type_name(ty, anchor);
@@ -2782,12 +2790,14 @@ impl TypeChecker {
                 // Without an annotation, check the initializer with no expected
                 // type so literals keep their natural type (a string/boolean
                 // literal would otherwise coerce to the `Infer` placeholder).
-                let expected_ty =
-                    (!matches!(ty, Type::Infer)).then(|| self.resolve_type_annotation(ty));
-                let actual = if matches!(ty, Type::Infer) {
-                    self.check_expr(value)
-                } else {
-                    self.check_expr_as(value, expected_ty.as_ref().unwrap())
+                // The one exception is a `for` counter, whose type the loop
+                // condition already decided (`for_index_hint`).
+                let expected_ty = (!matches!(ty, Type::Infer))
+                    .then(|| self.resolve_type_annotation(ty))
+                    .or(index_hint);
+                let actual = match expected_ty.as_ref() {
+                    Some(expected) => self.check_expr_as(value, expected),
+                    None => self.check_expr(value),
                 };
                 let resolved_ty = expected_ty
                     .unwrap_or_else(|| self.resolve_declared_type(name, ty, value, &actual));
@@ -3662,7 +3672,16 @@ impl TypeChecker {
             } => {
                 self.push_scope();
                 self.invalidate_loop_mutations(body);
+                // A counter written without an annotation (`let i = 0`) would
+                // settle on `i32` and then fail to compare against the `usize`
+                // that `length` yields. Read the bound's type off the condition
+                // and start the counter there instead.
+                self.for_index_hint = self.for_index_hint(init, cond);
                 self.check_stmt(init);
+                // Cleared unconditionally: an initializer that is not a
+                // declaration never consumes the hint, and it must not survive
+                // into the condition or the body.
+                self.for_index_hint = None;
                 let condition = self.check_expr(cond);
                 if !is_optional_value(&condition) {
                     self.require_bool(&condition, "for condition");
@@ -4493,9 +4512,25 @@ impl TypeChecker {
             self.validate_object_literal_decorators(expected_ty, fields);
         }
         let ordinal = self.expressions.len() as u32;
+        // An integer literal checked against an integer type reports *that*
+        // type to the editor instead of the pending "integer literal" kind:
+        // the expected type is what the binding actually gets, so a hover or
+        // an inlay hint reading `integer literal` would be noise. Only the
+        // recorded string changes here — the value type returned to the rest
+        // of the checker is untouched. Same motivation as the tuple case
+        // above, which types positionally so hover reads `[i32, string]`
+        // rather than `integer literal[]`.
+        let recorded = match (&ty, expected) {
+            (ValueType::IntegerLiteral, Some(expected_ty))
+                if is_integer_type(transparent_type(expected_ty)) =>
+            {
+                transparent_type(expected_ty).to_string()
+            }
+            _ => ty.display(),
+        };
         self.expressions.push(InferredExpression {
             ordinal,
-            ty: ty.display(),
+            ty: recorded,
         });
         ty
     }
@@ -13841,6 +13876,93 @@ impl TypeChecker {
                 .last_mut()
                 .unwrap()
                 .insert(name.to_string(), ValidatorFacts::default());
+        }
+    }
+
+    /// The type a `for` counter should be declared with, read off the loop
+    /// condition.
+    ///
+    /// `for (let i = 0; i < xs.length; i++)` writes no annotation, so `i` would
+    /// settle on `i32` and then fail to compare against the `usize` that
+    /// `length` yields. Forcing every counter to `usize` instead is worse: it
+    /// breaks the counters that really are `i32` (`f(i)` against `f(n: i32)`)
+    /// and turns `i - 5` into a silent underflow. So the bound decides, and a
+    /// counter compared against an `i32` keeps inferring `i32` exactly as
+    /// before.
+    ///
+    /// This only ever fires where the program does not compile today, which is
+    /// what makes it safe to add: an `i32` bound produces the same type the
+    /// counter already had, and an unrecognised shape produces no hint at all.
+    ///
+    /// Only shapes whose type is readable from the symbol table are matched, so
+    /// this never checks an expression and so never reports a diagnostic twice.
+    ///
+    /// `Codegen::for_index_hint` mirrors this rule and has to stay identical to
+    /// it: the checker does not write the inferred type back into the AST, so
+    /// the two infer the counter independently, and a disagreement is invalid
+    /// IR rather than a diagnostic.
+    fn for_index_hint(&self, init: &Stmt, cond: &Expr) -> Option<Type> {
+        let StmtKind::VarDecl {
+            name,
+            ty: Type::Infer,
+            value: Some(value),
+            ..
+        } = init.kind()
+        else {
+            return None;
+        };
+        // A counter that starts negative cannot take an unsigned bound's type.
+        if !matches!(value.kind(), ExprKind::IntLit(start) if *start >= 0) {
+            return None;
+        }
+        let ExprKind::BinOp { op, left, right } = cond.kind() else {
+            return None;
+        };
+        if !matches!(
+            op,
+            BinOp::Lt | BinOp::Lte | BinOp::Gt | BinOp::Gte | BinOp::Eq | BinOp::Neq
+        ) {
+            return None;
+        }
+        let bound = match (left.kind(), right.kind()) {
+            (ExprKind::Ident(counter), _) if counter == name => right.as_ref(),
+            (_, ExprKind::Ident(counter)) if counter == name => left.as_ref(),
+            _ => return None,
+        };
+        let bound_ty = self.for_bound_type(bound)?;
+        is_integer_type(&bound_ty).then_some(bound_ty)
+    }
+
+    /// The type of a `for` bound, resolved from the symbol table alone.
+    ///
+    /// Deliberately narrow: it recognises the shapes a loop bound actually
+    /// takes, and answers `None` for everything else rather than guessing.
+    fn for_bound_type(&self, expr: &Expr) -> Option<Type> {
+        match expr.kind() {
+            ExprKind::Ident(name) => match &self.lookup(name)?.ty {
+                ValueType::Known(ty) => Some(transparent_type(ty).clone()),
+                _ => None,
+            },
+            // `xs.length` and `xs.capacity` are `usize`, the same answer
+            // `check_field_access` gives them.
+            ExprKind::FieldAccess { object, field }
+                if matches!(field.as_str(), "length" | "capacity") =>
+            {
+                let object_ty = self.for_bound_type(object)?;
+                matches!(object_ty, Type::Array(_) | Type::Tuple(_) | Type::Str)
+                    .then_some(Type::Usize)
+            }
+            // `xs.length - 1` is still bounded by `xs.length`.
+            ExprKind::BinOp { op, left, right }
+                if matches!(
+                    op,
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod
+                ) =>
+            {
+                self.for_bound_type(left)
+                    .or_else(|| self.for_bound_type(right))
+            }
+            _ => None,
         }
     }
 

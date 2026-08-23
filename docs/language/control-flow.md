@@ -39,6 +39,8 @@ The condition is a `boolean`, or a `T?` used as a presence test: an optional is 
 
 <!-- @include: ../.fragments/language/control-flow/classic-for-loop.md -->
 
+A counter written without an annotation takes its type from the loop bound: `i` above is the `usize` that `length` yields, so it indexes the array directly and needs no annotation of its own. A counter measured against a signed bound stays `i32`, which keeps arithmetic that dips below zero valid. Annotate the counter when you want to pick the type yourself; the annotation always wins.
+
 ## for...of
 
 <!-- @include: ../.fragments/language/control-flow/for-of.md -->

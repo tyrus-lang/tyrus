@@ -4474,3 +4474,33 @@ fn borrow_annotation_help_is_only_read_from_its_own_message() {
     )
     .is_none());
 }
+
+#[test]
+fn inferred_type_hint_shows_a_for_counter_as_its_bound_type() {
+    // The counter takes its type from the loop bound, so the inlay hint has to
+    // show `usize` and not the `i32` a bare integer literal would infer.
+    let source = concat!(
+        "const items = [1, 2, 3];\n",
+        "for (let i = 0; i < items.length; i++) {\n",
+        "    print(items[i]);\n",
+        "}\n",
+    );
+    let analysis = analyze(source);
+    let hints = inferred_type_hints(source, &analysis);
+    let types: Vec<&str> = hints.iter().map(|(_, ty)| ty.as_str()).collect();
+    assert_eq!(types, vec!["i32[]", "usize"]);
+}
+
+#[test]
+fn inferred_type_hint_keeps_a_signed_for_counter_as_i32() {
+    let source = concat!(
+        "const limit: i32 = 3;\n",
+        "for (let i = 0; i < limit; i++) {\n",
+        "    print(i);\n",
+        "}\n",
+    );
+    let analysis = analyze(source);
+    let hints = inferred_type_hints(source, &analysis);
+    let types: Vec<&str> = hints.iter().map(|(_, ty)| ty.as_str()).collect();
+    assert_eq!(types, vec!["i32"]);
+}
