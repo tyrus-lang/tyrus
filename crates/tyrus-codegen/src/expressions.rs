@@ -3185,6 +3185,20 @@ impl<'ctx> Codegen<'ctx> {
                         self.builder
                             .build_call(channel_new, &[capacity.into(), out.into()], "")
                             .unwrap();
+                        // `capacity?` crosses the ABI as a pointer to a boxed
+                        // `usize`, and the runtime copies the value out before
+                        // returning — so the box is dead the moment this call
+                        // is done. `emit_optional_box` deliberately registers
+                        // no release of its own, which left these eight bytes
+                        // leaking once per channel; freeing it here, where its
+                        // lifetime provably ends, needs none of the ownership
+                        // machinery that gap is about.
+                        if args.first().is_some() {
+                            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                            self.builder
+                                .build_call(free, &[capacity.into()], "")
+                                .unwrap();
+                        }
                         return Ok(self
                             .builder
                             .build_load(pair_type, out, "channel.pair.value")

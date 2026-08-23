@@ -2287,6 +2287,22 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
+    /// Whether `expression` is `receiver.tryRecv()` — a call that hands the
+    /// caller the message box the sender allocated, rather than borrowing it.
+    pub(super) fn owned_channel_receive_expression(&self, expression: &Expr) -> bool {
+        let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
+            return false;
+        };
+        method == "tryRecv"
+            && self
+                .expr_type_hint(object)
+                .map(|ty| self.resolve_type(&ty))
+                .is_some_and(|ty| {
+                    matches!(transparent_codegen_type(&ty), Type::Apply { name, args }
+                        if name == "Receiver" && args.len() == 1)
+                })
+    }
+
     pub(super) fn owned_user_function_call(&self, expression: &Expr) -> bool {
         let ExprKind::FnCall {
             callee,
@@ -15100,51 +15116,66 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         self.async_prescan_types = previous_prescan;
+        // A local that owns something needs the teardown a frame provides, even
+        // in a function that never actually suspends. Without this clause an
+        // `async` function with no `await` got no frame, so no drop glue was
+        // emitted and `tyrus_async_task_new` was handed a null one — every
+        // owned local it declared leaked, with nothing anywhere to release it.
+        // `const [tx, rx] = channel<T>(1);` in an `async main` with no
+        // suspension leaked the sender, the receiver and tokio's own buffer;
+        // adding a single `await` to the same program freed all three, which is
+        // what located this.
+        let owns_frame_local = frame_locals
+            .iter()
+            .any(|(_, _, storage)| !matches!(storage, AsyncLocalStorage::None));
         let frame_type = (!await_sites.is_empty()
             || !catch_await_groups.is_empty()
             || !finally_await_groups.is_empty()
-            || !frame_params.is_empty())
-        .then(|| {
-            let mut fields: Vec<BasicTypeEnum<'ctx>> =
-                vec![self.context.i32_type().into(), pointer.into()];
-            fields.extend(
-                frame_params
-                    .iter()
-                    .map(|parameter| self.llvm_type(&parameter.ty)),
-            );
-            fields.extend(frame_locals.iter().map(|(_, ty, _)| self.llvm_type(ty)));
-            fields.extend(
-                expression_temporaries
-                    .iter()
-                    .map(|(_, ty)| self.llvm_type(ty)),
-            );
-            for _ in &for_of_awaits {
-                fields.push(pointer.into());
-                fields.push(self.context.i64_type().into());
-                fields.push(self.context.i64_type().into());
-            }
-            fields.extend(
-                frame_locals
-                    .iter()
-                    .filter(|(_, _, storage)| matches!(storage, AsyncLocalStorage::TrackedString))
-                    .map(|_| BasicTypeEnum::IntType(self.context.bool_type())),
-            );
-            fields.extend(
-                frame_locals
-                    .iter()
-                    .filter(|(_, _, storage)| {
-                        matches!(storage, AsyncLocalStorage::TrackedStringArray)
-                    })
-                    .map(|_| BasicTypeEnum::IntType(self.context.i8_type())),
-            );
-            fields.extend(
-                frame_locals
-                    .iter()
-                    .filter(|(_, _, storage)| matches!(storage, AsyncLocalStorage::OwnedValue))
-                    .map(|_| BasicTypeEnum::IntType(self.context.bool_type())),
-            );
-            self.context.struct_type(&fields, false)
-        });
+            || !frame_params.is_empty()
+            || owns_frame_local)
+            .then(|| {
+                let mut fields: Vec<BasicTypeEnum<'ctx>> =
+                    vec![self.context.i32_type().into(), pointer.into()];
+                fields.extend(
+                    frame_params
+                        .iter()
+                        .map(|parameter| self.llvm_type(&parameter.ty)),
+                );
+                fields.extend(frame_locals.iter().map(|(_, ty, _)| self.llvm_type(ty)));
+                fields.extend(
+                    expression_temporaries
+                        .iter()
+                        .map(|(_, ty)| self.llvm_type(ty)),
+                );
+                for _ in &for_of_awaits {
+                    fields.push(pointer.into());
+                    fields.push(self.context.i64_type().into());
+                    fields.push(self.context.i64_type().into());
+                }
+                fields.extend(
+                    frame_locals
+                        .iter()
+                        .filter(|(_, _, storage)| {
+                            matches!(storage, AsyncLocalStorage::TrackedString)
+                        })
+                        .map(|_| BasicTypeEnum::IntType(self.context.bool_type())),
+                );
+                fields.extend(
+                    frame_locals
+                        .iter()
+                        .filter(|(_, _, storage)| {
+                            matches!(storage, AsyncLocalStorage::TrackedStringArray)
+                        })
+                        .map(|_| BasicTypeEnum::IntType(self.context.i8_type())),
+                );
+                fields.extend(
+                    frame_locals
+                        .iter()
+                        .filter(|(_, _, storage)| matches!(storage, AsyncLocalStorage::OwnedValue))
+                        .map(|_| BasicTypeEnum::IntType(self.context.bool_type())),
+                );
+                self.context.struct_type(&fields, false)
+            });
         if let Some(frame_type) = frame_type {
             let frame = poll.get_nth_param(0).unwrap().into_pointer_value();
             for (index, parameter) in frame_params.iter().enumerate() {
@@ -17582,6 +17613,25 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Optional(_) if self.async_owned_array_removal(expression) => {
                 self.emit_owned_native_value_free(value, &ty);
+            }
+            // `Receiver.tryRecv()` hands back the very box `trySend` allocated
+            // for the message — a real `T?`, which is why the arm below (for a
+            // bare value boxed *here*) skips it, and why nothing was freeing
+            // it: the frame clones the box and releases the clone, leaving the
+            // original with no owner. Eight bytes per receive.
+            //
+            // Restricted to a `Copy` payload, where the box is the whole
+            // allocation and freeing it releases everything. A payload that
+            // owns memory of its own would need that released first, and
+            // proving which side owns it after a hand-off through the channel
+            // is a separate question this does not answer.
+            Type::Optional(inner)
+                if inner.is_copy() && self.owned_channel_receive_expression(expression) =>
+            {
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into_pointer_value().into()], "")
+                    .unwrap();
             }
             Type::Optional(inner)
                 if !matches!(

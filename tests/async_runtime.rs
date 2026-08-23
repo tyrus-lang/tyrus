@@ -5258,3 +5258,46 @@ async function main(): Promise<void> {
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "false\nfalse\n");
 }
+
+/// Channel endpoints declared inside a loop are released once per iteration,
+/// and the values they carry stay valid until the code is done with them.
+///
+/// The frame has one slot per name and one teardown, so a loop redeclaring
+/// `[tx, rx]` released only the last iteration's endpoints; clearing the slot
+/// before each store is what fixed it. The risk that introduces is the
+/// opposite one — releasing a value the next statement still reads — so this
+/// asserts the received message, not just that the program exits.
+#[test]
+fn channel_endpoints_redeclared_in_a_loop_stay_valid_each_iteration() {
+    let project = AsyncProject::new(
+        r#"import { channel } from "tyrus:tasks";
+
+export async function main(): Promise<void> {
+    let total: u64 = 0;
+    for (let i: i32 = 0; i < 3; i += 1) {
+        const [tx, rx] = channel<u64>(1);
+        const accepted = tx.trySend(7);
+        const drained = rx.tryRecv();
+        total += (drained ?? 0) + (accepted ? 1 : 0);
+        rx.close();
+    }
+    console.log(total);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "24\n");
+}

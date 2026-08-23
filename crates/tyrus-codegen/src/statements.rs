@@ -1309,6 +1309,19 @@ impl<'ctx> Codegen<'ctx> {
                                 },
                                 Ok,
                             )?;
+                        // A loop that redeclares the same names writes over
+                        // this slot once per iteration, and the frame's single
+                        // teardown only ever releases whatever the *last* one
+                        // left there. `VarDecl` has always cleared first for
+                        // this reason; the destructure stored straight over the
+                        // previous value, so `for (...) { const [tx, rx] =
+                        // channel<T>(1); }` leaked every endpoint but the last.
+                        self.clear_async_frame_local_before_store(
+                            fn_val,
+                            &binding.name,
+                            slot,
+                            &resolved_ty,
+                        )?;
                         self.builder.build_store(slot, value).unwrap();
                         self.store_var(&binding.name, slot, resolved_ty.clone());
                         if self.async_frame_owns_value(&binding.name) {
