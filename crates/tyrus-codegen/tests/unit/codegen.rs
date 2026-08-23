@@ -11344,12 +11344,25 @@ fn mixed_array_literal_releases_the_buffer_and_only_the_owned_elements() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    let free_calls = ir.matches("call void @free(").count()
-        + ir.matches("call void @tyrus_string_release_buffer(")
-            .count();
+    // What this asserts moved when a `string[]` began recording `Deep`
+    // whatever its elements looked like at construction. The per-element
+    // release the `ArrayElements` plan emitted inline now happens inside
+    // `tyrus_array_drop_string_contents`, which releases every element — each
+    // deciding by its own ownership bit, so the two static ones stay untouched
+    // — and frees the buffer. Counting inline `free` calls therefore
+    // undercounts by exactly the element this case is named after.
+    //
+    // The two calls below are the branches of the array's runtime ownership
+    // mode, not a sequence: deep when the array holds allocations, a plain
+    // buffer free when it does not. Both must exist; a literal left unclaimed
+    // has neither, which is the regression this still catches.
     assert!(
-        free_calls >= 2,
-        "expected both the buffer and the one owned element to be freed, found {free_calls}:\n{ir}"
+        ir.contains("call void @tyrus_array_drop_string_contents("),
+        "expected the owned element to be released with the array:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @free("),
+        "expected the buffer to be freed:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -12167,5 +12180,68 @@ fn a_counting_loop_emits_no_bounds_check_when_it_writes_elements() {
         ir.matches("array.bounds.valid:").count(),
         1,
         "both accesses inside the loop must lose their check:\n{ir}"
+    );
+}
+
+#[test]
+fn a_string_array_held_by_an_object_is_released_deeply() {
+    // An array literal records its release plan at construction: `Deep` when
+    // its elements are allocations, `Buffer` when they are `.rodata` pointers.
+    // `[]` has no elements, so it recorded `Buffer` — and a later `push` of a
+    // computed string made that answer wrong, leaving the element to leak. A
+    // plain local escapes this because mutating one promotes its own runtime
+    // ownership mode; an array inside an object has no such slot, so the plan
+    // is the only answer it gets.
+    //
+    // A `string[]` now records `Deep` regardless, which is safe for static
+    // elements because `TyrusString::release` returns immediately for a value
+    // that does not own its buffer. The deep release is what this asserts;
+    // `tests/leaks/clean/push-computed-string-into-an-object-field-array.tyr`
+    // asserts that it actually reaches zero bytes.
+    let ir = compile_to_ir(
+        r#"
+        interface Bucket {
+            labels: string[];
+        }
+
+        const main = (): void => {
+            let bucket: Bucket = { labels: [] };
+            bucket.labels.push("key".toUpperCase());
+            console.log(bucket.labels[0]);
+        };
+        "#,
+        "object-field-string-array-deep-release",
+    );
+    assert!(
+        ir.contains("@tyrus_array_drop_string_contents"),
+        "expected the object's string array to be released deeply:\n{ir}"
+    );
+}
+
+#[test]
+fn a_literal_of_static_strings_in_an_object_still_frees_only_once() {
+    // The other half of the same change, and the one that would be corruption
+    // rather than a leak if the reasoning were wrong: releasing a literal of
+    // `.rodata` strings deeply must free the buffer and leave the elements
+    // alone. That is the runtime's job — each element reports that it owns
+    // nothing — so the IR is the same single deep release either way.
+    let ir = compile_to_ir(
+        r#"
+        interface Bucket {
+            labels: string[];
+        }
+
+        const main = (): void => {
+            let bucket: Bucket = { labels: ["alpha", "beta"] };
+            console.log(bucket.labels[1]);
+        };
+        "#,
+        "object-field-static-string-array",
+    );
+    assert_eq!(
+        ir.matches("call void @tyrus_array_drop_string_contents")
+            .count(),
+        1,
+        "expected exactly one deep release of the static literal:\n{ir}"
     );
 }

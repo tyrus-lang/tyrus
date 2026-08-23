@@ -564,7 +564,23 @@ impl<'ctx> Codegen<'ctx> {
         // this same function, a hundred lines below the allocation — not in the
         // binding, which was the first guess and was wrong.
         if !on_stack && (claims_elements || claims_buffer || claims_mixed_elements) {
-            let plan = if claims_elements {
+            // A `string[]` is released deeply whatever its elements looked like
+            // here, because a string says at run time whether it owns anything:
+            // `TyrusString::release` returns immediately for a value over
+            // `.rodata`, so a deep release of a literal of static strings frees
+            // the buffer and touches nothing else. The static distinction this
+            // plan exists to make — which elements are allocations — stopped
+            // being answerable here once `push` could add one *later*, and
+            // stopped being necessary at the same time, for the same reason.
+            //
+            // A plain local does not depend on this: mutating one promotes its
+            // own runtime ownership mode (`string_array_ownership`), which
+            // supersedes the plan. An array held by an object field has no such
+            // slot, so the plan recorded here is the only answer it ever gets —
+            // and `Buffer` left every element it was given by a later `push` to
+            // leak.
+            let element_is_string = matches!(transparent_codegen_type(element), Type::Str);
+            let plan = if claims_elements || element_is_string {
                 crate::ReleasePlan::Deep
             } else if claims_mixed_elements {
                 crate::ReleasePlan::ArrayElements(owned_indices)
