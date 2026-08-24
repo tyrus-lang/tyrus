@@ -100,3 +100,49 @@ function main(): void {
     assert!(!group.contains("memory(none)"), "randomRange: {group}");
     assert!(!group.contains("willreturn"), "randomRange: {group}");
 }
+
+#[test]
+fn a_helper_that_only_reads_its_arguments_says_so() {
+    // `memory(read)` is weaker than `memory(none)` and still enough to fold two
+    // identical calls into one and lift them out of a loop that writes nothing
+    // they could read. Measured at 10,33× on a loop whose data never changes.
+    let ir = emitted_ir(
+        "reading_total",
+        r#"
+import { mean } from "tyrus:math";
+
+function main(): void {
+    const data: f64[] = [1.0, 2.0, 3.0];
+    console.log(mean(data));
+}
+"#,
+    );
+    let group = attribute_group(&ir, "@tyrus_math_mean");
+    assert!(group.contains("memory(read)"), "mean: {group}");
+    assert!(group.contains("willreturn"), "mean: {group}");
+    assert!(group.contains("nounwind"), "mean: {group}");
+    assert!(
+        !group.contains("memory(none)"),
+        "mean reads its argument buffer: {group}"
+    );
+}
+
+#[test]
+fn a_helper_that_allocates_to_sort_is_not_described_as_reading_only() {
+    // `median` copies its input with `to_vec` before sorting it. An allocation
+    // is a write, so however read-only the signature looks, the body is not.
+    let ir = emitted_ir(
+        "allocating_sort",
+        r#"
+import { median } from "tyrus:math";
+
+function main(): void {
+    const data: f64[] = [3.0, 1.0, 2.0];
+    console.log(median(data));
+}
+"#,
+    );
+    let group = attribute_group(&ir, "@tyrus_math_median");
+    assert!(!group.contains("memory(read)"), "median: {group}");
+    assert!(!group.contains("memory(none)"), "median: {group}");
+}

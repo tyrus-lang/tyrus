@@ -12450,11 +12450,20 @@ fn no_scratch_slot_is_reserved_inside_a_loop() {
 /// overlapping would mean one of the two claims is wrong about the same body.
 #[test]
 fn the_described_runtime_tables_do_not_overlap() {
-    let overlap: Vec<_> = crate::core::PURE_TOTAL_RUNTIME_FNS
-        .iter()
-        .filter(|name| crate::core::PURE_ABORTING_RUNTIME_FNS.contains(name))
-        .collect();
-    assert!(overlap.is_empty(), "described twice: {overlap:?}");
+    let tables: [(&str, &[&str]); 3] = [
+        ("pure-total", crate::core::PURE_TOTAL_RUNTIME_FNS),
+        ("reading-total", crate::core::READING_TOTAL_RUNTIME_FNS),
+        ("pure-aborting", crate::core::PURE_ABORTING_RUNTIME_FNS),
+    ];
+    for (index, (left_name, left)) in tables.iter().enumerate() {
+        for (right_name, right) in tables.iter().skip(index + 1) {
+            let overlap: Vec<_> = left.iter().filter(|name| right.contains(name)).collect();
+            assert!(
+                overlap.is_empty(),
+                "described by both {left_name} and {right_name}: {overlap:?}"
+            );
+        }
+    }
 }
 
 /// Every name in the two tables is a claim about a body in `tyrus-runtime`. A
@@ -12480,6 +12489,7 @@ fn every_described_runtime_helper_is_defined_in_the_runtime_crate() {
     }
     let missing: Vec<_> = crate::core::PURE_TOTAL_RUNTIME_FNS
         .iter()
+        .chain(crate::core::READING_TOTAL_RUNTIME_FNS)
         .chain(crate::core::PURE_ABORTING_RUNTIME_FNS)
         .filter(|name| !sources.contains(&format!("fn {name}(")))
         .collect();

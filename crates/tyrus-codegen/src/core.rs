@@ -3587,6 +3587,35 @@ impl<'ctx> Codegen<'ctx> {
             for key in ["nounwind", "willreturn"] {
                 function.add_attribute(AttributeLoc::Function, enum_attribute(key, 0));
             }
+        } else if is_reading_total_runtime_fn(name) {
+            // The same bitmask with every location set to Ref instead of
+            // NoModRef: reads memory, writes none. That is enough for the
+            // optimizer to fold two identical calls into one and to lift a call
+            // whose arguments do not change out of a loop that writes nothing it
+            // could read.
+            //
+            // The mask is two bits per location and this LLVM has six of them —
+            // `argmem`, `inaccessiblemem`, `errnomem`, everything else, and two
+            // target-specific ones. A mask sized to the locations one *expects*
+            // silently claims the rest are untouched, which is a stronger
+            // statement than intended: the three- and four-location versions of
+            // this line printed `memory(argmem: read, inaccessiblemem: read,
+            // errnomem: read)` and `memory(read, target_mem0: none,
+            // target_mem1: none)`. Read the printed form back before believing
+            // the encoding.
+            //
+            // Setting every location to Ref is the weakest thing that is true
+            // here. These read only their arguments, so a tighter mask would
+            // also hold, but the tighter one has to be re-audited the day a body
+            // grows a lookup table and this one does not.
+            const READS_EVERY_LOCATION: u64 = 0b01_01_01_01_01_01;
+            function.add_attribute(
+                AttributeLoc::Function,
+                enum_attribute("memory", READS_EVERY_LOCATION),
+            );
+            for key in ["nounwind", "willreturn"] {
+                function.add_attribute(AttributeLoc::Function, enum_attribute(key, 0));
+            }
         } else if is_pure_aborting_runtime_fn(name) {
             function.add_attribute(AttributeLoc::Function, enum_attribute("nounwind", 0));
         }
@@ -21171,6 +21200,26 @@ pub(crate) const PURE_TOTAL_RUNTIME_FNS: &[&str] = &[
 
 pub(crate) fn is_pure_total_runtime_fn(name: &str) -> bool {
     PURE_TOTAL_RUNTIME_FNS.contains(&name)
+}
+
+/// The runtime helpers that read memory through their arguments, write none,
+/// and return on every input.
+///
+/// Membership is the same kind of claim as [`PURE_TOTAL_RUNTIME_FNS`], with one
+/// extra question: does the body allocate. An allocation is a write, so a
+/// helper that copies its input to sort it does not belong here however
+/// obviously read-only it looks from the signature — which is why `median`,
+/// `mode` and `percentile` are absent (`to_vec`, `HashMap`) while `mean`,
+/// `variance` and `std_dev`, which fold the slice in place, are present.
+pub(crate) const READING_TOTAL_RUNTIME_FNS: &[&str] = &[
+    "tyrus_math_approx_equal",
+    "tyrus_math_mean",
+    "tyrus_math_std_dev",
+    "tyrus_math_variance",
+];
+
+pub(crate) fn is_reading_total_runtime_fn(name: &str) -> bool {
+    READING_TOTAL_RUNTIME_FNS.contains(&name)
 }
 
 /// The runtime helpers that are pure in the ordinary sense but may end the
