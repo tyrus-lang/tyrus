@@ -350,3 +350,78 @@ function main(): void {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+/// A union of literal types is represented by its tag alone, and the tag has to
+/// name the right variant everywhere the value goes: through a field, through a
+/// call, into a `match`, into a template.
+///
+/// The tag used to be wrong and invisible. `union_variant_for_expr` searched by
+/// erased type, and every string-literal variant erases to `string`, so
+/// `"pending"` in `"active" | "inactive" | "pending"` was tagged 0. Nothing
+/// showed it while the payload carried the text and the tag only chose a
+/// renderer — all three renderers being the one for `string`.
+#[test]
+fn a_literal_union_keeps_its_variant_through_every_hop() {
+    let root = project_root("print-union-tag");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"type Status = "active" | "inactive" | "pending";
+type Level = 1 | 2 | 3;
+
+interface Row {
+    id: i32;
+    status: Status;
+}
+
+function pick(index: i32): Status {
+    if (index === 0) {
+        return "active";
+    }
+    if (index === 1) {
+        return "inactive";
+    }
+    return "pending";
+}
+
+function code(status: Status): i32 {
+    match (status) {
+        "active" => {
+            return 1;
+        }
+        "inactive" => {
+            return 2;
+        }
+        _ => {
+            return 3;
+        }
+    }
+}
+
+function main(): void {
+    for (let index: i32 = 0; index < 3; index += 1) {
+        const status: Status = pick(index);
+        console.log(status, code(status));
+    }
+
+    const row: Row = { id: 7, status: "pending" };
+    console.log(row.status, code(row.status), row.id);
+    console.log(`template ${row.status}`);
+
+    const level: Level = 2;
+    console.log(`level ${level}`);
+}
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "print-union-tag");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "active 1\ninactive 2\npending 3\npending 3 7\ntemplate pending\nlevel 2\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}

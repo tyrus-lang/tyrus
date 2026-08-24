@@ -3329,6 +3329,28 @@ impl<'ctx> Codegen<'ctx> {
                 return discriminated.clone();
             }
         }
+        // A literal names its variant exactly, and it has to be asked first.
+        // Every string-literal variant erases to `Type::Str`, so the search by
+        // erased type below matches the *first* one whatever the value is — it
+        // tagged `"pending"` in `"active" | "inactive" | "pending"` as variant
+        // 0. That was invisible while the payload carried the text and the tag
+        // only chose which renderer to use, all three being `string`; it stops
+        // being invisible the moment the tag is the value.
+        if matches!(
+            expr.kind(),
+            ExprKind::StrLit(_)
+                | ExprKind::IntLit(_)
+                | ExprKind::UIntLit(_)
+                | ExprKind::FloatLit(_)
+                | ExprKind::BoolLit(_)
+        ) {
+            if let Some(literal) = variants
+                .iter()
+                .find(|variant| matches!(variant, Type::Lit(value) if value.kind() == expr.kind()))
+            {
+                return literal.clone();
+            }
+        }
         let Some(hint) = self.expr_type_hint(expr) else {
             return variants[0].clone();
         };
@@ -3669,10 +3691,55 @@ impl<'ctx> Codegen<'ctx> {
                         && subject_ty.as_ref().is_some_and(|ty| {
                             matches!(transparent_codegen_type(ty), Type::Optional(_))
                         });
+                // A union subject is neither an integer nor a string: it is a
+                // tag plus whatever the tag selects. Matching a literal against
+                // it is asking whether the tag is that variant's index — one
+                // integer compare, and for a union of literals it replaces a
+                // string comparison outright, because the tag *is* the value.
+                //
+                // Without this the emitter reached for `into_int_value()` on
+                // the union struct and panicked the compiler, which is what
+                // `match` and `switch` over any union did.
+                let union_variants =
+                    subject_ty
+                        .as_ref()
+                        .and_then(|ty| match transparent_codegen_type(ty) {
+                            Type::Union(variants) => Some(variants),
+                            _ => None,
+                        });
                 let eq = if is_optional_none_pattern {
                     self.builder
                         .build_is_null(subject.into_pointer_value(), &format!("match.none.{index}"))
                         .unwrap()
+                } else if let Some(variants) = union_variants {
+                    let wanted = variants
+                        .iter()
+                        .position(|variant| {
+                            matches!(variant, Type::Lit(value) if value.kind() == lit.kind())
+                        })
+                        .ok_or_else(|| {
+                            format!(
+                                "internal: `{:?}` is not a variant of the union being matched",
+                                lit.kind()
+                            )
+                        })?;
+                    let tag = self
+                        .builder
+                        .build_extract_value(
+                            subject.into_struct_value(),
+                            0,
+                            &format!("match.union.tag.{index}"),
+                        )
+                        .map_err(|error| error.to_string())?
+                        .into_int_value();
+                    self.builder
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            tag,
+                            self.context.i8_type().const_int(wanted as u64, false),
+                            &format!("match.union.is.{index}"),
+                        )
+                        .map_err(|error| error.to_string())?
                 } else if is_string_match {
                     let case_val = self.emit_expr(lit)?;
                     self.emit_string_equality(

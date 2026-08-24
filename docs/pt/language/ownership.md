@@ -5,7 +5,7 @@ description: Semântica de move, valores Copy, borrows imutáveis e mutáveis, l
 
 # Ownership e Borrowing
 
-tyrus mantém sintaxe TypeScript-like, mas aplica regras de ownership inspiradas em Rust em tempo de compilação.
+Tyrus mantém sintaxe TypeScript-like, mas aplica regras de ownership inspiradas em Rust em tempo de compilação.
 
 ## Move e Copy
 
@@ -31,7 +31,7 @@ Chamadas de função passam argumentos read-only sem consumir bindings comuns no
 
 Você pode ter vários borrows imutáveis ou um borrow mutável, nunca ambos ao mesmo tempo. Borrows temporários terminam no fim do statement. Borrows armazenados continuam ativos até o binding sair de escopo. Referências não podem viver mais que o valor para o qual apontam.
 
-Dentro de uma função `async` um empréstimo se comporta do mesmo jeito, com uma regra a mais: ele não pode continuar vivo num `await`. Segurar um através de uma suspensão é rejeitado — "borrow `b` of `a` crosses `await`" — e é justamente isso que torna empréstimos baratos ali, já que a máquina de estados guarda os bytes emprestados no frame dela e não libera nenhum deles.
+Dentro de uma função `async` um empréstimo se comporta do mesmo jeito, com uma regra a mais: ele não pode continuar vivo num `await`. Segurar um através de uma suspensão é rejeitado, "borrow `b` of `a` crosses `await`", e é justamente isso que torna empréstimos baratos ali, já que a máquina de estados guarda os bytes emprestados no frame dela e não libera nenhum deles.
 
 ## Valores Nullable
 

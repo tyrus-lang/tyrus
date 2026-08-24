@@ -7,7 +7,7 @@ description: The six readonly forms — interface properties, type position, par
 
 `readonly` is about *mutability*: it says a value cannot be written through, at any depth. It is not about *rebinding*, which is what `const` and `let` decide, and it is not about *narrowing a type to a literal*, which is what `as const` adds on top.
 
-The keyword appears in six distinct places. They all produce the same guarantee — nothing behind this value can be assigned to — and differ only in what they attach to.
+The keyword appears in six distinct places. They all produce the same guarantee, nothing behind this value can be assigned to, and differ only in what they attach to.
 
 | Form | Where it goes | What it protects |
 |---|---|---|
@@ -24,9 +24,13 @@ The guarantee is recursive in every one of them. A `readonly` value one level do
 
 The narrowest form: one property of one interface. Everything else on the interface stays writable.
 
+::: danger error
 <!-- @include: ../.fragments/language/readonly/interface-property.md -->
+:::
 
+::: danger error
 <!-- @include: ../.fragments/language/readonly/interface-property-diagnostic.md -->
+:::
 
 ## `readonly` in type position
 

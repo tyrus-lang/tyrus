@@ -7,7 +7,7 @@ description: Las seis formas de readonly — propiedades de interfaz, posición 
 
 `readonly` trata de *mutabilidad*: dice que no se puede escribir a través de un valor, a ninguna profundidad. No trata del *rebinding*, que es lo que deciden `const` y `let`, ni de *estrechar un tipo a un literal*, que es lo que agrega `as const`.
 
-La palabra clave aparece en seis lugares distintos. Todos producen la misma garantía — nada detrás de este valor puede recibir una asignación — y difieren solo en aquello a lo que se aplican.
+La palabra clave aparece en seis lugares distintos. Todos producen la misma garantía, nada detrás de este valor puede recibir una asignación, y difieren solo en aquello a lo que se aplican.
 
 | Forma | Dónde va | Qué protege |
 |---|---|---|
@@ -24,9 +24,13 @@ La garantía es recursiva en todas ellas. Un valor `readonly` un nivel más abaj
 
 La forma más estrecha: una propiedad de una interfaz. Todo lo demás de la interfaz sigue siendo escribible.
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/interface-property.md -->
+:::
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/interface-property-diagnostic.md -->
+:::
 
 ## `readonly` en posición de tipo
 

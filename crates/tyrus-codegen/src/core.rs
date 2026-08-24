@@ -2645,6 +2645,9 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn union_payload_type(&self, variants: &[Type]) -> BasicTypeEnum<'ctx> {
+        if Self::union_is_payload_free(variants) {
+            return self.context.i64_type().array_type(0).into();
+        }
         let largest_size = variants
             .iter()
             .map(|variant| self.type_layout(variant).0)
@@ -2652,6 +2655,26 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap_or(8);
         let words = largest_size.div_ceil(8).max(1) as u32;
         self.context.i64_type().array_type(words).into()
+    }
+
+    /// Whether a union's tag already says everything about the value, so it
+    /// needs no payload at all.
+    ///
+    /// A union of literal types is the case: in `"active" | "inactive" |
+    /// "pending"` a tag of `1` does not merely say *which* variant is live, it
+    /// says the text is `"inactive"` — the value is written in the type. Every
+    /// variant being a literal is what makes that true, so a single non-literal
+    /// variant (`i32 | "none"`) puts the payload back.
+    ///
+    /// The saving is not small. Sized by the largest variant, the payload of a
+    /// string-literal union is 16 bytes, which the tag rounds up to 24; without
+    /// it the union is one byte. A field of one inside an interface used to
+    /// cost more than the rest of the interface put together.
+    pub(super) fn union_is_payload_free(variants: &[Type]) -> bool {
+        !variants.is_empty()
+            && variants
+                .iter()
+                .all(|variant| matches!(variant, Type::Lit(_)))
     }
 
     /// Compute the variant tag index for a concrete type inside a union.
@@ -2682,6 +2705,11 @@ impl<'ctx> Codegen<'ctx> {
                     .const_int(variant_index as u64, false),
             )
             .map_err(|e| format!("union tag store: {e}"))?;
+
+        // A payload-free union is finished: the tag is the value.
+        if Self::union_is_payload_free(variants) {
+            return Ok(());
+        }
 
         // Store payload: GEP to byte array, pointer-cast to variant type, then store
         let payload_ptr = self
@@ -2729,6 +2757,13 @@ impl<'ctx> Codegen<'ctx> {
         variant_ty: &Type,
         name: &str,
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        // Nothing was stored, because the tag carried the whole value. The
+        // caller always names the variant it wants, and that name *is* the
+        // value: reading the payload of `"inactive"` is emitting `"inactive"`.
+        if Self::union_is_payload_free(variants) {
+            return self.const_literal_type_value(variant_ty, name);
+        }
+
         let union_ty = self.union_llvm_type(variants);
         let variant_llvm_ty = self.llvm_type(variant_ty);
 
@@ -2748,6 +2783,50 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|e| format!("union payload load: {e}"))
     }
 
+    /// The value a literal type names, as a constant.
+    ///
+    /// A literal type carries its own value — `Type::Lit` wraps the very
+    /// expression that was written — so this needs no memory and no context.
+    /// It is what lets a union of literals drop its payload: the tag says which
+    /// variant, and the variant says the rest.
+    fn const_literal_type_value(
+        &self,
+        variant_ty: &Type,
+        name: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let Type::Lit(literal) = variant_ty else {
+            return Err(format!(
+                "internal: `{variant_ty}` is not a literal type, so it has no constant value"
+            ));
+        };
+        match literal.kind() {
+            ExprKind::StrLit(text) => Ok(self.const_string_abi(text, "str")),
+            ExprKind::BoolLit(value) => Ok(self
+                .context
+                .bool_type()
+                .const_int(u64::from(*value), false)
+                .into()),
+            ExprKind::IntLit(value) => Ok(self
+                .llvm_type(variant_ty)
+                .into_int_type()
+                .const_int(*value as u64, true)
+                .into()),
+            ExprKind::UIntLit(value) => Ok(self
+                .llvm_type(variant_ty)
+                .into_int_type()
+                .const_int(*value as u64, false)
+                .into()),
+            ExprKind::FloatLit(value) => Ok(self
+                .llvm_type(variant_ty)
+                .into_float_type()
+                .const_float(value.value())
+                .into()),
+            other => Err(format!(
+                "internal: literal type `{other:?}` has no constant value for `{name}`"
+            )),
+        }
+    }
+
     fn union_payload_slot(
         &self,
         variants: &[Type],
@@ -2755,6 +2834,9 @@ impl<'ctx> Codegen<'ctx> {
         variant_ty: &Type,
         name: &str,
     ) -> Result<PointerValue<'ctx>, String> {
+        if Self::union_is_payload_free(variants) {
+            return Err("internal: a union of literal types has no payload to address".to_string());
+        }
         let union_ty = self.union_llvm_type(variants);
         let payload_ptr = self
             .builder
@@ -17477,6 +17559,12 @@ impl<'ctx> Codegen<'ctx> {
                     .build_struct_gep(union_type, destination, 0, "async.union.destination.tag")
                     .map_err(|error| error.to_string())?;
                 self.builder.build_store(destination_tag, tag).unwrap();
+                // A union of literal types is entirely its tag, and the tag has
+                // just been copied. There is no payload to walk and nothing a
+                // constant could own.
+                if Self::union_is_payload_free(variants) {
+                    return Ok(());
+                }
                 let merge = self
                     .context
                     .append_basic_block(function, "async.union.clone.merge");
@@ -18388,6 +18476,9 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_call(free, &[value.into()], "").unwrap();
                 self.builder.build_unconditional_branch(next).unwrap();
                 self.builder.position_at_end(next);
+            }
+            Type::Union(variants) if Self::union_is_payload_free(variants) => {
+                // Every variant is a constant, so nothing here owns anything.
             }
             Type::Union(variants) => {
                 let tag = self.load_union_tag(variants, slot)?;

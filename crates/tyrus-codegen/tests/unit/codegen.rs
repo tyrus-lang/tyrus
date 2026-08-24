@@ -12655,3 +12655,95 @@ fn an_array_literal_takes_its_own_reference_to_a_named_string_element() {
         "the literal must take its own reference to `v`: {body}"
     );
 }
+
+/// A union whose every variant is a literal type needs no payload: the tag does
+/// not merely say which variant is live, it says what the value is. Sized by
+/// the largest variant, the payload of a string-literal union was 16 bytes,
+/// which the tag rounded up to 24; the union is now one byte.
+#[test]
+fn a_union_of_literal_types_carries_no_payload() {
+    let ir = emitted_ir(
+        "union_literal_payload_free",
+        r#"
+        type Status = "active" | "inactive" | "pending";
+
+        interface Row {
+            id: i32;
+            status: Status;
+        }
+
+        function main(): void {
+            const row: Row = { id: 1, status: "pending" };
+            console.log(row.status);
+        }
+        "#,
+    );
+    assert!(
+        ir.contains("{ i8, [0 x i64] }"),
+        "expected a payload-free union:\n{ir}"
+    );
+    assert!(
+        !ir.contains("{ i8, [2 x i64] }"),
+        "the string payload should be gone:\n{ir}"
+    );
+}
+
+/// One non-literal variant puts the payload back: the tag no longer says what
+/// the value is, only where to read it from.
+#[test]
+fn a_union_with_a_non_literal_variant_keeps_its_payload() {
+    let ir = emitted_ir(
+        "union_mixed_payload",
+        r#"
+        type Mixed = i32 | "none";
+
+        function main(): void {
+            const value: Mixed = 42;
+            console.log(value);
+        }
+        "#,
+    );
+    assert!(
+        ir.contains("{ i8, [1 x i64] }") || ir.contains("{ i8, [2 x i64] }"),
+        "a union with a real variant must keep a payload:\n{ir}"
+    );
+}
+
+/// Matching a literal against a union subject compares the tag. It used to
+/// reach for `into_int_value()` on the union struct and panic the compiler,
+/// which is what `match` and `switch` over any union did.
+#[test]
+fn matching_a_union_compares_its_tag() {
+    let ir = emitted_ir(
+        "union_match_tag",
+        r#"
+        type Status = "active" | "inactive" | "pending";
+
+        function code(status: Status): i32 {
+            match (status) {
+                "active" => {
+                    return 1;
+                }
+                "inactive" => {
+                    return 2;
+                }
+                _ => {
+                    return 3;
+                }
+            }
+        }
+
+        function main(): void {
+            console.log(code("inactive"));
+        }
+        "#,
+    );
+    assert!(
+        ir.contains("match.union.tag"),
+        "expected a tag comparison for the union subject:\n{ir}"
+    );
+    assert!(
+        !ir.contains("call i32 @memcmp"),
+        "matching a literal union must not compare text:\n{ir}"
+    );
+}
