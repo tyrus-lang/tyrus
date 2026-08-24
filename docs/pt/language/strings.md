@@ -35,6 +35,8 @@ Um valor de tipo união também pode ser interpolado. Qual variante ele guarda �
 
 String literals podem participar de unions literais e tagged unions.
 
+Uma união de literais é um valor comum: compare-a com qualquer uma de suas variantes (`status === "active"`), ramifique com um `match` que não precisa de `_` quando cobre toda variante, construa uma com um ternário, junte várias num array e chame nela qualquer coisa que uma `string` aceite — toda variante de uma união de literais de string é uma `string`. A comparação é uma checagem de um byte em vez de comparação de texto, porque uma união dessas é representada por qual variante ela guarda e nada mais.
+
 <!-- @include: ../../.fragments/language/strings/literal-string-types.md -->
 
 ::: warning Valores literais não são membros de enum

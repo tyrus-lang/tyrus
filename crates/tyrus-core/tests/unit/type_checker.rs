@@ -7,6 +7,23 @@ fn diagnostics(source: &str) -> Vec<CheckDiagnostic> {
     TypeChecker::new().check_program(&program)
 }
 
+/// Diagnostics with real spans.
+///
+/// The span-less `diagnostics` above is enough for almost everything here, but
+/// not for anything the checker records *by span* — exhaustive `match`
+/// statements, for one. Every statement would share the dummy span, and the
+/// recording is skipped for those on purpose, so the span-less harness reports
+/// a false `E0310` for a `match` that covers every variant.
+fn spanned_diagnostics(source: &str) -> Vec<CheckDiagnostic> {
+    let spanned = crate::lexer::lex_spanned(source).unwrap();
+    let tokens = spanned.iter().map(|(token, _)| token.clone()).collect();
+    let ranges = spanned.iter().map(|(_, range)| range.clone()).collect();
+    let program = Parser::new_with_ranges(tokens, ranges)
+        .parse_program()
+        .unwrap();
+    TypeChecker::new().check_program(&program)
+}
+
 fn assert_error(source: &str, code: &str) {
     let diagnostics = diagnostics(source);
     assert!(
@@ -3397,4 +3414,105 @@ fn rejects_nested_mutation_through_a_readonly_const_binding() {
         CONFIG.inner.port = 2;
     "#;
     assert_error(source, "E2541");
+}
+
+/// A literal union used to be a type you could hold but not use. Each of these
+/// was a separate refusal; they are one test because they are one story, and
+/// because a regression in any of them puts the type back where it was.
+#[test]
+fn a_literal_union_accepts_the_operations_its_variants_do() {
+    for source in [
+        // Comparing the union with one of its own literals.
+        r#"
+type Status = "active" | "inactive";
+function ask(status: Status): boolean {
+    return status === "active";
+}
+"#,
+        // An exhaustive `match` needs no `_` to satisfy the return analysis.
+        r#"
+type Status = "active" | "inactive";
+function code(status: Status): i32 {
+    match (status) {
+        "active" => {
+            return 1;
+        }
+        "inactive" => {
+            return 2;
+        }
+    }
+}
+"#,
+        // A ternary over two variants is the union, not `string`.
+        r#"
+type Status = "active" | "inactive";
+function choose(flag: boolean): Status {
+    const chosen: Status = flag ? "active" : "inactive";
+    return chosen;
+}
+"#,
+        // An array literal of variants is an array of the union.
+        r#"
+type Status = "active" | "inactive";
+function table(): Status[] {
+    const rows: Status[] = ["active", "inactive"];
+    return rows;
+}
+"#,
+        // Every variant is a `string`, so the union has what a `string` has.
+        r#"
+type Status = "active" | "inactive";
+function width(status: Status): usize {
+    return status.length;
+}
+"#,
+    ] {
+        assert_eq!(
+            spanned_diagnostics(source),
+            Vec::<CheckDiagnostic>::new(),
+            "expected no diagnostics for:{source}"
+        );
+    }
+}
+
+/// The permissiveness is bounded: a literal that is not a variant is still
+/// rejected, and a `match` that misses one still is too.
+#[test]
+fn a_literal_union_still_rejects_what_is_not_a_variant() {
+    assert_error(
+        r#"
+type Status = "active" | "inactive";
+function choose(flag: boolean): Status {
+    const chosen: Status = flag ? "active" : "bogus";
+    return chosen;
+}
+"#,
+        "E0308",
+    );
+    assert_error(
+        r#"
+type Status = "active" | "inactive";
+function table(): Status[] {
+    const rows: Status[] = ["active", "bogus"];
+    return rows;
+}
+"#,
+        "E0308",
+    );
+    assert_error(
+        r#"
+type Status = "active" | "inactive" | "pending";
+function code(status: Status): i32 {
+    match (status) {
+        "active" => {
+            return 1;
+        }
+        "inactive" => {
+            return 2;
+        }
+    }
+}
+"#,
+        "E0004",
+    );
 }

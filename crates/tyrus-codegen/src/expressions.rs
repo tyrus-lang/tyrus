@@ -2414,6 +2414,19 @@ impl<'ctx> Codegen<'ctx> {
                             .map_err(|error| error.to_string());
                     }
                 }
+                // A payload-free union answers a member access as the type its
+                // literals belong to: the tag picks which constant, and from
+                // there it is an ordinary `string`.
+                if let Some((variants, underlying)) =
+                    self.payload_free_union_underlying(&object_type)
+                {
+                    if matches!(underlying, Type::Str) && field == "length" {
+                        let union_value = self.emit_expr(object)?;
+                        let text =
+                            self.emit_union_underlying_value(union_value, &variants, "union.text")?;
+                        return Ok(self.string_char_len(text.into_struct_value())?.into());
+                    }
+                }
                 if matches!(transparent_codegen_type(&object_type), Type::Str) && field == "length"
                 {
                     let s = self.emit_expr(object)?.into_struct_value();
@@ -12333,7 +12346,11 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
             };
             Ok(is_null.into())
-        } else {
+        } else if let Some(equality) =
+            self.emit_union_literal_equality(lv, rv, left_expr, right_expr)?
+        {
+            Ok(equality)
+        } else if lv.is_float_value() && rv.is_float_value() {
             Ok(self
                 .builder
                 .build_float_compare(
@@ -12344,7 +12361,79 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .unwrap()
                 .into())
+        } else {
+            // Falling through used to reach for `into_float_value()` on
+            // whatever arrived and panic the compiler. A comparison this
+            // emitter cannot express is a gap to name, not a crash.
+            Err(format!(
+                "internal: cannot compare a `{}` with a `{}`",
+                self.expr_type_hint(left_expr)
+                    .map(|ty| ty.to_string())
+                    .unwrap_or_else(|| "unknown".to_string()),
+                self.expr_type_hint(right_expr)
+                    .map(|ty| ty.to_string())
+                    .unwrap_or_else(|| "unknown".to_string()),
+            ))
         }
+    }
+
+    /// Comparing a union with one of its own literal variants, as a tag check.
+    ///
+    /// `status === "inactive"` over a `"active" | "inactive" | "pending"` is
+    /// asking whether the tag is that variant's index. For a union of literals
+    /// the tag *is* the value, so one `icmp` of a byte settles what would
+    /// otherwise be a string comparison — and for a union that still carries a
+    /// payload the tag check is still necessary, so this only claims the case
+    /// where it is also sufficient: a variant that is a literal type.
+    ///
+    /// Returns `Ok(None)` when this is not that shape, so the caller goes on to
+    /// the comparisons it already knew how to emit.
+    fn emit_union_literal_equality(
+        &mut self,
+        lv: BasicValueEnum<'ctx>,
+        rv: BasicValueEnum<'ctx>,
+        left_expr: &Expr,
+        right_expr: &Expr,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        let union_side = |expr: &Expr| {
+            self.expr_type_hint(expr)
+                .map(|ty| self.resolve_type(&ty))
+                .and_then(|ty| match transparent_codegen_type(&ty) {
+                    Type::Union(variants) => Some(variants.clone()),
+                    _ => None,
+                })
+        };
+        let (variants, union_value, literal) = match (union_side(left_expr), union_side(right_expr))
+        {
+            (Some(variants), None) => (variants, lv, right_expr),
+            (None, Some(variants)) => (variants, rv, left_expr),
+            // Two unions, or neither: not this shape.
+            _ => return Ok(None),
+        };
+        let Some(index) = variants.iter().position(
+            |variant| matches!(variant, Type::Lit(value) if value.kind() == literal.kind()),
+        ) else {
+            return Ok(None);
+        };
+        if !union_value.is_struct_value() {
+            return Ok(None);
+        }
+        let tag = self
+            .builder
+            .build_extract_value(union_value.into_struct_value(), 0, "eq.union.tag")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        Ok(Some(
+            self.builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    self.context.i8_type().const_int(index as u64, false),
+                    "eq.union.is",
+                )
+                .map_err(|error| error.to_string())?
+                .into(),
+        ))
     }
 
     /// Codegen for `ExprKind::ChainedComparison` (`a < b < c`, `a <= b == c`,

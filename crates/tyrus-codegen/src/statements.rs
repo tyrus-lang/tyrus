@@ -155,6 +155,12 @@ impl<'ctx> Codegen<'ctx> {
                             )
                         })
                         .unwrap_or(false)
+                        // A ternary is typed as the union but is not one value:
+                        // each branch has its own variant, and only
+                        // `build_union_value` builds each branch and joins them.
+                        // The generic emitter produced a `phi` mixing a union
+                        // with a bare string, which LLVM rejects outright.
+                        && !matches!(value.kind(), ExprKind::Ternary { .. })
                     {
                         (self.emit_expr_as(value, &ty)?, None)
                     } else {
@@ -504,6 +510,12 @@ impl<'ctx> Codegen<'ctx> {
                             )
                         })
                         .unwrap_or(false)
+                        // A ternary is typed as the union but is not one value:
+                        // each branch has its own variant, and only
+                        // `build_union_value` builds each branch and joins them.
+                        // The generic emitter produced a `phi` mixing a union
+                        // with a bare string, which LLVM rejects outright.
+                        && !matches!(value.kind(), ExprKind::Ternary { .. })
                     {
                         let val = self.emit_expr_as(value, &target_ty)?;
                         self.builder.build_store(ptr, val).unwrap();

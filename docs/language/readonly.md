@@ -36,15 +36,23 @@ The narrowest form: one property of one interface. Everything else on the interf
 
 Written before a type, `readonly` produces the readonly view of it. On an array this removes the mutating methods.
 
+::: danger error
 <!-- @include: ../.fragments/language/readonly/type-position.md -->
+:::
 
+::: danger error
 <!-- @include: ../.fragments/language/readonly/type-position-diagnostic.md -->
+:::
 
 A readonly value also cannot be laundered into a mutable binding, which would hand out exactly the write access the type refused.
 
+::: danger error
 <!-- @include: ../.fragments/language/readonly/type-position-transfer.md -->
+:::
 
+::: danger error
 <!-- @include: ../.fragments/language/readonly/type-position-transfer-diagnostic.md -->
+:::
 
 ## `readonly` on a parameter
 
@@ -54,9 +62,13 @@ A parameter takes `readonly` in the *type* position, not before the name. `reado
 
 This is the signature to reach for when a function reads a value it did not create: the caller can see from the signature alone that its value comes back untouched.
 
+::: danger error
 <!-- @include: ../.fragments/language/readonly/parameter-mutation.md -->
+:::
 
+::: danger error
 <!-- @include: ../.fragments/language/readonly/parameter-mutation-diagnostic.md -->
+:::
 
 ## `Readonly<T>`
 

@@ -35,6 +35,8 @@ A union-typed value may be interpolated too. Which variant it holds is a run-tim
 
 String literals can participate in literal unions and tagged unions.
 
+A literal union is an ordinary value: compare it with any of its variants (`status === "active"`), branch on it with a `match` that needs no `_` when it covers every variant, build one with a ternary, collect them in an array, and call on it anything a `string` accepts — every variant of a string-literal union is a `string`. The comparison is a single byte check rather than a text comparison, because such a union is represented by which variant it holds and nothing else.
+
 <!-- @include: ../.fragments/language/strings/literal-string-types.md -->
 
 ::: warning Literal values are not enum members

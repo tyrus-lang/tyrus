@@ -385,6 +385,16 @@ pub struct TypeChecker {
     /// outright rather than left to a runtime hang. Cleared on `pop_scope`,
     /// the same lifetime a real guard's scope-exit unlock would have.
     mutex_guard_names: Vec<HashSet<String>>,
+    /// Spans of `match` statements whose arms cover every variant of the
+    /// subject's type, so no value can fall through them.
+    ///
+    /// Exhaustiveness is a fact about types, and the return-path analysis is a
+    /// walk over statements with no types in reach. Recording the answer where
+    /// it is known lets that walk ask for it: a `match` over
+    /// `"active" | "inactive" | "pending"` whose three arms all return does
+    /// return on every path, and demanding a `_` for it contradicted the
+    /// language's own documentation.
+    exhaustive_matches: HashSet<Span>,
 }
 
 impl Default for TypeChecker {
@@ -397,6 +407,7 @@ impl TypeChecker {
     pub fn new() -> Self {
         let interfaces = crate::async_types::error_interfaces();
         Self {
+            exhaustive_matches: HashSet::new(),
             confined_closures: crate::escape_analysis::ConfinedClosures::default(),
             item_span: None,
             span_stack: Vec::new(),
@@ -1716,7 +1727,9 @@ impl TypeChecker {
         if is_async {
             self.check_async_codegen_boundaries(params, &ret_type, body);
         }
-        if !matches!(expected_return, Type::Void | Type::Infer) && !block_always_returns(body) {
+        if !matches!(expected_return, Type::Void | Type::Infer)
+            && !block_always_returns(body, &self.exhaustive_matches)
+        {
             if is_async {
                 let payload = expected_return.to_string();
                 self.error(
@@ -3905,7 +3918,11 @@ impl TypeChecker {
                 default,
             } => {
                 let expr_ty = self.check_expr(expr);
-                self.check_match_exhaustiveness(&expr_ty, arms, default.is_some());
+                if self.check_match_exhaustiveness(&expr_ty, arms, default.is_some())
+                    && !statement.span.is_dummy()
+                {
+                    self.exhaustive_matches.insert(statement.span);
+                }
                 self.branch_depth += 1;
                 self.control_stack.push(ControlContext::Branch("match"));
                 for (i, arm) in arms.iter().enumerate() {
@@ -3981,17 +3998,19 @@ impl TypeChecker {
         }
     }
 
+    /// Reports coverage problems, and answers whether the arms leave nothing
+    /// uncovered — which the return-path analysis needs and cannot work out.
     fn check_match_exhaustiveness(
         &mut self,
         subject_ty: &ValueType,
         arms: &[crate::ast::MatchArm],
         has_default: bool,
-    ) {
+    ) -> bool {
         let Some(variants) = self.match_subject_variants(subject_ty) else {
-            return;
+            return false;
         };
         if variants.is_empty() {
-            return;
+            return false;
         }
 
         let mut covered = vec![false; variants.len()];
@@ -4024,7 +4043,7 @@ impl TypeChecker {
         }
 
         if has_default {
-            return;
+            return true;
         }
 
         let missing = variants
@@ -4042,7 +4061,9 @@ impl TypeChecker {
                 ),
                 None,
             );
+            return false;
         }
+        true
     }
 
     fn match_subject_variants(&self, subject_ty: &ValueType) -> Option<Vec<Type>> {
@@ -4381,6 +4402,65 @@ impl TypeChecker {
         }
         if let Type::Lit(expected_lit) = transparent_type(&resolved) {
             if literal_expr_matches(expected_lit, expr) {
+                return ValueType::Known(resolved.clone());
+            }
+        }
+        // An array literal whose elements are each a member of the expected
+        // element union is an array of that union. Without pushing the
+        // annotation down, the elements unify on their own to `string` and
+        // `const arr: Status[] = ["active", "pending"]` was rejected — valid
+        // TypeScript, and the natural way to write a table of states.
+        if let Type::Array(element) = transparent_type(&resolved) {
+            if matches!(transparent_type(element), Type::Union(_)) {
+                if let ExprKind::ArrayLit(values) = expr.kind() {
+                    if !values
+                        .iter()
+                        .any(|value| matches!(value.kind(), ExprKind::Spread(_)))
+                    {
+                        let element = element.as_ref().clone();
+                        for value in values {
+                            let value_ty = self.check_expr_as(value, &element);
+                            self.require_assignable(
+                                &element,
+                                &value_ty,
+                                expression_subject(value).unwrap_or("array element"),
+                                "E0308",
+                            );
+                        }
+                        return ValueType::Known(resolved.clone());
+                    }
+                }
+            }
+        }
+        // A ternary whose branches are each a member of the expected union is
+        // that union. Without pushing the annotation down, the two branches
+        // unify on their own to `string` — a type no literal union accepts —
+        // and `const s: Status = flag ? "active" : "pending"` was rejected even
+        // though each branch names a variant.
+        //
+        // Checking the branches against the annotation also moves the
+        // diagnostic to where the cause is: a bad branch is now reported on
+        // that branch, not on the binding it was being assigned to.
+        if matches!(transparent_type(&resolved), Type::Union(_)) {
+            if let ExprKind::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } = expr.kind()
+            {
+                let condition = self.check_expr(cond);
+                if !is_optional_value(&condition) {
+                    self.require_bool(&condition, "ternary condition");
+                }
+                for branch in [then_expr, else_expr] {
+                    let branch_ty = self.check_expr_as(branch, &resolved);
+                    self.require_assignable(
+                        &resolved,
+                        &branch_ty,
+                        expression_subject(branch).unwrap_or("ternary branch"),
+                        "E0308",
+                    );
+                }
                 return ValueType::Known(resolved.clone());
             }
         }
@@ -9332,6 +9412,16 @@ impl TypeChecker {
         }
 
         let object_ty = self.check_expr(object);
+        // Every variant of `"active" | "inactive" | "pending"` is a `string`,
+        // so the union has every method a `string` has. Without this the
+        // receiver stayed the union and every method on it was `E0599`, which
+        // made a literal union a value you could hold but not use.
+        let object_ty = match &object_ty {
+            ValueType::Known(Type::Union(variants)) => common_underlying_type(variants)
+                .map(ValueType::Known)
+                .unwrap_or(object_ty),
+            _ => object_ty,
+        };
         let (object_ty, optional_receiver) = if optional {
             match object_ty {
                 ValueType::Known(Type::Optional(inner)) => (ValueType::Known(*inner), true),
@@ -12679,6 +12769,13 @@ impl TypeChecker {
         if let ValueType::Known(Type::Union(variants)) = &object_ty {
             if let Some(field_ty) = common_union_field_type(variants, field) {
                 return ValueType::Known(field_ty);
+            }
+            // Every variant of a literal union of strings is a `string`, so it
+            // has everything a `string` has. Asking only about *fields of
+            // object variants* left `status.length` reported as having "no
+            // common field", when the answer is the one `string` gives.
+            if let Some(underlying) = common_underlying_type(variants) {
+                return self.check_field_on_value(ValueType::Known(underlying), field);
             }
             self.error(
                 "E0609",
@@ -17525,6 +17622,28 @@ fn common_union_field_type(variants: &[Type], field: &str) -> Option<Type> {
     common
 }
 
+/// The one type every variant of a union erases to, when they all erase to the
+/// same one.
+///
+/// `"active" | "inactive" | "pending"` erases to `string`; `i32 | string` to
+/// nothing. It is what makes a member access on a closed set of literals answer
+/// the same as the member access on the type they are literals of.
+fn common_underlying_type(variants: &[Type]) -> Option<Type> {
+    let mut common: Option<Type> = None;
+    for variant in variants {
+        let underlying = match transparent_type(variant) {
+            Type::Lit(expr) => literal_underlying_type(expr)?,
+            other => other.clone(),
+        };
+        match &common {
+            None => common = Some(underlying),
+            Some(existing) if *existing == underlying => {}
+            Some(_) => return None,
+        }
+    }
+    common
+}
+
 fn common_field_type(left: Type, right: Type) -> Option<Type> {
     if left == right {
         return Some(left);
@@ -17565,10 +17684,32 @@ fn types_overlap(left: &ValueType, right: &ValueType) -> bool {
                 true
             } else if matches!(left, Type::Never) || matches!(right, Type::Never) {
                 false
+            } else if transparent_type(left) == transparent_type(right)
+                || is_lit_assignable_to(left, right)
+                || is_lit_assignable_to(right, left)
+            {
+                true
             } else {
-                transparent_type(left) == transparent_type(right)
-                    || is_lit_assignable_to(left, right)
-                    || is_lit_assignable_to(right, left)
+                // A union overlaps whatever any of its variants overlaps. This
+                // is what makes `status === "inactive"` a legal question about a
+                // `"active" | "inactive" | "pending"`: comparing the union with
+                // one of its own literals was rejected outright, which left the
+                // most basic operation on a literal union impossible to write.
+                //
+                // The two `ValueType::Union` arms below do the same for the
+                // inferred kind of union; this one is for a union that was
+                // written down as a type.
+                let overlaps_variant = |variants: &[Type], other: &Type| {
+                    variants.iter().any(|variant| {
+                        types_overlap(
+                            &ValueType::Known(variant.clone()),
+                            &ValueType::Known(other.clone()),
+                        )
+                    })
+                };
+                union_variants_of(left).is_some_and(|variants| overlaps_variant(variants, right))
+                    || union_variants_of(right)
+                        .is_some_and(|variants| overlaps_variant(variants, left))
             }
         }
         (ValueType::Array(left), ValueType::Array(right)) => {
@@ -17581,6 +17722,14 @@ fn types_overlap(left: &ValueType, right: &ValueType) -> bool {
         (ValueType::Union(left), right) => left.iter().any(|l| types_overlap(l, right)),
         (left, ValueType::Union(right)) => right.iter().any(|r| types_overlap(left, r)),
         _ => false,
+    }
+}
+
+/// The variants of a union, seeing through aliases and `readonly`.
+fn union_variants_of(ty: &Type) -> Option<&[Type]> {
+    match transparent_type(ty) {
+        Type::Union(variants) => Some(variants),
+        _ => None,
     }
 }
 
@@ -19380,11 +19529,12 @@ fn type_matches_typeof_name(ty: &Type, type_name: &str) -> bool {
     }
 }
 
-fn block_always_returns(body: &[Stmt]) -> bool {
-    body.last().is_some_and(stmt_always_returns)
+fn block_always_returns(body: &[Stmt], exhaustive: &HashSet<Span>) -> bool {
+    body.last()
+        .is_some_and(|statement| stmt_always_returns(statement, exhaustive))
 }
 
-fn stmt_always_returns(statement: &Stmt) -> bool {
+fn stmt_always_returns(statement: &Stmt, exhaustive: &HashSet<Span>) -> bool {
     match statement.kind() {
         StmtKind::Return(_) | StmtKind::Throw(_) => true,
         StmtKind::Expr(Expr {
@@ -19395,7 +19545,10 @@ fn stmt_always_returns(statement: &Stmt) -> bool {
                     ..
                 },
             ..
-        }) => block_always_returns(then_block) && block_always_returns(else_block),
+        }) => {
+            block_always_returns(then_block, exhaustive)
+                && block_always_returns(else_block, exhaustive)
+        }
         // A `while (true)` with no `break` targeting it never falls through: it
         // loops forever or diverges via an inner `return`/`throw`, so it
         // satisfies any return type (including `never`).
@@ -19422,15 +19575,22 @@ fn stmt_always_returns(statement: &Stmt) -> bool {
             finally_body,
             ..
         } => {
-            finally_body.as_deref().is_some_and(block_always_returns)
-                || (block_always_returns(try_body) && block_always_returns(catch_body))
+            finally_body
+                .as_deref()
+                .is_some_and(|body| block_always_returns(body, exhaustive))
+                || (block_always_returns(try_body, exhaustive)
+                    && block_always_returns(catch_body, exhaustive))
         }
         // A `switch`/`match` falls through when a value matches no arm, so it
         // only returns on every path if it has a default arm and every arm,
         // default included, returns.
         StmtKind::Switch { cases, default, .. } => {
-            default.as_deref().is_some_and(block_always_returns)
-                && cases.iter().all(|case| block_always_returns(&case.body))
+            default
+                .as_deref()
+                .is_some_and(|body| block_always_returns(body, exhaustive))
+                && cases
+                    .iter()
+                    .all(|case| block_always_returns(&case.body, exhaustive))
         }
         StmtKind::Match { arms, default, .. } => {
             // The catch-all may be a `default` clause, a `_` arm, or an
@@ -19444,9 +19604,16 @@ fn stmt_always_returns(statement: &Stmt) -> bool {
                             MatchPattern::Wildcard | MatchPattern::Binding(_)
                         )
                 });
-            catches_everything
-                && default.as_deref().is_none_or(block_always_returns)
-                && arms.iter().all(|arm| block_always_returns(&arm.body))
+            // Or the arms already cover every variant the subject's type has,
+            // which the type checker worked out and recorded — a `match` over a
+            // closed type needs no `_` to be total.
+            (catches_everything || exhaustive.contains(&statement.span))
+                && default
+                    .as_deref()
+                    .is_none_or(|body| block_always_returns(body, exhaustive))
+                && arms
+                    .iter()
+                    .all(|arm| block_always_returns(&arm.body, exhaustive))
         }
         _ => false,
     }

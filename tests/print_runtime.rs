@@ -425,3 +425,76 @@ function main(): void {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+/// A literal union is a value you can compare, branch on, hold in an array, and
+/// call string methods on — five separate refusals from the type checker until
+/// now, each of which made the type close to unusable.
+///
+/// Comparing it was `E0308: cannot compare ... with string`; an exhaustive
+/// `match` over it still demanded a `_` (`E0310`); a ternary over two of its
+/// variants was `E0308`; an array literal of its variants was `E0308`; and any
+/// member on it was `E0609`/`E0599`.
+#[test]
+fn a_literal_union_is_usable_as_a_value() {
+    let root = project_root("union-usable");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"type Status = "active" | "inactive" | "pending";
+
+function pick(index: i32): Status {
+    if (index === 0) {
+        return "active";
+    }
+    if (index === 1) {
+        return "inactive";
+    }
+    return "pending";
+}
+
+// Exhaustive over the three variants, with no `_` arm.
+function code(status: Status): i32 {
+    match (status) {
+        "active" => {
+            return 1;
+        }
+        "inactive" => {
+            return 2;
+        }
+        "pending" => {
+            return 3;
+        }
+    }
+}
+
+function main(): void {
+    for (let index: i32 = 0; index < 3; index += 1) {
+        const status: Status = pick(index);
+        console.log(status, code(status), status === "inactive", status.length);
+    }
+
+    const flag: boolean = false;
+    const chosen: Status = flag ? "active" : pick(2);
+    console.log(chosen, chosen.toUpperCase());
+
+    const table: Status[] = ["pending", "active"];
+    console.log(table[0], table[1], table.length);
+}
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "union-usable");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "active 1 false 6\n\
+         inactive 2 true 8\n\
+         pending 3 false 7\n\
+         pending PENDING\n\
+         pending active 2\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}

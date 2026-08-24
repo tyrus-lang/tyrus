@@ -35,6 +35,8 @@ Un valor de tipo unión también puede interpolarse. Qué variante contiene es u
 
 Los literales de cadena pueden participar en uniones literales y uniones etiquetadas.
 
+Una unión de literales es un valor común: compárala con cualquiera de sus variantes (`status === "active"`), ramifica con un `match` que no necesita `_` cuando cubre toda variante, construye una con un ternario, júntalas en un array y llama en ella cualquier cosa que una `string` acepte — toda variante de una unión de literales de string es una `string`. La comparación es un chequeo de un byte en vez de comparación de texto, porque una unión así se representa por qué variante contiene y nada más.
+
 <!-- @include: ../../.fragments/language/strings/literal-string-types.md -->
 
 ::: warning Los valores literales no son miembros de enum

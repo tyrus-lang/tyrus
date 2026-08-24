@@ -50,7 +50,19 @@ impl<'ctx> Codegen<'ctx> {
         let i64_type = self.context.i64_type();
         let i32_type = self.context.i32_type();
 
-        let s = self.emit_expr(object)?.into_struct_value();
+        // The receiver may be a literal union rather than a `string`: every
+        // variant of one is a string, and which one is decided by the tag.
+        let s = match self
+            .expr_type_hint(object)
+            .and_then(|ty| self.payload_free_union_underlying(&ty))
+        {
+            Some((variants, _)) => {
+                let union_value = self.emit_expr(object)?;
+                self.emit_union_underlying_value(union_value, &variants, "union.text")?
+                    .into_struct_value()
+            }
+            None => self.emit_expr(object)?.into_struct_value(),
+        };
 
         match method {
             "charAt" => {

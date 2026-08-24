@@ -2736,6 +2736,79 @@ impl<'ctx> Codegen<'ctx> {
         expr: &Expr,
         name: &str,
     ) -> Result<(BasicValueEnum<'ctx>, Type), String> {
+        // A ternary has no single variant: each branch has its own. Building it
+        // as one value tagged whatever the *ternary* looked like picked the
+        // first variant for both branches, which under the payload-free
+        // representation is the wrong value outright.
+        if let ExprKind::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } = expr.kind()
+        {
+            let function = self
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+                .ok_or("internal: union ternary outside function")?;
+            let condition = self.emit_condition_value(cond)?;
+            let then_block = self
+                .context
+                .append_basic_block(function, "union.ternary.then");
+            let else_block = self
+                .context
+                .append_basic_block(function, "union.ternary.else");
+            let merge = self
+                .context
+                .append_basic_block(function, "union.ternary.merge");
+            self.builder
+                .build_conditional_branch(condition, then_block, else_block)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(then_block);
+            let (then_value, _) = self.build_union_value(variants, then_expr, name)?;
+            let then_from = self
+                .builder
+                .get_insert_block()
+                .ok_or("internal: union ternary then-branch left no block")?;
+            self.builder
+                .build_unconditional_branch(merge)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(else_block);
+            let (else_value, _) = self.build_union_value(variants, else_expr, name)?;
+            let else_from = self
+                .builder
+                .get_insert_block()
+                .ok_or("internal: union ternary else-branch left no block")?;
+            self.builder
+                .build_unconditional_branch(merge)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(merge);
+            let phi = self
+                .builder
+                .build_phi(self.union_llvm_type(variants), name)
+                .map_err(|error| error.to_string())?;
+            phi.add_incoming(&[
+                (&then_value as &dyn inkwell::values::BasicValue, then_from),
+                (&else_value as &dyn inkwell::values::BasicValue, else_from),
+            ]);
+            return Ok((phi.as_basic_value(), Type::Union(variants.to_vec())));
+        }
+        // The expression is already a value of this union — a binding, a call
+        // result. Re-tagging it would ask which variant it *is*, which is a
+        // run-time fact; it already carries the answer.
+        if self
+            .expr_type_hint(expr)
+            .map(|hint| self.resolve_type(&hint))
+            .is_some_and(|hint| {
+                matches!(transparent_codegen_type(&hint), Type::Union(existing) if existing == variants)
+            })
+        {
+            let value = self.emit_expr(expr)?;
+            return Ok((value, Type::Union(variants.to_vec())));
+        }
         let union_ty = self.union_llvm_type(variants);
         let alloca = self.builder.build_alloca(union_ty, name).unwrap();
         let concrete = self.union_variant_for_expr(expr, variants);
@@ -2866,6 +2939,78 @@ impl<'ctx> Codegen<'ctx> {
             .build_load(self.context.i8_type(), tag_ptr, "union.tag.value")
             .map(|v| v.into_int_value())
             .map_err(|e| format!("union tag load: {e}"))
+    }
+
+    /// The common underlying type of a payload-free union, when it has one.
+    ///
+    /// `"active" | "inactive" | "pending"` is a `string` whichever variant is
+    /// live. That is what lets a member access on the union answer the same as
+    /// the member access on the type its literals belong to.
+    pub(super) fn payload_free_union_underlying(&self, ty: &Type) -> Option<(Vec<Type>, Type)> {
+        let resolved = self.resolve_type(ty);
+        let Type::Union(variants) = transparent_codegen_type(&resolved) else {
+            return None;
+        };
+        if !Self::union_is_payload_free(variants) {
+            return None;
+        }
+        let mut common: Option<Type> = None;
+        for variant in variants {
+            let Type::Lit(literal) = variant else {
+                return None;
+            };
+            let underlying = match literal.kind() {
+                ExprKind::StrLit(_) => Type::Str,
+                ExprKind::BoolLit(_) => Type::Bool,
+                _ => return None,
+            };
+            match &common {
+                None => common = Some(underlying),
+                Some(existing) if *existing == underlying => {}
+                Some(_) => return None,
+            }
+        }
+        common.map(|underlying| (variants.clone(), underlying))
+    }
+
+    /// The value a payload-free union holds, as its underlying type.
+    ///
+    /// Built as a chain of `select`s rather than blocks: every arm is a
+    /// constant, so there is nothing to guard against evaluating and no reason
+    /// to branch. The last variant is the base of the chain, which is why no
+    /// arm is needed for "the tag matches nothing" — it cannot.
+    pub(super) fn emit_union_underlying_value(
+        &mut self,
+        union_value: BasicValueEnum<'ctx>,
+        variants: &[Type],
+        name: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let (last, rest) = variants
+            .split_last()
+            .ok_or("internal: a union has at least one variant")?;
+        let tag = self
+            .builder
+            .build_extract_value(union_value.into_struct_value(), 0, "union.underlying.tag")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let mut value = self.const_literal_type_value(last, name)?;
+        for (index, variant) in rest.iter().enumerate().rev() {
+            let is_variant = self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    self.context.i8_type().const_int(index as u64, false),
+                    &format!("union.underlying.is.{index}"),
+                )
+                .map_err(|error| error.to_string())?;
+            let candidate = self.const_literal_type_value(variant, name)?;
+            value = self
+                .builder
+                .build_select(is_variant, candidate, value, name)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(value)
     }
 
     /// Map a variant index to its type string for `typeof`.
@@ -16243,6 +16388,14 @@ impl<'ctx> Codegen<'ctx> {
                 (self.is_copy_for_async(success) || self.async_owned_value_supported(success))
                     && (self.is_copy_for_async(error) || self.async_owned_value_supported(error))
             }
+            // A union of literal types is its tag and nothing else: one byte,
+            // no buffer, nothing to clone and nothing to drop. Saying it is an
+            // *owned* value made every call returning one register a cleanup,
+            // and a call inside a ternary branch then had its cleanup emitted
+            // after the merge — `Instruction does not dominate all uses`.
+            // `Type::is_copy` agrees, so an async frame still stores one, by
+            // copy, which is what a byte wants.
+            Type::Union(variants) if Self::union_is_payload_free(variants) => false,
             Type::Union(variants) => variants.iter().all(|variant| {
                 self.is_copy_for_async(variant) || self.async_owned_value_supported(variant)
             }),

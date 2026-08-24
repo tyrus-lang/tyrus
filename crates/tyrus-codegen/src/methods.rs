@@ -904,7 +904,14 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(result);
         }
 
-        if matches!(self.expr_type_hint(object), Some(Type::Str)) {
+        // A literal union of strings has every method a `string` has; the
+        // receiver is materialized from the tag inside `emit_string_method`.
+        let receiver_is_string = matches!(self.expr_type_hint(object), Some(Type::Str))
+            || self
+                .expr_type_hint(object)
+                .and_then(|ty| self.payload_free_union_underlying(&ty))
+                .is_some_and(|(_, underlying)| matches!(underlying, Type::Str));
+        if receiver_is_string {
             let result = self.emit_string_method(object, method, args)?;
             // A method that builds a fresh string hands its allocation to the
             // caller. Recording that here is what lets the value be released

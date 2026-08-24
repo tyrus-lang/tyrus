@@ -36,15 +36,23 @@ A forma mais estreita: uma propriedade de uma interface. Todo o resto da interfa
 
 Escrito antes de um tipo, `readonly` produz a visão somente leitura dele. Num array, isso remove os métodos que mutam.
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/type-position.md -->
+:::
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/type-position-diagnostic.md -->
+:::
 
 Um valor readonly também não pode ser lavado para dentro de um binding mutável, o que devolveria justamente o acesso de escrita que o tipo recusou.
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/type-position-transfer.md -->
+:::
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/type-position-transfer-diagnostic.md -->
+:::
 
 ## `readonly` em parâmetro
 
@@ -54,9 +62,13 @@ Um parâmetro recebe `readonly` na posição do *tipo*, não antes do nome. `rea
 
 Esta é a assinatura a escolher quando uma função lê um valor que não criou: quem chama enxerga só pela assinatura que o seu valor volta intacto.
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/parameter-mutation.md -->
+:::
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/parameter-mutation-diagnostic.md -->
+:::
 
 ## `Readonly<T>`
 

@@ -712,6 +712,16 @@ impl Type {
             | Type::Regex
             | Type::Function { .. }
             | Type::Never => true,
+            // A union whose every variant is a literal type is one byte: the
+            // code generator represents it by its tag alone, because the tag
+            // says what the value is and not merely where to read it. There is
+            // no buffer under it and nothing to own, so it copies.
+            //
+            // This has to agree with `union_is_payload_free` in the code
+            // generator; the two describe the same representation from the two
+            // ends. It was *not* true before that representation existed — the
+            // union then carried a 16-byte `string` payload.
+            Type::Union(variants) if variants.iter().all(|v| matches!(v, Type::Lit(_))) => true,
             // A tuple is Copy when all of its elements are Copy, mirroring Rust:
             // `(i32, bool)` is Copy, but `(i32, string)` moves.
             Type::Tuple(elements) | Type::Union(elements) => elements.iter().all(Type::is_copy),
