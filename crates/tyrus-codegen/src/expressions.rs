@@ -10943,7 +10943,14 @@ impl<'ctx> Codegen<'ctx> {
             std::mem::replace(&mut self.mutable_string_ownership, vec![HashMap::new()]);
         let outer_string_array_ownership =
             std::mem::replace(&mut self.string_array_ownership, vec![HashMap::new()]);
+        // The captures lead `all_params`, and the environment owns them: its
+        // drop function releases each one. Telling the frame how many leading
+        // parameters are captures is what stops the frame's own drop from
+        // releasing the same references a second time.
+        let outer_capture_params =
+            std::mem::replace(&mut self.async_capture_param_count, captures.len());
         let emitted = self.emit_async_function(&symbol, &all_params, ret_type, body);
+        self.async_capture_param_count = outer_capture_params;
         self.vars = outer_vars;
         self.owned_closure_vars = outer_owned_closures;
         self.owned_closure_drop_fns = outer_owned_closure_drops;

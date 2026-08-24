@@ -12488,3 +12488,91 @@ fn every_described_runtime_helper_is_defined_in_the_runtime_crate() {
         "described but not defined in tyrus-runtime: {missing:?}"
     );
 }
+
+/// `splice` with an insertion argument builds a temporary array for the inserted
+/// elements, and the runtime clones what it inserts, so that temporary is still
+/// owned by the caller afterwards.
+///
+/// Inside an async function the same literal is also registered as a pending
+/// owned native result, and that cleanup releases every element and frees the
+/// buffer. Both used to run: the generic one then walked a buffer the splice
+/// branch had already freed and called `release` on whatever the allocator had
+/// left there. The corpus reported it as corruption rather than a leak, so the
+/// fast backend never saw it; valgrind and AddressSanitizer both landed on
+/// `TyrusString::release`.
+#[test]
+fn an_async_splice_cleans_its_inserted_temporary_exactly_once() {
+    let ir = emitted_ir(
+        "async_splice_single_cleanup",
+        r#"
+        async function exercise(): Promise<usize> {
+            let mutated: string[] = ["charlie", "bravo", "alpha"];
+            const removed: string[] = mutated.splice(1, 1, "delta");
+            return removed[0].length;
+        }
+
+        const main = async (): Promise<void> => {
+            const n: usize = await exercise();
+            console.log(n);
+        };
+        "#,
+    );
+    let block = ir
+        .split("array.splice.ok:")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no `array.splice.ok` block in:\n{ir}"))
+        .split("\n\n")
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(
+        !block.contains("@free(ptr %array_splice_inserted_data)"),
+        "the splice branch must not free the inserted buffer itself; the generic \
+         cleanup owns it: {block}"
+    );
+    assert_eq!(
+        block.matches("@tyrus_array_drop_string_contents").count(),
+        1,
+        "the inserted temporary must be dropped exactly once, by the generic \
+         pending-owned-native-result cleanup: {block}"
+    );
+}
+
+/// An array literal element named by a binding is not a temporary the literal
+/// can claim: the binding's own cleanup still releases it. Storing the value
+/// as-is gave one allocation two owners, and they disagreed the moment the
+/// array outlived the binding — `return [v]` had the callee release `v` at
+/// scope end and the caller release the same element when it dropped the array
+/// it received, which valgrind reported as an invalid read inside
+/// `TyrusString::release`.
+///
+/// Taking a reference of its own is what the counted buffer is for.
+#[test]
+fn an_array_literal_takes_its_own_reference_to_a_named_string_element() {
+    let ir = emitted_ir(
+        "array_literal_shares_named_element",
+        r#"
+        function makeArr(): string[] {
+            const v: string = "b".toUpperCase();
+            return [v];
+        }
+
+        function main(): void {
+            const arr: string[] = makeArr();
+            console.log(arr.length);
+        }
+        "#,
+    );
+    let body = ir
+        .split("\ndefine ")
+        .find(|body| {
+            body.lines()
+                .next()
+                .is_some_and(|line| line.contains("makeArr"))
+        })
+        .unwrap_or_else(|| panic!("no `makeArr` in:\n{ir}"));
+    assert!(
+        body.contains("@tyrus_string_share"),
+        "the literal must take its own reference to `v`: {body}"
+    );
+}

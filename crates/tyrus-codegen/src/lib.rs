@@ -242,6 +242,15 @@ pub struct Codegen<'ctx> {
     /// The array declarations whose buffers never leave their scope, from
     /// `tyrus_core::escape_analysis`.
     contained_arrays: tyrus_core::escape_analysis::ContainedArrays,
+    /// How many leading parameters of the async function being emitted are the
+    /// captures of a closure rather than declared parameters.
+    ///
+    /// An async closure is lowered as an async function whose parameter list is
+    /// `captures ++ declared`, and its captures are owned by the closure's
+    /// environment, which has a drop function of its own. The frame must
+    /// therefore *borrow* them: releasing them again when the frame is dropped
+    /// frees a reference nobody took.
+    async_capture_param_count: usize,
     /// Top-level `const` arrays whose buffer is emitted into read-only memory.
     constant_global_arrays: tyrus_core::escape_analysis::ConstantGlobalArrays,
     /// The index expressions a surrounding loop already proved are in range,

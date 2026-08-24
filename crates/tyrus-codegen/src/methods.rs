@@ -864,8 +864,21 @@ impl<'ctx> Codegen<'ctx> {
                             // literal's `.rodata` pointers. The promotion runs
                             // before this decision, so by here there is no
                             // static-element case left to guard against.
-                            let removal_transfers_element = matches!(method, "pop" | "shift")
-                                && tyrus_core::ast::place_root_ident(object).is_some_and(|name| {
+                            //
+                            // The async frame keeps that same mode byte in a
+                            // registry of its own, because an async local does
+                            // not live in the scope stack the synchronous one
+                            // walks. Asking only the synchronous registry made
+                            // every `pop`/`shift` inside an `async` function fall
+                            // to `Value`, which frees the box the element was
+                            // moved into and leaves the element's own allocation
+                            // behind — one leaked string per call, measured at
+                            // 2400 bytes over 200 iterations.
+                            let removal_root = matches!(method, "pop" | "shift")
+                                .then(|| tyrus_core::ast::place_root_ident(object))
+                                .flatten();
+                            let removal_transfers_element = match removal_root {
+                                Some(name) => {
                                     matches!(
                                         self.owned_native_plan_for(name),
                                         Some(
@@ -873,7 +886,10 @@ impl<'ctx> Codegen<'ctx> {
                                                 | crate::ReleasePlan::Fields(_)
                                         )
                                     ) || self.string_array_ownership_slot(name).is_some()
-                                });
+                                        || self.async_frame_string_array_ownership(name).is_some()
+                                }
+                                None => false,
+                            };
                             let plan = if removal_transfers_element {
                                 crate::ReleasePlan::Deep
                             } else {

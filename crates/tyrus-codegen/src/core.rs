@@ -72,6 +72,7 @@ impl<'ctx> Codegen<'ctx> {
             optional_chain_depth: 0,
             for_index_hint: None,
             pending_owned_native_results: Vec::new(),
+            async_capture_param_count: 0,
             pending_owned_native_guard: Vec::new(),
             pending_conditionally_owned_results: Vec::new(),
             conditionally_owned_vars: vec![HashMap::new()],
@@ -16188,6 +16189,10 @@ impl<'ctx> Codegen<'ctx> {
         for_of_field_count: usize,
     ) -> FunctionValue<'ctx> {
         let continuation_field_count = expression_temporaries.len() + for_of_field_count;
+        // Read before any nested emission can change it: the leading parameters
+        // of a closure's async function are its captures, and the environment
+        // owns those.
+        let capture_param_count = self.async_capture_param_count;
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let drop = self.module.add_function(
             &format!("__tyrus_async_drop_{name}"),
@@ -16783,6 +16788,14 @@ impl<'ctx> Codegen<'ctx> {
                 Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit")
             ) || self.async_object_fields(&parameter.ty).is_some();
             if !generic_owned {
+                continue;
+            }
+            // A capture is borrowed, not owned: the closure's environment drop
+            // releases it. Releasing it here as well frees a reference nobody
+            // took — measured as a double free of `Arc<TyrusMutex>` that valgrind
+            // caught in `__tyrus_async_drop_*` and that showed up as heap
+            // corruption far from here.
+            if parameter_index < capture_param_count {
                 continue;
             }
             let object_slot = self

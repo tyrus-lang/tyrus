@@ -459,10 +459,33 @@ impl<'ctx> Codegen<'ctx> {
         let mut owned_elements = 0usize;
         let mut value_elements = 0usize;
         let mut owned_indices = Vec::new();
-        for (index, segment) in segments.iter().enumerate() {
+        for (index, segment) in segments.iter_mut().enumerate() {
             if let Segment::Value(value) = segment {
                 value_elements += 1;
                 if self.forget_owned_native_result(*value) {
+                    owned_elements += 1;
+                    owned_indices.push(index);
+                    continue;
+                }
+                // An element named by a binding is not a temporary this literal
+                // can claim: the binding's own cleanup still releases it. Storing
+                // the value as-is gave the buffer a second owner of one
+                // allocation, and the two disagreed the moment the array
+                // outlived the binding — `return [v]` had the callee release `v`
+                // at scope end and the caller release the same element when it
+                // dropped the array it received.
+                //
+                // Taking a reference of our own is what a counted buffer is for:
+                // the binding keeps its reference, the array gets one, and each
+                // side releases exactly what it holds. A static element has no
+                // count to raise and is copied instead, which balances the same
+                // way.
+                if matches!(transparent_codegen_type(element), Type::Str)
+                    && matches!(values[index].kind(), ExprKind::Ident(_))
+                {
+                    let shared =
+                        self.emit_string_clone(value.into_struct_value(), "array.element.share")?;
+                    *value = shared;
                     owned_elements += 1;
                     owned_indices.push(index);
                 }
@@ -1300,37 +1323,13 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
                     .into_int_value();
                 self.emit_abort_if_negative(status, "splice", "array.splice")?;
-                if !self.async_results.is_empty() {
-                    if owned_string {
-                        for (index, expression) in args[2..].iter().enumerate() {
-                            let slot = unsafe {
-                                self.builder
-                                    .build_gep(
-                                        self.llvm_type(element),
-                                        inserted_data,
-                                        &[i64_type.const_int(index as u64, false)],
-                                        "array.splice.inserted.element",
-                                    )
-                                    .unwrap()
-                            };
-                            let inserted = self
-                                .builder
-                                .build_load(
-                                    self.llvm_type(element),
-                                    slot,
-                                    "array.splice.inserted.value",
-                                )
-                                .unwrap();
-                            self.emit_async_cleanup_source_expression(
-                                inserted, element, expression,
-                            )?;
-                        }
-                    }
-                    let free = self.declare_libc_fn("free", &[pointer.into()], None);
-                    self.builder
-                        .build_call(free, &[inserted_data.into()], "")
-                        .unwrap();
-                }
+                // The runtime *clones* what it inserts (`clone_owned`), so the
+                // temporary array built for the inserted elements is still owned
+                // here. Releasing it is the generic pending-owned-native-result
+                // cleanup's job: one call on the header releases every element
+                // and frees the buffer. This branch used to do its own version of
+                // the same work, and both ran — the generic one then walked a
+                // buffer this one had already freed.
                 self.builder
                     .build_load(llvm_array_type, output, "array_splice_result")
                     .map_err(|error| error.to_string())
