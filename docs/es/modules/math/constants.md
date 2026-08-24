@@ -23,9 +23,9 @@ const natural: f64 = E;
 | `LOG2E` | `1.4426950408889634` | Logaritmo base 2 de E |
 | `LOG10E` | `0.4342944819032518` | Logaritmo base 10 de E |
 | `SQRT2` | `1.4142135623730951` | Raíz cuadrada de 2 |
-| `EPSILON` | `2.220446049250313e-16` | Menor diferencia entre 1 y el siguiente `f64` representable |
-| `TAU` | `6.283185307179586` | Dos veces PI (círculo completo en radianes) |
-| `PHI` | `1.618033988749895` | La razón áurea, `(1 + sqrt(5)) / 2` |
+| `EPSILON` | `2.220446049250313e-16` | Distancia de 1 al siguiente `f64` |
+| `TAU` | `6.283185307179586` | Dos veces PI |
+| `PHI` | `1.618033988749895` | Razón áurea |
 
 ::: tip Constantes de costo cero
 Estas constantes se emiten como globales inicializadas en el binario generado. Importarlas no añade overhead de runtime más allá de leer un valor global.

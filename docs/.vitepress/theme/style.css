@@ -571,6 +571,18 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.15);
 }
 
+.vp-doc table {
+  display: table;
+  width: 100%;
+}
+
+@media (max-width: 639px) {
+  .vp-doc table {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
 .vp-doc div[class*="language-"],
 .tyrus-home-section div[class*="language-"] {
   position: relative;
