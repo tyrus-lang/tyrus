@@ -90,18 +90,23 @@ function total(values: i32[]): i32 {
     );
 }
 
-/// The array has to be a binding of the function around the loop. A global can
-/// be reached — and grown — by any other function the body calls.
+/// A `let` global can be reached — and grown — by any other function the body
+/// calls, so the length tested at the top of the iteration promises nothing.
 #[test]
-fn a_loop_over_a_global_array_proves_nothing() {
+fn a_loop_over_a_mutable_global_array_proves_nothing() {
     assert_eq!(
         count(
             r#"
-const values: i32[] = [1, 2, 3];
+let values: i32[] = [1, 2, 3];
+
+function grow(): void {
+    values.push(4);
+}
 
 function total(): i32 {
     let sum = 0;
     for (let i: usize = 0; i < values.length; i += 1) {
+        grow();
         sum += values[i];
     }
     return sum;
@@ -109,6 +114,30 @@ function total(): i32 {
 "#,
         ),
         0
+    );
+}
+
+/// A `const` global nobody does anything with but read is fixed-length for the
+/// whole run, which is the property the loop rule needed and the reason a
+/// mutable global is refused. Both accesses qualify: the counter through the
+/// loop, and `values[0]` through its own literal.
+#[test]
+fn a_loop_over_an_immutable_global_array_is_proved() {
+    assert_eq!(
+        count(
+            r#"
+const values: i32[] = [1, 2, 3];
+
+function total(): i32 {
+    let sum = values[0];
+    for (let i: usize = 0; i < values.length; i += 1) {
+        sum += values[i];
+    }
+    return sum;
+}
+"#,
+        ),
+        2
     );
 }
 
@@ -320,5 +349,325 @@ const main = (): void => {
 "#,
         ),
         1
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The constant-index rule.
+// ---------------------------------------------------------------------------
+
+/// The shape the second proof exists for: a fixed table read at a literal slot.
+#[test]
+fn a_constant_index_into_a_readonly_const_table_is_proved() {
+    assert_eq!(
+        count(
+            r#"
+readonly const PRIMES: i32[] = [2, 3, 5, 7];
+
+function third(): i32 {
+    return PRIMES[2];
+}
+"#,
+        ),
+        1
+    );
+}
+
+/// Nothing here reads the qualifier. `const` is what fixes the length; the
+/// `readonly` annotation only says the elements cannot be written either.
+#[test]
+fn a_plain_const_table_proves_the_same_thing() {
+    assert_eq!(
+        count(
+            r#"
+const PRIMES: i32[] = [2, 3, 5, 7];
+
+function third(): i32 {
+    return PRIMES[2];
+}
+"#,
+        ),
+        1
+    );
+}
+
+/// An index past the end must not be recorded. The type checker rejects this
+/// program with `E0606`, but the analysis runs on whatever it is handed and has
+/// to answer for itself.
+#[test]
+fn a_constant_index_past_the_end_proves_nothing() {
+    assert_eq!(
+        count(
+            r#"
+const PRIMES: i32[] = [2, 3, 5, 7];
+
+function past(): i32 {
+    return PRIMES[4];
+}
+"#,
+        ),
+        0
+    );
+}
+
+/// The last valid slot is `len - 1`, and it qualifies.
+#[test]
+fn the_last_slot_is_proved_and_the_one_after_it_is_not() {
+    let proved = checked(
+        r#"
+const PRIMES: i32[] = [2, 3, 5, 7];
+
+function edges(): i32 {
+    return PRIMES[3] + PRIMES[4];
+}
+"#,
+    );
+    assert_eq!(proved.len(), 1);
+}
+
+/// A `let` binding can be reassigned or grown, so its initializer says nothing
+/// about its length at the access.
+#[test]
+fn a_constant_index_into_a_mutable_binding_proves_nothing() {
+    assert_eq!(
+        count(
+            r#"
+function pick(): i32 {
+    let values: i32[] = [1, 2, 3];
+    values.push(4);
+    return values[2];
+}
+"#,
+        ),
+        0
+    );
+}
+
+/// A spread contributes an unknown number of elements, so the literal has no
+/// count to compare against.
+#[test]
+fn a_spread_in_the_initializer_proves_nothing() {
+    assert_eq!(
+        count(
+            r#"
+function pick(others: i32[]): i32 {
+    const values: i32[] = [1, ...others, 3];
+    return values[2];
+}
+"#,
+        ),
+        0
+    );
+}
+
+/// A local `const` table qualifies the same way a global one does.
+#[test]
+fn a_constant_index_into_a_local_const_table_is_proved() {
+    assert_eq!(
+        count(
+            r#"
+function pick(): i32 {
+    const values: i32[] = [1, 2, 3];
+    return values[1];
+}
+"#,
+        ),
+        1
+    );
+}
+
+/// Handing the array to somebody else is refused, exactly as it is for the loop
+/// rule and for `.rodata` eligibility. Nothing a callee can do changes the
+/// caller's length — the array crosses by value — but this analysis proves its
+/// property by looking at every mention, and a mention it cannot account for
+/// ends the proof.
+#[test]
+fn handing_a_const_table_to_a_function_proves_nothing() {
+    assert_eq!(
+        count(
+            r#"
+function consume(values: i32[]): void {}
+
+function pick(): i32 {
+    const values: i32[] = [1, 2, 3];
+    consume(values);
+    return values[1];
+}
+"#,
+        ),
+        0
+    );
+}
+
+/// A parameter of the same name is a different variable, and the global's
+/// count is a statement about the wrong one.
+#[test]
+fn a_parameter_shadowing_a_global_table_proves_nothing() {
+    assert_eq!(
+        count(
+            r#"
+const PRIMES: i32[] = [2, 3, 5, 7];
+
+function third(PRIMES: i32[]): i32 {
+    return PRIMES[2];
+}
+"#,
+        ),
+        0
+    );
+}
+
+/// A binding declared inside a block shadows the outer table for the rest of
+/// that block.
+#[test]
+fn a_nested_binding_shadowing_a_const_table_proves_nothing() {
+    assert_eq!(
+        count(
+            r#"
+function pick(flag: bool): i32 {
+    const values: i32[] = [1, 2, 3];
+    if (flag) {
+        let values: i32[] = [9];
+        return values[2];
+    }
+    return 0;
+}
+"#,
+        ),
+        0
+    );
+}
+
+/// A `for...of` variable is a binding too, and it is not an array of any known
+/// length.
+#[test]
+fn a_for_of_variable_shadowing_a_const_table_proves_nothing() {
+    assert_eq!(
+        count(
+            r#"
+function pick(rows: i32[][]): i32 {
+    const values: i32[] = [1, 2, 3];
+    for (const values of rows) {
+        return values[2];
+    }
+    return 0;
+}
+"#,
+        ),
+        0
+    );
+}
+
+/// Only a literal settles the index by itself. A name needs a loop.
+#[test]
+fn a_computed_index_into_a_const_table_proves_nothing() {
+    assert_eq!(
+        count(
+            r#"
+function pick(slot: usize): i32 {
+    const values: i32[] = [1, 2, 3];
+    return values[slot];
+}
+"#,
+        ),
+        0
+    );
+}
+
+/// A table mentioned only from inside a closure never becomes fixed-length: the
+/// escape walk counts every mention from a closure body, which is what keeps
+/// this rule from having to reason about when the closure runs.
+#[test]
+fn a_const_table_read_only_from_a_closure_proves_nothing() {
+    assert_eq!(
+        count(
+            r#"
+function pick(): i32 {
+    const values: i32[] = [1, 2, 3];
+    const read = (): i32 => values[1];
+    return read();
+}
+"#,
+        ),
+        0
+    );
+}
+
+/// Top-level code is not inside any function body, and it indexes globals too.
+#[test]
+fn a_constant_index_at_top_level_is_proved() {
+    assert_eq!(
+        count(
+            r#"
+const PRIMES: i32[] = [2, 3, 5, 7];
+console.log(PRIMES[3]);
+"#,
+        ),
+        1
+    );
+}
+
+/// `const main = (): void => { ... }` is the shape `tyrus new` generates. Its
+/// body has to be judged as an ordinary function body, and the global it reads
+/// has to survive the whole-program walk that passes through it.
+#[test]
+fn an_arrow_main_reads_a_global_table_the_same_way() {
+    assert_eq!(
+        count(
+            r#"
+const PRIMES: i32[] = [2, 3, 5, 7];
+
+const main = (): void => {
+    console.log(PRIMES[3]);
+};
+"#,
+        ),
+        1
+    );
+}
+
+/// A match pattern binds names with no `VarDecl` anywhere. An arm that captures
+/// the table's name is talking about something else, and the outer count does
+/// not describe it.
+#[test]
+fn a_match_pattern_shadowing_a_const_table_proves_nothing() {
+    assert_eq!(
+        count(
+            r#"
+function pick(rows: i32[]): i32 {
+    const values: i32[] = [1, 2, 3];
+    match (rows) {
+        values => {
+            return values[2];
+        }
+    }
+}
+"#,
+        ),
+        0
+    );
+}
+
+/// The same gap in the loop rule: rebinding the array's name inside the body
+/// makes the name at the indexing stop meaning what the condition proved.
+#[test]
+fn a_match_pattern_shadowing_the_loop_array_proves_nothing() {
+    assert_eq!(
+        count(
+            r#"
+function total(values: i32[], rows: i32[]): i32 {
+    let sum = 0;
+    for (let i: usize = 0; i < values.length; i += 1) {
+        match (rows) {
+            values => {
+                sum += values[i];
+            }
+        }
+    }
+    return sum;
+}
+"#,
+        ),
+        0
     );
 }

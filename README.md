@@ -2732,7 +2732,19 @@ for (let i: usize = 0; i < values.length; i += 1) {
 }
 ```
 
-The proof is deliberately narrow — the counter has to be declared by the loop's own `init` from a non-negative literal, the condition has to be exactly `counter < array.length`, the update may only increase the counter by a constant, the array has to be a local or a parameter rather than a global, and inside the body the array may only be indexed or asked for its length while the counter may not be written at all. Anything else keeps its check: `values.push(...)` in the body, an index other than the counter, a rebinding of either name, or a mention of either from inside a closure. A check that is kept behaves exactly as before, reporting the offending index and the array's length on stderr before exiting non-zero.
+The proof is deliberately narrow — the counter has to be declared by the loop's own `init` from a non-negative literal, the condition has to be exactly `counter < array.length`, the update may only increase the counter by a constant, the array has to be a local, a parameter, or a `const` global nothing can grow, and inside the body the array may only be indexed or asked for its length while the counter may not be written at all. Anything else keeps its check: `values.push(...)` in the body, an index other than the counter, a rebinding of either name, or a mention of either from inside a closure. A check that is kept behaves exactly as before, reporting the offending index and the array's length on stderr before exiting non-zero.
+
+A second rule settles a literal index with no loop involved. When a binding is declared `const` from an array literal, its element count is written in the source, so an index below that count is in range:
+
+```typescript
+readonly const PRIMES: i32[] = [2, 3, 5, 7, 11, 13, 17, 19];
+
+function third(): i32 {
+    return PRIMES[2];
+}
+```
+
+The check for `PRIMES[2]` is dropped, and an index past the end is a compile error rather than a runtime one — `PRIMES[8]` is rejected with `E0606`. What fixes the length is `const`, not the annotation: the binding cannot be reassigned and a mutating method on it is rejected, so a plain `const` array literal proves the same thing `readonly const` does. The binding also has to be read and nothing else — passing it to a function, capturing it in a closure, or calling any method on it keeps the check. A `const` global that passes that test is fixed-length for the whole run, which is why a counting loop over one qualifies as well even though it is not a binding of the function around the loop.
 
 Indexing with a `Range` is sugar for `.slice()`: `statuses[0..2]` is `statuses.slice(0, 2)`, `statuses[0..=1]` is inclusive of index `1`, and every open-ended form works too — `statuses[1..]`, `statuses[..1]`, `statuses[..=1]`, and the full-range `statuses[..]`. Like `.slice()` itself, this always copies into a new array — tyrus arrays have no zero-copy borrowed-slice representation yet.
 

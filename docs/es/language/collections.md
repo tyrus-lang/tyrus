@@ -19,9 +19,20 @@ Toda lectura y escritura indexada se chequea en tiempo de ejecución, excepto do
 
 <!-- @include: ../../.fragments/language/collections/counting-loop.md -->
 
-La prueba es deliberadamente estrecha, porque equivocarse en ella quita lo único que hay entre un índice malo y una lectura fuera del buffer. Un bucle solo califica cuando el contador se declara en su propio `init` a partir de un literal no negativo, la condición es exactamente `contador < array.length`, la actualización solo aumenta el contador por una constante, el array es un local o un parámetro en vez de un global y — dentro del cuerpo — el array nunca se usa para nada más que indexación y `length`, mientras el contador nunca se escribe. Cualquier otra cosa mantiene el chequeo: un `push` en el cuerpo, un índice distinto del contador, una redeclaración de cualquiera de los dos nombres o una mención a cualquiera de ellos desde dentro de una closure.
+La prueba es deliberadamente estrecha, porque equivocarse en ella quita lo único que hay entre un índice malo y una lectura fuera del buffer. Un bucle solo califica cuando el contador se declara en su propio `init` a partir de un literal no negativo, la condición es exactamente `contador < array.length`, la actualización solo aumenta el contador por una constante, el array es un local, un parámetro o un global `const` que nada puede hacer crecer y — dentro del cuerpo — el array nunca se usa para nada más que indexación y `length`, mientras el contador nunca se escribe. Cualquier otra cosa mantiene el chequeo: un `push` en el cuerpo, un índice distinto del contador, una redeclaración de cualquiera de los dos nombres o una mención a cualquiera de ellos desde dentro de una closure.
 
 Un chequeo que se mantiene se comporta exactamente como siempre, nombrando el índice ofensor y el tamaño del array en stderr antes de terminar con status distinto de cero.
+
+### Chequeos de límite que una tabla fija ya probó
+
+Un bucle no es lo único que puede resolver un índice. Cuando un binding se declara `const` a partir de un literal de array, su cantidad de elementos está escrita en el código, y un índice literal por debajo de esa cantidad está dentro del rango sin ningún bucle involucrado:
+
+<!-- @include: ../../.fragments/language/collections/fixed-table.md -->
+
+El chequeo de `PRIMES[2]` se elimina, y un índice más allá del final es un error de compilación en vez de uno de ejecución — `PRIMES[8]` se rechaza con `E0606`, nombrando el rango válido. Lo que fija el tamaño es el `const`, no la anotación: el binding no puede reasignarse, y un método mutante sobre él se rechaza. `readonly const` es como se escribe normalmente una tabla fija, pero un literal de array `const` simple prueba lo mismo.
+
+El binding también tiene que ser solo leído y nada más. Pasarlo a una función, capturarlo en una closure o llamar cualquier método sobre él termina la prueba y el chequeo permanece — la misma regla estrecha que sigue la forma de bucle, y por el mismo motivo.
+
 
 ::: warning Mutating methods require `let`
 A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other mutating methods on a `const` array is a compile error.

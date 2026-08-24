@@ -19,9 +19,20 @@ Toda leitura e escrita indexada é checada em tempo de execução, exceto onde u
 
 <!-- @include: ../../.fragments/language/collections/counting-loop.md -->
 
-A prova é deliberadamente estreita, porque errar nela remove a única coisa entre um índice ruim e uma leitura fora do buffer. Um laço só se qualifica quando o contador é declarado pelo `init` dele mesmo a partir de um literal não negativo, a condição é exatamente `contador < array.length`, a atualização apenas aumenta o contador por uma constante, o array é um local ou um parâmetro em vez de um global e — dentro do corpo — o array nunca é usado para nada além de indexação e `length`, enquanto o contador nunca é escrito. Qualquer outra coisa mantém a checagem: um `push` no corpo, um índice diferente do contador, uma redeclaração de qualquer um dos dois nomes ou uma menção a qualquer um deles de dentro de uma closure.
+A prova é deliberadamente estreita, porque errar nela remove a única coisa entre um índice ruim e uma leitura fora do buffer. Um laço só se qualifica quando o contador é declarado pelo `init` dele mesmo a partir de um literal não negativo, a condição é exatamente `contador < array.length`, a atualização apenas aumenta o contador por uma constante, o array é um local, um parâmetro ou um global `const` que nada pode fazer crescer e — dentro do corpo — o array nunca é usado para nada além de indexação e `length`, enquanto o contador nunca é escrito. Qualquer outra coisa mantém a checagem: um `push` no corpo, um índice diferente do contador, uma redeclaração de qualquer um dos dois nomes ou uma menção a qualquer um deles de dentro de uma closure.
 
 Uma checagem mantida se comporta exatamente como sempre se comportou, nomeando o índice ofensor e o tamanho do array em stderr antes de encerrar com status diferente de zero.
+
+### Checagens de limite que uma tabela fixa já provou
+
+Um laço não é a única coisa que pode resolver um índice. Quando um binding é declarado `const` a partir de um literal de array, a contagem de elementos dele está escrita no código, e um índice literal abaixo dessa contagem está dentro do intervalo sem laço nenhum envolvido:
+
+<!-- @include: ../../.fragments/language/collections/fixed-table.md -->
+
+A checagem de `PRIMES[2]` é removida, e um índice além do fim é erro de compilação em vez de erro de execução — `PRIMES[8]` é rejeitado com `E0606`, nomeando o intervalo válido. O que fixa o tamanho é o `const`, não a anotação: o binding não pode ser reatribuído, e um método mutante sobre ele é rejeitado. `readonly const` é como uma tabela fixa normalmente se escreve, mas um literal de array `const` simples prova a mesma coisa.
+
+O binding também precisa ser apenas lido e nada mais. Passá-lo para uma função, capturá-lo numa closure ou chamar qualquer método sobre ele encerra a prova e a checagem permanece — a mesma regra estreita que o formato de laço segue, e pelo mesmo motivo.
+
 
 ::: warning Mutating methods require `let`
 A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other mutating methods on a `const` array is a compile error.

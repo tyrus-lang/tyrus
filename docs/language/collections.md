@@ -19,9 +19,20 @@ Every indexed read and write is checked at run time, except where a surrounding 
 
 <!-- @include: ../.fragments/language/collections/counting-loop.md -->
 
-The proof is deliberately narrow, because being wrong about it removes the only thing standing between a bad index and a read outside the buffer. A loop qualifies only when the counter is declared by its own `init` from a non-negative literal, the condition is exactly `counter < array.length`, the update only increases the counter by a constant, the array is a local or a parameter rather than a global, and — inside the body — the array is never used for anything but indexing and `length` while the counter is never written. Anything else keeps its check: a `push` in the body, an index other than the counter, a rebinding of either name, or a mention of either from inside a closure.
+The proof is deliberately narrow, because being wrong about it removes the only thing standing between a bad index and a read outside the buffer. A loop qualifies only when the counter is declared by its own `init` from a non-negative literal, the condition is exactly `counter < array.length`, the update only increases the counter by a constant, the array is a local, a parameter, or a `const` global nothing can grow, and — inside the body — the array is never used for anything but indexing and `length` while the counter is never written. Anything else keeps its check: a `push` in the body, an index other than the counter, a rebinding of either name, or a mention of either from inside a closure.
 
 A check that is kept behaves exactly as it always did, naming the offending index and the array's length on stderr before exiting non-zero.
+
+### Bounds checks a fixed table already proved
+
+A loop is not the only thing that can settle an index. When a binding is declared `const` from an array literal, its element count is written in the source, and a literal index below that count is in range with no loop involved:
+
+<!-- @include: ../.fragments/language/collections/fixed-table.md -->
+
+The check for `PRIMES[2]` is dropped, and an index past the end is a compile error rather than a runtime one — `PRIMES[8]` is rejected with `E0606`, naming the valid range. What fixes the length is `const`, not the annotation: the binding cannot be reassigned, and a mutating method on it is rejected. `readonly const` is how a fixed table is normally written, but a plain `const` array literal proves the same thing.
+
+The binding also has to be read and nothing else. Passing it to a function, capturing it in a closure, or calling any method on it ends the proof and the check stays — the same narrow rule the loop shape follows, and for the same reason.
+
 
 ::: warning Mutating methods require `let`
 A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other mutating methods on a `const` array is a compile error.

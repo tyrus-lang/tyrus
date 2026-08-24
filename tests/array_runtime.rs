@@ -413,6 +413,36 @@ function main(): void {
     assert_eq!(stdout, "10\n20\n0\n");
 }
 
+/// A fixed table read at literal slots, and swept by a loop, has to produce the
+/// same numbers with its checks gone as it did with them. Both proofs are in
+/// play here: the literal indexes and the counting loop over a global.
+#[test]
+fn a_fixed_table_reads_the_same_values_without_its_bounds_checks() {
+    let stdout = run_program(
+        "bce-fixed-table",
+        r#"readonly const TABLE: i32[] = [10, 20, 30, 40];
+
+function total(): i32 {
+    let sum = 0;
+    for (let i: usize = 0; i < TABLE.length; i += 1) {
+        sum += TABLE[i];
+    }
+    return sum;
+}
+
+function main(): void {
+    console.log(TABLE[0]);
+    console.log(TABLE[3]);
+    console.log(total());
+
+    const local: i32[] = [7, 8, 9];
+    console.log(local[2]);
+}
+"#,
+    );
+    assert_eq!(stdout, "10\n40\n100\n9\n");
+}
+
 /// The elimination is per access, not per program: an index nothing proves is
 /// still checked, and still stops the program with the same message.
 #[test]

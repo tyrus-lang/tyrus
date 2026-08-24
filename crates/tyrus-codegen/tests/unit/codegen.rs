@@ -12087,6 +12087,75 @@ fn a_counting_loop_emits_no_bounds_check_for_its_own_indexing() {
     );
 }
 
+/// A `readonly const` table has its element count written in the source, so a
+/// literal index below that count is settled before code generation starts —
+/// the type checker already rejects the ones above it with `E0606`.
+#[test]
+fn a_constant_index_into_a_readonly_const_table_emits_no_bounds_check() {
+    let ir = emitted_ir(
+        "bce_constant_index",
+        r#"
+        readonly const TABLE: i32[] = [10, 20, 30, 40];
+
+        function main(): void {
+            console.log(TABLE[2]);
+        }
+        "#,
+    );
+    assert!(
+        !ir.contains("array.bounds.error"),
+        "a literal index into a fixed table kept its check:\n{ir}"
+    );
+}
+
+/// A `const` global nobody can grow is fixed-length for the whole run, which is
+/// what the loop rule needed. A loop over one qualifies even though the array
+/// is not a binding of the function around the loop.
+#[test]
+fn a_counting_loop_over_a_const_global_emits_no_bounds_check() {
+    let ir = emitted_ir(
+        "bce_const_global_loop",
+        r#"
+        const TABLE: i32[] = [10, 20, 30, 40];
+
+        function main(): void {
+            let sum = 0;
+            for (let i: usize = 0; i < TABLE.length; i += 1) {
+                sum += TABLE[i];
+            }
+            console.log(sum);
+        }
+        "#,
+    );
+    assert!(
+        !ir.contains("array.bounds.error"),
+        "a loop over a fixed global kept its check:\n{ir}"
+    );
+}
+
+/// The proof is about the binding, not about arrays in general: an index into
+/// something whose length nothing settled keeps its check in the same program.
+#[test]
+fn an_index_into_a_mutable_array_keeps_its_bounds_check() {
+    let ir = emitted_ir(
+        "bce_constant_index_unproved",
+        r#"
+        readonly const TABLE: i32[] = [10, 20, 30, 40];
+
+        function main(): void {
+            let values: i32[] = [1, 2];
+            values.push(3);
+            console.log(TABLE[2] + values[1]);
+        }
+        "#,
+    );
+    assert_eq!(
+        ir.matches("array.bounds.valid:").count(),
+        1,
+        "expected exactly the mutable array to keep a check:\n{ir}"
+    );
+}
+
 /// Only the proved access loses its check. An index the loop says nothing about
 /// keeps one, in the same program.
 #[test]
