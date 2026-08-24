@@ -12444,3 +12444,47 @@ fn no_scratch_slot_is_reserved_inside_a_loop() {
         offenders.join("\n")
     );
 }
+
+/// A runtime helper cannot be both pure-and-total and pure-but-aborting, and a
+/// name in neither table silently gets no attributes at all — so the tables
+/// overlapping would mean one of the two claims is wrong about the same body.
+#[test]
+fn the_described_runtime_tables_do_not_overlap() {
+    let overlap: Vec<_> = crate::core::PURE_TOTAL_RUNTIME_FNS
+        .iter()
+        .filter(|name| crate::core::PURE_ABORTING_RUNTIME_FNS.contains(name))
+        .collect();
+    assert!(overlap.is_empty(), "described twice: {overlap:?}");
+}
+
+/// Every name in the two tables is a claim about a body in `tyrus-runtime`. A
+/// renamed or deleted helper would leave the claim behind, pointing at nothing:
+/// harmless for the rename (the attribute is simply never emitted) but a lie
+/// waiting to be re-attached if the name is ever reused for something impure.
+///
+/// This reads the runtime sources rather than linking against them, because the
+/// question is about the *name* the code generator writes into the IR, which is
+/// exactly what a `#[no_mangle] extern "C"` definition publishes.
+#[test]
+fn every_described_runtime_helper_is_defined_in_the_runtime_crate() {
+    let runtime_src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tyrus-runtime/src")
+        .canonicalize()
+        .expect("runtime sources");
+    let mut sources = String::new();
+    for entry in std::fs::read_dir(&runtime_src).expect("read runtime src") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().is_some_and(|ext| ext == "rs") {
+            sources.push_str(&std::fs::read_to_string(&path).expect("read source"));
+        }
+    }
+    let missing: Vec<_> = crate::core::PURE_TOTAL_RUNTIME_FNS
+        .iter()
+        .chain(crate::core::PURE_ABORTING_RUNTIME_FNS)
+        .filter(|name| !sources.contains(&format!("fn {name}(")))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "described but not defined in tyrus-runtime: {missing:?}"
+    );
+}

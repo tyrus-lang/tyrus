@@ -3532,7 +3532,63 @@ impl<'ctx> Codegen<'ctx> {
         let function = self.module.add_function(name, function_type, None);
         self.describe_allocator(name, function);
         self.describe_abort(name, function);
+        self.describe_pure_runtime(name, function);
         function
+    }
+
+    /// Tells LLVM what the runtime's scalar helpers do to memory, so it can
+    /// treat them as arithmetic rather than as opaque calls.
+    ///
+    /// The measurement that motivates this: a loop calling `sqrt(seed)` twice
+    /// and `log(seed)` once on a *loop-invariant* argument kept all three calls
+    /// inside the loop in a release build, three million times over. Neither
+    /// common-subexpression elimination nor loop-invariant code motion could
+    /// touch them, because a `declare` with no attributes might read or write
+    /// anything, might not return, and might unwind — so LLVM has to assume it
+    /// does all three.
+    ///
+    /// Cross-language LTO does not rescue this. It gives LLVM the Rust bodies,
+    /// but these are `#[no_mangle] extern "C"` symbols the linker must keep,
+    /// and the calls survived to the final assembly anyway. Saying it on the
+    /// declaration is what makes the difference, the same way `describe_abort`
+    /// says `noreturn` once for the function instead of leaving LLVM to infer
+    /// it per call site.
+    ///
+    /// # What is deliberately *not* here
+    ///
+    /// `willreturn` is a promise, and a function that aborts the process breaks
+    /// it. So the split below is not cosmetic: everything that can reach
+    /// `tyrus_panic` on overflow — `factorial`, `permutation`, `combination`,
+    /// `fibonacci` — and everything whose own integer arithmetic can trap under
+    /// a debug runtime's overflow checks — `lcm` (`a / gcd * b`), `is_prime`
+    /// and `next_prime` (`i * i`, `n + 1`) — gets `nounwind` and nothing more.
+    /// `nounwind` stays true for them because an `extern "C"` function aborts
+    /// rather than unwinding.
+    ///
+    /// `tyrus_math_random_range` is excluded outright: it reads and advances
+    /// generator state, so it is neither pure nor repeatable, and describing it
+    /// as pure would let LLVM collapse two draws into one.
+    fn describe_pure_runtime(&self, name: &str, function: FunctionValue<'ctx>) {
+        use inkwell::attributes::AttributeLoc;
+        let enum_attribute = |key: &str, value: u64| {
+            let id = inkwell::attributes::Attribute::get_named_enum_kind_id(key);
+            debug_assert_ne!(id, 0, "`{key}` is not an attribute this LLVM knows");
+            self.context.create_enum_attribute(id, value)
+        };
+        if is_pure_total_runtime_fn(name) {
+            // `memory` carries a bitmask over the locations a function may
+            // touch; zero is every location set to NoModRef, which prints as
+            // `memory(none)`. It replaced the function-level `readnone`, which
+            // this LLVM still knows as a *parameter* attribute and rejects on a
+            // function — a rename that fails loudly at IR verification rather
+            // than silently doing nothing, which is the good kind of change.
+            function.add_attribute(AttributeLoc::Function, enum_attribute("memory", 0));
+            for key in ["nounwind", "willreturn"] {
+                function.add_attribute(AttributeLoc::Function, enum_attribute(key, 0));
+            }
+        } else if is_pure_aborting_runtime_fn(name) {
+            function.add_attribute(AttributeLoc::Function, enum_attribute("nounwind", 0));
+        }
     }
 
     /// Tells LLVM that the runtime's abort helpers never come back, and that
@@ -21035,4 +21091,92 @@ pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
 
         Ok(String::from_utf8_lossy(&output).into_owned())
     }
+}
+
+/// The runtime helpers that compute a value from their scalar arguments and do
+/// nothing else: no memory touched, no unwinding, and a return on every input.
+///
+/// Membership is a claim about the Rust body, so adding a name here without
+/// reading it is how a miscompile gets in. The three questions are: does it
+/// touch memory (including reaching `tyrus_panic`, which writes to stderr), can
+/// its own arithmetic trap under a debug runtime's overflow checks, and does it
+/// carry state between calls.
+pub(crate) const PURE_TOTAL_RUNTIME_FNS: &[&str] = &[
+    "tyrus_char_is_alphabetic",
+    "tyrus_char_is_alphanumeric",
+    "tyrus_char_is_digit",
+    "tyrus_char_is_valid",
+    "tyrus_char_is_whitespace",
+    "tyrus_char_to_lower",
+    "tyrus_char_to_upper",
+    "tyrus_math_abs",
+    "tyrus_math_acos",
+    "tyrus_math_asin",
+    "tyrus_math_atan",
+    "tyrus_math_atan2",
+    "tyrus_math_cbrt",
+    "tyrus_math_ceil",
+    "tyrus_math_clamp",
+    "tyrus_math_clamp_max",
+    "tyrus_math_clamp_min",
+    "tyrus_math_clz32",
+    "tyrus_math_copysign",
+    "tyrus_math_cos",
+    "tyrus_math_cosh",
+    "tyrus_math_deg_to_rad",
+    "tyrus_math_exp",
+    "tyrus_math_floor",
+    "tyrus_math_fmod",
+    "tyrus_math_gcd",
+    "tyrus_math_hypot",
+    "tyrus_math_imul",
+    "tyrus_math_inverse_lerp",
+    "tyrus_math_lerp",
+    "tyrus_math_log",
+    "tyrus_math_log10",
+    "tyrus_math_log2",
+    "tyrus_math_log_base",
+    "tyrus_math_max",
+    "tyrus_math_min",
+    "tyrus_math_pow",
+    "tyrus_math_powi",
+    "tyrus_math_rad_to_deg",
+    "tyrus_math_remap",
+    "tyrus_math_round",
+    "tyrus_math_round_to",
+    "tyrus_math_sign",
+    "tyrus_math_sin",
+    "tyrus_math_sinh",
+    "tyrus_math_smoothstep",
+    "tyrus_math_sqrt",
+    "tyrus_math_tan",
+    "tyrus_math_tanh",
+    "tyrus_math_to_cartesian",
+    "tyrus_math_to_polar",
+    "tyrus_math_trunc",
+];
+
+pub(crate) fn is_pure_total_runtime_fn(name: &str) -> bool {
+    PURE_TOTAL_RUNTIME_FNS.contains(&name)
+}
+
+/// The runtime helpers that are pure in the ordinary sense but may end the
+/// process instead of returning, so they get `nounwind` and nothing else.
+///
+/// Two reasons land a function here: an explicit `tyrus_panic` on overflow, or
+/// integer arithmetic of its own that a debug runtime's overflow checks would
+/// trap. Both make `willreturn` false, and both make `readnone` false too,
+/// because the abort path writes a message.
+pub(crate) const PURE_ABORTING_RUNTIME_FNS: &[&str] = &[
+    "tyrus_math_combination",
+    "tyrus_math_factorial",
+    "tyrus_math_fibonacci",
+    "tyrus_math_is_prime",
+    "tyrus_math_lcm",
+    "tyrus_math_next_prime",
+    "tyrus_math_permutation",
+];
+
+pub(crate) fn is_pure_aborting_runtime_fn(name: &str) -> bool {
+    PURE_ABORTING_RUNTIME_FNS.contains(&name)
 }
