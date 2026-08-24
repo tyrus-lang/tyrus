@@ -242,3 +242,111 @@ fn print_cr_writes_plain_text_when_stdout_is_not_a_terminal() {
 
     fs::remove_dir_all(root).unwrap();
 }
+
+/// A union-typed value prints its variant wherever it comes from, and printing
+/// it does not swallow what follows.
+///
+/// Three regressions in one program. The dispatch used to be reachable only for
+/// a bare variable that had a stack slot, so a union arriving any other way —
+/// an interface field, a call result — fell through to a match arm that emitted
+/// *nothing at all* and printed an empty value with no diagnostic. And the
+/// branch that did fire `return`ed instead of continuing the argument loop,
+/// dropping every later argument and the trailing newline with them.
+#[test]
+fn a_union_prints_its_variant_from_every_position() {
+    let root = project_root("print-union-positions");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"type Status = "active" | "inactive" | "pending";
+
+interface Row {
+    id: i32;
+    status: Status;
+}
+
+function show(s: Status): void {
+    console.log("param:", s, "<end>");
+}
+
+function pick(flag: boolean): Status {
+    if (flag) {
+        return "active";
+    }
+    return "pending";
+}
+
+function main(): void {
+    show("pending");
+    const returned: Status = pick(true);
+    console.log("returned:", returned, "<end>");
+    const row: Row = { id: 1, status: "inactive" };
+    console.log("field:", row.status, "<end>");
+    console.log("last line");
+}
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "print-union-positions");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "param: pending <end>\nreturned: active <end>\nfield: inactive <end>\nlast line\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// A union interpolated in a template renders its variant, which used to be a
+/// hard `error[codegen]: unsupported value in template interpolation`.
+///
+/// The `i32 | string` case is the one that matters for ownership: one arm is a
+/// freshly allocated rendering of a number and the other is a pointer into
+/// read-only memory, joined by a `phi`. What tells them apart afterwards is the
+/// ownership bit inside the `string` value, not the branch that produced it.
+#[test]
+fn a_union_renders_inside_a_template_literal() {
+    let root = project_root("print-union-template");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"type Status = "active" | "inactive" | "pending";
+type Mixed = i32 | string;
+
+interface Row {
+    id: i32;
+    status: Status;
+}
+
+function pick(flag: boolean): Status {
+    if (flag) {
+        return "active";
+    }
+    return "pending";
+}
+
+function main(): void {
+    const row: Row = { id: 1, status: "pending" };
+    console.log(`field: ${row.status}!`);
+    console.log(`call: ${pick(true)}!`);
+
+    const number: Mixed = 42;
+    const text: Mixed = "words";
+    console.log(`mixed: ${number} and ${text}!`);
+}
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "print-union-template");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "field: pending!\ncall: active!\nmixed: 42 and words!\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}

@@ -9973,7 +9973,122 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap()
                 .into_struct_value());
         }
-        Err("error: unsupported value in template interpolation".to_string())
+        // A union's variant is a runtime fact, so rendering it is a dispatch on
+        // the tag with a `phi` over what each arm produced. The arms disagree
+        // about ownership — `"active"` is a pointer into read-only memory while
+        // a rendered number is freshly allocated — and that is fine: the
+        // ownership bit travels inside the `string` value itself, so the caller
+        // releases what needs releasing without knowing which arm ran.
+        if let Some(Type::Union(variants)) = hint.map(transparent_codegen_type) {
+            return self.emit_template_union_string(value, variants);
+        }
+        Err(format!(
+            "error: unsupported value in template interpolation (type `{}`)",
+            hint.map(|ty| ty.to_string())
+                .unwrap_or_else(|| "unknown".to_string())
+        ))
+    }
+
+    /// Renders a union interpolated in a template literal, by dispatching on its
+    /// tag and joining the arms with a `phi`.
+    fn emit_template_union_string(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        variants: &[Type],
+    ) -> Result<StructValue<'ctx>, String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: template union outside function")?;
+
+        // The tag and the payload are read through `getelementptr`, and a value
+        // that arrived by `extractvalue` has no address of its own.
+        let slot = self
+            .builder
+            .build_alloca(self.union_llvm_type(variants), "template.union")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(slot, value)
+            .map_err(|error| error.to_string())?;
+        let tag = self.load_union_tag(variants, slot)?;
+
+        let merge = self
+            .context
+            .append_basic_block(function, "template.union.merge");
+        let mut arms = Vec::with_capacity(variants.len());
+        let mut next_test = self
+            .context
+            .append_basic_block(function, "template.union.test.0");
+        self.builder
+            .build_unconditional_branch(next_test)
+            .map_err(|error| error.to_string())?;
+
+        for (index, variant) in variants.iter().enumerate() {
+            let render = self
+                .context
+                .append_basic_block(function, &format!("template.union.render.{index}"));
+            let miss = if index + 1 < variants.len() {
+                self.context
+                    .append_basic_block(function, &format!("template.union.test.{}", index + 1))
+            } else {
+                // The tag always names one of the variants, so the last miss is
+                // unreachable. It still needs a block, and an empty string is
+                // the answer that cannot make anything worse if it ever runs.
+                self.context
+                    .append_basic_block(function, "template.union.unreachable")
+            };
+            self.builder.position_at_end(next_test);
+            let matches = self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    self.context.i8_type().const_int(index as u64, false),
+                    &format!("template.union.is.{index}"),
+                )
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_conditional_branch(matches, render, miss)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(render);
+            let payload = self.load_union_payload(
+                variants,
+                slot,
+                variant,
+                &format!("template.union.value.{index}"),
+            )?;
+            let rendered = self.emit_template_value_string(payload, Some(variant))?;
+            // Rendering a variant may have opened blocks of its own; the `phi`
+            // has to name the block control actually leaves from.
+            let incoming = self
+                .builder
+                .get_insert_block()
+                .ok_or("internal: template union arm left no block")?;
+            self.builder
+                .build_unconditional_branch(merge)
+                .map_err(|error| error.to_string())?;
+            arms.push((rendered, incoming));
+            next_test = miss;
+        }
+
+        self.builder.position_at_end(next_test);
+        let empty = self.const_string_abi("", "template.union.empty");
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+        arms.push((empty.into_struct_value(), next_test));
+
+        self.builder.position_at_end(merge);
+        let phi = self
+            .builder
+            .build_phi(self.string_type(), "template.union.text")
+            .map_err(|error| error.to_string())?;
+        for (rendered, block) in &arms {
+            phi.add_incoming(&[(rendered as &dyn inkwell::values::BasicValue, *block)]);
+        }
+        Ok(phi.as_basic_value().into_struct_value())
     }
 
     /// Emits `String(x)`, `Number(s)`, `parseInt(s)` and `parseFloat(s)`.

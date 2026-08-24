@@ -1724,11 +1724,10 @@ impl<'ctx> Codegen<'ctx> {
             let type_hint = self
                 .expr_type_hint(arg)
                 .map(|hint| self.resolve_type(&hint));
-            let is_union = matches!(
+            matches!(
                 type_hint.as_ref().map(transparent_codegen_type).cloned(),
                 Some(Type::Union(_))
-            );
-            is_union && matches!(arg.kind(), ExprKind::Ident(name) if self.load_var(name).is_some())
+            )
         })
     }
 
@@ -1765,25 +1764,19 @@ impl<'ctx> Codegen<'ctx> {
                     let type_hint = self
                         .expr_type_hint(arg)
                         .map(|hint| self.resolve_type(&hint));
-                    // Handle union types with runtime dispatch
-                    if let Some(Type::Union(ref variants)) =
-                        type_hint.as_ref().map(transparent_codegen_type).cloned()
-                    {
-                        if let ExprKind::Ident(name) = arg.kind() {
-                            if let Some((ptr, _)) = self.load_var(name) {
-                                self.emit_console_log_union(ptr, variants, output)?;
-                                return Ok(());
-                            }
-                        }
-                        // Fall through — either concrete type is known or can't identify
-                    }
+                    // A union is dispatched on its tag by
+                    // `emit_print_value_inline_to`, like every other type. It
+                    // used to be special-cased here, reachable only for a bare
+                    // variable, and it `return`ed instead of continuing the
+                    // loop — which silently dropped every later argument and
+                    // the trailing newline.
                     let val = self.emit_expr(arg)?;
                     self.emit_print_value_inline_to(
                         val,
                         type_hint.as_ref().unwrap_or(&Type::Unknown),
                         false,
                         output,
-                    );
+                    )?;
                     if !self.async_results.is_empty() {
                         if let Some(ty) = type_hint
                             .as_ref()
@@ -1874,7 +1867,7 @@ impl<'ctx> Codegen<'ctx> {
                     type_hint,
                     arg_index,
                 } => {
-                    self.emit_print_value_inline_to(*val, type_hint, false, output);
+                    self.emit_print_value_inline_to(*val, type_hint, false, output)?;
                     if !self.async_results.is_empty() && self.async_owned_value_supported(type_hint)
                     {
                         self.emit_async_cleanup_source_expression(
@@ -1963,17 +1956,13 @@ impl<'ctx> Codegen<'ctx> {
 
             // Print this variant
             self.builder.position_at_end(print_bb);
-            self.emit_print_value_inline_to(
-                self.load_union_payload(
-                    variants,
-                    union_ptr,
-                    &variants[i],
-                    &format!("log.val.{}", i),
-                )?,
+            let payload = self.load_union_payload(
+                variants,
+                union_ptr,
                 &variants[i],
-                false,
-                output,
-            );
+                &format!("log.val.{i}"),
+            )?;
+            self.emit_print_value_inline_to(payload, &variants[i], false, output)?;
             self.builder.build_unconditional_branch(merge_bb).unwrap();
 
             prev_cmp_bb = miss_bb;
@@ -1989,7 +1978,7 @@ impl<'ctx> Codegen<'ctx> {
         hint: &Type,
         quote_strings: bool,
         output: ConsoleOutput,
-    ) {
+    ) -> Result<(), String> {
         // Decided by the value's own shape, before any hint is consulted: a
         // string carries its lengths in the value itself, so it prints
         // correctly even where the static hint is absent or too general to
@@ -2036,7 +2025,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_call(print, &[int_val.into()], "")
                         .unwrap();
-                    return;
+                    return Ok(());
                 }
                 (32, false) => ("%d", int_val.into()),
                 (64, false) => ("%lld", int_val.into()),
@@ -2045,7 +2034,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_call(print, &[int_val.into()], "")
                         .unwrap();
-                    return;
+                    return Ok(());
                 }
                 _ => ("%d", int_val.into()),
             };
@@ -2055,7 +2044,7 @@ impl<'ctx> Codegen<'ctx> {
             if matches!(transparent_codegen_type(hint), Type::F128) {
                 let print = self.declare_print_f128(output);
                 self.builder.build_call(print, &[float.into()], "").unwrap();
-                return;
+                return Ok(());
             }
             let text = self.emit_format_f64(float);
             self.emit_print_string_to(text, output);
@@ -2127,7 +2116,27 @@ impl<'ctx> Codegen<'ctx> {
                 Type::Array(element) => {
                     self.emit_print_array_to(val.into_struct_value(), &element, false, output);
                 }
-                _ => {}
+                // A union carries its variant in a tag, so which renderer to
+                // use is a runtime question. The value has to be back in
+                // memory for that: the tag and the payload are read by
+                // `getelementptr`, and a value that arrived by `extractvalue`
+                // — an interface field, a call result, an element — has no
+                // address of its own.
+                Type::Union(variants) => {
+                    let slot = self
+                        .builder
+                        .build_alloca(self.union_llvm_type(&variants), "print.union")
+                        .map_err(|error| error.to_string())?;
+                    self.builder
+                        .build_store(slot, val)
+                        .map_err(|error| error.to_string())?;
+                    self.emit_console_log_union(slot, &variants, output)?;
+                }
+                other => {
+                    return Err(format!(
+                        "internal: cannot print a value of type `{other}`; printing it emitted nothing at all"
+                    ));
+                }
             }
         } else if val.is_pointer_value() {
             if quote_strings {
@@ -2136,6 +2145,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_printf_to("%s", &[val.into()], "print.ptr", output);
             }
         }
+        Ok(())
     }
 
     /// Print a tuple value as `[e0, e1, ...]`. `newline` appends a trailing
