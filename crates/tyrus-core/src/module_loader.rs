@@ -1036,6 +1036,18 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "PHI".to_string(),
+            ExportInfo {
+                target: "__tyrus_math_PHI".to_string(),
+                ty: Type::F64,
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "TAU".to_string(),
             ExportInfo {
                 target: "__tyrus_math_TAU".to_string(),
@@ -1967,7 +1979,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
 
 pub fn math_constant_names() -> &'static [&'static str] {
     &[
-        "PI", "E", "LN2", "LN10", "LOG2E", "LOG10E", "SQRT2", "EPSILON", "TAU",
+        "PI", "E", "LN2", "LN10", "LOG2E", "LOG10E", "SQRT2", "EPSILON", "TAU", "PHI",
     ]
 }
 
@@ -1983,6 +1995,13 @@ pub fn math_constant_value(name: &str) -> Option<f64> {
         "SQRT2" => Some(consts::SQRT_2),
         "EPSILON" => Some(f64::EPSILON),
         "TAU" => Some(consts::TAU),
+        // The golden ratio, `(1 + sqrt(5)) / 2`. Written out rather than
+        // computed because `std::f64::consts` has no `PHI` on stable, and
+        // rather than folded from a `sqrt` call because a constant the compiler
+        // hands to every program should not depend on the host's rounding of an
+        // intermediate. The digits are exact to well past what an `f64` keeps,
+        // so the literal rounds to the nearest representable value once, here.
+        "PHI" => Some(1.618_033_988_749_894_848_204_586_834_365_638_118),
         _ => None,
     }
 }

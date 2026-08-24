@@ -801,6 +801,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:math", "SQRT2") => Some("f64 — square root of 2"),
         ("tyrus:math", "EPSILON") => Some("f64 — smallest difference between 1 and the next representable f64"),
         ("tyrus:math", "TAU") => Some("f64 — two times PI (full circle in radians)"),
+        ("tyrus:math", "PHI") => Some("f64 — the golden ratio, (1 + sqrt(5)) / 2"),
         ("tyrus:math", "abs") => Some("(x: f64) => f64"),
         ("tyrus:math", "sign") => Some("(x: f64) => f64"),
         ("tyrus:math", "sqrt") => Some("(x: f64) => f64"),
@@ -1054,7 +1055,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => &[][..],
         (
             "tyrus:math",
-            "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU",
+            "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU" | "PHI",
         ) => &[][..],
         (
             "tyrus:math",
@@ -1280,7 +1281,7 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:cli", "integer") => Some(format!(
             "const port: i64 = {local}({{ message: \"Port?\", default: 3000, min: 1, max: 65535 }});"
         )),
-        ("tyrus:math", "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU") => Some(format!("const value: f64 = {local};")),
+        ("tyrus:math", "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU" | "PHI") => Some(format!("const value: f64 = {local};")),
         ("tyrus:algorithm", "suffixArray") => Some("const indices: usize[] = suffixArray(\"banana\");".to_string()),
         ("tyrus:algorithm", "suffixArrayInfo") => Some("const info: SuffixArrayInfo = suffixArrayInfo(\"banana\");".to_string()),
         ("tyrus:algorithm", "suffixTreeUkkonen") => Some("const tree: SuffixTree = suffixTreeUkkonen(\"banana\");".to_string()),
@@ -1690,6 +1691,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:math", "SQRT2"),
         ("tyrus:math", "EPSILON"),
         ("tyrus:math", "TAU"),
+        ("tyrus:math", "PHI"),
         ("tyrus:math", "abs"),
         ("tyrus:math", "sign"),
         ("tyrus:math", "sqrt"),
@@ -1941,4 +1943,45 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         }
     })
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every math constant the compiler resolves must also be visible in the
+    /// editor.
+    ///
+    /// The two live in different crates and in four hand-written lists here, so
+    /// adding a constant to `tyrus-core` and forgetting one of these leaves it
+    /// compiling but with no hover, no type and no completion entry — a gap a
+    /// user finds and a test never would, because nothing on the compiler side
+    /// is wrong. Driving the check from `math_constant_names()` is what ties the
+    /// two sides together.
+    #[test]
+    fn every_math_constant_is_visible_to_the_editor() {
+        let indexed: Vec<String> = native_exports()
+            .into_iter()
+            .map(|export| export.name)
+            .collect();
+        for constant in tyrus_core::module_loader::math_constant_names() {
+            assert_eq!(
+                native_import_type("tyrus:math", constant),
+                Some(Type::F64),
+                "`{constant}` has no type for the editor"
+            );
+            assert!(
+                native_import_detail("tyrus:math", constant).is_some(),
+                "`{constant}` has no hover detail"
+            );
+            assert!(
+                native_import_example("tyrus:math", constant, "value").is_some(),
+                "`{constant}` has no usage example"
+            );
+            assert!(
+                indexed.iter().any(|name| name == constant),
+                "`{constant}` is missing from the completion index"
+            );
+        }
+    }
 }

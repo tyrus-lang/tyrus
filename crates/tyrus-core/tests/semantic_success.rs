@@ -2564,12 +2564,14 @@ fn accepts_string_and_array_count_in_every_form() {
 fn accepts_math_constant_imports_and_usage() {
     assert_well_typed(
         r#"
-            import { PI, E, TAU, SQRT2 } from "tyrus:math";
+            import { PI, E, TAU, SQRT2, PHI } from "tyrus:math";
             const circumference: f64 = TAU * 3.0;
             const area: f64 = PI * SQRT2;
+            const golden: f64 = PHI;
             const natural: f64 = E;
             console.log(circumference);
             console.log(area);
+            console.log(golden);
             console.log(natural);
         "#,
     );

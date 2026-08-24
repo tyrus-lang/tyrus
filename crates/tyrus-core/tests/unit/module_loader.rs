@@ -1240,15 +1240,36 @@ fn two_modules_may_each_declare_an_enum_with_the_same_name() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// A math constant lives in three tables — the module's exports, the name list
+/// and the value list — and adding one means editing all three. Driving the
+/// test from the name list rather than from a copy of it is what turns "added
+/// to two of the three" into a failure instead of a constant that resolves and
+/// then has no value, or has a value nobody can import.
 #[test]
 fn exposes_math_constants() {
-    for constant in [
-        "PI", "E", "LN2", "LN10", "LOG2E", "LOG10E", "SQRT2", "EPSILON", "TAU",
-    ] {
-        let (ty, _, _) = native_export_info("tyrus:math", constant).unwrap();
+    let names = crate::module_loader::math_constant_names();
+    assert!(!names.is_empty());
+    for constant in names {
+        let (ty, _, _) = native_export_info("tyrus:math", constant)
+            .unwrap_or_else(|| panic!("math constant `{constant}` is named but not exported"));
         assert_eq!(ty, Type::F64, "math constant `{constant}` must be f64");
+        assert!(
+            crate::module_loader::math_constant_value(constant).is_some(),
+            "math constant `{constant}` is exported but has no value"
+        );
     }
     assert!(native_export_info("tyrus:math", "UNKNOWN").is_none());
+    assert!(crate::module_loader::math_constant_value("UNKNOWN").is_none());
+}
+
+/// The golden ratio is the one number satisfying `x² − x = 1`, and the literal
+/// is written out because `std::f64::consts` has no `PHI` on stable. Checking
+/// the defining property rather than the digits is what catches a typo in it.
+#[test]
+fn the_golden_ratio_satisfies_its_own_definition() {
+    let phi = crate::module_loader::math_constant_value("PHI").expect("PHI");
+    assert_eq!(phi * phi - phi, 1.0);
+    assert_eq!(phi, (1.0 + 5.0_f64.sqrt()) / 2.0);
 }
 
 #[test]

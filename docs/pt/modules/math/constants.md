@@ -25,6 +25,7 @@ const natural: f64 = E;
 | `SQRT2` | `1.4142135623730951` | Raiz quadrada de 2 |
 | `EPSILON` | `2.220446049250313e-16` | Menor diferença entre 1 e o próximo `f64` representável |
 | `TAU` | `6.283185307179586` | Duas vezes PI (círculo completo em radianos) |
+| `PHI` | `1.618033988749895` | A razão áurea, `(1 + sqrt(5)) / 2` |
 
 ::: tip Constantes de custo zero
 Estas constantes são emitidas como globais inicializadas no binário gerado. Importá-las não adiciona overhead de runtime além da leitura de um valor global.
