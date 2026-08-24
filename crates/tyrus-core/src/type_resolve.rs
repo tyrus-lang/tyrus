@@ -533,11 +533,45 @@ impl GenericDefs {
                 },
                 Modifier::Readonly => Field {
                     readonly: true,
+                    ty: Self::deeply_readonly(field.ty),
                     ..field
                 },
             })
             .collect();
         Type::Object(fields)
+    }
+
+    /// The type a `Readonly<T>` field carries, so the guarantee survives past
+    /// the first level.
+    ///
+    /// `Readonly<T>` used to set the field's flag and leave its type alone,
+    /// which made it shallow like TypeScript's: `c.host = "x"` was rejected and
+    /// `c.inner.port = 2` was accepted, with no diagnostic at all. That is the
+    /// worst way for it to fail — the whole value of the type is refusing a
+    /// mutation, and it refused only the outermost one.
+    ///
+    /// Wrapping in [`Type::Readonly`] rather than rewriting the nested fields
+    /// reuses the deep-readonly machinery the checker already has: reading a
+    /// field of a `readonly T` yields `readonly U`, and assigning through it is
+    /// rejected with `E2541`. It also terminates on a recursive interface
+    /// (`interface Node { next: Node? }`), which rewriting field by field does
+    /// not — the wrap is one level and the propagation happens at use.
+    ///
+    /// Only types that can carry mutable state are wrapped. A `readonly i32`
+    /// would be noise in every diagnostic that prints the type, and there is
+    /// nothing behind an `i32` to protect.
+    fn deeply_readonly(ty: Type) -> Type {
+        match &ty {
+            // Already readonly: wrapping again would nest without adding a
+            // guarantee, and every rendering of the type would show it.
+            Type::Readonly(_) => ty,
+            Type::Named(_)
+            | Type::Object(_)
+            | Type::Array(_)
+            | Type::Tuple(_)
+            | Type::Apply { .. } => Type::Readonly(Box::new(ty)),
+            _ => ty,
+        }
     }
 
     /// `Pick<T, K>` keeps the keys in `K`; `Omit<T, K>` removes them.
@@ -1501,6 +1535,55 @@ mod tests {
         let resolved = defs.resolve(ty, &mut diags);
         assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
         resolved
+    }
+
+    /// `Readonly<T>` must reach past the first level.
+    ///
+    /// It used to set each field's `readonly` flag and leave the field's *type*
+    /// alone, which made it shallow like TypeScript's: assigning to `c.host`
+    /// was rejected and assigning to `c.inner.port` was accepted, with no
+    /// diagnostic at all. For a type whose entire purpose is refusing a
+    /// mutation, refusing only the outermost one is the worst way to fail.
+    ///
+    /// The fixture needs fields that can *carry* mutable state — a nested
+    /// interface and an array. An earlier version of this test asserted over a
+    /// fixture of `string` and `i32` fields and passed with the fix reverted,
+    /// which is to say it asserted nothing.
+    #[test]
+    fn readonly_reaches_past_the_first_level() {
+        let (defs, _) = defs(
+            "interface Inner { port: i32; }\ninterface Cfg { inner: Inner; tags: string[]; name: string; }",
+        );
+        let frozen = Type::Apply {
+            name: "Readonly".into(),
+            args: vec![Type::Named("Cfg".into())],
+        };
+        let Type::Object(fields) = resolve_ok(&defs, &frozen) else {
+            panic!("expected an object");
+        };
+        assert!(fields.iter().all(|field| field.readonly));
+        let field_type = |name: &str| {
+            fields
+                .iter()
+                .find(|field| field.name == name)
+                .unwrap_or_else(|| panic!("missing field `{name}`"))
+                .ty
+                .clone()
+        };
+        assert_eq!(
+            field_type("inner"),
+            Type::Readonly(Box::new(Type::Named("Inner".into()))),
+            "a nested interface field must carry the guarantee into itself"
+        );
+        assert_eq!(
+            field_type("tags"),
+            Type::Readonly(Box::new(Type::Array(Box::new(Type::Str)))),
+            "an array field must become a readonly array, so `push` is refused"
+        );
+        // A primitive is left alone on purpose: there is nothing behind an
+        // `i32` to protect, and `readonly i32` would be noise in every
+        // diagnostic that prints the type.
+        assert_eq!(field_type("name"), Type::Str);
     }
 
     #[test]

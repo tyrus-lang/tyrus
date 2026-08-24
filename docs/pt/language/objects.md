@@ -90,7 +90,7 @@ Torna todo campo opcional em obrigatório — todos os campos devem ser fornecid
 
 Impede a reatribuição de campos — o objeto inteiro se torna profundamente imutável.
 
-<SignatureBlock>Readonly&lt;T&gt; = { readonly [K in keyof T]: T[K] }</SignatureBlock>
+<SignatureBlock>Readonly&lt;T&gt; = { readonly [K in keyof T]: Readonly&lt;T[K]&gt; }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/readonly.md -->
 

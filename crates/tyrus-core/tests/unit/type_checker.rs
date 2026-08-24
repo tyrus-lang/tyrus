@@ -3265,3 +3265,64 @@ fn does_not_infer_a_for_counter_from_an_unrecognised_bound() {
         "E0369",
     );
 }
+
+/// `Readonly<T>` refuses a mutation two levels down, not just at the surface.
+///
+/// It used to set only each field's flag, so this exact program compiled and
+/// mutated a value the type promised was frozen — with no diagnostic at all.
+/// The plan for the utility type says in three places that it is recursive, and
+/// warns that TypeScript's is shallow; the implementation was TypeScript's.
+#[test]
+fn rejects_nested_mutation_through_the_readonly_utility_type() {
+    let source = r#"
+        interface Inner {
+            port: i32;
+        }
+
+        interface Cfg {
+            inner: Inner;
+        }
+
+        type Frozen = Readonly<Cfg>;
+
+        let config: Frozen = { inner: { port: 1 } };
+        config.inner.port = 2;
+    "#;
+    assert_error(source, "E2541");
+}
+
+/// The surface level keeps its own diagnostic: assigning directly to a field of
+/// a `Readonly<T>` is a readonly *property*, which is a different rule from
+/// reaching through a readonly *value*, and the two codes must not collapse.
+#[test]
+fn rejects_surface_mutation_through_the_readonly_utility_type() {
+    let source = r#"
+        interface Cfg {
+            host: string;
+        }
+
+        type Frozen = Readonly<Cfg>;
+
+        let config: Frozen = { host: "localhost" };
+        config.host = "127.0.0.1";
+    "#;
+    assert_error(source, "E2542");
+}
+
+/// An array field of a `Readonly<T>` becomes a readonly array, so the mutating
+/// methods are refused as well. Without the recursive wrap this pushed happily
+/// into a value the type had frozen.
+#[test]
+fn rejects_mutating_an_array_field_of_the_readonly_utility_type() {
+    let source = r#"
+        interface Cfg {
+            tags: string[];
+        }
+
+        type Frozen = Readonly<Cfg>;
+
+        let config: Frozen = { tags: ["a"] };
+        config.tags.push("b");
+    "#;
+    assert_error(source, "E2540");
+}
