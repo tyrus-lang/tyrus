@@ -88,7 +88,7 @@ Torna todo campo opcional em obrigatório — todos os campos devem ser fornecid
 
 #### `Readonly<T>`
 
-Impede a reatribuição de campos — o objeto inteiro se torna profundamente imutável.
+Impede a reatribuição de campos — o objeto inteiro se torna profundamente imutável. É um dos seis lugares em que a palavra-chave aparece; a página [Readonly](/pt/language/readonly) cobre todos eles.
 
 <SignatureBlock>Readonly&lt;T&gt; = { readonly [K in keyof T]: Readonly&lt;T[K]&gt; }</SignatureBlock>
 

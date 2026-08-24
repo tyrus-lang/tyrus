@@ -418,6 +418,14 @@ pub fn analyze_constant_global_arrays(program: &Program) -> ConstantGlobalArrays
 /// actually emitted is an LLVM constant and declines the promotion if any is
 /// not, so this pass only has to be cheap and conservative, not exact.
 fn is_constant_array_literal(ty: &Type, value: &Expr) -> bool {
+    // `readonly const TABLE: i32[]` and `const TABLE: readonly i32[]` both reach
+    // here as `readonly i32[]`. A readonly array is the *best* candidate for
+    // read-only memory, so peel the qualifier instead of letting it disqualify
+    // the declaration.
+    let ty = match ty {
+        Type::Readonly(inner) => inner.as_ref(),
+        ty => ty,
+    };
     if !matches!(ty, Type::Array(_)) {
         return false;
     }

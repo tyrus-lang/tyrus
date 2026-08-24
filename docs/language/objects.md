@@ -88,7 +88,7 @@ Turns every optional field into a mandatory one — all fields must be provided.
 
 #### `Readonly<T>`
 
-Prevents field reassignment — the entire object becomes deeply immutable.
+Prevents field reassignment — the entire object becomes deeply immutable. It is one of six places the keyword appears; the [Readonly](/language/readonly) page covers them all.
 
 <SignatureBlock>Readonly&lt;T&gt; = { readonly [K in keyof T]: Readonly&lt;T[K]&gt; }</SignatureBlock>
 

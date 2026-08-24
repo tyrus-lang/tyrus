@@ -12404,6 +12404,10 @@ impl TypeChecker {
             };
         }
         if let Type::Tuple(elements) = transparent_type(expected) {
+            // As with arrays, a readonly tuple only flows into a readonly tuple
+            // target: reaching a mutable `[T, U]` binding would hand out write
+            // access to storage the `readonly` type promised to protect.
+            let expected_is_readonly = matches!(expected, Type::Readonly(_));
             return match actual {
                 ValueType::Error | ValueType::Unknown => true,
                 ValueType::Array(values) if values.len() == elements.len() => elements
@@ -12413,12 +12417,18 @@ impl TypeChecker {
                 ValueType::Known(Type::Tuple(actual_elements))
                     if actual_elements.len() == elements.len() =>
                 {
-                    elements
-                        .iter()
-                        .zip(actual_elements)
-                        .all(|(expected, actual)| {
-                            self.is_assignable(expected, &ValueType::Known(actual.clone()))
-                        })
+                    self.tuple_elements_assignable(elements, actual_elements)
+                }
+                ValueType::Known(Type::Readonly(actual)) => {
+                    expected_is_readonly
+                        && match transparent_type(actual) {
+                            Type::Tuple(actual_elements)
+                                if actual_elements.len() == elements.len() =>
+                            {
+                                self.tuple_elements_assignable(elements, actual_elements)
+                            }
+                            _ => false,
+                        }
                 }
                 _ => false,
             };
@@ -12458,6 +12468,13 @@ impl TypeChecker {
             };
         }
         is_assignable(expected, actual)
+    }
+
+    /// Positionwise assignability between two tuple types of the same length.
+    fn tuple_elements_assignable(&self, expected: &[Type], actual: &[Type]) -> bool {
+        expected.iter().zip(actual).all(|(expected, actual)| {
+            self.is_assignable(expected, &ValueType::Known(actual.clone()))
+        })
     }
 
     fn known_object_fields_assignable(

@@ -159,6 +159,7 @@ module.exports = grammar({
 
     variable_declaration: $ =>
       seq(
+        optional('readonly'),
         choice('const', 'let'),
         field('name', choice($.identifier, $.array_pattern, $.object_pattern)),
         optional(seq(':', field('type', $._type))),

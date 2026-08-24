@@ -24,6 +24,21 @@ just the body of `src/main.tyr`. Each one loops 200 times: a leak of a few bytes
 per operation is invisible in a single run and fatal in a loop or a long-running
 server, so repetition is what makes it measurable.
 
+## Open: two cases in `clean/` corrupt memory under valgrind only
+
+Found on 2026-08-23, running the default backend for the first time in a while. Both cases pass under `--fast` and fail under valgrind, which is exactly the asymmetry the paragraph above warns about — and the reason the fast backend is for iterating, not for signing off.
+
+Both were reproduced against the *installed* compiler as well as the working tree, so neither is a regression of the change that found them.
+
+| Case | What valgrind reports |
+|---|---|
+| `async-temporary-ownership` | `Invalid read`/`Invalid write` of size 8 in `tyrus_array_drop_string_contents` → `drop_string_elements` → `core::mem::replace::<TyrusString>`, reached from `__tyrus_async_poll_*`. The array of strings being dropped inside an async poll is walked past what it owns. |
+| `generic-monomorphization` | `Invalid read` of size 4 in `TyrusString::release` → `Atomic<u32>::fetch_sub`. A refcount is decremented through a pointer that is no longer valid. |
+
+Neither is a leak, which is why the corpus reports them as `CORRUPTED` rather than a byte count, and why LeakSanitizer stays quiet: nothing is lost, something is touched after it should not be. ASan does not catch them either, most likely because the memory in question is still inside a live allocation — a frame or a slab — so no redzone is crossed.
+
+They are recorded here rather than moved to `known/`, because `known/` means *leaks* and the script requires those cases to keep leaking. A case that corrupts memory has no byte count to hold fixed.
+
 ## Why a leak here matters
 
 The failure mode is not untidiness. Every open category below leaks **per

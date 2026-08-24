@@ -88,7 +88,7 @@ Vuelve todo campo opcional en obligatorio — todos los campos deben ser proporc
 
 #### `Readonly<T>`
 
-Impide la reasignación de campos — el objeto entero se vuelve profundamente inmutable.
+Impide la reasignación de campos — el objeto entero se vuelve profundamente inmutable. Es uno de los seis lugares donde aparece la palabra clave; la página [Readonly](/es/language/readonly) los cubre todos.
 
 <SignatureBlock>Readonly&lt;T&gt; = { readonly [K in keyof T]: Readonly&lt;T[K]&gt; }</SignatureBlock>
 

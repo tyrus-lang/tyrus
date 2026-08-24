@@ -888,7 +888,22 @@ const mode: string = config.mode;
 const firstPort: i32 = config.ports[0];
 ```
 
-Const assertions are compile-time-only. They can be applied to primitive literals, array literals, and object literals. Array literals become `readonly T[]`; mutating methods such as `push`, `reverse`, and `fill` are rejected on readonly arrays.
+Const assertions are compile-time-only. They can be applied to primitive literals, array literals, and object literals. Array literals become `readonly T[]`; mutating methods such as `push`, `reverse`, and `fill` are rejected on readonly arrays. `as const` works without an annotation as well: `const ports = [3000, 3001] as const;` declares a `readonly [3000, 3001]`.
+
+### Readonly bindings
+
+`readonly const` is the declaration form of the keyword: the binding is never rebound, because it is a `const`, and nothing behind it can be written, because the declared type is `readonly`.
+
+```typescript
+readonly const PRIMES: i32[] = [2, 3, 5, 7, 11];
+
+export function main(): void {
+    console.log(PRIMES[3]);
+    console.log(PRIMES.length);
+}
+```
+
+The annotation is required — there is nothing else for the qualifier to attach to — and the keyword goes before `const`; `const readonly` is rejected with the order as the fix. `readonly const x: T` and `const x: readonly T` are the same declaration, and the formatter settles on the first spelling, except in a `for` initializer, where the grammar admits only `const` and `let`. A global `readonly const` whose initializer is a literal table is emitted into read-only memory, with no allocation, no element stores and nothing to release.
 
 ### Type assertions
 

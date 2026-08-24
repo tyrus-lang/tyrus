@@ -2489,3 +2489,102 @@ fn running_out_of_input_is_reported_as_a_flag_not_as_wording() {
         );
     }
 }
+
+fn parse_error(source: &str) -> String {
+    let tokens = crate::lexer::lex(source).unwrap();
+    match Parser::new(tokens).parse_program() {
+        Ok(_) => panic!("expected a parse error for: {source}"),
+        Err(error) => error.to_string(),
+    }
+}
+
+#[test]
+fn readonly_const_wraps_the_annotation_in_readonly() {
+    // `readonly const` is the keyword spelling of a deeply immutable binding; it
+    // reaches the rest of the compiler as `const` with a `readonly` type, so no
+    // pass past the parser needs to know the spelling exists.
+    let program = parse("readonly const DAYS: i32[] = [1, 2, 3];");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { mutable, ty, .. },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected variable declaration");
+    };
+    assert!(!mutable);
+    assert!(matches!(ty, Type::Readonly(inner) if matches!(inner.as_ref(), Type::Array(_))));
+}
+
+#[test]
+fn readonly_const_does_not_double_wrap_a_readonly_annotation() {
+    let program = parse("readonly const DAYS: readonly i32[] = [1, 2, 3];");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { ty, .. },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected variable declaration");
+    };
+    assert!(matches!(ty, Type::Readonly(inner) if matches!(inner.as_ref(), Type::Array(_))));
+}
+
+#[test]
+fn readonly_const_is_recognized_inside_a_function_body() {
+    let program = parse("const f = (): void => { readonly const d: i32[] = [1]; };");
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    let StmtKind::VarDecl { ty, .. } = body[0].kind() else {
+        panic!("expected variable declaration");
+    };
+    assert!(matches!(ty, Type::Readonly(_)));
+}
+
+#[test]
+fn rejects_const_readonly_with_the_order_as_the_fix() {
+    // Without a dedicated check this reaches the binding-name parser and is
+    // reported as a reserved identifier, which says nothing about the order.
+    let message = parse_error("const readonly DAYS: i32[] = [1, 2, 3];");
+    assert!(
+        message.contains("`readonly` goes before `const`"),
+        "{message}"
+    );
+}
+
+#[test]
+fn rejects_readonly_let() {
+    let message = parse_error("readonly let days: i32[] = [1, 2, 3];");
+    assert!(
+        message.contains("qualifies `const`, not `let`"),
+        "{message}"
+    );
+}
+
+#[test]
+fn rejects_readonly_const_without_an_annotation() {
+    let message = parse_error("readonly const DAYS = [1, 2, 3];");
+    assert!(message.contains("requires a type annotation"), "{message}");
+}
+
+#[test]
+fn rejects_readonly_const_on_a_function() {
+    let message = parse_error("readonly const f = (): void => {};");
+    assert!(
+        message.contains("declares a value, not a function"),
+        "{message}"
+    );
+}
+
+#[test]
+fn rejects_readonly_const_destructuring() {
+    let message = parse_error("readonly const [a, b]: i32[] = [1, 2];");
+    assert!(message.contains("cannot destructure"), "{message}");
+}
+
+#[test]
+fn readonly_in_type_position_is_not_a_binding_qualifier() {
+    // The qualifier is only a `readonly` immediately before `const`/`let`; the
+    // keyword still means the type everywhere else.
+    let program = parse("const f = (xs: readonly i32[]): void => {};");
+    assert!(matches!(&program.items[0], Item::FnDecl { .. }));
+}

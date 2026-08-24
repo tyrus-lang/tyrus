@@ -87,6 +87,37 @@ struct Mark {
     pending_error: Option<ParseError>,
 }
 
+/// A `readonly const` binding is deeply immutable *and* never rebound, so the
+/// `readonly` half is meaningless on a `let`.
+const READONLY_LET_MESSAGE: &str =
+    "`readonly` qualifies `const`, not `let`: write `readonly const <name>` (a `let` can be rebound, so it cannot be readonly)";
+
+const READONLY_ORDER_MESSAGE: &str =
+    "`readonly` goes before `const`: write `readonly const <name>`, not `const readonly <name>`";
+
+const READONLY_DESTRUCTURE_MESSAGE: &str =
+    "`readonly const` cannot destructure: name the binding (`readonly const <name> = ...`) and read its parts through it";
+
+const READONLY_FUNCTION_MESSAGE: &str =
+    "`readonly const` declares a value, not a function: drop `readonly` from this declaration";
+
+const READONLY_ANNOTATION_MESSAGE: &str =
+    "`readonly const` requires a type annotation: write `readonly const <name>: <type> = ...`";
+
+/// The declared type of a `readonly const`: the annotation wrapped once, so the
+/// deep-readonly machinery the checker already has does the rest.
+///
+/// The annotation is required. Without one the parser has nothing but
+/// `Type::Infer` to wrap, and a `readonly <inferred>` placeholder would reach
+/// code generation and formatting, which only understand the bare `Type::Infer`.
+fn readonly_binding_type(ty: Type) -> Result<Type, String> {
+    match ty {
+        Type::Infer => Err(READONLY_ANNOTATION_MESSAGE.to_string()),
+        Type::Readonly(_) => Ok(ty),
+        _ => Ok(Type::Readonly(Box::new(ty))),
+    }
+}
+
 pub struct Parser {
     tokens: Vec<Token>,
     token_ranges: Vec<Range<usize>>,
@@ -1006,6 +1037,31 @@ impl Parser {
     /// inferred and recorded as `Type::Infer`. A declaration without both an
     /// annotation and an initializer (e.g. `let x;`) cannot be inferred and is
     /// rejected.
+    /// Consumes the `readonly` that qualifies a `readonly const` binding.
+    ///
+    /// Only a `readonly` immediately followed by `const` or `let` is a binding
+    /// qualifier; anywhere else the keyword still belongs to a type position
+    /// (`x: readonly i32[]`), so this leaves the cursor untouched.
+    fn consume_readonly_binding_prefix(&mut self) -> Result<bool, String> {
+        if matches!(self.peek(), Some(Token::Readonly))
+            && matches!(self.peek2(), Some(Token::Const) | Some(Token::Let))
+        {
+            self.advance();
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Rejects `const readonly` with the fix instead of letting `readonly` reach
+    /// the binding-name parser, which would report it as a reserved identifier
+    /// and say nothing about the order being the whole problem.
+    fn reject_trailing_readonly_binding_prefix(&mut self) -> Result<(), String> {
+        if matches!(self.peek(), Some(Token::Readonly)) {
+            return Err(READONLY_ORDER_MESSAGE.to_string());
+        }
+        Ok(())
+    }
+
     fn parse_var_decl_type(&mut self) -> Result<Type, String> {
         if matches!(self.peek(), Some(Token::Colon)) {
             self.advance();
@@ -1844,9 +1900,14 @@ impl Parser {
         if is_comptime {
             self.advance();
         }
+        let is_readonly = self.consume_readonly_binding_prefix()?;
         if matches!(self.peek(), Some(Token::Const) | Some(Token::Let)) {
             let mutable = matches!(self.peek(), Some(Token::Let));
             self.advance();
+            self.reject_trailing_readonly_binding_prefix()?;
+            if is_readonly && mutable {
+                return Err(READONLY_LET_MESSAGE.to_string());
+            }
 
             if is_comptime && mutable {
                 return Err(
@@ -1857,15 +1918,29 @@ impl Parser {
 
             // Array destructure: const [a, b] = expr;
             if matches!(self.peek(), Some(Token::LBracket)) {
+                if is_readonly {
+                    return Err(READONLY_DESTRUCTURE_MESSAGE.to_string());
+                }
                 return self.parse_array_destructure(mutable);
             }
             // Object destructure: const { x, y } = expr;
             if matches!(self.peek(), Some(Token::LBrace)) {
+                if is_readonly {
+                    return Err(READONLY_DESTRUCTURE_MESSAGE.to_string());
+                }
                 return self.parse_object_destructure(mutable);
             }
 
             let name = self.expect_binding_ident(BindingKind::Variable)?;
 
+            // const name = (params): RetType => { ... }  — arrow function
+            if is_readonly
+                && matches!(self.peek(), Some(Token::Eq))
+                && (self.arrow_signature_follows_eq()
+                    || matches!(self.peek2(), Some(Token::Async) | Some(Token::Function)))
+            {
+                return Err(READONLY_FUNCTION_MESSAGE.to_string());
+            }
             // const name = (params): RetType => { ... }  — arrow function
             if matches!(self.peek(), Some(Token::Eq)) && self.arrow_signature_follows_eq() {
                 self.advance(); // consume =
@@ -1938,6 +2013,11 @@ impl Parser {
 
             // variable declaration
             let ty = self.parse_var_decl_type()?;
+            let ty = if is_readonly {
+                readonly_binding_type(ty)?
+            } else {
+                ty
+            };
 
             let value = self.parse_var_decl_value(mutable)?;
             self.skip_semicolon();
@@ -2237,20 +2317,38 @@ impl Parser {
 
             Some(Token::Match) => self.parse_match_stmt(),
 
-            Some(Token::Const) | Some(Token::Let) => {
+            Some(Token::Readonly) | Some(Token::Const) | Some(Token::Let) => {
+                let is_readonly = self.consume_readonly_binding_prefix()?;
                 let mutable = matches!(self.peek(), Some(Token::Let));
                 self.advance();
+                self.reject_trailing_readonly_binding_prefix()?;
+                if is_readonly && mutable {
+                    return Err(READONLY_LET_MESSAGE.to_string());
+                }
 
                 // Array destructure: const [a, b] = expr;
                 if matches!(self.peek(), Some(Token::LBracket)) {
+                    if is_readonly {
+                        return Err(READONLY_DESTRUCTURE_MESSAGE.to_string());
+                    }
                     return self.parse_array_destructure_stmt(mutable);
                 }
                 // Object destructure: const { x, y } = expr;
                 if matches!(self.peek(), Some(Token::LBrace)) {
+                    if is_readonly {
+                        return Err(READONLY_DESTRUCTURE_MESSAGE.to_string());
+                    }
                     return self.parse_object_destructure_stmt(mutable);
                 }
 
                 let name = self.expect_binding_ident(BindingKind::Variable)?;
+                if is_readonly
+                    && matches!(self.peek(), Some(Token::Eq))
+                    && (self.arrow_signature_follows_eq()
+                        || matches!(self.peek2(), Some(Token::Async) | Some(Token::Function)))
+                {
+                    return Err(READONLY_FUNCTION_MESSAGE.to_string());
+                }
 
                 // const name = (params): RetType => { ... }  — function
                 if matches!(self.peek(), Some(Token::Eq)) && self.arrow_signature_follows_eq() {
@@ -2278,6 +2376,11 @@ impl Parser {
                 }
 
                 let ty = self.parse_var_decl_type()?;
+                let ty = if is_readonly {
+                    readonly_binding_type(ty)?
+                } else {
+                    ty
+                };
 
                 let value = self.parse_var_decl_value(mutable)?;
                 self.skip_semicolon();

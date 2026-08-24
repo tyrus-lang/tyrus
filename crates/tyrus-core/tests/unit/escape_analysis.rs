@@ -673,3 +673,24 @@ const main = (): void => {
     )
     .is_empty());
 }
+
+/// A readonly global table is the best candidate there is for read-only memory,
+/// so the `readonly` qualifier must not disqualify the declaration. Both
+/// spellings — the keyword form and the type-position form — reach here as
+/// `readonly i32[]`.
+#[test]
+fn a_readonly_global_const_table_is_still_constant() {
+    assert_eq!(
+        constant_global_names(
+            r#"
+readonly const PRIMES: i32[] = [2, 3, 5];
+const NAMES: readonly string[] = ["alpha", "beta"];
+const main = (): void => {
+    console.log(PRIMES[1]);
+    console.log(NAMES[0]);
+};
+"#
+        ),
+        vec!["NAMES".to_string(), "PRIMES".to_string()]
+    );
+}

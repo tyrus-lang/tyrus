@@ -2203,6 +2203,37 @@ fn rejects_assigning_a_const_asserted_array_to_a_mutable_array() {
 }
 
 #[test]
+fn accepts_a_const_asserted_array_without_an_annotation() {
+    // Without an annotation the declared type is the one `as const` produces, so
+    // the check is `readonly [3000, 3001]` against itself. It used to fail with a
+    // mismatch that printed the same type on both sides, because assignability
+    // peeled `readonly` off the target but not off the value.
+    let source = r#"
+        const ports = [3000, 3001] as const;
+        const first: i32 = ports[0];
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_assigning_an_inferred_const_asserted_array_to_a_mutable_array() {
+    let source = r#"
+        const ports = [3000, 3001] as const;
+        let mutablePorts: i32[] = ports;
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn rejects_writing_through_an_inferred_const_asserted_array() {
+    let source = r#"
+        const ports = [3000, 3001] as const;
+        ports[0] = 3002;
+    "#;
+    assert_error(source, "E2540");
+}
+
+#[test]
 fn accepts_assigning_a_readonly_array_to_a_readonly_array() {
     let source = r#"
         const readonlyPorts: readonly i32[] = [3000, 3001];
@@ -3325,4 +3356,45 @@ fn rejects_mutating_an_array_field_of_the_readonly_utility_type() {
         config.tags.push("b");
     "#;
     assert_error(source, "E2540");
+}
+
+#[test]
+fn accepts_reading_through_a_readonly_const_binding() {
+    let source = r#"
+        readonly const DAYS: i32[] = [1, 2, 3];
+        const first: i32 = DAYS[0];
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_a_mutating_method_on_a_readonly_const_binding() {
+    let source = r#"
+        readonly const DAYS: i32[] = [1, 2, 3];
+        DAYS.push(4);
+    "#;
+    assert_error(source, "E2540");
+}
+
+#[test]
+fn rejects_assigning_a_readonly_const_binding_to_a_mutable_array() {
+    let source = r#"
+        readonly const DAYS: i32[] = [1, 2, 3];
+        let days: i32[] = DAYS;
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn rejects_nested_mutation_through_a_readonly_const_binding() {
+    // The point of the keyword: `const` alone stops rebinding and the surface
+    // write, but the depth comes from the `readonly` type it declares.
+    let source = r#"
+        interface Inner { port: i32; }
+        interface Cfg { inner: Inner; }
+
+        readonly const CONFIG: Cfg = { inner: { port: 1 } };
+        CONFIG.inner.port = 2;
+    "#;
+    assert_error(source, "E2541");
 }

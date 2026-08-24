@@ -14,6 +14,14 @@ pub struct Printer {
     buf: String,
     indent: usize,
     line_len: usize,
+    /// Whether a `const` with a `readonly` annotation may be written back with
+    /// the `readonly const` keyword spelling.
+    ///
+    /// The two spellings are the same declaration, so the formatter picks one.
+    /// The exception is a `for` initializer, which the grammar only admits as
+    /// `const`/`let` — writing the keyword form there would produce a file that
+    /// no longer parses.
+    readonly_keyword_allowed: bool,
 }
 
 impl Printer {
@@ -24,6 +32,7 @@ impl Printer {
             buf: String::new(),
             indent: 0,
             line_len: 0,
+            readonly_keyword_allowed: true,
         }
     }
 
@@ -1144,13 +1153,20 @@ impl Printer {
                 ty,
                 value,
             } => {
+                // `readonly const x: T` and `const x: readonly T` are the same
+                // declaration, so the formatter settles on the keyword spelling
+                // and the annotation loses the qualifier it would repeat.
+                let mut annotation = ty;
                 if *mutable {
                     self.push("let ");
+                } else if let (true, Type::Readonly(inner)) = (self.readonly_keyword_allowed, ty) {
+                    self.push("readonly const ");
+                    annotation = inner.as_ref();
                 } else {
                     self.push("const ");
                 }
                 self.push(name);
-                self.print_type_annotation(ty);
+                self.print_type_annotation(annotation);
                 // Deferred initialization (`let x: T;`) has no initializer.
                 if let Some(value) = value {
                     self.push(" =");
@@ -1274,7 +1290,9 @@ impl Printer {
                 body,
             } => {
                 self.push("for (");
+                self.readonly_keyword_allowed = false;
                 self.print_stmt(init, false);
+                self.readonly_keyword_allowed = true;
                 self.push("; ");
                 self.print_expr(cond);
                 self.push("; ");
@@ -2958,6 +2976,32 @@ mod tests {
     }
 
     #[test]
+    fn settles_a_readonly_const_on_the_keyword_spelling() {
+        // Both spellings declare the same binding, so the formatter picks one and
+        // the annotation stops repeating the qualifier.
+        assert_eq!(
+            fmt("const DAYS: readonly i32[] = [1, 2, 3];"),
+            "readonly const DAYS: i32[] = [1, 2, 3];\n"
+        );
+        assert_eq!(
+            fmt("readonly const DAYS: i32[] = [1, 2, 3];"),
+            "readonly const DAYS: i32[] = [1, 2, 3];\n"
+        );
+    }
+
+    #[test]
+    fn keeps_a_for_initializer_on_the_plain_const_spelling() {
+        // The grammar only admits `const`/`let` in a `for` initializer, so the
+        // keyword spelling there would emit a file that no longer parses.
+        let source = "const main=():void=>{for(const i:readonly i32[]=[1];false;i=i){}};";
+        assert!(
+            fmt(source).contains("for (const i: readonly i32[]"),
+            "{}",
+            fmt(source)
+        );
+    }
+
+    #[test]
     fn formats_the_char_type_with_single_quotes() {
         // A `char` is written with single quotes even under the default double
         // quote style, which governs `string`s. The annotation sits right next to
@@ -3510,8 +3554,10 @@ const printUser = (user: User): void => {
 
     #[test]
     fn formats_const_assertions_and_readonly_types() {
+        // The declaration keeps its meaning and gains the canonical spelling:
+        // `const x: readonly T` and `readonly const x: T` are the same binding.
         let result = fmt("const values: readonly i32[] = [1,2] as const;");
-        assert_eq!(result, "const values: readonly i32[] = [1, 2] as const;\n");
+        assert_eq!(result, "readonly const values: i32[] = [1, 2] as const;\n");
     }
 
     #[test]
