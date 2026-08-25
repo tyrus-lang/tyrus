@@ -146,6 +146,10 @@ impl ReplSession {
     /// where the Enter key arrives as `\r` (CR); `\n` (LF) would be read as a
     /// Ctrl+J character instead of submitting the line.
     ///
+    /// Nothing here waits for the REPL to catch up, which is deliberate: these
+    /// lines can all be sitting in the pty at once, and that is the shape that
+    /// used to break the REPL under load. See `send_burst` for the same
+    /// pressure applied in a single write.
     fn send_line(&mut self, line: &str) -> Result<(), String> {
         write!(self.master, "{line}\r").map_err(|e| e.to_string())
     }

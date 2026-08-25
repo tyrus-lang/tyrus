@@ -1123,6 +1123,24 @@ impl ReplTerminalMode {
 /// parsed as one batch, and processing the first Submit drops the rest. Enabling
 /// the terminal's NL-to-CR input mapping makes both submission paths reach the
 /// batcher as Enter without changing interactive Ctrl+J behavior.
+///
+/// # This is one of two halves, and neither covers the other
+///
+/// This one handles input that is *already* LF: a paste into a terminal without
+/// bracketed-paste support. [`ReplTerminalMode`] handles input that only
+/// becomes LF on the way in — while a line is being evaluated, reedline has
+/// restored canonical mode, where `ICRNL` is on by default and rewrites every
+/// arriving CR into LF. Anything typed during an evaluation therefore reaches
+/// the next read as Ctrl+J and hits the same batcher defect, even though the
+/// terminal sent CR. Holding the mode across evaluations is what stops that.
+///
+/// The two are easy to mistake for one because they end at the same symptom.
+/// Removing this call leaves a burst of LF lines broken; removing
+/// [`ReplTerminalMode`] leaves ordinary typing during an evaluation broken, and
+/// that one only shows up when an evaluation is slow enough for a key to land
+/// inside it — a loaded machine is enough. Both were verified by reverting each
+/// on its own: without this call one test fails and the other forty-three pass;
+/// the ICRNL rewrite was confirmed by reading the flag back from a fresh pty.
 fn read_repl_line(editor: &mut Reedline, prompt: &dyn Prompt) -> std::io::Result<Signal> {
     terminal::enable_raw_mode()?;
     if let Err(error) = map_line_feed_to_carriage_return() {
