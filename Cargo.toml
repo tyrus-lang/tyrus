@@ -109,6 +109,7 @@ directories.workspace = true
 figlet-rs.workspace = true
 inquire.workspace = true
 crossterm = "0.29"
+libc.workspace = true
 reedline = "0.50"
 nu-ansi-term = "0.50"
 serde.workspace = true
@@ -119,7 +120,6 @@ zeroize.workspace = true
 
 [dev-dependencies]
 rexpect = "0.7"
-libc = "0.2"
 
 [build-dependencies]
 tyrus-runtime = { path = "crates/tyrus-runtime" }

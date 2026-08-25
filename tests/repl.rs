@@ -146,25 +146,18 @@ impl ReplSession {
     /// where the Enter key arrives as `\r` (CR); `\n` (LF) would be read as a
     /// Ctrl+J character instead of submitting the line.
     ///
-    /// # A known REPL defect this can expose
-    ///
-    /// Nothing here waits for the REPL to catch up, so a test's lines can all
-    /// be sitting in the pty input queue at once. When the REPL is slow enough
-    /// to still be busy — a loaded machine is enough — its line editor takes
-    /// the whole burst in a single `read` and honours only the first line or
-    /// two; the rest is consumed and dropped, and the REPL then waits forever
-    /// for input that no longer exists. That is what these tests fail on under
-    /// load, and it is a property of the REPL's input stack, not of the
-    /// harness: it reproduces outside it with a plain pty driver.
-    ///
-    /// Synchronizing here was tried and does not fix it. Waiting for the echo
-    /// breaks on auto-close, which rewrites what comes back; waiting for a new
-    /// line break breaks on a line the REPL treats as unfinished; and
-    /// `TIOCOUTQ` on a pty master answers 0 whether or not the slave has read
-    /// anything, so a wait built on it does nothing at all. The fix belongs in
-    /// the REPL — see `../tyrus-roadmaps/repl-v2.md`.
     fn send_line(&mut self, line: &str) -> Result<(), String> {
         write!(self.master, "{line}\r").map_err(|e| e.to_string())
+    }
+
+    /// Sends several LF-delimited lines in one write, matching a terminal
+    /// paste without bracketed-paste support.
+    fn send_burst(&mut self, lines: &[&str]) -> Result<(), String> {
+        let mut burst = lines.join("\n");
+        burst.push('\n');
+        self.master
+            .write_all(burst.as_bytes())
+            .map_err(|e| e.to_string())
     }
 
     /// Sends raw bytes to the REPL without any trailing Enter, for tests that
@@ -301,6 +294,15 @@ fn repl_basic_expression() {
     p.send_line("let y = 20;").unwrap();
     p.send_line("x + y").unwrap();
     p.send_line(":exit").unwrap();
+    p.exp_eof().unwrap();
+}
+
+#[test]
+fn repl_preserves_lf_delimited_burst_input() {
+    let mut p = spawn_repl();
+    p.send_burst(&["let x = 10;", "let y = 20;", "console.log(x + y);", ":exit"])
+        .unwrap();
+    p.exp_string("30").unwrap();
     p.exp_eof().unwrap();
 }
 

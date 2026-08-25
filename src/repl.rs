@@ -2,12 +2,15 @@ use std::borrow::Cow;
 use std::fs;
 use std::io::{BufRead, IsTerminal, Write};
 use std::ops::Range;
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crossterm::event::{Event, KeyEvent};
+use crossterm::terminal;
 use nu_ansi_term::{Color, Style};
 use reedline::{
     default_emacs_keybindings, ColumnarMenu, Completer, CompletionResult, EditCommand, EditMode,
@@ -1064,6 +1067,89 @@ const HISTORY_SIZE: usize = 5000;
 
 struct ReplPrompt {
     continuation: bool,
+}
+
+/// Keeps input in the same raw, LF-to-CR-normalizing mode between line reads.
+/// Reedline otherwise restores canonical mode while the host evaluates a line,
+/// allowing input received in that interval to be converted and later batched
+/// as Ctrl+J submissions. The original attributes are restored on every exit.
+#[cfg(unix)]
+struct ReplTerminalMode {
+    fd: std::os::fd::RawFd,
+    original: libc::termios,
+}
+
+#[cfg(unix)]
+impl ReplTerminalMode {
+    fn enter() -> std::io::Result<Self> {
+        let fd = std::io::stdin().as_raw_fd();
+        let mut original = std::mem::MaybeUninit::<libc::termios>::uninit();
+        if unsafe { libc::tcgetattr(fd, original.as_mut_ptr()) } == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let original = unsafe { original.assume_init() };
+        let mut active = original;
+        unsafe { libc::cfmakeraw(&mut active) };
+        active.c_iflag |= libc::INLCR;
+        if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &active) } == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Self { fd, original })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ReplTerminalMode {
+    fn drop(&mut self) {
+        let _ = unsafe { libc::tcsetattr(self.fd, libc::TCSANOW, &self.original) };
+    }
+}
+
+#[cfg(not(unix))]
+struct ReplTerminalMode;
+
+#[cfg(not(unix))]
+impl ReplTerminalMode {
+    fn enter() -> std::io::Result<Self> {
+        Ok(Self)
+    }
+}
+
+/// Reads one line without letting reedline collapse a raw LF-delimited burst.
+///
+/// In raw mode crossterm exposes LF as Ctrl+J. Reedline's Emacs mode maps that
+/// key to Submit, but its input batcher only stops collecting at a CR-derived
+/// Enter event. A burst containing several LF-delimited lines is consequently
+/// parsed as one batch, and processing the first Submit drops the rest. Enabling
+/// the terminal's NL-to-CR input mapping makes both submission paths reach the
+/// batcher as Enter without changing interactive Ctrl+J behavior.
+fn read_repl_line(editor: &mut Reedline, prompt: &dyn Prompt) -> std::io::Result<Signal> {
+    terminal::enable_raw_mode()?;
+    if let Err(error) = map_line_feed_to_carriage_return() {
+        let _ = terminal::disable_raw_mode();
+        return Err(error);
+    }
+    editor.read_line(prompt)
+}
+
+#[cfg(unix)]
+fn map_line_feed_to_carriage_return() -> std::io::Result<()> {
+    let fd = std::io::stdin().as_raw_fd();
+    let mut attributes = std::mem::MaybeUninit::<libc::termios>::uninit();
+    if unsafe { libc::tcgetattr(fd, attributes.as_mut_ptr()) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut attributes = unsafe { attributes.assume_init() };
+    attributes.c_iflag |= libc::INLCR;
+    if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &attributes) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn map_line_feed_to_carriage_return() -> std::io::Result<()> {
+    Ok(())
 }
 
 impl Prompt for ReplPrompt {
@@ -3409,6 +3495,14 @@ pub fn run() {
         process::exit(1);
     }
 
+    let _terminal_mode = match ReplTerminalMode::enter() {
+        Ok(mode) => mode,
+        Err(error) => {
+            eprintln!("error: failed to configure terminal input: {error}");
+            return;
+        }
+    };
+
     let mut session = Session::new();
 
     let hist_path = history_path();
@@ -3455,7 +3549,7 @@ pub fn run() {
         let mut multi = String::new();
 
         loop {
-            let sig = editor.read_line(&prompt);
+            let sig = read_repl_line(&mut editor, &prompt);
 
             match sig {
                 Ok(Signal::CtrlC) => {
