@@ -22,5 +22,5 @@ description: Read battery information through the native tyrus:os module.
 | `timeToEmpty` | `u32?` | Seconds until empty, absent unless currently discharging. |
 
 ::: tip Absence is a valid outcome
-Desktops and most servers have no battery at all — that is a normal result, not a failure.
+Desktops and most servers have no battery at all, that is a normal result, not a failure.
 :::

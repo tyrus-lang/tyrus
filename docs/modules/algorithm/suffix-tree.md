@@ -23,8 +23,8 @@ description: "Suffix tree construction for strings from tyrus:algorithm."
 
 | Operation | Time Complexity |
 |-----------|-----------------|
-| construction | O(n) — Ukkonen's algorithm |
-| `getSuffixArray` | O(n) — single traversal of the tree |
+| construction | O(n), Ukkonen's algorithm |
+| `getSuffixArray` | O(n), single traversal of the tree |
 | memory | O(n) |
 
 ## Examples

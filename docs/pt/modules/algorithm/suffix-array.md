@@ -17,7 +17,7 @@ description: "Construção de suffix array para strings de tyrus:algorithm."
 
 | Operação | Complexidade Temporal |
 |----------|-----------------------|
-| construção | O(n² log n) — ordenação direta de sufixos |
+| construção | O(n² log n), ordenação direta de sufixos |
 | memória | O(n) |
 
 ## Exemplos

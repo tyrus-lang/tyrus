@@ -13,7 +13,7 @@ description: Leia o código de locale atual através do módulo nativo tyrus:os.
 
 <!-- @include: ../../../.fragments/modules/os/usage-locale.md -->
 ::: tip Nunca falha o programa
-Cai para `"und"` — o subtag padrão de "locale indeterminado" — se o locale reportado pelo SO não puder ser lido, em vez de abortar o programa.
+Cai para `"und"`, o subtag padrão de "locale indeterminado", se o locale reportado pelo SO não puder ser lido, em vez de abortar o programa.
 :::
 
 Veja também [`language`](./language.md), que devolve só o subtag de idioma inicial.

@@ -26,7 +26,7 @@ description: "Ordered set data structure from tyrus:algorithm."
 | `max` | `() => T?` | `T?` | Largest element, or no value when empty |
 | `len` | `() => usize` | `usize` | Number of elements |
 | `isEmpty` | `() => boolean` | `boolean` | Whether the set is empty |
-| `clear` | `() => void` | — | Remove all elements |
+| `clear` | `() => void` | `void` | Remove all elements |
 
 ## Complexity
 

@@ -5,7 +5,7 @@ description: Mova um caminho para a lixeira da plataforma através do módulo na
 
 # trash
 
-`trash` move `path` para a lixeira da plataforma — recuperável, diferente de excluir diretamente.
+`trash` move `path` para a lixeira da plataforma, recuperável, diferente de excluir diretamente.
 
 <SignatureBlock>trash(path: string): void throws OsError</SignatureBlock>
 

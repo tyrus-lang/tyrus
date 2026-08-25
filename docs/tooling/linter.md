@@ -73,7 +73,7 @@ The file is a flat JSON object that maps rule names to severities. There is no `
 
 ## Exhaustive Match
 
-`exhaustive-match` requires a `match` over a closed type — a tagged union, a literal union, or a boolean — to cover every case. It is enforced by the compiler as `E0004`, so it reports even with the lint rule disabled.
+`exhaustive-match` requires a `match` over a closed type, a tagged union, a literal union, or a boolean, to cover every case. It is enforced by the compiler as `E0004`, so it reports even with the lint rule disabled.
 
 <!-- @include: ../.fragments/tooling/exhaustive-match.md -->
 

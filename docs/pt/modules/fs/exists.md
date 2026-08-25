@@ -5,7 +5,7 @@ description: Verifica se um caminho existe pelo módulo nativo tyrus:fs.
 
 # exists
 
-`exists` verifica se um caminho existe no sistema de arquivos e retorna um `boolean`. Ao contrário de outras funções de `fs`, `exists` nunca lança — retorna `false` para qualquer erro (arquivo inexistente, permissão negada, etc).
+`exists` verifica se um caminho existe no sistema de arquivos e retorna um `boolean`. Ao contrário de outras funções de `fs`, `exists` nunca lança, retorna `false` para qualquer erro (arquivo inexistente, permissão negada, etc).
 
 <SignatureBlock>exists(path: string): boolean</SignatureBlock>
 

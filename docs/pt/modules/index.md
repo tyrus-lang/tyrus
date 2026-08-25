@@ -5,7 +5,7 @@ description: APIs de runtime expostas por caminhos de import estáveis tyrus:*.
 
 # Módulos nativos
 
-Módulos nativos expõem funcionalidades de runtime por caminhos de import estáveis `tyrus:*`. Eles mantêm a API no código fonte em estilo TypeScript-like enquanto a implementação é baseada em Rust e linkada em binários nativos. Todo módulo faz parte da distribuição padrão — sem package manager, sem npm install, sem runtime externo.
+Módulos nativos expõem funcionalidades de runtime por caminhos de import estáveis `tyrus:*`. Eles mantêm a API no código fonte em estilo TypeScript-like enquanto a implementação é baseada em Rust e linkada em binários nativos. Todo módulo faz parte da distribuição padrão, sem package manager, sem npm install, sem runtime externo.
 
 ## Módulos disponíveis
 

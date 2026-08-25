@@ -23,7 +23,7 @@ description: "Lowest common ancestor tables for trees from tyrus:algorithm."
 
 | Operation | Time Complexity |
 |-----------|-----------------|
-| construction | O(n log n) — binary lifting tables |
+| construction | O(n log n), binary lifting tables |
 | `query` | O(log n) |
 | memory | O(n log n) |
 

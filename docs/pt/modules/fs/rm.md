@@ -13,8 +13,8 @@ Removes a file or directory. For directories, use `{ recursive: true }` to remov
 
 `RmOptions` is an interface with two optional fields:
 
-- `recursive?: boolean` — when `true`, removes directories and all their contents recursively. Defaults to `false`.
-- `force?: boolean` — when `true`, silently ignores non-existent paths. Defaults to `false`.
+- `recursive?: boolean`, when `true`, removes directories and all their contents recursively. Defaults to `false`.
+- `force?: boolean`, when `true`, silently ignores non-existent paths. Defaults to `false`.
 
 ## Example
 

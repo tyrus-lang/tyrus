@@ -33,9 +33,9 @@ Elements are zero-indexed integers from `0` to `n - 1`. The native handle is rel
 
 | Operation | Time Complexity |
 |-----------|-----------------|
-| `find` | Amortized O(α(n)) — nearly constant |
-| `union` | Amortized O(α(n)) — nearly constant |
-| `connected` | Amortized O(α(n)) — nearly constant |
+| `find` | Amortized O(α(n)), nearly constant |
+| `union` | Amortized O(α(n)), nearly constant |
+| `connected` | Amortized O(α(n)), nearly constant |
 | `setCount` | O(1) |
 
 Where α is the inverse Ackermann function, which is effectively constant for all practical inputs.

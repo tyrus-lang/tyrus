@@ -23,8 +23,8 @@ description: "Construcción de suffix tree para strings de tyrus:algorithm."
 
 | Operación | Complejidad Temporal |
 |-----------|----------------------|
-| construcción | O(n) — algoritmo de Ukkonen |
-| `getSuffixArray` | O(n) — un único recorrido del árbol |
+| construcción | O(n), algoritmo de Ukkonen |
+| `getSuffixArray` | O(n), un único recorrido del árbol |
 | memoria | O(n) |
 
 ## Ejemplos

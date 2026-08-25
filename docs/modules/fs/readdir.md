@@ -13,7 +13,7 @@ Reads the contents of a directory and returns an array of `DirEntry` objects.
 
 `ReaddirOptions` is an interface with one optional field:
 
-- `recursive?: boolean` — when `true`, recursively traverses subdirectories and includes their entries in the result. Defaults to `false`.
+- `recursive?: boolean`, when `true`, recursively traverses subdirectories and includes their entries in the result. Defaults to `false`.
 
 ## Example
 

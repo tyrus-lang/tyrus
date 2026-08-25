@@ -60,7 +60,7 @@ Uma closure que nunca sai da função que a declarou captura os próprios bindin
 
 <!-- @include: ../../.fragments/language/functions-generics/confined-capture.md -->
 
-Uma closure só permanece dentro da sua função quando toda menção a ela é uma chamada. Retorná-la, passá-la como argumento, apelidá-la com outro nome ou guardá-la em qualquer lugar entrega o valor dela a algo que pode sobreviver à função — e aí os bindings que ela capturou já não existem quando ela roda.
+Uma closure só permanece dentro da sua função quando toda menção a ela é uma chamada. Retorná-la, passá-la como argumento, apelidá-la com outro nome ou guardá-la em qualquer lugar entrega o valor dela a algo que pode sobreviver à função, e aí os bindings que ela capturou já não existem quando ela roda.
 
 Uma closure assim captura uma *cópia*, tirada no momento em que ela é construída. Ler uma cópia é bem definido. Escrever nela não serve para nada: a escrita cai na cópia, e nada de fora consegue observá-la. Isso é `E0436`, ancorado na própria escrita:
 

@@ -5,9 +5,9 @@ description: When to reach for Promise.* and when to reach for tyrus:tasks.*.
 
 # Tasks and Promises
 
-`Promise<T>` and `tyrus:tasks` overlap enough that four of their names look like duplicates — `race` exists on both, and `joinAll` reads like `Promise.all`. They are not duplicates, and picking the wrong one usually costs either cancellation or a compile error.
+`Promise<T>` and `tyrus:tasks` overlap enough that four of their names look like duplicates, `race` exists on both, and `joinAll` reads like `Promise.all`. They are not duplicates, and picking the wrong one usually costs either cancellation or a compile error.
 
-The short version: a `Promise<T>` is a **value** that will settle, and `Promise.*` combines values you already hold. A `JoinHandle<T>` is a **running task**, and `tyrus:tasks.*` composes tasks — which means it can also stop them.
+The short version: a `Promise<T>` is a **value** that will settle, and `Promise.*` combines values you already hold. A `JoinHandle<T>` is a **running task**, and `tyrus:tasks.*` composes tasks, which means it can also stop them.
 
 ## The Two Types
 
@@ -15,7 +15,7 @@ The short version: a `Promise<T>` is a **value** that will settle, and `Promise.
 
 `JoinHandle<T>` arrives only from `spawn`. It names one task running concurrently with the caller. That is what makes `abort()` meaningful; there is nothing to abort about a `Promise<T>` that no task owns.
 
-Both are consumed exactly once. `await pending` takes a `Promise<T>`, and awaiting the same binding again is `async-promise-already-awaited`; `await handle.join()` takes a `JoinHandle<T>`, and joining again — or aborting it afterward — is `tasks-join-handle-already-consumed`. In both cases the value is gone after the first consumption, so bind the result and read that instead.
+Both are consumed exactly once. `await pending` takes a `Promise<T>`, and awaiting the same binding again is `async-promise-already-awaited`; `await handle.join()` takes a `JoinHandle<T>`, and joining again, or aborting it afterward, is `tasks-join-handle-already-consumed`. In both cases the value is gone after the first consumption, so bind the result and read that instead.
 
 ## Choosing a Combinator
 
@@ -30,7 +30,7 @@ Both are consumed exactly once. `await pending` takes a `Promise<T>`, and awaiti
 | Bound how long one promise may take | [`timeout`](./timeout.md) |
 | Stop a pending promise from the outside | [`cancel`](./cancel.md) |
 
-The line between the two `race`s is the important one. `Promise.race` settles with whichever promise settled first and leaves the others running to completion — their work still happens, and its result is simply ignored. `tyrus:tasks.race` settles the same way and then **cancels every other handle**, because it was given tasks rather than values and a task is something that can be stopped.
+The line between the two `race`s is the important one. `Promise.race` settles with whichever promise settled first and leaves the others running to completion, their work still happens, and its result is simply ignored. `tyrus:tasks.race` settles the same way and then **cancels every other handle**, because it was given tasks rather than values and a task is something that can be stopped.
 
 ## Why `joinAll` Is Not `Promise.all`
 
@@ -38,4 +38,4 @@ The line between the two `race`s is the important one. `Promise.race` settles wi
 
 ## Sleeping and Cancelling
 
-`sleep` and `cancel` live in `tyrus:tasks` rather than on `Promise` because both are about the runtime rather than about a value: `sleep` yields the worker thread instead of holding it, and `cancel` settles a pending promise from outside the task that produced it. `cancel` is the one `tyrus:tasks` function that does take a `Promise<T>` — cancellation reaches the value, not only the task.
+`sleep` and `cancel` live in `tyrus:tasks` rather than on `Promise` because both are about the runtime rather than about a value: `sleep` yields the worker thread instead of holding it, and `cancel` settles a pending promise from outside the task that produced it. `cancel` is the one `tyrus:tasks` function that does take a `Promise<T>`, cancellation reaches the value, not only the task.

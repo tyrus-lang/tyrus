@@ -19,7 +19,7 @@ Every indexed read and write is checked at run time, except where a surrounding 
 
 <!-- @include: ../.fragments/language/collections/counting-loop.md -->
 
-The proof is deliberately narrow, because being wrong about it removes the only thing standing between a bad index and a read outside the buffer. A loop qualifies only when the counter is declared by its own `init` from a non-negative literal, the condition is exactly `counter < array.length`, the update only increases the counter by a constant, the array is a local, a parameter, or a `const` global nothing can grow, and — inside the body — the array is never used for anything but indexing and `length` while the counter is never written. Anything else keeps its check: a `push` in the body, an index other than the counter, a rebinding of either name, or a mention of either from inside a closure.
+The proof is deliberately narrow, because being wrong about it removes the only thing standing between a bad index and a read outside the buffer. A loop qualifies only when the counter is declared by its own `init` from a non-negative literal, the condition is exactly `counter < array.length`, the update only increases the counter by a constant, the array is a local, a parameter, or a `const` global nothing can grow, and, inside the body, the array is never used for anything but indexing and `length` while the counter is never written. Anything else keeps its check: a `push` in the body, an index other than the counter, a rebinding of either name, or a mention of either from inside a closure.
 
 A check that is kept behaves exactly as it always did, naming the offending index and the array's length on stderr before exiting non-zero.
 
@@ -29,9 +29,9 @@ A loop is not the only thing that can settle an index. When a binding is declare
 
 <!-- @include: ../.fragments/language/collections/fixed-table.md -->
 
-The check for `PRIMES[2]` is dropped, and an index past the end is a compile error rather than a runtime one — `PRIMES[8]` is rejected with `E0606`, naming the valid range. What fixes the length is `const`, not the annotation: the binding cannot be reassigned, and a mutating method on it is rejected. `readonly const` is how a fixed table is normally written, but a plain `const` array literal proves the same thing.
+The check for `PRIMES[2]` is dropped, and an index past the end is a compile error rather than a runtime one, `PRIMES[8]` is rejected with `E0606`, naming the valid range. What fixes the length is `const`, not the annotation: the binding cannot be reassigned, and a mutating method on it is rejected. `readonly const` is how a fixed table is normally written, but a plain `const` array literal proves the same thing.
 
-The binding also has to be read and nothing else. Passing it to a function, capturing it in a closure, or calling any method on it ends the proof and the check stays — the same narrow rule the loop shape follows, and for the same reason.
+The binding also has to be read and nothing else. Passing it to a function, capturing it in a closure, or calling any method on it ends the proof and the check stays, the same narrow rule the loop shape follows, and for the same reason.
 
 
 ::: warning Mutating methods require `let`
@@ -399,7 +399,7 @@ Extracts a copy of a contiguous subarray.
 
 <!-- @include: ../.fragments/language/collections/functional-slice.md -->
 
-Indexing with a `Range` is sugar for `.slice()`: `arr[a..b]` is `arr.slice(a, b)`, and every open-ended form works too — `arr[a..]`, `arr[..b]`, `arr[..=b]`, and the full-range `arr[..]`. Like `.slice()` itself, this always copies into a new array; tyrus arrays have no zero-copy borrowed-slice representation yet.
+Indexing with a `Range` is sugar for `.slice()`: `arr[a..b]` is `arr.slice(a, b)`, and every open-ended form works too, `arr[a..]`, `arr[..b]`, `arr[..=b]`, and the full-range `arr[..]`. Like `.slice()` itself, this always copies into a new array; tyrus arrays have no zero-copy borrowed-slice representation yet.
 
 <!-- @include: ../.fragments/language/collections/range-slicing.md -->
 
@@ -411,7 +411,7 @@ Splits the array into two arrays at a given index.
 
 <!-- @include: ../.fragments/language/collections/functional-splitAt.md -->
 
-`splitAt` always returns two ordinary, dynamically-sized arrays (`[T[], T[]]`), never a fixed-size `[T; N]` pair — tyrus has no such type. `index` may equal the array's length, yielding an empty second half, but a larger index is a compile error when the array's length is statically known, and a runtime abort otherwise.
+`splitAt` always returns two ordinary, dynamically-sized arrays (`[T[], T[]]`), never a fixed-size `[T; N]` pair, tyrus has no such type. `index` may equal the array's length, yielding an empty second half, but a larger index is a compile error when the array's length is statically known, and a runtime abort otherwise.
 
 ### Aggregation
 
@@ -423,7 +423,7 @@ Returns the length, or counts occurrences of a value or predicate match.
 
 <!-- @include: ../.fragments/language/collections/functional-count.md -->
 
-`count()` returns the length; `count(value)` counts elements equal to `value`; `count(condition)` — a plain expression referencing exactly one identifier not already declared in the current scope — is promoted to an implicit per-element condition, sugar for `count((implicitParam): boolean => condition)` with no arrow function to write. An identifier that already resolves in scope is not free, so the expression is checked as an ordinary `count(value)` call instead — comparing its (constant) `boolean` result against the element type is a compile error naming the identifier that shadowed the implicit parameter. An expression referencing more than one undeclared identifier is also a compile error, since the sugar only ever introduces one implicit parameter.
+`count()` returns the length; `count(value)` counts elements equal to `value`; `count(condition)`, a plain expression referencing exactly one identifier not already declared in the current scope, is promoted to an implicit per-element condition, sugar for `count((implicitParam): boolean => condition)` with no arrow function to write. An identifier that already resolves in scope is not free, so the expression is checked as an ordinary `count(value)` call instead, comparing its (constant) `boolean` result against the element type is a compile error naming the identifier that shadowed the implicit parameter. An expression referencing more than one undeclared identifier is also a compile error, since the sugar only ever introduces one implicit parameter.
 
 #### `sum()`
 

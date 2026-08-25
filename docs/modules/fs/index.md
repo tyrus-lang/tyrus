@@ -54,9 +54,9 @@ description: Native filesystem APIs backed by the tyrus runtime.
 Every path passed to any `fs` function is resolved transparently before it reaches the operating system, with no `path` module import required:
 
 - **Separators**: a backslash written the Windows way (`"data\\file.txt"`) is normalized to a forward slash on Linux/macOS. Windows itself already accepts both natively, so nothing changes there.
-- **Relative segments**: `./` and `../` are resolved against the current working directory — `sub/../file.txt` and `file.txt` refer to the same location, and neither requires `sub` to actually exist on disk.
+- **Relative segments**: `./` and `../` are resolved against the current working directory, `sub/../file.txt` and `file.txt` refer to the same location, and neither requires `sub` to actually exist on disk.
 
-This is a *lexical* resolution — the same semantics as Node's `path.resolve` — not filesystem canonicalization: it never touches the filesystem and never requires the path to already exist. Requiring existence would break every call that creates a new file, which is the common case for `writeFileSync`.
+This is a *lexical* resolution, the same semantics as Node's `path.resolve`, not filesystem canonicalization: it never touches the filesystem and never requires the path to already exist. Requiring existence would break every call that creates a new file, which is the common case for `writeFileSync`.
 
 ## Example
 

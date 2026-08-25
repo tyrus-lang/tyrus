@@ -57,7 +57,7 @@ Sin una ruta, `tyrus run` sigue compilando y ejecutando `src/main.tyr`.
 
 ## Aserciones
 
-Las pruebas son funciones marcadas con `@test`. Tres aserciones son nativas: `assert(condition, message?)`, `assertEqual(a, b)` para valores escalares y `assertThrows(fn)` — que falla la prueba cuando `fn` retorna sin lanzar —, con `assertThrows(fn, expectedMessage)` comparando también la `string` lanzada.
+Las pruebas son funciones marcadas con `@test`. Tres aserciones son nativas: `assert(condition, message?)`, `assertEqual(a, b)` para valores escalares y `assertThrows(fn)`, que falla la prueba cuando `fn` retorna sin lanzar, con `assertThrows(fn, expectedMessage)` comparando también la `string` lanzada.
 
 <!-- @include: ../../.fragments/tooling/cli/assertions.md -->
 
@@ -75,7 +75,7 @@ La salida normal del programa pertenece a stdout. La salida de compilador, linte
 
 ### Optimización guiada por perfil
 
-El `-O3` adivina qué ramas se toman; un perfil lo sabe. Compilar contra uno deja que el optimizador junte los bloques calientes y aparte los fríos — un camino de error, una rama rara —, que es lo único que el código fuente por sí solo no dice.
+El `-O3` adivina qué ramas se toman; un perfil lo sabe. Compilar contra uno deja que el optimizador junte los bloques calientes y aparte los fríos, un camino de error, una rama rara, que es lo único que el código fuente por sí solo no dice.
 
 Son tres pasos, porque un perfil tiene que venir de una ejecución real:
 

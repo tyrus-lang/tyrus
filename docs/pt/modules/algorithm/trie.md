@@ -28,12 +28,12 @@ description: "Estrutura de dados de árvore de prefixo para palavras de string d
 
 | Operação | Complexidade Temporal |
 |----------|-----------------------|
-| `insert` | O(m) — comprimento da palavra |
-| `search` | O(m) — comprimento da palavra |
-| `startsWith` | O(m) — comprimento do prefixo |
+| `insert` | O(m), comprimento da palavra |
+| `search` | O(m), comprimento da palavra |
+| `startsWith` | O(m), comprimento do prefixo |
 | `len` | O(1) |
 | `isEmpty` | O(1) |
-| `clear` | O(n) — número de nós armazenados |
+| `clear` | O(n), número de nós armazenados |
 
 ## Exemplos
 

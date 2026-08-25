@@ -5,7 +5,7 @@ description: Read the current locale's language subtag through the native tyrus:
 
 # language
 
-`language` returns the current locale's language subtag (e.g. `"en"`, `"pt"`) — the leading part of [`locale`](./locale.md)'s full tag.
+`language` returns the current locale's language subtag (e.g. `"en"`, `"pt"`), the leading part of [`locale`](./locale.md)'s full tag.
 
 <SignatureBlock>language(): string</SignatureBlock>
 
@@ -13,5 +13,5 @@ description: Read the current locale's language subtag through the native tyrus:
 
 <!-- @include: ../../.fragments/modules/os/usage-language.md -->
 ::: tip Never fails the program
-Falls back to `"und"` — the standard "undetermined locale" subtag — if the OS-reported locale cannot be read, rather than aborting the program.
+Falls back to `"und"`, the standard "undetermined locale" subtag, if the OS-reported locale cannot be read, rather than aborting the program.
 :::

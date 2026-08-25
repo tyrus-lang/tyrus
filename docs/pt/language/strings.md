@@ -27,7 +27,7 @@ Use template literals para interpolação e texto multiline.
 
 <!-- @include: ../../.fragments/language/strings/template-literals.md -->
 
-Uma interpolação pode carregar um especificador de formato depois de `:` — `.Nf` fixa um float em exatamente `N` casas decimais, e `0Nd` preenche um inteiro com zeros à esquerda até uma largura total de `N` caracteres. `.Nf` exige um valor float e `0Nd` exige um valor inteiro; uma incompatibilidade é um erro de compilação (`E0717`) que nomeia o tipo exigido.
+Uma interpolação pode carregar um especificador de formato depois de `:`, `.Nf` fixa um float em exatamente `N` casas decimais, e `0Nd` preenche um inteiro com zeros à esquerda até uma largura total de `N` caracteres. `.Nf` exige um valor float e `0Nd` exige um valor inteiro; uma incompatibilidade é um erro de compilação (`E0717`) que nomeia o tipo exigido.
 
 Um valor de tipo união também pode ser interpolado. Qual variante ele guarda é um fato de tempo de execução, então a renderização é escolhida em tempo de execução e coincide com o que o `console.log` imprimiria para aquela variante.
 
@@ -35,7 +35,7 @@ Um valor de tipo união também pode ser interpolado. Qual variante ele guarda �
 
 String literals podem participar de unions literais e tagged unions.
 
-Uma união de literais é um valor comum: compare-a com qualquer uma de suas variantes (`status === "active"`), ramifique com um `match` que não precisa de `_` quando cobre toda variante, construa uma com um ternário, junte várias num array e chame nela qualquer coisa que uma `string` aceite — toda variante de uma união de literais de string é uma `string`. A comparação é uma checagem de um byte em vez de comparação de texto, porque uma união dessas é representada por qual variante ela guarda e nada mais.
+Uma união de literais é um valor comum: compare-a com qualquer uma de suas variantes (`status === "active"`), ramifique com um `match` que não precisa de `_` quando cobre toda variante, construa uma com um ternário, junte várias num array e chame nela qualquer coisa que uma `string` aceite, toda variante de uma união de literais de string é uma `string`. A comparação é uma checagem de um byte em vez de comparação de texto, porque uma união dessas é representada por qual variante ela guarda e nada mais.
 
 <!-- @include: ../../.fragments/language/strings/literal-string-types.md -->
 
@@ -45,11 +45,11 @@ Use strings literais para pequenos domínios textuais fechados. Use `enum` quand
 
 ## Grupos de grafemas
 
-O `chars()` devolve valores escalares Unicode; o `graphemes()` devolve o que um leitor chama de caracteres. Os dois diferem sempre que um caractere visível é escrito com vários valores escalares — um emoji montado com sequência de zero-width joiner, ou uma letra seguida de acento combinante.
+O `chars()` devolve valores escalares Unicode; o `graphemes()` devolve o que um leitor chama de caracteres. Os dois diferem sempre que um caractere visível é escrito com vários valores escalares, um emoji montado com sequência de zero-width joiner, ou uma letra seguida de acento combinante.
 
 <!-- @include: ../../.fragments/language/strings/graphemes.md -->
 
-Indexação, fatiamento e `length` contam valores escalares, não grupos: essa é a unidade em que toda posição da API de string é medida, e é o que faz `text.charAt(text.length - 1)` ser o último. O `graphemes()` responde à pergunta de exibição — quantos caracteres um leitor vê, e onde um cursor pararia — e devolve `string[]`, porque um grupo pode conter mais de um valor escalar.
+Indexação, fatiamento e `length` contam valores escalares, não grupos: essa é a unidade em que toda posição da API de string é medida, e é o que faz `text.charAt(text.length - 1)` ser o último. O `graphemes()` responde à pergunta de exibição, quantos caracteres um leitor vê, e onde um cursor pararia, e devolve `string[]`, porque um grupo pode conter mais de um valor escalar.
 
 ## Propriedades de string
 
@@ -57,9 +57,9 @@ Indexação, fatiamento e `length` contam valores escalares, não grupos: essa �
 
 <!-- @include: ../../.fragments/language/strings/length.md -->
 
-`length` é lido do valor, não contado: uma `string` carrega a contagem de caracteres junto com o texto, então perguntá-la custa o mesmo com três caracteres ou com três milhões. U+0000 é um caractere comum numa `string` — o texto é delimitado pelo comprimento registrado, não por um terminador — então `"a\u{0}b".length` é `3` e ele sobrevive inteiro a comparação, interpolação e impressão.
+`length` é lido do valor, não contado: uma `string` carrega a contagem de caracteres junto com o texto, então perguntá-la custa o mesmo com três caracteres ou com três milhões. U+0000 é um caractere comum numa `string`, o texto é delimitado pelo comprimento registrado, não por um terminador, então `"a\u{0}b".length` é `3` e ele sobrevive inteiro a comparação, interpolação e impressão.
 
-`length` conta caracteres — valores escalares Unicode —, nunca os bytes UTF-8 subjacentes, então concorda com `@chars()` em qualquer texto. Toda posição na API de string usa essa mesma unidade: `@charAt()`, `@charCodeAt()`, `@slice()`, `@substring()`, `@indexOf()`, `@lastIndexOf()`, `@padStart()` e `@padEnd()` contam caracteres, o que é o que faz `text.charAt(text.length - 1)` ser o último caractere de qualquer string, acentuada ou não.
+`length` conta caracteres, valores escalares Unicode, nunca os bytes UTF-8 subjacentes, então concorda com `@chars()` em qualquer texto. Toda posição na API de string usa essa mesma unidade: `@charAt()`, `@charCodeAt()`, `@slice()`, `@substring()`, `@indexOf()`, `@lastIndexOf()`, `@padStart()` e `@padEnd()` contam caracteres, o que é o que faz `text.charAt(text.length - 1)` ser o último caractere de qualquer string, acentuada ou não.
 
 ## Métodos
 
@@ -239,9 +239,9 @@ Preenche o final da string com um caractere de preenchimento até atingir um com
 
 Concatena a string com uma ou mais strings.
 
-Guardar uma `string` além do valor de onde ela veio — colocá-la num array, capturá-la numa closure, armazená-la num campo — não copia mais o texto. As duas compartilham um buffer e cada uma segura uma referência a ele, o que é seguro justamente porque uma `string` é imutável: dois leitores de um buffer não têm como discordar.
+Guardar uma `string` além do valor de onde ela veio, colocá-la num array, capturá-la numa closure, armazená-la num campo, não copia mais o texto. As duas compartilham um buffer e cada uma segura uma referência a ele, o que é seguro justamente porque uma `string` é imutável: dois leitores de um buffer não têm como discordar.
 
-Uma cadeia de `+` custa uma alocação, não uma por operador: `a + b + c + d` mede todos os operandos primeiro — cada `string` carrega o próprio comprimento, então medir não lê nada — e só então preenche um único buffer.
+Uma cadeia de `+` custa uma alocação, não uma por operador: `a + b + c + d` mede todos os operandos primeiro, cada `string` carrega o próprio comprimento, então medir não lê nada, e só então preenche um único buffer.
 
 <SignatureBlock>@concat(...strings: string[]): string</SignatureBlock>
 
@@ -285,7 +285,7 @@ Itera sobre os caracteres da string.
 
 #### `graphemes()`
 
-Itera sobre os grupos de grafemas da string — os caracteres que um leitor percebe, onde um grupo pode conter vários valores escalares.
+Itera sobre os grupos de grafemas da string, os caracteres que um leitor percebe, onde um grupo pode conter vários valores escalares.
 
 <SignatureBlock>graphemes(): string[]</SignatureBlock>
 

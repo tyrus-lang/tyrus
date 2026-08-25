@@ -28,12 +28,12 @@ description: "Prefix tree data structure for string words from tyrus:algorithm."
 
 | Operation | Time Complexity |
 |-----------|-----------------|
-| `insert` | O(m) — word length |
-| `search` | O(m) — word length |
-| `startsWith` | O(m) — prefix length |
+| `insert` | O(m), word length |
+| `search` | O(m), word length |
+| `startsWith` | O(m), prefix length |
 | `len` | O(1) |
 | `isEmpty` | O(1) |
-| `clear` | O(n) — number of stored nodes |
+| `clear` | O(n), number of stored nodes |
 
 ## Examples
 

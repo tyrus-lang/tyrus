@@ -26,10 +26,10 @@ description: Mostre uma notificação nativa do sistema através do módulo nati
 
 | Membro | Significado |
 |--------|-------------|
-| `Low` | Prioridade baixa — o ambiente de desktop pode nem mostrar em modo "não perturbe". |
+| `Low` | Prioridade baixa, o ambiente de desktop pode nem mostrar em modo "não perturbe". |
 | `Normal` | Prioridade padrão. |
-| `Critical` | Prioridade alta — alguns ambientes de desktop mantêm na tela até ser dispensada. |
+| `Critical` | Prioridade alta, alguns ambientes de desktop mantêm na tela até ser dispensada. |
 
 ::: tip Sem servidor gráfico, sem notificação
-Numa máquina headless (um runner de CI, um container, um servidor sem sessão gráfica), isto é um no-op silencioso em vez de um erro — não há daemon de notificação pra mostrar nada.
+Numa máquina headless (um runner de CI, um container, um servidor sem sessão gráfica), isto é um no-op silencioso em vez de um erro, não há daemon de notificação pra mostrar nada.
 :::

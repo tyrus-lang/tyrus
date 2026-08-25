@@ -32,11 +32,11 @@ Match directly against constant values like strings, numbers, or booleans.
 
 ## Range Patterns
 
-Match a numeric or `char` value against a bounded interval: `a..b` excludes `b`, `a..=b` includes it, and either bound may be omitted for an open range (`..b`, `a..`). A range bound must be assignable to the subject's own type — matching a `string` against a numeric range is a compile error.
+Match a numeric or `char` value against a bounded interval: `a..b` excludes `b`, `a..=b` includes it, and either bound may be omitted for an open range (`..b`, `a..`). A range bound must be assignable to the subject's own type, matching a `string` against a numeric range is a compile error.
 
 <!-- @include: ../.fragments/language/pattern-matching/range-pattern.md -->
 
-An empty or inverted range (`10..5`) is a warning, not an error — it simply never matches, the same as any other unreachable arm. Detecting overlapping arms and verifying exhaustiveness for a finite numeric type (`u8`, for example) are deliberate scope decisions, not gaps: both remain open, tracked refinements rather than required behavior.
+An empty or inverted range (`10..5`) is a warning, not an error, it simply never matches, the same as any other unreachable arm. Detecting overlapping arms and verifying exhaustiveness for a finite numeric type (`u8`, for example) are deliberate scope decisions, not gaps: both remain open, tracked refinements rather than required behavior.
 
 ## Binding Patterns
 

@@ -12,9 +12,9 @@ this throws `ERR_FS_CHOWN_FAILED`.
 
 ## Parameters
 
-- `path` — the file path to change.
-- `uid` — the new user ID.
-- `gid` — the new group ID.
+- `path`, the file path to change.
+- `uid`, the new user ID.
+- `gid`, the new group ID.
 
 ## Example
 

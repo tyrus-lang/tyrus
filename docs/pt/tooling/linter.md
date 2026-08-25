@@ -73,7 +73,7 @@ O arquivo é um objeto JSON plano que mapeia nomes de regras para severidades. N
 
 ## Match exaustivo
 
-`exhaustive-match` exige que um `match` sobre um tipo fechado — uma tagged union, uma union literal ou um booleano — cubra todos os casos. Ele é aplicado pelo compilador como `E0004`, então reporta mesmo com a regra de lint desabilitada.
+`exhaustive-match` exige que um `match` sobre um tipo fechado, uma tagged union, uma union literal ou um booleano, cubra todos os casos. Ele é aplicado pelo compilador como `E0004`, então reporta mesmo com a regra de lint desabilitada.
 
 <!-- @include: ../../.fragments/tooling/exhaustive-match.md -->
 

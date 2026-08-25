@@ -57,7 +57,7 @@ Without a path, `tyrus run` continues to compile and execute `src/main.tyr`.
 
 ## Assertions
 
-Tests are functions marked `@test`. Three assertions are built in: `assert(condition, message?)`, `assertEqual(a, b)` for scalar values, and `assertThrows(fn)` — which fails the test when `fn` returns without throwing — with `assertThrows(fn, expectedMessage)` also comparing the thrown `string`.
+Tests are functions marked `@test`. Three assertions are built in: `assert(condition, message?)`, `assertEqual(a, b)` for scalar values, and `assertThrows(fn)`, which fails the test when `fn` returns without throwing, with `assertThrows(fn, expectedMessage)` also comparing the thrown `string`.
 
 <!-- @include: ../.fragments/tooling/cli/assertions.md -->
 
@@ -75,7 +75,7 @@ Normal program output belongs on stdout. Compiler, linter, runtime failure, prom
 
 ### Profile-guided optimization
 
-`-O3` guesses which branches are taken; a profile knows. Building against one lets the optimizer put hot blocks together and move cold ones — an error path, a rarely taken branch — out of the way, which is the one thing the source alone cannot say.
+`-O3` guesses which branches are taken; a profile knows. Building against one lets the optimizer put hot blocks together and move cold ones, an error path, a rarely taken branch, out of the way, which is the one thing the source alone cannot say.
 
 It is three steps, because a profile has to come from a real run:
 

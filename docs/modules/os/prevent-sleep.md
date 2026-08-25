@@ -16,11 +16,11 @@ Idempotent: calling this again while sleep is already inhibited is a no-op succe
 
 Implemented per platform:
 
-- **Linux** — spawns `systemd-inhibit --mode=block sleep infinity` and holds the child process alive.
-- **macOS** — spawns `caffeinate -dims`.
-- **Windows** — calls `SetThreadExecutionState` with `ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED`; no child process involved.
+- **Linux**, spawns `systemd-inhibit --mode=block sleep infinity` and holds the child process alive.
+- **macOS**, spawns `caffeinate -dims`.
+- **Windows**, calls `SetThreadExecutionState` with `ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED`; no child process involved.
 
-Throws `OsError` (`code: "ERR_OS_SLEEP_INHIBIT_FAILED"`) if the platform's mechanism is unavailable — e.g. `systemd-inhibit` missing on a non-systemd Linux distribution.
+Throws `OsError` (`code: "ERR_OS_SLEEP_INHIBIT_FAILED"`) if the platform's mechanism is unavailable, e.g. `systemd-inhibit` missing on a non-systemd Linux distribution.
 
 ### OsError Fields
 

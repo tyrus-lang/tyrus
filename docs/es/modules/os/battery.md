@@ -22,5 +22,5 @@ description: Lee información de batería mediante el módulo nativo tyrus:os.
 | `timeToEmpty` | `u32?` | Segundos hasta agotarse, ausente a menos que esté descargando. |
 
 ::: tip La ausencia es un resultado válido
-Los escritorios y la mayoría de los servidores no tienen batería alguna — eso es un resultado normal, no un fallo.
+Los escritorios y la mayoría de los servidores no tienen batería alguna, eso es un resultado normal, no un fallo.
 :::

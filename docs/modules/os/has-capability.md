@@ -12,7 +12,7 @@ description: Check whether a system capability is available through the native t
 
 
 <!-- @include: ../../.fragments/modules/os/usage-has-capability.md -->
-Answers "can I find out?"/"would this work?" without triggering the real effect — checking `Notification` does not pop up a notification, checking `SleepPrevention` does not spawn an inhibitor process.
+Answers "can I find out?"/"would this work?" without triggering the real effect, checking `Notification` does not pop up a notification, checking `SleepPrevention` does not spawn an inhibitor process.
 
 ### SystemCapability Members
 
@@ -28,5 +28,5 @@ Answers "can I find out?"/"would this work?" without triggering the real effect 
 | `Fonts` | Whether `systemFonts()` would return anything. |
 
 ::: tip Not the same question as the function it mirrors
-`hasCapability(SystemCapability.ScreenLock)` asks whether the screensaver state is queryable at all, not whether the screen is currently locked — that is [`isScreenLocked()`](./is-screen-locked.md)'s own return value. The same distinction applies to every other capability that mirrors a real function (`Battery` vs. [`battery()`](./battery.md), `DarkMode` vs. [`isDarkMode()`](./is-dark-mode.md), and so on).
+`hasCapability(SystemCapability.ScreenLock)` asks whether the screensaver state is queryable at all, not whether the screen is currently locked, that is [`isScreenLocked()`](./is-screen-locked.md)'s own return value. The same distinction applies to every other capability that mirrors a real function (`Battery` vs. [`battery()`](./battery.md), `DarkMode` vs. [`isDarkMode()`](./is-dark-mode.md), and so on).
 :::

@@ -5,7 +5,7 @@ description: Leia o subtag de idioma do locale atual através do módulo nativo 
 
 # language
 
-`language` devolve o subtag de idioma do locale atual (ex.: `"en"`, `"pt"`) — a parte inicial do código completo de [`locale`](./locale.md).
+`language` devolve o subtag de idioma do locale atual (ex.: `"en"`, `"pt"`), a parte inicial do código completo de [`locale`](./locale.md).
 
 <SignatureBlock>language(): string</SignatureBlock>
 
@@ -13,5 +13,5 @@ description: Leia o subtag de idioma do locale atual através do módulo nativo 
 
 <!-- @include: ../../../.fragments/modules/os/usage-language.md -->
 ::: tip Nunca falha o programa
-Cai para `"und"` — o subtag padrão de "locale indeterminado" — se o locale reportado pelo SO não puder ser lido, em vez de abortar o programa.
+Cai para `"und"`, o subtag padrão de "locale indeterminado", se o locale reportado pelo SO não puder ser lido, em vez de abortar o programa.
 :::

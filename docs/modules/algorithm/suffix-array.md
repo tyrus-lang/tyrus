@@ -17,7 +17,7 @@ description: "Suffix array construction for strings from tyrus:algorithm."
 
 | Operation | Time Complexity |
 |-----------|-----------------|
-| construction | O(n² log n) — direct suffix sorting |
+| construction | O(n² log n), direct suffix sorting |
 | memory | O(n) |
 
 ## Examples

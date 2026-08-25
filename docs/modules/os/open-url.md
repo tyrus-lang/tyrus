@@ -5,7 +5,7 @@ description: Open a URL with the platform's default handler through the native t
 
 # openUrl
 
-`openUrl` opens `url` with the platform's default handler (browser, mail client, etc.) — the same effect as double-clicking a link.
+`openUrl` opens `url` with the platform's default handler (browser, mail client, etc.), the same effect as double-clicking a link.
 
 <SignatureBlock>openUrl(url: string): void throws OsError</SignatureBlock>
 

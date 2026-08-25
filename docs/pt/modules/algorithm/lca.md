@@ -23,7 +23,7 @@ description: "Tabelas de menor ancestral comum para árvores de tyrus:algorithm.
 
 | Operação | Complexidade Temporal |
 |----------|-----------------------|
-| construção | O(n log n) — tabelas de binary lifting |
+| construção | O(n log n), tabelas de binary lifting |
 | `query` | O(log n) |
 | memória | O(n log n) |
 

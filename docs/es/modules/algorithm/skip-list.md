@@ -26,7 +26,7 @@ description: "Skip list aleatoria (conjunto ordenado) de tyrus:algorithm."
 | `max` | `() => T?` | `T?` | Elemento más grande, o ningún valor si está vacío |
 | `len` | `() => usize` | `usize` | Número de elementos |
 | `isEmpty` | `() => boolean` | `boolean` | Si la lista está vacía |
-| `clear` | `() => void` | — | Elimina todos los elementos |
+| `clear` | `() => void` | `void` | Elimina todos los elementos |
 
 ## Complejidad
 

@@ -19,7 +19,7 @@ description: "Árbol rojo-negro autoequilibrado de tyrus:algorithm."
 
 | Método | Firma | Retorna | Descripción |
 |--------|-------|---------|-------------|
-| `insert` | `(T) => void` | — | Agrega un elemento; los duplicados se ignoran |
+| `insert` | `(T) => void` | `void` | Agrega un elemento; los duplicados se ignoran |
 | `contains` | `(T) => boolean` | `boolean` | Si el elemento está en el árbol |
 | `len` | `() => usize` | `usize` | Número de elementos |
 | `isEmpty` | `() => boolean` | `boolean` | Si el árbol está vacío |

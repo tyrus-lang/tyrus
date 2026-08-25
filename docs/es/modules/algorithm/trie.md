@@ -28,12 +28,12 @@ description: "Estructura de datos de árbol de prefijo para palabras de string d
 
 | Operación | Complejidad Temporal |
 |-----------|----------------------|
-| `insert` | O(m) — longitud de la palabra |
-| `search` | O(m) — longitud de la palabra |
-| `startsWith` | O(m) — longitud del prefijo |
+| `insert` | O(m), longitud de la palabra |
+| `search` | O(m), longitud de la palabra |
+| `startsWith` | O(m), longitud del prefijo |
 | `len` | O(1) |
 | `isEmpty` | O(1) |
-| `clear` | O(n) — número de nodos almacenados |
+| `clear` | O(n), número de nodos almacenados |
 
 ## Ejemplos
 

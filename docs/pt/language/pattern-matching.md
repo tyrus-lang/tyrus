@@ -32,11 +32,11 @@ Compare diretamente contra valores constantes como strings, números ou booleano
 
 ## Padrões de Range
 
-Compare um valor numérico ou `char` contra um intervalo limitado: `a..b` exclui `b`, `a..=b` inclui, e qualquer um dos limites pode ser omitido para um range aberto (`..b`, `a..`). Um limite do range deve ser atribuível ao próprio tipo do sujeito — comparar uma `string` contra um range numérico é erro de compilação.
+Compare um valor numérico ou `char` contra um intervalo limitado: `a..b` exclui `b`, `a..=b` inclui, e qualquer um dos limites pode ser omitido para um range aberto (`..b`, `a..`). Um limite do range deve ser atribuível ao próprio tipo do sujeito, comparar uma `string` contra um range numérico é erro de compilação.
 
 <!-- @include: ../../.fragments/language/pattern-matching/range-pattern.md -->
 
-Um range vazio ou invertido (`10..5`) é um warning, não um erro — ele simplesmente nunca dá match, igual a qualquer outra arm inalcançável. Detectar arms sobrepostas e verificar exaustividade para um tipo numérico finito (`u8`, por exemplo) são decisões deliberadas de escopo, não lacunas: os dois continuam em aberto, como refinamentos rastreados, não comportamento obrigatório.
+Um range vazio ou invertido (`10..5`) é um warning, não um erro, ele simplesmente nunca dá match, igual a qualquer outra arm inalcançável. Detectar arms sobrepostas e verificar exaustividade para um tipo numérico finito (`u8`, por exemplo) são decisões deliberadas de escopo, não lacunas: os dois continuam em aberto, como refinamentos rastreados, não comportamento obrigatório.
 
 ## Padrões de Binding
 

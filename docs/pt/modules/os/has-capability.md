@@ -12,7 +12,7 @@ description: Verifica se uma capacidade do sistema está disponível através do
 
 
 <!-- @include: ../../../.fragments/modules/os/usage-has-capability.md -->
-Responde "dá pra descobrir?"/"isso funcionaria?" sem disparar o efeito real — verificar `Notification` não mostra uma notificação, verificar `SleepPrevention` não inicia um processo inibidor.
+Responde "dá pra descobrir?"/"isso funcionaria?" sem disparar o efeito real, verificar `Notification` não mostra uma notificação, verificar `SleepPrevention` não inicia um processo inibidor.
 
 ### Membros de SystemCapability
 
@@ -28,5 +28,5 @@ Responde "dá pra descobrir?"/"isso funcionaria?" sem disparar o efeito real —
 | `Fonts` | Se `systemFonts()` retornaria alguma coisa. |
 
 ::: tip Não é a mesma pergunta da função que espelha
-`hasCapability(SystemCapability.ScreenLock)` pergunta se o estado da proteção de tela é consultável, não se a tela está bloqueada agora — isso é o próprio valor de retorno de [`isScreenLocked()`](./is-screen-locked.md). A mesma distinção vale para toda outra capacidade que espelha uma função real (`Battery` vs. [`battery()`](./battery.md), `DarkMode` vs. [`isDarkMode()`](./is-dark-mode.md), e assim por diante).
+`hasCapability(SystemCapability.ScreenLock)` pergunta se o estado da proteção de tela é consultável, não se a tela está bloqueada agora, isso é o próprio valor de retorno de [`isScreenLocked()`](./is-screen-locked.md). A mesma distinção vale para toda outra capacidade que espelha uma função real (`Battery` vs. [`battery()`](./battery.md), `DarkMode` vs. [`isDarkMode()`](./is-dark-mode.md), e assim por diante).
 :::

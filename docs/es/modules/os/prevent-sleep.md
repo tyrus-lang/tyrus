@@ -16,11 +16,11 @@ Idempotente: llamar a esto de nuevo mientras la suspensión ya está inhibida es
 
 Implementado por plataforma:
 
-- **Linux** — inicia `systemd-inhibit --mode=block sleep infinity` y mantiene vivo el proceso hijo.
-- **macOS** — inicia `caffeinate -dims`.
-- **Windows** — llama a `SetThreadExecutionState` con `ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED`; no hay proceso hijo involucrado.
+- **Linux**, inicia `systemd-inhibit --mode=block sleep infinity` y mantiene vivo el proceso hijo.
+- **macOS**, inicia `caffeinate -dims`.
+- **Windows**, llama a `SetThreadExecutionState` con `ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED`; no hay proceso hijo involucrado.
 
-Lanza `OsError` (`code: "ERR_OS_SLEEP_INHIBIT_FAILED"`) si el mecanismo de la plataforma no está disponible — por ejemplo, `systemd-inhibit` ausente en una distribución Linux sin systemd.
+Lanza `OsError` (`code: "ERR_OS_SLEEP_INHIBIT_FAILED"`) si el mecanismo de la plataforma no está disponible, por ejemplo, `systemd-inhibit` ausente en una distribución Linux sin systemd.
 
 ### Campos de OsError
 

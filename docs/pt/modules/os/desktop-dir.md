@@ -13,5 +13,5 @@ description: Leia o diretório da área de trabalho do usuário através do mód
 
 <!-- @include: ../../../.fragments/modules/os/usage-desktop-dir.md -->
 ::: tip Ausência é um resultado válido
-Um sistema headless (servidor, container, CI) comumente não tem diretório de área de trabalho nenhum — isso é um resultado normal, não uma falha.
+Um sistema headless (servidor, container, CI) comumente não tem diretório de área de trabalho nenhum, isso é um resultado normal, não uma falha.
 :::

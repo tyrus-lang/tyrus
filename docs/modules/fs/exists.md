@@ -5,7 +5,7 @@ description: Check whether a path exists through the native tyrus:fs module.
 
 # exists
 
-`exists` checks whether a path exists on the filesystem and returns a `boolean`. Unlike other `fs` functions, `exists` never throws — it returns `false` for any error (missing file, permission denied, etc.).
+`exists` checks whether a path exists on the filesystem and returns a `boolean`. Unlike other `fs` functions, `exists` never throws, it returns `false` for any error (missing file, permission denied, etc.).
 
 <SignatureBlock>exists(path: string): boolean</SignatureBlock>
 

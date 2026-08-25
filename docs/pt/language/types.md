@@ -152,7 +152,7 @@ Use brackets angulares para fornecer argumentos de tipo a construtores de tipo n
 | Forma | Argumentos | Significado |
 | --- | --- | --- |
 | `Array<T>` | um | Uma sequência mutável ou imutável de `T`; equivale a `T[]`. |
-| `Tuple<T, ...>` | zero ou mais | Uma sequência de tamanho fixo com um tipo por posição; equivale a `[T, ...]`. |
+| <code style="white-space: nowrap">Tuple&lt;T, ...&gt;</code> | <span style="white-space: nowrap">zero ou mais</span> | Uma sequência de tamanho fixo com um tipo por posição; equivale a `[T, ...]`. |
 | `Optional<T>` | um | Um valor que pode estar ausente; equivale a `T?`. |
 | `Range<T>` | um | Um range numérico produzido por `a..b` ou `a..=b`. |
 | `Set<T>` | um | Uma coleção de valores únicos de `T`. |
@@ -181,4 +181,3 @@ Parênteses agrupam um tipo, então um array de tipo função pode ser escrito n
 <!-- @include: ../../.fragments/language/types/parenthesized-types.md -->
 
 O que separa um grupo de uma lista de parâmetros é a seta, e ela só é legível depois do parêntese de fechamento: `(n: i32) => i32` é um tipo função, `(i32)[]` é um array de `i32`. Um grupo contém um tipo só, sem nome e sem `...`; qualquer outra coisa é lista de parâmetros e continua exigindo a seta.
-

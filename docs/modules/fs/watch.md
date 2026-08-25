@@ -11,7 +11,7 @@ Starts watching a file or directory for filesystem changes. Returns an `FSWatche
 
 The `FSWatcher` type has a single method:
 
-- `close(): void` — stops watching and releases all resources.
+- `close(): void`, stops watching and releases all resources.
 
 <SignatureBlock>watch(path: string): FSWatcher throws FsError</SignatureBlock>
 

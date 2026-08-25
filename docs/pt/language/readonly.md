@@ -1,6 +1,6 @@
 ---
 title: Readonly
-description: As seis formas de readonly — propriedades de interface, posição de tipo, parâmetros, Readonly<T>, as const e readonly const.
+description: As seis formas de readonly, propriedades de interface, posição de tipo, parâmetros, Readonly<T>, as const e readonly const.
 ---
 
 # Readonly
@@ -96,15 +96,23 @@ Um `readonly const` global cujo inicializador é uma tabela literal não custa n
 
 A palavra-chave vem antes de `const`, e a ordem é verificada.
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/readonly-const-order.md -->
+:::
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/readonly-const-order-diagnostic.md -->
+:::
 
 A anotação é obrigatória, porque não há mais nada a que o qualificador possa se prender.
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/readonly-const-annotation.md -->
+:::
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/readonly-const-annotation-diagnostic.md -->
+:::
 
 `readonly` qualifica apenas `const`. Um `let` pode ser reatribuído, então um `let` readonly prometeria algo que a linha seguinte poderia tirar, e é rejeitado.
 
@@ -114,4 +122,4 @@ Os dois são fáceis de confundir porque um binding `const` já é profundamente
 
 `const` é uma propriedade do *binding*: impede que aquele nome seja reatribuído e impede escritas através daquele nome. Não diz nada sobre o tipo, então passar o valor para uma função que recebe um parâmetro mutável é permitido.
 
-`readonly` é uma propriedade do *tipo*: viaja com o valor para parâmetros, tipos de retorno, campos e outros bindings. É isso que o torna utilizável numa assinatura, e é isso que diferencia um `readonly const` de um `const` comum — a proteção sobrevive à entrega do valor.
+`readonly` é uma propriedade do *tipo*: viaja com o valor para parâmetros, tipos de retorno, campos e outros bindings. É isso que o torna utilizável numa assinatura, e é isso que diferencia um `readonly const` de um `const` comum, a proteção sobrevive à entrega do valor.

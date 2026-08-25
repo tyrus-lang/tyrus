@@ -5,7 +5,7 @@ description: Worker threads, configuration precedence, and what happens to pendi
 
 # Runtime
 
-Every task a program spawns runs on a shared asynchronous runtime. Nothing has to be started or configured for it to work: the runtime starts the first time a program awaits something, sizes itself to the machine, and stops when the program ends. This page covers the two things a project can decide about it — how much of the machine it may use, and what its ending means for work still in flight.
+Every task a program spawns runs on a shared asynchronous runtime. Nothing has to be started or configured for it to work: the runtime starts the first time a program awaits something, sizes itself to the machine, and stops when the program ends. This page covers the two things a project can decide about it, how much of the machine it may use, and what its ending means for work still in flight.
 
 ## Worker Threads
 
@@ -22,12 +22,12 @@ The `TYRUS_WORKER_THREADS` environment variable overrides that value at startup:
 Precedence is `TYRUS_WORKER_THREADS`, then `runtime.workerThreads`, then one worker per logical CPU. The environment variable wins so a deployment can fit a program to the machine it actually landed on without rebuilding it.
 
 ::: tip
-A value well above the number of logical CPUs the runtime detects is honoured, but reported on stderr. Oversubscribing a machine is occasionally deliberate, so this is a warning about a likely mistake rather than a limit the runtime enforces. A value that is not a positive integer is ignored the same way — with a warning, never fatally.
+A value well above the number of logical CPUs the runtime detects is honoured, but reported on stderr. Oversubscribing a machine is occasionally deliberate, so this is a warning about a likely mistake rather than a limit the runtime enforces. A value that is not a positive integer is ignored the same way, with a warning, never fatally.
 :::
 
 ## Shutdown
 
-A program's asynchronous lifetime is `main`'s. When `main` settles, the runtime stops and every task still pending is cancelled rather than awaited — there is no detached task that outlives the program.
+A program's asynchronous lifetime is `main`'s. When `main` settles, the runtime stops and every task still pending is cancelled rather than awaited, there is no detached task that outlives the program.
 
 <!-- @include: ../../.fragments/modules/tasks/runtime/abandoned-task.md -->
 
@@ -40,7 +40,7 @@ The way to keep a task alive is to wait for it before returning:
 <!-- @include: ../../.fragments/modules/tasks/runtime/joined-task.md -->
 
 ::: tip
-The report is opt-in rather than a default warning, because a correct program can end with pending tasks by design: [`race`](./race.md) and [`timeout`](./timeout.md) cancel the tasks they did not pick. Turn it on when a task seems not to have run at all — that is almost always a forgotten `join`. Like every runtime report it goes to stderr, so `stdout` stays exactly what the program printed.
+The report is opt-in rather than a default warning, because a correct program can end with pending tasks by design: [`race`](./race.md) and [`timeout`](./timeout.md) cancel the tasks they did not pick. Turn it on when a task seems not to have run at all, that is almost always a forgotten `join`. Like every runtime report it goes to stderr, so `stdout` stays exactly what the program printed.
 :::
 
 ## Loops That Never Yield

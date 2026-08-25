@@ -37,7 +37,7 @@ A compiled binary has no interpreter in front of it, so the user's first argumen
 
 ## Process Information
 
-`process.pid` and `process.ppid` are the current process's own PID and its parent's PID, both `u32`. `process.cwd()` returns the current working directory as a `string`. `process.uptime()` returns how many milliseconds the process has been running, as a `u64`. `process.memoryUsage()` returns a `MemoryInfo` with the process's resident set size in bytes (`rss: u64`) — tyrus compiles to native code and allocates through the libc allocator directly, so there is no separate managed heap to report the way Node does on V8. `process.cpuUsage()` returns a `CpuUsage` with cumulative user/system CPU time in microseconds since the process started (`user: u64`, `system: u64`), matching Node's real `process.cpuUsage()` rather than an instantaneous percentage; on non-Unix targets it returns `{ user: 0, system: 0 }`.
+`process.pid` and `process.ppid` are the current process's own PID and its parent's PID, both `u32`. `process.cwd()` returns the current working directory as a `string`. `process.uptime()` returns how many milliseconds the process has been running, as a `u64`. `process.memoryUsage()` returns a `MemoryInfo` with the process's resident set size in bytes (`rss: u64`), tyrus compiles to native code and allocates through the libc allocator directly, so there is no separate managed heap to report the way Node does on V8. `process.cpuUsage()` returns a `CpuUsage` with cumulative user/system CPU time in microseconds since the process started (`user: u64`, `system: u64`), matching Node's real `process.cpuUsage()` rather than an instantaneous percentage; on non-Unix targets it returns `{ user: 0, system: 0 }`.
 
 <!-- @include: ../.fragments/docs/environment/process-info.md -->
 
@@ -47,7 +47,7 @@ A compiled binary has no interpreter in front of it, so the user's first argumen
 
 Common diagnostics include `env-missing-type`, `env-missing-value`, `env-unknown-type`, `env-undefined-reference`, `env-cyclic-reference`, `env-export-raw-decorator`, `env-index-access`, `env-syntax`, `env-duplicate-variable`, `env-value-invalid`, `env-undeclared-variable`, `env-not-configured`, `env-invalid-process-use`, and `env-file-missing`.
 
-A `.env` diagnostic never prints the value it rejects. It names the variable and the rule that failed, and its code frame shows the value as `<redacted>` — not a mask of the same width, which would still publish how many characters the secret has. A failing build writes its diagnostics straight into a CI log, and the code frame prints the line it points at, so a careful message alone would not be enough.
+A `.env` diagnostic never prints the value it rejects. It names the variable and the rule that failed, and its code frame shows the value as `<redacted>`, not a mask of the same width, which would still publish how many characters the secret has. A failing build writes its diagnostics straight into a CI log, and the code frame prints the line it points at, so a careful message alone would not be enough.
 
 ## Runtime Resolution
 
@@ -55,7 +55,7 @@ Runtime values resolve in this order: the real process environment wins, and the
 
 ## Reserved Variables
 
-`TYRUS_WORKER_THREADS` is read by the runtime itself, not by your program. It sets how many worker threads the asynchronous runtime may use, and overrides `runtime.workerThreads` from `tyrus.json` — a deployment can shrink a program to the machine it landed on without rebuilding it. When neither is set, the runtime uses one worker per logical CPU.
+`TYRUS_WORKER_THREADS` is read by the runtime itself, not by your program. It sets how many worker threads the asynchronous runtime may use, and overrides `runtime.workerThreads` from `tyrus.json`, a deployment can shrink a program to the machine it landed on without rebuilding it. When neither is set, the runtime uses one worker per logical CPU.
 
 A value that is not a positive integer is ignored with a warning on stderr rather than being fatal, and a count well above the detected number of logical CPUs is honoured but also reported, since oversubscribing the machine is occasionally deliberate.
 
@@ -67,4 +67,4 @@ Set `security.envSealed` to `true` to encrypt the env source into `target/.env.s
 
 ## .env.example
 
-Tyrus automatically maintains a safe `<envFile>.example` mirror next to the env file. Whenever you add, remove, or rename a variable in `.env`, Tyrus mirrors the change in `.env.example` — keeping order and decorators while clearing values after `=`. This file is intended to be committed so the team knows which variables are required without exposing their values.
+Tyrus automatically maintains a safe `<envFile>.example` mirror next to the env file. Whenever you add, remove, or rename a variable in `.env`, Tyrus mirrors the change in `.env.example`, keeping order and decorators while clearing values after `=`. This file is intended to be committed so the team knows which variables are required without exposing their values.

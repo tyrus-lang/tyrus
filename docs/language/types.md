@@ -152,7 +152,7 @@ Use angle brackets to supply type arguments to named type constructors. `Array<T
 | Form | Arguments | Meaning |
 | --- | --- | --- |
 | `Array<T>` | one | A mutable or immutable sequence of `T`; equivalent to `T[]`. |
-| `Tuple<T, ...>` | zero or more | A fixed-length sequence with one type per position; equivalent to `[T, ...]`. |
+| <code style="white-space: nowrap">Tuple&lt;T, ...&gt;</code> | <span style="white-space: nowrap">zero or more</span> | A fixed-length sequence with one type per position; equivalent to `[T, ...]`. |
 | `Optional<T>` | one | A value that may be absent; equivalent to `T?`. |
 | `Range<T>` | one | A numeric range produced by `a..b` or `a..=b`. |
 | `Set<T>` | one | A collection of unique values of `T`. |
@@ -181,4 +181,3 @@ Parentheses group a type, so an array of function type can be written inline ins
 <!-- @include: ../.fragments/language/types/parenthesized-types.md -->
 
 What tells a group from a parameter list is the arrow, and it is only readable after the closing parenthesis: `(n: i32) => i32` is a function type, `(i32)[]` is an array of `i32`. A group holds one type, unnamed and without `...`; anything else is a parameter list and still needs its arrow.
-

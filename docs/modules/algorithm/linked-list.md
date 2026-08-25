@@ -30,7 +30,7 @@ The type parameter `T` determines the element type. `T` can be a scalar value ty
 | `isEmpty` | `() => boolean` | `boolean` | Whether the list has no elements |
 | `clear` | `() => void` | `void` | Remove all elements |
 
-`popFront`, `popBack`, `front`, and `back` return `T?` — call with a presence check or default value.
+`popFront`, `popBack`, `front`, and `back` return `T?`, call with a presence check or default value.
 
 ## Complexity
 

@@ -19,7 +19,7 @@ description: "Randomized treap from tyrus:algorithm."
 
 | Method | Signature | Returns | Description |
 |--------|-----------|---------|-------------|
-| `insert` | `(T) => void` | — | Add an element; duplicates are ignored |
+| `insert` | `(T) => void` | `void` | Add an element; duplicates are ignored |
 | `contains` | `(T) => boolean` | `boolean` | Whether the element is in the tree |
 | `len` | `() => usize` | `usize` | Number of elements |
 | `isEmpty` | `() => boolean` | `boolean` | Whether the tree is empty |

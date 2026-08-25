@@ -11,7 +11,7 @@ Tyrus uses TypeScript-style object syntax, but named interfaces and object alias
 
 <!-- @include: ../.fragments/language/objects/interfaces.md -->
 
-`readonly` prevents field reassignment. Optional fields read as `T?` and must be handled with narrowing or `??`. Object literals are checked for missing, extra and incorrectly typed fields. Object spread creates immutable updates with the same interface layout as the source object. When a field's value is a local variable with the same name, write the name once — `{ active }` is shorthand for `{ active: active }`, and mixes freely with explicit `key: value` fields and with a spread update.
+`readonly` prevents field reassignment. Optional fields read as `T?` and must be handled with narrowing or `??`. Object literals are checked for missing, extra and incorrectly typed fields. Object spread creates immutable updates with the same interface layout as the source object. When a field's value is a local variable with the same name, write the name once, `{ active }` is shorthand for `{ active: active }`, and mixes freely with explicit `key: value` fields and with a spread update.
 
 ## Behavior Interfaces with `at`
 
@@ -25,11 +25,11 @@ The receiver of `at` may be a named interface or a primitive type. The same memb
 
 ## Property access by name
 
-A field is read and written with the dot form, and with a string literal in brackets — the two are the same access: the key is written in the source, so it names a field the compiler knows, and both compile to the same fixed offset.
+A field is read and written with the dot form, and with a string literal in brackets, the two are the same access: the key is written in the source, so it names a field the compiler knows, and both compile to the same fixed offset.
 
 <!-- @include: ../.fragments/language/objects/literal-property-access.md -->
 
-Only a literal qualifies. `person[key]`, where `key` is a variable, is a compile error (`E0608`): an interface has a fixed set of fields and no run-time lookup to fall back on. A literal that names no field is `E0609`, reported with the name. For keys decided at run time, use `Record<string, T>`, which is a real hash map — `lookup["a"]` there is a lookup that can miss, so it yields `T?`.
+Only a literal qualifies. `person[key]`, where `key` is a variable, is a compile error (`E0608`): an interface has a fixed set of fields and no run-time lookup to fall back on. A literal that names no field is `E0609`, reported with the name. For keys decided at run time, use `Record<string, T>`, which is a real hash map, `lookup["a"]` there is a lookup that can miss, so it yields `T?`.
 
 ## Field assignment
 
@@ -41,7 +41,7 @@ In-place assignment requires a mutable binding: a `const` binding is deeply immu
 
 ## Interface Inheritance
 
-An interface can `extend` one or more other interfaces to inherit their fields. The child interface requires every inherited field plus its own, so a value of the child type must provide all of them. Inheritance only merges fields — it does not make the child assignable to the parent (see the nominal layout below).
+An interface can `extend` one or more other interfaces to inherit their fields. The child interface requires every inherited field plus its own, so a value of the child type must provide all of them. Inheritance only merges fields, it does not make the child assignable to the parent (see the nominal layout below).
 
 <!-- @include: ../.fragments/language/objects/interface-inheritance.md -->
 
@@ -51,7 +51,7 @@ Unlike TypeScript, tyrus does not treat every matching object shape as interchan
 
 <!-- @include: ../.fragments/language/objects/nominal-native-layout.md -->
 
-To hold values of several shapes in one collection, use a tagged union with a literal discriminant field and `match` instead of a shared base interface — it keeps every variant's fields and stays exhaustive:
+To hold values of several shapes in one collection, use a tagged union with a literal discriminant field and `match` instead of a shared base interface, it keeps every variant's fields and stays exhaustive:
 
 <!-- @include: ../.fragments/language/objects/tagged-union-narrowing.md -->
 
@@ -84,7 +84,7 @@ For object shapes, `type` and `interface` are equivalent in native layout. A `ty
 
 #### `Partial<T>`
 
-Makes every field optional — the caller can provide any subset.
+Makes every field optional, the caller can provide any subset.
 
 <SignatureBlock>Partial&lt;T&gt; = { [K in keyof T]?: T[K] }</SignatureBlock>
 
@@ -96,7 +96,7 @@ Makes every field optional — the caller can provide any subset.
 
 #### `Required<T>`
 
-Turns every optional field into a mandatory one — all fields must be provided.
+Turns every optional field into a mandatory one, all fields must be provided.
 
 <SignatureBlock>Required&lt;T&gt; = { [K in keyof T]-?: T[K] }</SignatureBlock>
 
@@ -104,7 +104,7 @@ Turns every optional field into a mandatory one — all fields must be provided.
 
 #### `Readonly<T>`
 
-Prevents field reassignment — the entire object becomes deeply immutable. It is one of six places the keyword appears; the [Readonly](/language/readonly) page covers them all.
+Prevents field reassignment, the entire object becomes deeply immutable. It is one of six places the keyword appears; the [Readonly](/language/readonly) page covers them all.
 
 <SignatureBlock>Readonly&lt;T&gt; = { readonly [K in keyof T]: Readonly&lt;T[K]&gt; }</SignatureBlock>
 
@@ -114,7 +114,7 @@ Prevents field reassignment — the entire object becomes deeply immutable. It i
 
 #### `Pick<T, K>`
 
-Selects a subset of fields by key — the result has only the listed keys.
+Selects a subset of fields by key, the result has only the listed keys.
 
 <SignatureBlock>Pick&lt;T, K extends keyof T&gt; = { [P in K]: T[P] }</SignatureBlock>
 
@@ -122,7 +122,7 @@ Selects a subset of fields by key — the result has only the listed keys.
 
 #### `Omit<T, K>`
 
-Removes a subset of fields by key — the result has everything except the listed keys.
+Removes a subset of fields by key, the result has everything except the listed keys.
 
 <SignatureBlock>Omit&lt;T, K extends keyof T&gt; = { [P in Exclude&lt;keyof T, K&gt;]: T[P] }</SignatureBlock>
 
@@ -140,7 +140,7 @@ Extracts the keys of a type as a string literal union.
 
 #### `Record<K, T>`
 
-Creates an object type with key type `K` and value type `T` — every key must be present.
+Creates an object type with key type `K` and value type `T`, every key must be present.
 
 <SignatureBlock>Record&lt;K extends string, T&gt; = { [P in K]: T }</SignatureBlock>
 
@@ -150,7 +150,7 @@ Creates an object type with key type `K` and value type `T` — every key must b
 
 #### `ReturnType<T>`
 
-Infers the return type of a function type — extracts what the function produces.
+Infers the return type of a function type, extracts what the function produces.
 
 <SignatureBlock>ReturnType&lt;T extends (...args: any) =&gt; any&gt; = T's return type</SignatureBlock>
 
@@ -158,7 +158,7 @@ Infers the return type of a function type — extracts what the function produce
 
 #### `Parameters<T>`
 
-Infers the parameter types of a function type as a tuple — extracts what the function expects.
+Infers the parameter types of a function type as a tuple, extracts what the function expects.
 
 <SignatureBlock>Parameters&lt;T extends (...args: any) =&gt; any&gt; = T's parameter tuple</SignatureBlock>
 
@@ -168,7 +168,7 @@ Infers the parameter types of a function type as a tuple — extracts what the f
 
 #### `Exclude<T, U>`
 
-Removes members of `U` from `T` — keeps everything in `T` that is not in `U`.
+Removes members of `U` from `T`, keeps everything in `T` that is not in `U`.
 
 <SignatureBlock>Exclude&lt;T, U&gt; = T extends U ? never : T</SignatureBlock>
 
@@ -176,7 +176,7 @@ Removes members of `U` from `T` — keeps everything in `T` that is not in `U`.
 
 #### `Extract<T, U>`
 
-Keeps only members of `T` that also belong to `U` — computes the intersection.
+Keeps only members of `T` that also belong to `U`, computes the intersection.
 
 <SignatureBlock>Extract&lt;T, U&gt; = T extends U ? T : never</SignatureBlock>
 
@@ -196,7 +196,7 @@ A conditional type resolves to `X` when `T` satisfies the constraint `U`, and to
 
 #### `infer R`
 
-Binds a type variable inside the constraint of a conditional — when the constraint holds, the inferred type becomes the true branch.
+Binds a type variable inside the constraint of a conditional, when the constraint holds, the inferred type becomes the true branch.
 
 <SignatureBlock>T extends (arg: i32) =&gt; infer R ? R : never</SignatureBlock>
 

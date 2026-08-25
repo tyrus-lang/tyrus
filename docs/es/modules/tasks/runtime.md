@@ -5,7 +5,7 @@ description: Hilos de trabajo, precedencia de configuración y qué pasa con las
 
 # Runtime
 
-Toda tarea que un programa lanza corre sobre un runtime asíncrono compartido. Nada tiene que iniciarse ni configurarse para que funcione: el runtime arranca la primera vez que el programa espera algo, se dimensiona a la máquina y se detiene cuando el programa termina. Esta página cubre las dos cosas que un proyecto puede decidir sobre él — cuánto de la máquina puede usar y qué significa su final para el trabajo todavía en vuelo.
+Toda tarea que un programa lanza corre sobre un runtime asíncrono compartido. Nada tiene que iniciarse ni configurarse para que funcione: el runtime arranca la primera vez que el programa espera algo, se dimensiona a la máquina y se detiene cuando el programa termina. Esta página cubre las dos cosas que un proyecto puede decidir sobre él, cuánto de la máquina puede usar y qué significa su final para el trabajo todavía en vuelo.
 
 ## Hilos de Trabajo
 
@@ -22,12 +22,12 @@ La variable de entorno `TYRUS_WORKER_THREADS` sobrescribe ese valor al iniciar:
 La precedencia es `TYRUS_WORKER_THREADS`, luego `runtime.workerThreads`, luego un worker por CPU lógica. La variable de entorno gana para que un deploy pueda ajustar el programa a la máquina en la que realmente aterrizó sin recompilarlo.
 
 ::: tip
-Un valor muy por encima del número de CPUs lógicas que el runtime detecta se respeta, pero se reporta en stderr. Sobrecargar una máquina es ocasionalmente deliberado, así que esto es una advertencia sobre un probable error, y no un límite que el runtime impone. Un valor que no sea un entero positivo se ignora igual — con una advertencia, nunca de forma fatal.
+Un valor muy por encima del número de CPUs lógicas que el runtime detecta se respeta, pero se reporta en stderr. Sobrecargar una máquina es ocasionalmente deliberado, así que esto es una advertencia sobre un probable error, y no un límite que el runtime impone. Un valor que no sea un entero positivo se ignora igual, con una advertencia, nunca de forma fatal.
 :::
 
 ## Shutdown
 
-El tiempo de vida asíncrono de un programa es el de `main`. Cuando `main` se resuelve, el runtime se detiene y toda tarea aún pendiente se cancela en lugar de esperarse — no existe tarea desprendida que sobreviva al programa.
+El tiempo de vida asíncrono de un programa es el de `main`. Cuando `main` se resuelve, el runtime se detiene y toda tarea aún pendiente se cancela en lugar de esperarse, no existe tarea desprendida que sobreviva al programa.
 
 <!-- @include: ../../../.fragments/modules/tasks/runtime/abandoned-task.md -->
 
@@ -40,7 +40,7 @@ La forma de mantener una tarea viva es esperarla antes de retornar:
 <!-- @include: ../../../.fragments/modules/tasks/runtime/joined-task.md -->
 
 ::: tip
-El reporte es opt-in en vez de una advertencia predeterminada, porque un programa correcto puede terminar con tareas pendientes a propósito: [`race`](./race.md) y [`timeout`](./timeout.md) cancelan las tareas que no eligieron. Actívalo cuando una tarea parezca no haber corrido nada — eso es casi siempre un `join` olvidado. Como todo reporte de runtime, va a stderr, así que `stdout` sigue siendo exactamente lo que el programa imprimió.
+El reporte es opt-in en vez de una advertencia predeterminada, porque un programa correcto puede terminar con tareas pendientes a propósito: [`race`](./race.md) y [`timeout`](./timeout.md) cancelan las tareas que no eligieron. Actívalo cuando una tarea parezca no haber corrido nada, eso es casi siempre un `join` olvidado. Como todo reporte de runtime, va a stderr, así que `stdout` sigue siendo exactamente lo que el programa imprimió.
 :::
 
 ## Loops Que Nunca Ceden

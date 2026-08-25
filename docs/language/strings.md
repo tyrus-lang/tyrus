@@ -27,7 +27,7 @@ Use template literals for interpolation and multiline text.
 
 <!-- @include: ../.fragments/language/strings/template-literals.md -->
 
-An interpolation may carry a format specifier after `:` — `.Nf` fixes a float to exactly `N` decimal places, and `0Nd` zero-pads an integer to a total width of `N` characters. `.Nf` requires a float value and `0Nd` requires an integer value; a mismatch is a compile error (`E0717`) naming the required kind.
+An interpolation may carry a format specifier after `:`, `.Nf` fixes a float to exactly `N` decimal places, and `0Nd` zero-pads an integer to a total width of `N` characters. `.Nf` requires a float value and `0Nd` requires an integer value; a mismatch is a compile error (`E0717`) naming the required kind.
 
 A union-typed value may be interpolated too. Which variant it holds is a run-time fact, so the rendering is chosen at run time and matches what `console.log` would print for that variant.
 
@@ -35,7 +35,7 @@ A union-typed value may be interpolated too. Which variant it holds is a run-tim
 
 String literals can participate in literal unions and tagged unions.
 
-A literal union is an ordinary value: compare it with any of its variants (`status === "active"`), branch on it with a `match` that needs no `_` when it covers every variant, build one with a ternary, collect them in an array, and call on it anything a `string` accepts — every variant of a string-literal union is a `string`. The comparison is a single byte check rather than a text comparison, because such a union is represented by which variant it holds and nothing else.
+A literal union is an ordinary value: compare it with any of its variants (`status === "active"`), branch on it with a `match` that needs no `_` when it covers every variant, build one with a ternary, collect them in an array, and call on it anything a `string` accepts, every variant of a string-literal union is a `string`. The comparison is a single byte check rather than a text comparison, because such a union is represented by which variant it holds and nothing else.
 
 <!-- @include: ../.fragments/language/strings/literal-string-types.md -->
 
@@ -45,11 +45,11 @@ Use literal strings for small closed text domains. Use `enum` when the domain ne
 
 ## Grapheme clusters
 
-`chars()` gives Unicode scalar values; `graphemes()` gives what a reader calls characters. They differ wherever one visible character is written with several scalar values — an emoji built from a zero-width joiner sequence, or a letter followed by a combining accent.
+`chars()` gives Unicode scalar values; `graphemes()` gives what a reader calls characters. They differ wherever one visible character is written with several scalar values, an emoji built from a zero-width joiner sequence, or a letter followed by a combining accent.
 
 <!-- @include: ../.fragments/language/strings/graphemes.md -->
 
-Indexing, slicing and `length` count scalar values, not clusters: that is the unit every position in the string API is measured in, and it is what makes `text.charAt(text.length - 1)` the last one. `graphemes()` is the answer to the display question — how many characters a reader sees, and where a cursor would stop — and it returns `string[]`, because a cluster can hold more than one scalar value.
+Indexing, slicing and `length` count scalar values, not clusters: that is the unit every position in the string API is measured in, and it is what makes `text.charAt(text.length - 1)` the last one. `graphemes()` is the answer to the display question, how many characters a reader sees, and where a cursor would stop, and it returns `string[]`, because a cluster can hold more than one scalar value.
 
 ## String Properties
 
@@ -57,9 +57,9 @@ Indexing, slicing and `length` count scalar values, not clusters: that is the un
 
 <!-- @include: ../.fragments/language/strings/length.md -->
 
-`length` is read from the value, not counted: a `string` carries its character count alongside its text, so asking for it costs the same whether the string holds three characters or three million. U+0000 is an ordinary character in a `string` — the text is delimited by its recorded length, not by a terminator — so `"a\u{0}b".length` is `3` and the whole of it survives comparison, interpolation and printing.
+`length` is read from the value, not counted: a `string` carries its character count alongside its text, so asking for it costs the same whether the string holds three characters or three million. U+0000 is an ordinary character in a `string`, the text is delimited by its recorded length, not by a terminator, so `"a\u{0}b".length` is `3` and the whole of it survives comparison, interpolation and printing.
 
-`length` counts characters — Unicode scalar values — never the underlying UTF-8 bytes, so it agrees with `@chars()` on any text. Every position in the string API is measured in that same unit: `@charAt()`, `@charCodeAt()`, `@slice()`, `@substring()`, `@indexOf()`, `@lastIndexOf()`, `@padStart()` and `@padEnd()` all count characters, which is what makes `text.charAt(text.length - 1)` the last character of any string, accented or not.
+`length` counts characters, Unicode scalar values, never the underlying UTF-8 bytes, so it agrees with `@chars()` on any text. Every position in the string API is measured in that same unit: `@charAt()`, `@charCodeAt()`, `@slice()`, `@substring()`, `@indexOf()`, `@lastIndexOf()`, `@padStart()` and `@padEnd()` all count characters, which is what makes `text.charAt(text.length - 1)` the last character of any string, accented or not.
 
 ## Methods
 
@@ -239,9 +239,9 @@ Pads the end of the string with a filler string to reach a target length.
 
 Concatenates the string with one or more strings.
 
-Keeping a `string` beyond the value it was read from — pushing it into an array, capturing it in a closure, storing it in a field — no longer copies the text. The two share one buffer and each holds a reference to it, which is sound precisely because a `string` is immutable: two readers of one buffer can never disagree.
+Keeping a `string` beyond the value it was read from, pushing it into an array, capturing it in a closure, storing it in a field, no longer copies the text. The two share one buffer and each holds a reference to it, which is sound precisely because a `string` is immutable: two readers of one buffer can never disagree.
 
-A chain of `+` costs one allocation, not one per operator: `a + b + c + d` measures every operand first — each `string` carries its own length, so measuring reads nothing — and then fills a single buffer.
+A chain of `+` costs one allocation, not one per operator: `a + b + c + d` measures every operand first, each `string` carries its own length, so measuring reads nothing, and then fills a single buffer.
 
 <SignatureBlock>@concat(...strings: string[]): string</SignatureBlock>
 
@@ -285,7 +285,7 @@ Iterates over the characters of the string.
 
 #### `graphemes()`
 
-Iterates over the string's grapheme clusters — the characters a reader perceives, where one cluster may hold several scalar values.
+Iterates over the string's grapheme clusters, the characters a reader perceives, where one cluster may hold several scalar values.
 
 <SignatureBlock>graphemes(): string[]</SignatureBlock>
 

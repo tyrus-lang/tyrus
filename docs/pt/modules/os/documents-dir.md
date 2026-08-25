@@ -13,5 +13,5 @@ description: Leia o diretório de documentos do usuário através do módulo nat
 
 <!-- @include: ../../../.fragments/modules/os/usage-documents-dir.md -->
 ::: tip Ausência é um resultado válido
-Um sistema headless (servidor, container, CI) comumente não tem diretório de documentos nenhum — isso é um resultado normal, não uma falha.
+Um sistema headless (servidor, container, CI) comumente não tem diretório de documentos nenhum, isso é um resultado normal, não uma falha.
 :::

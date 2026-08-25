@@ -5,7 +5,7 @@ description: Cross-platform operating system identification backed by the tyrus 
 
 # tyrus:os
 
-`tyrus:os` exposes cross-platform information about the operating system the compiled binary is running on: platform, architecture, hostname, kernel release, locale, the line-ending constant, the active user, and standard directories. It is read-only and purely informational — process-level information (`pid`, `cwd()`, `memoryUsage()`, etc.) lives on the built-in `process` global instead, documented in [Environment Variables](../../docs/environment.md#process-information).
+`tyrus:os` exposes cross-platform information about the operating system the compiled binary is running on: platform, architecture, hostname, kernel release, locale, the line-ending constant, the active user, and standard directories. It is read-only and purely informational, process-level information (`pid`, `cwd()`, `memoryUsage()`, etc.) lives on the built-in `process` global instead, documented in [Environment Variables](../../docs/environment.md#process-information).
 
 ## Imports
 
@@ -63,7 +63,7 @@ description: Cross-platform operating system identification backed by the tyrus 
 | [`preventSleep`](./prevent-sleep.md) | `() => void throws OsError` | Inhibit automatic system/display sleep. |
 | [`allowSleep`](./allow-sleep.md) | `() => void throws OsError` | Reverse `preventSleep`. |
 
-`isScreenLocked`/`isSessionLocked` are best effort and Linux-only for now — `false` on other platforms, or when the underlying service cannot be reached.
+`isScreenLocked`/`isSessionLocked` are best effort and Linux-only for now, `false` on other platforms, or when the underlying service cannot be reached.
 
 ## Fonts and Accessibility
 
@@ -81,7 +81,7 @@ description: Cross-platform operating system identification backed by the tyrus 
 See [Interfaces and Enums](./types.md) for the shape of `OsPlatform`, `OsArch`, `SystemCapability`, `UserInfo`, `CpuInfo`, `BatteryInfo`, `FontInfo`, and `Color`.
 
 ::: tip Unresolved values never abort the program
-`hostname()`, `release()`, `systemName()`, `userName()`, and every directory function fall back to `"unknown"` or an empty string if the operating system does not report a value. `locale()` and `language()` fall back to `"und"` — the standard "undetermined locale" subtag. `whoami()`, `desktopDir()`, `documentsDir()`, `battery()`, and `cpuTemp()` return an optional type because absence is a normal outcome (a headless system, an account with no real name set, a desktop with no battery, a container with no thermal sensor) — none of these functions can fail the program the way a filesystem error does. The one exception is `cpuTemp`'s `unit` argument: `"celsius"`/`"fahrenheit"` are the only valid values, and anything else aborts the program.
+`hostname()`, `release()`, `systemName()`, `userName()`, and every directory function fall back to `"unknown"` or an empty string if the operating system does not report a value. `locale()` and `language()` fall back to `"und"`, the standard "undetermined locale" subtag. `whoami()`, `desktopDir()`, `documentsDir()`, `battery()`, and `cpuTemp()` return an optional type because absence is a normal outcome (a headless system, an account with no real name set, a desktop with no battery, a container with no thermal sensor), none of these functions can fail the program the way a filesystem error does. The one exception is `cpuTemp`'s `unit` argument: `"celsius"`/`"fahrenheit"` are the only valid values, and anything else aborts the program.
 :::
 
 ## Example

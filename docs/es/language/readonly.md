@@ -1,6 +1,6 @@
 ---
 title: Readonly
-description: Las seis formas de readonly — propiedades de interfaz, posición de tipo, parámetros, Readonly<T>, as const y readonly const.
+description: Las seis formas de readonly, propiedades de interfaz, posición de tipo, parámetros, Readonly<T>, as const y readonly const.
 ---
 
 # Readonly
@@ -96,15 +96,23 @@ Un `readonly const` global cuyo inicializador es una tabla literal no cuesta nad
 
 La palabra clave va antes de `const`, y el orden se verifica.
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/readonly-const-order.md -->
+:::
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/readonly-const-order-diagnostic.md -->
+:::
 
 La anotación es obligatoria, porque no hay nada más a lo que el calificador pueda sujetarse.
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/readonly-const-annotation.md -->
+:::
 
+::: danger error
 <!-- @include: ../../.fragments/language/readonly/readonly-const-annotation-diagnostic.md -->
+:::
 
 `readonly` califica solo a `const`. Un `let` puede reasignarse, así que un `let` readonly prometería algo que la línea siguiente podría quitar, y se rechaza.
 
@@ -114,4 +122,4 @@ Los dos se confunden fácilmente porque un binding `const` ya es profundamente i
 
 `const` es una propiedad del *binding*: impide que ese nombre se reasigne e impide escrituras a través de ese nombre. No dice nada sobre el tipo, así que pasar el valor a una función que recibe un parámetro mutable está permitido.
 
-`readonly` es una propiedad del *tipo*: viaja con el valor a parámetros, tipos de retorno, campos y otros bindings. Eso es lo que lo hace utilizable en una firma, y lo que diferencia un `readonly const` de un `const` común — la protección sobrevive a la entrega del valor.
+`readonly` es una propiedad del *tipo*: viaja con el valor a parámetros, tipos de retorno, campos y otros bindings. Eso es lo que lo hace utilizable en una firma, y lo que diferencia un `readonly const` de un `const` común, la protección sobrevive a la entrega del valor.

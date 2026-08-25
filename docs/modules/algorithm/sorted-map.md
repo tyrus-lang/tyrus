@@ -19,7 +19,7 @@ description: "Ordered key-value map from tyrus:algorithm."
 
 | Method | Signature | Returns | Description |
 |--------|-----------|---------|-------------|
-| `set` | `(K, V) => void` | — | Insert or replace the entry for `key` |
+| `set` | `(K, V) => void` | `void` | Insert or replace the entry for `key` |
 | `get` | `(K) => V?` | `V?` | Value for `key`, or no value when absent |
 | `has` | `(K) => boolean` | `boolean` | Whether `key` is present |
 | `delete` | `(K) => boolean` | `boolean` | Remove the entry for `key`; returns `true` when it was present |
@@ -27,7 +27,7 @@ description: "Ordered key-value map from tyrus:algorithm."
 | `max` | `() => K?` | `K?` | Largest key, or no value when empty |
 | `len` | `() => usize` | `usize` | Number of entries |
 | `isEmpty` | `() => boolean` | `boolean` | Whether the map is empty |
-| `clear` | `() => void` | — | Remove all entries |
+| `clear` | `() => void` | `void` | Remove all entries |
 
 ## Complexity
 

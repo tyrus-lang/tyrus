@@ -31,12 +31,12 @@ Abra [playground.tyruslang.org](https://playground.tyruslang.org) em qualquer na
 
 ## O que roda no sandbox
 
-O playground executa seu programa no navegador, então tudo que depende de um sistema operacional por trás não funciona ali. O restante funciona — a linguagem em si, a biblioteca padrão e as partes do runtime que são computação pura.
+O playground executa seu programa no navegador, então tudo que depende de um sistema operacional por trás não funciona ali. O restante funciona, a linguagem em si, a biblioteca padrão e as partes do runtime que são computação pura.
 
 Disponível: strings e expressões regulares, arrays e seus métodos funcionais, `Map` e `Set`, `decimal`, JSON, matemática, validadores e `tyrus:temporal`, incluindo conversão de fuso horário.
 
 ::: warning `tyrus:cli`, `tyrus:crypto`, `tyrus:fs`, `tyrus:http`, `tyrus:net`, `tyrus:os` e `tyrus:tasks` não rodam no playground
-Cada um desses precisa de acesso real ao sistema operacional que o sandbox do navegador não tem — um pool de threads para o paralelismo de `tyrus:tasks`, o sistema de arquivos para `tyrus:fs`, sockets para `tyrus:net`/`tyrus:http`, e assim por diante. Importar qualquer um deles é recusado na compilação do programa, com o módulo nomeado (`module `tyrus:tasks` is not available in a sandboxed build`, por exemplo). O namespace ambiente `process` não tem import a recusar, então se declara indisponível quando o programa o acessa. Rode exemplos que usem qualquer um desses localmente com `tyrus run`.
+Cada um desses precisa de acesso real ao sistema operacional que o sandbox do navegador não tem, um pool de threads para o paralelismo de `tyrus:tasks`, o sistema de arquivos para `tyrus:fs`, sockets para `tyrus:net`/`tyrus:http`, e assim por diante. Importar qualquer um deles é recusado na compilação do programa, com o módulo nomeado (`module `tyrus:tasks` is not available in a sandboxed build`, por exemplo). O namespace ambiente `process` não tem import a recusar, então se declara indisponível quando o programa o acessa. Rode exemplos que usem qualquer um desses localmente com `tyrus run`.
 :::
 
 Acessar uma API ambiente que o sandbox não fornece não derruba o programa em silêncio. Dependendo da API, ela lança um erro capturável cujo `code` segue o formato `ERR_<MÓDULO>_UNAVAILABLE`, ou interrompe o programa com uma mensagem nomeando o que foi acessado. Nos dois casos o motivo aparece no painel de saída.
@@ -54,7 +54,7 @@ tyrus runtime error: `pid` is not available in the playground sandbox, which run
 ::: warning `async`/`await` não roda no playground
 Código assíncrono compila, mas não há o que o conduza: o sandbox não tem executor de tarefas, e `main()` roda até o fim de forma síncrona. Um programa que usa `await` não vai produzir o resultado esperado. Rode localmente com `tyrus run`.
 
-Isto é uma propriedade do sandbox, não uma lacuna da linguagem — código assíncrono funciona normalmente fora do playground.
+Isto é uma propriedade do sandbox, não uma lacuna da linguagem, código assíncrono funciona normalmente fora do playground.
 :::
 
 ## Limitações

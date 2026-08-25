@@ -18,6 +18,7 @@
 
 - Todo conteúdo do repositório deve ser escrito em inglês: código, identificadores, comentários, mensagens, diagnósticos, documentação, exemplos, fixtures, testes e saída de scripts.
 - As únicas exceções são `ROADMAP.md`, este `AGENTS.md`, os arquivos de planejamento em `../tyrus-roadmaps`, os arquivos Markdown localizados em português brasileiro e espanhol dentro de `docs/pt` e `docs/es`, e textos localizados na configuração i18n do VitePress em `docs/.vitepress`.
+- É proibido introduzir o caractere Unicode U+2014 em qualquer arquivo do Tyrus. Use pontuação comum, dois-pontos, parênteses ou uma frase separada conforme o contexto. Esta regra vale para código, comentários, mensagens, diagnósticos, documentação, exemplos, testes e arquivos de configuração.
 - Não introduza textos de interface ou demonstração em português fora dessas exceções e não introduza textos em espanhol fora dessas exceções.
 
 ## Direção da linguagem
@@ -109,6 +110,7 @@
 - Regra que dá sentido ao ponto acima: **todo texto traduzível de um componente entra por prop ou slot a partir do `.md`, nunca embutido no `.vue`.** Texto embutido no componente é intraduzível e faz o mesmo idioma aparecer nos três locales. `ExampleLinkCard` é o precedente: título e descrição chegam por slot.
 - Containers: `::: info`, `::: tip`, `::: warning`, `::: danger` e `::: details`, fechados com `:::`. Aceitam título logo após o tipo, como `::: danger ALERT` ou `::: tip Prefira mensagens customizadas`.
 - Realce dentro de bloco de código: sufixo de linha na cerca (`` ```tyrus{4} ``) para destacar a linha 4, e marcadores de comentário no final da linha: `// [!code error]`, `// [!code warning]`, `// [!code focus]`, `// [!code --]` e `// [!code ++]` (os dois últimos renderizam um diff).
+- Todo bloco de código de erro em `docs/` deve ser envolvido por um container `danger` com o título fixo `error`, sem código de diagnóstico no título. A forma obrigatória é `::: danger error` na abertura e `:::` no fechamento, por exemplo: `::: danger error`, seguido pelo código Tyrus e depois por `:::`. Quando o conteúdo for compartilhado entre locales, coloque o bloco em `.fragments/` e inclua-o dentro do container. O container deve envolver todo o código de erro, e não apenas a linha que contém o marcador `// [!code error]`.
 - `<Badge type="tip|info|warning|danger" text="..." />` para status inline.
 - Um container, badge, realce ou marcador usado em um locale deve ser replicado nos outros dois, como qualquer outro conteúdo — só a prosa dentro dele muda de idioma. Um container a mais em um locale quebra a paridade do `docs:check`.
 - `// [!code error]` não é apenas visual: ele tem papel semântico nas regras acima, marcando o bloco que ilustra um erro de propósito e que por isso não precisa compilar.

@@ -5,7 +5,7 @@ description: "Heavy-light decomposition of trees from tyrus:algorithm."
 
 # heavyLightDecomposition
 
-`heavyLightDecomposition(adj: usize[][], root: usize): Hld` builds a heavy-light decomposition over the undirected tree described by the adjacency list `adj`, where `adj[v]` holds the neighbors of vertex `v` and `root` anchors every query. The returned `Hld` is an owned handle of `tyrus:algorithm`; it exposes `queryPath(u, v)`, which returns the contiguous `[l, r]` ranges (in `position` order) whose union covers the tree path `u → v` in O(log n) — ready to feed a segment tree for path queries.
+`heavyLightDecomposition(adj: usize[][], root: usize): Hld` builds a heavy-light decomposition over the undirected tree described by the adjacency list `adj`, where `adj[v]` holds the neighbors of vertex `v` and `root` anchors every query. The returned `Hld` is an owned handle of `tyrus:algorithm`; it exposes `queryPath(u, v)`, which returns the contiguous `[l, r]` ranges (in `position` order) whose union covers the tree path `u → v` in O(log n), ready to feed a segment tree for path queries.
 
 ## Construction
 
@@ -25,8 +25,8 @@ description: "Heavy-light decomposition of trees from tyrus:algorithm."
 
 | Operation | Time Complexity |
 |-----------|-----------------|
-| construction | O(n) — one DFS plus chain assignment |
-| `queryPath` | O(log n) — at most O(log n) chain ranges |
+| construction | O(n), one DFS plus chain assignment |
+| `queryPath` | O(log n), at most O(log n) chain ranges |
 | `position`, `head` | O(1) |
 | memory | O(n) |
 

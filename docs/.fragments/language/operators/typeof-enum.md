@@ -5,5 +5,5 @@ enum Status: string {
 }
 
 const current: Status = Status.Active;
-const kind: string = typeof current; // "string" — the enum's backing type
+const kind: string = typeof current; // "string", the enum's backing type
 ```

@@ -26,7 +26,7 @@ description: "Estrutura de dados de conjunto ordenado de tyrus:algorithm."
 | `max` | `() => T?` | `T?` | Maior elemento, ou nenhum valor quando vazio |
 | `len` | `() => usize` | `usize` | Número de elementos |
 | `isEmpty` | `() => boolean` | `boolean` | Se o conjunto está vazio |
-| `clear` | `() => void` | — | Remove todos os elementos |
+| `clear` | `() => void` | `void` | Remove todos os elementos |
 
 ## Complexidade
 

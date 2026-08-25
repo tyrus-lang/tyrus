@@ -29,7 +29,7 @@ O parâmetro de tipo `T` determina o tipo do elemento. `T` pode ser um valor esc
 | `isEmpty` | `() => boolean` | `boolean` | Se o deque não tem elementos |
 | `clear` | `() => void` | `void` | Remove todos os elementos |
 
-`popFront`, `popBack`, `peekFront` e `peekBack` retornam `T?` — chame com verificação de presença ou valor padrão.
+`popFront`, `popBack`, `peekFront` e `peekBack` retornam `T?`, chame com verificação de presença ou valor padrão.
 
 O handle nativo é liberado automaticamente quando a variável sai de escopo.
 

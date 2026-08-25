@@ -1,6 +1,6 @@
 ---
 title: Readonly
-description: The six readonly forms — interface properties, type position, parameters, Readonly<T>, as const, and readonly const.
+description: The six readonly forms, interface properties, type position, parameters, Readonly<T>, as const, and readonly const.
 ---
 
 # Readonly
@@ -96,15 +96,23 @@ A global `readonly const` whose initializer is a literal table costs nothing at 
 
 The keyword goes before `const`, and the order is checked.
 
+::: danger error
 <!-- @include: ../.fragments/language/readonly/readonly-const-order.md -->
+:::
 
+::: danger error
 <!-- @include: ../.fragments/language/readonly/readonly-const-order-diagnostic.md -->
+:::
 
-The annotation is required, because there is nothing else for the qualifier to attach to.
+A anotação é obrigatória, porque não há mais nada a que o qualificador possa se prender.
 
+::: danger error
 <!-- @include: ../.fragments/language/readonly/readonly-const-annotation.md -->
+:::
 
+::: danger error
 <!-- @include: ../.fragments/language/readonly/readonly-const-annotation-diagnostic.md -->
+:::
 
 `readonly` qualifies `const` only. A `let` can be rebound, so a readonly `let` would promise something the next line could take away, and it is rejected.
 
@@ -114,4 +122,4 @@ The two are easy to confuse because a `const` binding is already deeply immutabl
 
 `const` is a property of the *binding*: it stops that name from being rebound, and stops writes through that name. It says nothing about the type, so passing the value to a function that takes a mutable parameter is fine.
 
-`readonly` is a property of the *type*: it travels with the value into parameters, return types, fields and other bindings. That is what makes it usable in a signature, and what makes a `readonly const` different from a plain `const` — the protection survives the value being handed on.
+`readonly` is a property of the *type*: it travels with the value into parameters, return types, fields and other bindings. That is what makes it usable in a signature, and what makes a `readonly const` different from a plain `const`, the protection survives the value being handed on.

@@ -29,7 +29,7 @@ Presiona Tab para completar comandos, keywords, tipos primitivos y símbolos def
 
 ### Entrada multilínea
 
-El REPL detecta entrada incompleta con el parser. Cuando una línea termina a mitad de una construcción (por ejemplo un `{`, `[` o `(` sin cierre), el prompt cambia a `.... ` para continuación. Un error de parse real — como un `;` suelto dentro de una llamada sin cerrar — se informa de inmediato, sin esperar a más líneas. Presiona Enter en una línea vacía para evaluar la entrada acumulada.
+El REPL detecta entrada incompleta con el parser. Cuando una línea termina a mitad de una construcción (por ejemplo un `{`, `[` o `(` sin cierre), el prompt cambia a `.... ` para continuación. Un error de parse real, como un `;` suelto dentro de una llamada sin cerrar, se informa de inmediato, sin esperar a más líneas. Presiona Enter en una línea vacía para evaluar la entrada acumulada.
 
 ### Historial de comandos
 
@@ -60,7 +60,7 @@ Todo metacomando comienza con `:`.
 
 El REPL preserva el estado de la sesión entre comandos. Las variables, funciones y alias de tipo definidos durante la sesión permanecen disponibles a medida que ingresas nuevo código.
 
-Las sesiones son archivos `.tyr` guardados en `~/.tyrus/repl/`, uno por sesión guardada, por lo que sobreviven entre invocaciones del REPL y son independientes del directorio actual. `:save <name.tyr>` escribe el buffer de la sesión en `~/.tyrus/repl/<name>.tyr` y exige la extensión `.tyr`; `:restore <name>` recarga una sesión guardada (la extensión es opcional, y una ruta de archivo existente también funciona) y la reproduce tal como se escribió: cada sentencia se repite como una transcripción `tyrus> ` con syntax highlighting y luego se ejecuta, de modo que cada salida del programa aparece justo debajo de la línea que la produjo. Por defecto `:restore` reinicia la sesión antes, de modo que el código restaurado siempre se ejecuta como estaba al momento del `:save`; pasa `--merge` (o `-m`) para mantener el buffer actual y fusionar el código restaurado en él. Con `--merge`, un nombre ya definido en cualquiera de los dos lados aborta el restore con un error antes de que se ejecute nada, dejando la sesión sin cambios — resuelve el conflicto con `:reset` e inténtalo de nuevo. `:delete <name>` elimina una sesión guardada (la extensión también es opcional). `:list` muestra las sesiones guardadas con su cantidad de líneas, tamaño y cuándo se guardaron, de la más reciente a la más antigua. Si una unidad restaurada contiene código inválido, el restore se rechaza y la sesión no se modifica.
+Las sesiones son archivos `.tyr` guardados en `~/.tyrus/repl/`, uno por sesión guardada, por lo que sobreviven entre invocaciones del REPL y son independientes del directorio actual. `:save <name.tyr>` escribe el buffer de la sesión en `~/.tyrus/repl/<name>.tyr` y exige la extensión `.tyr`; `:restore <name>` recarga una sesión guardada (la extensión es opcional, y una ruta de archivo existente también funciona) y la reproduce tal como se escribió: cada sentencia se repite como una transcripción `tyrus> ` con syntax highlighting y luego se ejecuta, de modo que cada salida del programa aparece justo debajo de la línea que la produjo. Por defecto `:restore` reinicia la sesión antes, de modo que el código restaurado siempre se ejecuta como estaba al momento del `:save`; pasa `--merge` (o `-m`) para mantener el buffer actual y fusionar el código restaurado en él. Con `--merge`, un nombre ya definido en cualquiera de los dos lados aborta el restore con un error antes de que se ejecute nada, dejando la sesión sin cambios, resuelve el conflicto con `:reset` e inténtalo de nuevo. `:delete <name>` elimina una sesión guardada (la extensión también es opcional). `:list` muestra las sesiones guardadas con su cantidad de líneas, tamaño y cuándo se guardaron, de la más reciente a la más antigua. Si una unidad restaurada contiene código inválido, el restore se rechaza y la sesión no se modifica.
 
 `:load <file>` reproduce un archivo del proyecto en la sesión actual del mismo modo que `:restore`: cada sentencia se repite como una transcripción `tyrus> ` y luego se ejecuta, en lugar de solo reportar una cantidad de líneas.
 
@@ -90,14 +90,14 @@ type:   (x: i32, y: i32) -> i32
 params: x: i32, y: i32
 
   Sums two numbers.
-  @param x — the first number
-  @param y — the second number
+  @param x, the first number
+  @param y, the second number
   @returns the sum of x and y
 ```
 
 ## Editor externo
 
-El comando `:edit` abre el buffer de la sesión en el editor especificado por `$EDITOR` o `$VISUAL` (predeterminado: `nano`). Después de que el editor salga, el buffer modificado se compila — si hay errores, la sesión revierte al estado anterior.
+El comando `:edit` abre el buffer de la sesión en el editor especificado por `$EDITOR` o `$VISUAL` (predeterminado: `nano`). Después de que el editor salga, el buffer modificado se compila, si hay errores, la sesión revierte al estado anterior.
 
 ## Compilación
 

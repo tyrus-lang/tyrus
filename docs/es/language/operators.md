@@ -23,7 +23,7 @@ tyrus mantiene operadores familiares cuando la semántica puede comprobarse est�
 | Pertenencia | `in` `not in` |
 | Range | `..` `..=` |
 
-`and`, `or` y `not` son equivalentes escritos exactos de `&&`, `||` y `!` — el lexer mapea cada par al mismo token, así que ambas grafías pueden mezclarse libremente en la misma expresión: `active and not suspended or isAdmin` y `active && !suspended || isAdmin` compilan de forma idéntica.
+`and`, `or` y `not` son equivalentes escritos exactos de `&&`, `||` y `!`, el lexer mapea cada par al mismo token, así que ambas grafías pueden mezclarse libremente en la misma expresión: `active and not suspended or isAdmin` y `active && !suspended || isAdmin` compilan de forma idéntica.
 
 ## Comparaciones Encadenadas
 
@@ -31,7 +31,7 @@ Tres o más de `<`, `<=`, `>`, `>=`, `===` encadenados directamente (`a < b < c`
 
 <!-- @include: ../../.fragments/language/operators/chained-comparison.md -->
 
-Cada término en la cadena se evalúa exactamente una vez, incluso cuando participa en dos comparaciones — un término con efecto secundario (una llamada a función) nunca se ejecuta dos veces. La cadena también hace cortocircuito como `&&`: en cuanto una comparación falla, los términos siguientes nunca se evalúan. Dos términos (`a < b`) no se ven afectados por este azúcar y siguen siendo una comparación simple; la cadena solo aplica a partir de tres términos. `!==` nunca encadena — no existe una lectura algebraica para `a != b != c` — así que siempre permanece como una comparación simple de dos términos.
+Cada término en la cadena se evalúa exactamente una vez, incluso cuando participa en dos comparaciones, un término con efecto secundario (una llamada a función) nunca se ejecuta dos veces. La cadena también hace cortocircuito como `&&`: en cuanto una comparación falla, los términos siguientes nunca se evalúan. Dos términos (`a < b`) no se ven afectados por este azúcar y siguen siendo una comparación simple; la cadena solo aplica a partir de tres términos. `!==` nunca encadena, no existe una lectura algebraica para `a != b != c`, así que siempre permanece como una comparación simple de dos términos.
 
 ## Pipeline
 
@@ -67,7 +67,7 @@ Las comparaciones con `typeof` hacen narrowing de valores union en el flujo de c
 
 <!-- @include: ../../.fragments/language/operators/typeof-narrowing.md -->
 
-Esto también funciona con enums — `typeof` retorna la representación subyacente:
+Esto también funciona con enums, `typeof` retorna la representación subyacente:
 
 <!-- @include: ../../.fragments/language/operators/typeof-enum.md -->
 
@@ -103,7 +103,7 @@ El `as` convierte entre números; nunca reinterpreta un valor como un tipo sin r
 <!-- @include: ../../.fragments/language/operators/validation-error-output.md -->
 :::
 
-Esto importa sobre todo donde el tipo lleva validators. Un `User` tiene la garantía de satisfacer `@min(18)`, y es esa garantía la que permite al resto del programa saltarse la comprobación. Una conversión que produjera un `User` sin ejecutar sus validators convertiría la garantía en una mentira, así que se rechaza: construye el `User` — y maneja el `ValidationError` que puede lanzar.
+Esto importa sobre todo donde el tipo lleva validators. Un `User` tiene la garantía de satisfacer `@min(18)`, y es esa garantía la que permite al resto del programa saltarse la comprobación. Una conversión que produjera un `User` sin ejecutar sus validators convertiría la garantía en una mentira, así que se rechaza: construye el `User`, y maneja el `ValidationError` que puede lanzar.
 
 ## Spread y Rest
 
@@ -119,7 +119,7 @@ Los parámetros rest recogen argumentos trailing en un array:
 
 `in` y `not in` comprueban si un valor pertenece a un array, un `Range`, un `Map` o un `Set`, reemplazando llamadas a `.includes()`/`!.includes()` y `.has()`/`!.has()`. `not in` es la forma negada, escrita con la palabra clave `not` en vez de un operador separado.
 
-`a..b` es un `Range` de `a` hasta `b`, excluyendo `b`; `a..=b` incluye `b`. Un range puede anotarse como `Range<T>`, por ejemplo `const ids: Range<i32> = 1..4;`. Un `Range` tiene su propio método `.contains(x)` — `x in a..b` y `(a..b).contains(x)` son la misma comprobación.
+`a..b` es un `Range` de `a` hasta `b`, excluyendo `b`; `a..=b` incluye `b`. Un range puede anotarse como `Range<T>`, por ejemplo `const ids: Range<i32> = 1..4;`. Un `Range` tiene su propio método `.contains(x)`, `x in a..b` y `(a..b).contains(x)` son la misma comprobación.
 
 <!-- @include: ../../.fragments/language/operators/membership-and-ranges.md -->
 

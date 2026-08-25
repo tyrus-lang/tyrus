@@ -29,7 +29,7 @@ Press Tab to complete commands, keywords, primitive types, and symbols defined i
 
 ### Multi-Line Input
 
-The REPL detects incomplete input with the parser. When a line ends mid-construct (for example an unclosed `{`, `[`, or `(`), the prompt changes to `.... ` for continuation. A genuine parse error — such as a stray `;` inside an unclosed call — is reported immediately instead of waiting for more lines. Press Enter on an empty line to evaluate the accumulated input.
+The REPL detects incomplete input with the parser. When a line ends mid-construct (for example an unclosed `{`, `[`, or `(`), the prompt changes to `.... ` for continuation. A genuine parse error, such as a stray `;` inside an unclosed call, is reported immediately instead of waiting for more lines. Press Enter on an empty line to evaluate the accumulated input.
 
 ### Command History
 
@@ -60,7 +60,7 @@ Every meta-command starts with `:`.
 
 The REPL preserves your session state across commands. Variables, functions, and type aliases defined during the session remain available as you enter new code.
 
-Sessions are `.tyr` files stored in `~/.tyrus/repl/`, one per saved session, so they survive across REPL invocations and are independent of the current working directory. `:save <name.tyr>` writes the session buffer to `~/.tyrus/repl/<name>.tyr` and requires the `.tyr` extension; `:restore <name>` reloads a saved session (the extension is optional, and an existing file path also works) and replays it the way it was typed: each statement is echoed as a `tyrus> ` transcript with syntax highlighting and then run, so every program output appears right below the line that produced it. By default `:restore` resets the session first, so the restored code always runs the way it did at `:save` time; pass `--merge` (or `-m`) to keep the current buffer and merge the restored code into it instead. With `--merge`, a name already defined on either side aborts the restore with an error before anything runs, leaving the session unchanged — resolve the conflict with `:reset` and try again. `:delete <name>` removes a saved session (the extension is optional too). `:list` shows the saved sessions with their line count, size, and when they were saved, newest first. If a restored unit contains invalid code, the restore is rejected and the session is left unchanged.
+Sessions are `.tyr` files stored in `~/.tyrus/repl/`, one per saved session, so they survive across REPL invocations and are independent of the current working directory. `:save <name.tyr>` writes the session buffer to `~/.tyrus/repl/<name>.tyr` and requires the `.tyr` extension; `:restore <name>` reloads a saved session (the extension is optional, and an existing file path also works) and replays it the way it was typed: each statement is echoed as a `tyrus> ` transcript with syntax highlighting and then run, so every program output appears right below the line that produced it. By default `:restore` resets the session first, so the restored code always runs the way it did at `:save` time; pass `--merge` (or `-m`) to keep the current buffer and merge the restored code into it instead. With `--merge`, a name already defined on either side aborts the restore with an error before anything runs, leaving the session unchanged, resolve the conflict with `:reset` and try again. `:delete <name>` removes a saved session (the extension is optional too). `:list` shows the saved sessions with their line count, size, and when they were saved, newest first. If a restored unit contains invalid code, the restore is rejected and the session is left unchanged.
 
 `:load <file>` replays a project file into the current session the same way `:restore` does: each statement is echoed as a `tyrus> ` transcript and then run, instead of only reporting a line count.
 
@@ -90,14 +90,14 @@ type:   (x: i32, y: i32) -> i32
 params: x: i32, y: i32
 
   Sums two numbers.
-  @param x — the first number
-  @param y — the second number
+  @param x, the first number
+  @param y, the second number
   @returns the sum of x and y
 ```
 
 ## External Editor
 
-The `:edit` command opens the session buffer in the editor specified by `$EDITOR` or `$VISUAL` (defaults to `nano`). After the editor exits, the modified buffer is compiled — if there are errors, the session reverts to its previous state.
+The `:edit` command opens the session buffer in the editor specified by `$EDITOR` or `$VISUAL` (defaults to `nano`). After the editor exits, the modified buffer is compiled, if there are errors, the session reverts to its previous state.
 
 ## Compilation
 

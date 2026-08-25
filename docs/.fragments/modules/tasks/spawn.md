@@ -12,7 +12,7 @@ async function lookup(host: string): Promise<string[]> {
 }
 
 async function main(): Promise<void> {
-    // Two independent, real network round trips — each one could take
+    // Two independent, real network round trips, each one could take
     // hundreds of milliseconds. Spawning both means the second lookup starts
     // before the first one has replied, instead of waiting its turn.
     const first = spawn(async (): Promise<string[]> => {

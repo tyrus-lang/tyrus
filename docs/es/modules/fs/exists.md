@@ -5,7 +5,7 @@ description: Verifica si una ruta existe mediante el módulo nativo tyrus:fs.
 
 # exists
 
-`exists` verifica si una ruta existe en el sistema de archivos y devuelve un `boolean`. A diferencia de otras funciones de `fs`, `exists` nunca lanza — devuelve `false` para cualquier error (archivo inexistente, permiso denegado, etc).
+`exists` verifica si una ruta existe en el sistema de archivos y devuelve un `boolean`. A diferencia de otras funciones de `fs`, `exists` nunca lanza, devuelve `false` para cualquier error (archivo inexistente, permiso denegado, etc).
 
 <SignatureBlock>exists(path: string): boolean</SignatureBlock>
 

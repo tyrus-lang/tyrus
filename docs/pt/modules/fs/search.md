@@ -13,9 +13,9 @@ Searches for files matching a glob pattern, optionally recursively.
 
 `SearchOptions` is an interface with two optional fields:
 
-- `recursive?: boolean` — when `true`, searches subdirectories recursively.
+- `recursive?: boolean`, when `true`, searches subdirectories recursively.
   Defaults to `false`.
-- `maxResults?: u32` — maximum number of results to return. Defaults to no
+- `maxResults?: u32`, maximum number of results to return. Defaults to no
   limit.
 
 ## Example

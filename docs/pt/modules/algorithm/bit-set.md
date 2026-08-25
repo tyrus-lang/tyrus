@@ -42,15 +42,15 @@ description: "Estrutura de dados de conjunto de bits compacto com operações de
 | `set` | O(1) |
 | `flip` | O(1) |
 | `get` | O(1) |
-| `count` | O(n) — número de palavras de máquina |
-| `isEmpty` | O(n) — número de palavras de máquina |
-| `isSubset` | O(n) — número de palavras de máquina |
-| `isSuperset` | O(n) — número de palavras de máquina |
-| `union` | O(n) — número de palavras de máquina |
-| `intersection` | O(n) — número de palavras de máquina |
-| `difference` | O(n) — número de palavras de máquina |
-| `complement` | O(n) — número de palavras de máquina |
-| `clear` | O(n) — número de palavras de máquina |
+| `count` | O(n), número de palavras de máquina |
+| `isEmpty` | O(n), número de palavras de máquina |
+| `isSubset` | O(n), número de palavras de máquina |
+| `isSuperset` | O(n), número de palavras de máquina |
+| `union` | O(n), número de palavras de máquina |
+| `intersection` | O(n), número de palavras de máquina |
+| `difference` | O(n), número de palavras de máquina |
+| `complement` | O(n), número de palavras de máquina |
+| `clear` | O(n), número de palavras de máquina |
 
 ## Exemplos
 

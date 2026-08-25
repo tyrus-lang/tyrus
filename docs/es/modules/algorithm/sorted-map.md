@@ -19,7 +19,7 @@ description: "Mapa ordenado de clave-valor de tyrus:algorithm."
 
 | Método | Firma | Retorna | Descripción |
 |--------|-------|---------|-------------|
-| `set` | `(K, V) => void` | — | Inserta o reemplaza la entrada para `key` |
+| `set` | `(K, V) => void` | `void` | Inserta o reemplaza la entrada para `key` |
 | `get` | `(K) => V?` | `V?` | Valor para `key`, o ningún valor si está ausente |
 | `has` | `(K) => boolean` | `boolean` | Si `key` está presente |
 | `delete` | `(K) => boolean` | `boolean` | Elimina la entrada para `key`; retorna `true` cuando estaba presente |
@@ -27,7 +27,7 @@ description: "Mapa ordenado de clave-valor de tyrus:algorithm."
 | `max` | `() => K?` | `K?` | Clave más grande, o ningún valor si está vacío |
 | `len` | `() => usize` | `usize` | Número de entradas |
 | `isEmpty` | `() => boolean` | `boolean` | Si el mapa está vacío |
-| `clear` | `() => void` | — | Elimina todas las entradas |
+| `clear` | `() => void` | `void` | Elimina todas las entradas |
 
 ## Complejidad
 

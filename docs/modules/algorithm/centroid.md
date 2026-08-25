@@ -24,7 +24,7 @@ description: "Centroid decomposition of trees from tyrus:algorithm."
 
 | Operation | Time Complexity |
 |-----------|-----------------|
-| construction | O(n) — iterative per-component subtree sizing and centroid search |
+| construction | O(n), iterative per-component subtree sizing and centroid search |
 | `parentOf`, `depth` | O(1) |
 | memory | O(n) |
 
@@ -38,7 +38,7 @@ import { centroidDecomposition } from "tyrus:algorithm";
 const adj: usize[][] = [[1, 2], [0, 3, 4], [0, 5, 6], [1], [1], [2], [2]];
 const ct = centroidDecomposition(adj);
 
-console.log(ct.parentOf(0) ?? 0);  // 0 (no parent — global centroid)
+console.log(ct.parentOf(0) ?? 0);  // 0 (no parent, global centroid)
 console.log(ct.depth(0));  // 0
 console.log(ct.parentOf(3) ?? 0);  // 1
 console.log(ct.depth(3));  // 2
@@ -54,7 +54,7 @@ import { centroidDecomposition } from "tyrus:algorithm";
 const path: usize[][] = [[1], [0, 2], [1, 3], [2, 4], [3, 5], [4]];
 const ct = centroidDecomposition(path);
 
-console.log(ct.parentOf(2) ?? 0);  // 0 (no parent — global centroid)
+console.log(ct.parentOf(2) ?? 0);  // 0 (no parent, global centroid)
 console.log(ct.depth(2));  // 0
 console.log(ct.parentOf(0) ?? 0);  // 1
 console.log(ct.depth(0));  // 2

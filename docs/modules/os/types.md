@@ -1,6 +1,6 @@
 ---
 title: Interfaces and Enums
-description: Native enums and interfaces from tyrus:os — OsPlatform, OsArch, NotifyUrgency, SystemCapability, UserInfo, CpuInfo, BatteryInfo, NetworkInterface, OsError, NotifyOptions, FontInfo, and Color.
+description: Native enums and interfaces from tyrus:os, OsPlatform, OsArch, NotifyUrgency, SystemCapability, UserInfo, CpuInfo, BatteryInfo, NetworkInterface, OsError, NotifyOptions, FontInfo, and Color.
 ---
 
 # Interfaces and Enums
@@ -8,7 +8,7 @@ description: Native enums and interfaces from tyrus:os — OsPlatform, OsArch, N
 `tyrus:os` exports four native enums and eight native interfaces.
 
 ::: tip Interfaces must be imported by name
-Unlike the enums below, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`, `OsError`, `NotifyOptions`, `FontInfo`, and `Color` are not available until the file imports them explicitly — `import { CpuInfo, cpus } from "tyrus:os";`, not just `cpus`. This applies even without writing the type name in an annotation: `const cores = cpus(); cores[0].model` still requires `CpuInfo` to be imported, since resolving `.model` needs its field list.
+Unlike the enums below, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`, `OsError`, `NotifyOptions`, `FontInfo`, and `Color` are not available until the file imports them explicitly, `import { CpuInfo, cpus } from "tyrus:os";`, not just `cpus`. This applies even without writing the type name in an annotation: `const cores = cpus(); cores[0].model` still requires `CpuInfo` to be imported, since resolving `.model` needs its field list.
 :::
 
 ## OsPlatform and OsArch
@@ -44,9 +44,9 @@ Unlike the enums below, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`
 
 | Member | Meaning |
 |--------|---------|
-| `Low` | Low priority — the desktop environment may not show it at all in "do not disturb" mode. |
+| `Low` | Low priority, the desktop environment may not show it at all in "do not disturb" mode. |
 | `Normal` | Default priority. |
-| `Critical` | High priority — some desktop environments keep it on screen until dismissed. |
+| `Critical` | High priority, some desktop environments keep it on screen until dismissed. |
 
 ## SystemCapability
 
@@ -124,7 +124,7 @@ Unlike the enums below, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`
 
 ## OsError
 
-`OsError` is thrown by [`openUrl()`](./open-url.md) and [`trash()`](./trash.md) when the underlying operation fails — a stable, structured `code` alongside a human-readable `message`, the same shape [`HttpError`](../http/http-error.md) uses.
+`OsError` is thrown by [`openUrl()`](./open-url.md) and [`trash()`](./trash.md) when the underlying operation fails, a stable, structured `code` alongside a human-readable `message`, the same shape [`HttpError`](../http/http-error.md) uses.
 
 ### OsError Fields
 
@@ -161,7 +161,7 @@ Unlike the enums below, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`
 
 ## Color
 
-`Color` is [`accessibleColorContrast()`](./accessible-color-contrast.md)'s argument type — built as a plain object literal, the same way [`NotifyOptions`](#notifyoptions) is.
+`Color` is [`accessibleColorContrast()`](./accessible-color-contrast.md)'s argument type, built as a plain object literal, the same way [`NotifyOptions`](#notifyoptions) is.
 
 ### Color Fields
 

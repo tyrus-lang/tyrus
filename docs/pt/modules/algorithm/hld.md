@@ -5,7 +5,7 @@ description: "Decomposição heavy-light de árvores de tyrus:algorithm."
 
 # heavyLightDecomposition
 
-`heavyLightDecomposition(adj: usize[][], root: usize): Hld` constrói uma decomposição heavy-light sobre a árvore não direcionada descrita pela lista de adjacência `adj`, onde `adj[v]` guarda os vizinhos do vértice `v` e `root` ancora cada consulta. A `Hld` retornada é um handle de propriedade do chamador de `tyrus:algorithm`; ela expõe `queryPath(u, v)`, que devolve os intervalos contíguos `[l, r]` (na ordem de `position`) cuja união cobre o caminho `u → v` na árvore em O(log n) — prontos para alimentar um segment tree para consultas de caminho.
+`heavyLightDecomposition(adj: usize[][], root: usize): Hld` constrói uma decomposição heavy-light sobre a árvore não direcionada descrita pela lista de adjacência `adj`, onde `adj[v]` guarda os vizinhos do vértice `v` e `root` ancora cada consulta. A `Hld` retornada é um handle de propriedade do chamador de `tyrus:algorithm`; ela expõe `queryPath(u, v)`, que devolve os intervalos contíguos `[l, r]` (na ordem de `position`) cuja união cobre o caminho `u → v` na árvore em O(log n), prontos para alimentar um segment tree para consultas de caminho.
 
 ## Construção
 
@@ -25,8 +25,8 @@ description: "Decomposição heavy-light de árvores de tyrus:algorithm."
 
 | Operação | Complexidade Temporal |
 |----------|-----------------------|
-| construção | O(n) — uma DFS mais a atribuição de cadeias |
-| `queryPath` | O(log n) — no máximo O(log n) intervalos de cadeia |
+| construção | O(n), uma DFS mais a atribuição de cadeias |
+| `queryPath` | O(log n), no máximo O(log n) intervalos de cadeia |
 | `position`, `head` | O(1) |
 | memória | O(n) |
 

@@ -33,9 +33,9 @@ Os elementos são inteiros indexados a partir de `0` até `n - 1`. O handle nati
 
 | Operação | Complexidade Temporal |
 |----------|-----------------------|
-| `find` | Amortizado O(α(n)) — praticamente constante |
-| `union` | Amortizado O(α(n)) — praticamente constante |
-| `connected` | Amortizado O(α(n)) — praticamente constante |
+| `find` | Amortizado O(α(n)), praticamente constante |
+| `union` | Amortizado O(α(n)), praticamente constante |
+| `connected` | Amortizado O(α(n)), praticamente constante |
 | `setCount` | O(1) |
 
 Onde α é a função inversa de Ackermann, que é efetivamente constante para todas as entradas práticas.

@@ -26,10 +26,10 @@ description: Muestra una notificación nativa del sistema mediante el módulo na
 
 | Miembro | Significado |
 |---------|-------------|
-| `Low` | Prioridad baja — el entorno de escritorio puede no mostrarla en modo "no molestar". |
+| `Low` | Prioridad baja, el entorno de escritorio puede no mostrarla en modo "no molestar". |
 | `Normal` | Prioridad predeterminada. |
-| `Critical` | Prioridad alta — algunos entornos de escritorio la mantienen en pantalla hasta que se descarta. |
+| `Critical` | Prioridad alta, algunos entornos de escritorio la mantienen en pantalla hasta que se descarta. |
 
 ::: tip Sin servidor gráfico, sin notificación
-En una máquina headless (un runner de CI, un contenedor, un servidor sin sesión gráfica), esto es un no-op silencioso en lugar de un error — no hay daemon de notificaciones para mostrar nada.
+En una máquina headless (un runner de CI, un contenedor, un servidor sin sesión gráfica), esto es un no-op silencioso en lugar de un error, no hay daemon de notificaciones para mostrar nada.
 :::

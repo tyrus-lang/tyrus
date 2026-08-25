@@ -13,5 +13,5 @@ description: Read the user's documents directory through the native tyrus:os mod
 
 <!-- @include: ../../.fragments/modules/os/usage-documents-dir.md -->
 ::: tip Absence is a valid outcome
-A headless system (a server, a container, CI) commonly has no documents directory at all — that is a normal result, not a failure.
+A headless system (a server, a container, CI) commonly has no documents directory at all, that is a normal result, not a failure.
 :::

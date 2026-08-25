@@ -26,10 +26,10 @@ description: Show a native desktop notification through the native tyrus:os modu
 
 | Member | Meaning |
 |--------|---------|
-| `Low` | Low priority — the desktop environment may not show it at all in "do not disturb" mode. |
+| `Low` | Low priority, the desktop environment may not show it at all in "do not disturb" mode. |
 | `Normal` | Default priority. |
-| `Critical` | High priority — some desktop environments keep it on screen until dismissed. |
+| `Critical` | High priority, some desktop environments keep it on screen until dismissed. |
 
 ::: tip No display server, no notification
-On a headless machine (a CI runner, a container, a server with no desktop session) this is a silent no-op rather than an error — there is no notification daemon to show anything.
+On a headless machine (a CI runner, a container, a server with no desktop session) this is a silent no-op rather than an error, there is no notification daemon to show anything.
 :::

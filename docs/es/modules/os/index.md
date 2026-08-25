@@ -5,7 +5,7 @@ description: Identificación multiplataforma del sistema operativo respaldada po
 
 # tyrus:os
 
-`tyrus:os` expone información multiplataforma sobre el sistema operativo en el que se ejecuta el binario compilado: plataforma, arquitectura, hostname, versión del kernel, locale, la constante de fin de línea, el usuario activo y directorios estándar. Es de solo lectura y puramente informativo — la información a nivel de proceso (`pid`, `cwd()`, `memoryUsage()`, etc.) vive en el global integrado `process`, documentado en [Variables de Entorno](../../docs/environment.md).
+`tyrus:os` expone información multiplataforma sobre el sistema operativo en el que se ejecuta el binario compilado: plataforma, arquitectura, hostname, versión del kernel, locale, la constante de fin de línea, el usuario activo y directorios estándar. Es de solo lectura y puramente informativo, la información a nivel de proceso (`pid`, `cwd()`, `memoryUsage()`, etc.) vive en el global integrado `process`, documentado en [Variables de Entorno](../../docs/environment.md).
 
 ## Imports
 
@@ -63,7 +63,7 @@ description: Identificación multiplataforma del sistema operativo respaldada po
 | [`preventSleep`](./prevent-sleep.md) | `() => void throws OsError` | Inhibe la suspensión automática del sistema/pantalla. |
 | [`allowSleep`](./allow-sleep.md) | `() => void throws OsError` | Revierte `preventSleep`. |
 
-`isScreenLocked`/`isSessionLocked` son de mejor esfuerzo y, por ahora, solo Linux — `false` en otras plataformas, o cuando el servicio subyacente no se puede alcanzar.
+`isScreenLocked`/`isSessionLocked` son de mejor esfuerzo y, por ahora, solo Linux, `false` en otras plataformas, o cuando el servicio subyacente no se puede alcanzar.
 
 ## Fuentes y Accesibilidad
 
@@ -81,7 +81,7 @@ description: Identificación multiplataforma del sistema operativo respaldada po
 Consulta [Interfaces y Enums](./types.md) para la forma de `OsPlatform`, `OsArch`, `SystemCapability`, `UserInfo`, `CpuInfo`, `BatteryInfo`, `FontInfo`, y `Color`.
 
 ::: tip Los valores no resueltos nunca abortan el programa
-`hostname()`, `release()`, `systemName()`, `userName()`, y cada función de directorio recurren a `"unknown"` o una cadena vacía si el sistema operativo no reporta un valor. `locale()` y `language()` recurren a `"und"` — el subtag estándar de "locale indeterminado". `whoami()`, `desktopDir()`, `documentsDir()`, `battery()`, y `cpuTemp()` devuelven un tipo opcional porque la ausencia es un resultado normal (un sistema headless, una cuenta sin nombre real configurado, un escritorio sin batería, un contenedor sin sensor térmico) — ninguna de estas funciones puede fallar el programa como lo haría un error de filesystem. La única excepción es el argumento `unit` de `cpuTemp`: `"celsius"`/`"fahrenheit"` son los únicos valores válidos, y cualquier otro aborta el programa.
+`hostname()`, `release()`, `systemName()`, `userName()`, y cada función de directorio recurren a `"unknown"` o una cadena vacía si el sistema operativo no reporta un valor. `locale()` y `language()` recurren a `"und"`, el subtag estándar de "locale indeterminado". `whoami()`, `desktopDir()`, `documentsDir()`, `battery()`, y `cpuTemp()` devuelven un tipo opcional porque la ausencia es un resultado normal (un sistema headless, una cuenta sin nombre real configurado, un escritorio sin batería, un contenedor sin sensor térmico), ninguna de estas funciones puede fallar el programa como lo haría un error de filesystem. La única excepción es el argumento `unit` de `cpuTemp`: `"celsius"`/`"fahrenheit"` son los únicos valores válidos, y cualquier otro aborta el programa.
 :::
 
 ## Ejemplo

@@ -13,5 +13,5 @@ description: Lee el directorio de escritorio del usuario mediante el módulo nat
 
 <!-- @include: ../../../.fragments/modules/os/usage-desktop-dir.md -->
 ::: tip La ausencia es un resultado válido
-Un sistema headless (servidor, contenedor, CI) comúnmente no tiene ningún directorio de escritorio — eso es un resultado normal, no un fallo.
+Un sistema headless (servidor, contenedor, CI) comúnmente no tiene ningún directorio de escritorio, eso es un resultado normal, no un fallo.
 :::

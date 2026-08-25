@@ -33,9 +33,9 @@ Los elementos son enteros indexados desde `0` hasta `n - 1`. El handle nativo se
 
 | Operación | Complejidad Temporal |
 |-----------|----------------------|
-| `find` | Amortizado O(α(n)) — prácticamente constante |
-| `union` | Amortizado O(α(n)) — prácticamente constante |
-| `connected` | Amortizado O(α(n)) — prácticamente constante |
+| `find` | Amortizado O(α(n)), prácticamente constante |
+| `union` | Amortizado O(α(n)), prácticamente constante |
+| `connected` | Amortizado O(α(n)), prácticamente constante |
 | `setCount` | O(1) |
 
 Donde α es la función inversa de Ackermann, que es efectivamente constante para todas las entradas prácticas.

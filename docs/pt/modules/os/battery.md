@@ -22,5 +22,5 @@ description: Leia informações de bateria através do módulo nativo tyrus:os.
 | `timeToEmpty` | `u32?` | Segundos até esgotar, ausente a menos que esteja descarregando. |
 
 ::: tip Ausência é um resultado válido
-Desktops e a maioria dos servidores não têm bateria nenhuma — isso é um resultado normal, não uma falha.
+Desktops e a maioria dos servidores não têm bateria nenhuma, isso é um resultado normal, não uma falha.
 :::

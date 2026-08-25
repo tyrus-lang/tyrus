@@ -152,7 +152,7 @@ Usa paréntesis angulares para proporcionar argumentos de tipo a constructores d
 | Forma | Argumentos | Significado |
 | --- | --- | --- |
 | `Array<T>` | uno | Una secuencia mutable o inmutable de `T`; equivale a `T[]`. |
-| `Tuple<T, ...>` | cero o más | Una secuencia de longitud fija con un tipo por posición; equivale a `[T, ...]`. |
+| <code style="white-space: nowrap">Tuple&lt;T, ...&gt;</code> | <span style="white-space: nowrap">cero o más</span> | Una secuencia de longitud fija con un tipo por posición; equivale a `[T, ...]`. |
 | `Optional<T>` | uno | Un valor que puede estar ausente; equivale a `T?`. |
 | `Range<T>` | uno | Un range numérico producido por `a..b` o `a..=b`. |
 | `Set<T>` | uno | Una colección de valores únicos de `T`. |
@@ -181,4 +181,3 @@ Los paréntesis agrupan un tipo, así que un array de tipo función puede escrib
 <!-- @include: ../../.fragments/language/types/parenthesized-types.md -->
 
 Lo que separa un grupo de una lista de parámetros es la flecha, y solo es legible después del paréntesis de cierre: `(n: i32) => i32` es un tipo función, `(i32)[]` es un array de `i32`. Un grupo contiene un solo tipo, sin nombre y sin `...`; cualquier otra cosa es lista de parámetros y sigue exigiendo la flecha.
-

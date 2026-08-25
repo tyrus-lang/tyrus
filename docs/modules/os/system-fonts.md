@@ -12,7 +12,7 @@ description: List the fonts installed on the system through the native tyrus:os 
 
 
 <!-- @include: ../../.fragments/modules/os/usage-system-fonts.md -->
-Returns one `FontInfo` per font face — a family with regular/bold/italic/bold-italic variants contributes one entry per variant, not one per family.
+Returns one `FontInfo` per font face, a family with regular/bold/italic/bold-italic variants contributes one entry per variant, not one per family.
 
 ### FontInfo Fields
 
@@ -23,5 +23,5 @@ Returns one `FontInfo` per font face — a family with regular/bold/italic/bold-
 | `path` | `string` | The font file's path, or an empty string for a font embedded in memory rather than backed by a file. |
 
 ::: tip An empty array is a valid outcome
-A headless machine can plausibly have zero fonts installed — that is not an error condition.
+A headless machine can plausibly have zero fonts installed, that is not an error condition.
 :::

@@ -19,7 +19,7 @@ description: "Árvore AVL autobalanceada de tyrus:algorithm."
 
 | Método | Assinatura | Retorna | Descrição |
 |--------|------------|---------|-----------|
-| `insert` | `(T) => void` | — | Adiciona um elemento; duplicatas são ignoradas |
+| `insert` | `(T) => void` | `void` | Adiciona um elemento; duplicatas são ignoradas |
 | `contains` | `(T) => boolean` | `boolean` | Se o elemento está na árvore |
 | `len` | `() => usize` | `usize` | Número de elementos |
 | `isEmpty` | `() => boolean` | `boolean` | Se a árvore está vazia |

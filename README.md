@@ -21,10 +21,10 @@ Tyrus bridges the two worlds: write code that looks like TypeScript, get binarie
 | Principle | Detail |
 |-----------|--------|
 | **No tracing garbage collector** | Generated programs use native stack storage, explicit runtime allocation and compiler-inserted cleanup; complete deterministic destruction and freedom from memory leaks are not yet guaranteed |
-| **No `undefined`** | Variables must be initialized before use — the compiler rejects uninitialized reads |
+| **No `undefined`** | Variables must be initialized before use, the compiler rejects uninitialized reads |
 | **No `null` literal** | Optional values are expressed as `T?`/`Optional<T>`; absence comes from `None`, optional fields, optional parameters, and external boundaries |
 | **Move by default** | Non-Copy types are moved on assignment; the original variable becomes invalid |
-| **Copy for primitives** | `i32`, `i64`, `f32`, `f64`, `boolean` are implicitly copied — no move semantics |
+| **Copy for primitives** | `i32`, `i64`, `f32`, `f64`, `boolean` are implicitly copied, no move semantics |
 | **Strict equality** | Uses `===` and `!==` (no implicit coercion) |
 | **Type inference for initializers** | A variable's type is inferred from its initializer (`const n = 42` is `i32`); an explicit annotation is required only when there is no initializer (`let x: i32;`) or the type cannot be inferred |
 
@@ -36,7 +36,7 @@ The commands below are for contributors building the compiler from source. A sup
 
 ### Prerequisites
 
-- Rust toolchain (`cargo`) — https://rustup.rs
+- Rust toolchain (`cargo`), https://rustup.rs
 - LLVM 22 with clang
 
 ```bash
@@ -44,7 +44,7 @@ The commands below are for contributors building the compiler from source. A sup
 sudo apt install llvm-22 llvm-22-dev clang-22 libclang-22-dev
 ```
 
-The build links against LLVM 22 through `llvm-sys`. If LLVM 22 is not on the default path — which is the case for an official release tarball, and for any installation outside the distribution's own — set `LLVM_SYS_221_PREFIX` to your installation prefix (for example `/usr/lib/llvm-22`, or wherever you extracted the tarball). Prefer a local `.cargo/config.toml` over an environment variable (copy `.cargo/config.toml.example` as a starting point): it travels with the checkout and also applies to builds an editor or IDE starts, which do not read an interactive shell's profile.
+The build links against LLVM 22 through `llvm-sys`. If LLVM 22 is not on the default path, which is the case for an official release tarball, and for any installation outside the distribution's own, set `LLVM_SYS_221_PREFIX` to your installation prefix (for example `/usr/lib/llvm-22`, or wherever you extracted the tarball). Prefer a local `.cargo/config.toml` over an environment variable (copy `.cargo/config.toml.example` as a starting point): it travels with the checkout and also applies to builds an editor or IDE starts, which do not read an interactive shell's profile.
 
 The compiler records the `clang` that sits beside the LLVM it was built against and prefers it when linking your program, so the binary is linked by a version that matches the IR the compiler emits. Set `TYRUS_CLANG` to override that choice.
 
@@ -123,32 +123,32 @@ clang ──────────────────── native binary
 
 ### Release link-time optimization
 
-`tyrus build --release` optimizes across the boundary between your program and the runtime: the runtime staticlib carries bitcode, so the linker inlines runtime calls into the generated code and drops what is left unreachable. Development builds are untouched — the whole-program optimization takes the link from a fifth of a second to about eight, which does not belong in an edit-run loop.
+`tyrus build --release` optimizes across the boundary between your program and the runtime: the runtime staticlib carries bitcode, so the linker inlines runtime calls into the generated code and drops what is left unreachable. Development builds are untouched, the whole-program optimization takes the link from a fifth of a second to about eight, which does not belong in an edit-run loop.
 
 Two halves, measured separately because they behave differently:
 
 - **Size** shrinks about 3.3x for a program that uses the runtime, and barely moves for one that hardly touches it. This is dead code that section collection alone cannot reach.
-- **Speed** depends on the shape of the program. A loop making many small runtime calls measured 1.12x faster; one making few heavy calls — filling, sorting and mapping a 400-element array — gained nothing, because its time is spent inside the runtime rather than reaching it.
+- **Speed** depends on the shape of the program. A loop making many small runtime calls measured 1.12x faster; one making few heavy calls, filling, sorting and mapping a 400-element array, gained nothing, because its time is spent inside the runtime rather than reaching it.
 
 This is on whenever the compiler knows an `ld.lld` from the LLVM it was built against, which is the case for a source build. A staticlib built without `-Clinker-plugin-lto` links exactly as before, without the cross-boundary optimization, so nothing breaks if the two are built separately.
 
 ### Runtime build profile
 
-`tyrus build --release` optimizes your program with `-O3` and links a runtime staticlib built with the matching profile. An installed compiler carries one staticlib next to it and always uses that one; in a development checkout of this repository the compiler is `target/debug/tyrus`, so a release build reaches for `target/release/libtyrus_runtime.a` and falls back to the debug one only when it is missing — printing a `note:` on stderr when it does.
+`tyrus build --release` optimizes your program with `-O3` and links a runtime staticlib built with the matching profile. An installed compiler carries one staticlib next to it and always uses that one; in a development checkout of this repository the compiler is `target/debug/tyrus`, so a release build reaches for `target/release/libtyrus_runtime.a` and falls back to the debug one only when it is missing, printing a `note:` on stderr when it does.
 
-`-O3` guesses which branches are taken; a profile knows. `tyrus build --release --pgo-generate` produces an instrumented binary, running it writes profiles into `target/pgo/`, `tyrus pgo-merge` fuses them, and `tyrus build --release --pgo-use` compiles against the result — the optimizer then puts hot blocks together and moves cold ones out of the way. Measured at **1.20x** on a validation loop with five skewed branches and cold error paths, and **1.03x** on a plain arithmetic loop: the gain is layout, so it appears where there are branches to predict rather than arithmetic to do.
+`-O3` guesses which branches are taken; a profile knows. `tyrus build --release --pgo-generate` produces an instrumented binary, running it writes profiles into `target/pgo/`, `tyrus pgo-merge` fuses them, and `tyrus build --release --pgo-use` compiles against the result, the optimizer then puts hot blocks together and moves cold ones out of the way. Measured at **1.20x** on a validation loop with five skewed branches and cold error paths, and **1.03x** on a plain arithmetic loop: the gain is layout, so it appears where there are branches to predict rather than arithmetic to do.
 
-The note is worth acting on before measuring anything: an unoptimized runtime keeps `debug_assert`s and overflow checks, and it is not a small difference. On a loop of 300,000 awaited async calls the same program took **4.63 s against 0.40 s** — about **11.6×** — from that one choice. Run `cargo build --release -p tyrus-runtime` first.
+The note is worth acting on before measuring anything: an unoptimized runtime keeps `debug_assert`s and overflow checks, and it is not a small difference. On a loop of 300,000 awaited async calls the same program took **4.63 s against 0.40 s**, about **11.6×**, from that one choice. Run `cargo build --release -p tyrus-runtime` first.
 
 ### Memory allocator
 
-Every tyrus binary — the compiler itself included — allocates through [mimalloc](https://github.com/microsoft/mimalloc) rather than the system allocator. The dependency carries mimalloc's `override` feature, which is required rather than optional: without it only the runtime's own Rust allocations would be covered, while the raw `malloc` calls the generated LLVM IR makes for `string` and array values would still go to libc. The `#[global_allocator]` is declared once in `crates/tyrus-runtime/src/lib.rs`, and both the compiler and every program it produces link that same staticlib, so neither has to opt in.
+Every tyrus binary, the compiler itself included, allocates through [mimalloc](https://github.com/microsoft/mimalloc) rather than the system allocator. The dependency carries mimalloc's `override` feature, which is required rather than optional: without it only the runtime's own Rust allocations would be covered, while the raw `malloc` calls the generated LLVM IR makes for `string` and array values would still go to libc. The `#[global_allocator]` is declared once in `crates/tyrus-runtime/src/lib.rs`, and both the compiler and every program it produces link that same staticlib, so neither has to opt in.
 
-The gain is real but concentrated in allocation-heavy work. Measured on an HTTP endpoint that concatenates strings in a loop, with `ab -n 20000 -c 50` over three rounds per binary: a small response (~330 bytes, ~20 concatenations per request) showed no significant difference — the allocator is not the bottleneck at that size. A large response (~7.9 KB, ~500 concatenations per request) went from ~12.1k to ~16.8k requests per second, about **39% more throughput**, with tail latency down ~30–37%.
+The gain is real but concentrated in allocation-heavy work. Measured on an HTTP endpoint that concatenates strings in a loop, with `ab -n 20000 -c 50` over three rounds per binary: a small response (~330 bytes, ~20 concatenations per request) showed no significant difference, the allocator is not the bottleneck at that size. A large response (~7.9 KB, ~500 concatenations per request) went from ~12.1k to ~16.8k requests per second, about **39% more throughput**, with tail latency down ~30–37%.
 
 Two consequences worth knowing about:
 
-- **Valgrind cannot see through mimalloc.** It serves allocations from an `mmap` arena memcheck never registers, while `free` still lands on the interposed symbol — every release is reported as an `Invalid free()`, which makes the run blind rather than merely noisy. There is no honest suppression for that, so `crates/tyrus-runtime` carries an additive `system-allocator` feature that skips the `#[global_allocator]` declaration, and `scripts/leak-check` always rebuilds with it. The leak corpus therefore validates ownership logic, not the allocator itself.
+- **Valgrind cannot see through mimalloc.** It serves allocations from an `mmap` arena memcheck never registers, while `free` still lands on the interposed symbol, every release is reported as an `Invalid free()`, which makes the run blind rather than merely noisy. There is no honest suppression for that, so `crates/tyrus-runtime` carries an additive `system-allocator` feature that skips the `#[global_allocator]` declaration, and `scripts/leak-check` always rebuilds with it. The leak corpus therefore validates ownership logic, not the allocator itself.
 - **Only Linux has been measured.** mimalloc's `override` feature has uneven maturity across platforms; macOS and Windows have not been benchmarked or validated here yet.
 
 ---
@@ -184,11 +184,11 @@ The documentation maintenance checklist and review policy live in `docs/tooling/
 
 **File:** `crates/tyrus-core/src/lexer.rs`
 
-**Acronym:** *Lexical Analyzer* — breaks source text into **tokens**, the smallest meaningful units (keywords, identifiers, literals, operators).
+**Acronym:** *Lexical Analyzer*, breaks source text into **tokens**, the smallest meaningful units (keywords, identifiers, literals, operators).
 
 The lexer scans the source string character by character and emits a flat list of typed tokens. Every keyword (`const`, `let`, `if`, `return`, `interface`, `enum`, `readonly`, `unknown`, `never`, …), literal (`42`, `"hello"`, `3.14`, `` `template` ``), operator (`+`, `===`, `??`, `&`, `|`, …), and symbol (`{`, `(`, `;`, …) is converted to a token. Whitespace and comments are discarded.
 
-**Output:** `Vec<Token>` — e.g. `[Const, Ident("x"), Colon, TyI32, Eq, IntLit(42), Semicolon]`
+**Output:** `Vec<Token>`, e.g. `[Const, Ident("x"), Colon, TyI32, Eq, IntLit(42), Semicolon]`
 
 ---
 
@@ -196,7 +196,7 @@ The lexer scans the source string character by character and emits a flat list o
 
 **File:** `crates/tyrus-core/src/parser.rs`
 
-**Acronym:** *Parser* — consumes tokens and builds an **AST** (Abstract Syntax Tree).
+**Acronym:** *Parser*, consumes tokens and builds an **AST** (Abstract Syntax Tree).
 
 A hand-written recursive-descent parser that follows the grammar of the language. It recognizes TypeScript-compatible syntax for interfaces, enums, functions, variables, control flow (`if`, `while`, `for`, `do...while`, `switch`, `match`), operators with correct precedence, destructuring, spread, and generics.
 
@@ -208,7 +208,7 @@ A hand-written recursive-descent parser that follows the grammar of the language
 
 **File:** `crates/tyrus-core/src/ast.rs`
 
-**Acronym:** *Abstract Syntax Tree* — a tree data structure that represents the program's syntactic structure, omitting superficial details like parentheses, semicolons, and whitespace.
+**Acronym:** *Abstract Syntax Tree*, a tree data structure that represents the program's syntactic structure, omitting superficial details like parentheses, semicolons, and whitespace.
 
 The AST is the central data structure of the compiler. Every downstream stage (type checker, borrow checker, codegen, formatter, LSP) walks or transforms it. Key nodes include `Expr` (expressions), `Stmt` (statements), `Item` (top-level declarations), `Type` (type annotations), and `Program` (root).
 
@@ -222,15 +222,15 @@ The AST is the central data structure of the compiler. Every downstream stage (t
 
 The type checker walks the AST and performs semantic analysis:
 
-- **Scope resolution** — maps every identifier to its declaration, handles lexical shadowing and module imports
-- **Type inference** — infers the type of every expression (literals, operators, function calls, field access, array indexing)
-- **Type validation** — checks assignability, operator compatibility, function argument types, return types, and exhaustive return paths
-- **Generic monomorphization** — substitutes concrete types for generic parameters and validates `extends` constraints
-- **Structural typing** — checks object literals against interface declarations field by field, including optional properties, excess-property checks, and immutable object updates
+- **Scope resolution**, maps every identifier to its declaration, handles lexical shadowing and module imports
+- **Type inference**, infers the type of every expression (literals, operators, function calls, field access, array indexing)
+- **Type validation**, checks assignability, operator compatibility, function argument types, return types, and exhaustive return paths
+- **Generic monomorphization**, substitutes concrete types for generic parameters and validates `extends` constraints
+- **Structural typing**, checks object literals against interface declarations field by field, including optional properties, excess-property checks, and immutable object updates
 
 All diagnostics carry stable error codes (e.g. `E0308` for type mismatch, `E0425` for unknown identifier) and precise source ranges. Imported signatures are resolved across module boundaries before code generation.
 
-**Output:** A fully typed AST — every expression node is annotated with its inferred type. Diagnostics are collected in a `Vec<CheckDiagnostic>`.
+**Output:** A fully typed AST, every expression node is annotated with its inferred type. Diagnostics are collected in a `Vec<CheckDiagnostic>`.
 
 ---
 
@@ -243,7 +243,7 @@ Walks the AST and enforces Rust-style ownership and borrowing rules at compile t
 - Each value has exactly **one owner** at any point in the program
 - **Moved values** cannot be used again (the compiler tracks liveness)
 - `const` variables cannot be reassigned or mutably borrowed
-- You may have **N immutable borrows** (`&T`) **OR** **one mutable borrow** (`&mut T`) — never both simultaneously
+- You may have **N immutable borrows** (`&T`) **OR** **one mutable borrow** (`&mut T`), never both simultaneously
 - Variables of type `T?` must be handled before use with `??`, optional chaining, or an explicit unwrap
 - The borrow checker validates function arguments, assignments, return values, and closure captures
 
@@ -251,12 +251,12 @@ Walks the AST and enforces Rust-style ownership and borrowing rules at compile t
 
 Closures use TypeScript arrow-function syntax with no explicit capture annotations. The compiler infers the correct capture strategy from the usage context:
 
-What decides the strategy is whether the closure's value can outlive the function that built it — not whether it was given a name. A closure whose every mention is a call stays inside that function and captures the bindings themselves; one that is returned, passed as an argument, aliased, or stored anywhere may be run after the frame is gone, so it has to carry copies.
+What decides the strategy is whether the closure's value can outlive the function that built it, not whether it was given a name. A closure whose every mention is a call stays inside that function and captures the bindings themselves; one that is returned, passed as an argument, aliased, or stored anywhere may be run after the frame is gone, so it has to carry copies.
 
 | Context | Strategy | Captured binding seen from inside |
 |---------|----------|-----------------------------------|
-| Every mention of the closure is a call (**confined**) | Stack-allocated environment of pointers into the enclosing frame (no `malloc`) | The binding itself — reads see the current value, writes reach the outside, state accumulates across calls |
-| Direct argument to a synchronous array method — `map`, `filter`, `forEach`, `reduce`, … (**non-escaping**) | Same stack-allocated environment | The binding itself; the outer binding stays valid because nothing was moved |
+| Every mention of the closure is a call (**confined**) | Stack-allocated environment of pointers into the enclosing frame (no `malloc`) | The binding itself, reads see the current value, writes reach the outside, state accumulates across calls |
+| Direct argument to a synchronous array method, `map`, `filter`, `forEach`, `reduce`, … (**non-escaping**) | Same stack-allocated environment | The binding itself; the outer binding stays valid because nothing was moved |
 | Returned, passed as an argument, aliased, or stored (**escaping**) | Non-Copy captures are **moved** into a heap-allocated environment (`malloc`) | A copy taken when the closure was built; assigning to it is `E0436`, and the outer binding is invalidated for non-Copy captures |
 
 ```typescript
@@ -269,12 +269,12 @@ function main(): void {
     };
     console.log(bump());   // 1
     console.log(bump());   // 2
-    console.log(counter);  // 2 — the write reached the binding out here
+    console.log(counter);  // 2, the write reached the binding out here
 
     const prefix: string = "item";
     const numbers: i32[] = [1, 2, 3];
 
-    // Non-escaping: prefix is borrowed by stack pointer — not moved.
+    // Non-escaping: prefix is borrowed by stack pointer, not moved.
     numbers.forEach((n: i32): void => { console.log(prefix); });
     console.log(prefix);  // OK: prefix was borrowed, not moved
 }
@@ -292,7 +292,7 @@ function make(): () => i32 {
 
 The same rule is what keeps a task started with `spawn` from sharing mutable state with the code that started it: a spawned closure always escapes, so a write to anything it captured is rejected, and only a `Mutex` or `RwLock` both sides hold can carry state across.
 
-> **Known limitation.** The borrow checker still treats a non-Copy capture as a move even when the closure is confined and code generation borrows it. The outer binding is therefore invalidated in a case where it need not be — stricter than necessary, never unsound.
+> **Known limitation.** The borrow checker still treats a non-Copy capture as a move even when the closure is confined and code generation borrows it. The outer binding is therefore invalidated in a case where it need not be, stricter than necessary, never unsound.
 
 **Output:** Either the AST passes (program is safe to compile) or the borrow checker emits diagnostics with stable error codes.
 
@@ -302,7 +302,7 @@ The same rule is what keeps a task started with `spawn` from sharing mutable sta
 
 **File:** `crates/tyrus-codegen/src/lib.rs`
 
-**Acronym:** *Code Generator* — translates the typed AST into **LLVM IR** (Low Level Virtual Machine Intermediate Representation).
+**Acronym:** *Code Generator*, translates the typed AST into **LLVM IR** (Low Level Virtual Machine Intermediate Representation).
 
 Built on safe Rust bindings to LLVM, the codegen:
 
@@ -311,8 +311,8 @@ Built on safe Rust bindings to LLVM, the codegen:
 - Manages memory allocation (`alloca`), loads and stores for variables
 - Implements ownership/move semantics via LLVM `memcpy`/`memmove`
 - Generates runtime checks (bounds checks for arrays, null checks for `T?` unwraps, overflow checks in debug mode, division-by-zero guards)
-- Monomorphizes generic functions — one LLVM function per concrete type combination
-- Emits closures as typed `{ fn_ptr, env_ptr }` structs with two environment strategies: **heap-allocated** (`malloc`) for closures whose value escapes the function that built them, and **stack-allocated** (`alloca`) for those confined to it — which covers both the common `array.map/filter/forEach` callback and any closure that is only ever called, eliminating the heap allocation and giving the closure the captured bindings themselves rather than copies
+- Monomorphizes generic functions, one LLVM function per concrete type combination
+- Emits closures as typed `{ fn_ptr, env_ptr }` structs with two environment strategies: **heap-allocated** (`malloc`) for closures whose value escapes the function that built them, and **stack-allocated** (`alloca`) for those confined to it, which covers both the common `array.map/filter/forEach` callback and any closure that is only ever called, eliminating the heap allocation and giving the closure the captured bindings themselves rather than copies
 - Accepts parentheses as type grouping, so an array of function type is written inline (`((n: i32) => i32)[]`) instead of only through an alias
 - Calls the native runtime (`tyrus-runtime`) for console I/O, HTTP, and file operations
 
@@ -326,7 +326,7 @@ The LLVM IR is serialized to a `.ll` file and handed to `clang` for optimization
 
 **File:** `crates/tyrus-fmt/src/lib.rs`
 
-**Acronym:** *Formatter* — pretty-prints the AST back to formatted source code.
+**Acronym:** *Formatter*, pretty-prints the AST back to formatted source code.
 
 The formatter parses the source into an AST and then prints every node back with consistent indentation, spacing, line breaks, and semicolons. It is rule-based (not an ML model) and controlled by `tyrus-fmt.json`:
 
@@ -356,9 +356,9 @@ Reads the `tyrus.json` manifest file from the project root. Provides the project
 
 **File:** `crates/tyrus-lsp/src/lib.rs`
 
-**Acronym:** *Language Server Protocol* — a standard protocol (JSON-RPC over stdio) that enables editor features like diagnostics, hover, completion, go-to definition, and inlay hints.
+**Acronym:** *Language Server Protocol*, a standard protocol (JSON-RPC over stdio) that enables editor features like diagnostics, hover, completion, go-to definition, and inlay hints.
 
-The tyrus LSP runs `tyrus lsp` as a subprocess and communicates with the editor (VS Code, Neovim, Emacs, etc.) via stdin/stdout. It reuses the same semantic analysis from `tyrus-core`, re-parsing and re-analyzing the source on each edit. There is no separate LSP-specific type checker — the compiler analysis is the single source of truth.
+The tyrus LSP runs `tyrus lsp` as a subprocess and communicates with the editor (VS Code, Neovim, Emacs, etc.) via stdin/stdout. It reuses the same semantic analysis from `tyrus-core`, re-parsing and re-analyzing the source on each edit. There is no separate LSP-specific type checker, the compiler analysis is the single source of truth.
 
 **Features:** syntax errors, type errors, borrow-check errors, hover with symbol types, go-to-definition (within a file and across modules), completion with function-call snippets and parameter placeholders, inlay hints for callback parameter names, automatic import edits and Quick Fix actions.
 
@@ -370,28 +370,28 @@ The tyrus LSP runs `tyrus lsp` as a subprocess and communicates with the editor 
 
 A static library written in Rust that provides the runtime services the generated code calls into:
 
-- **Console I/O** — `print`, `printRaw`, `console.log`, `console.error`, `console.warn` share the same codegen emission path: a string-literal argument is written straight to a static buffer at compile time (no runtime string concatenation), and every argument is printed through direct `printf`/`dprintf` calls
-- **HTTP routing** — `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, etc.) with native async request handling
-- **File system** — `tyrus:fs` module (`readFile`, `readFileSync`, `writeFile`, `writeFileSync`, `exists`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `stat`, `metadata`, `diskUsage`, `mime`, `chmod`, `chown`, `readlink`, `symlink`, `hardLink`, `canonicalize`, `glob`, `search`, `diff`, `atomicWrite`, `tempDir`, `tempFile`, `watch`) with recoverable `FsError`, async variants, and cross-platform path resolution
-- **Operating system** — `tyrus:os` module: system/user identification (`platform`, `arch`, `EOL`, `hostname`, `userInfo`, standard directories), hardware (`cpus`, `totalMem`, `battery`, `cpuTemp`), networking (`networkInterfaces`), notifications and desktop interaction (`notify`, `openUrl`, `trash`, clipboard), screen/session state and sleep prevention (`isDarkMode`, `terminalSize`, `preventSleep`), fonts and accessibility (`systemFonts`, `accessibleColorContrast`), and capability detection (`hasCapability`)
-- **Networking** — `tyrus:net` module: validated IP and socket addresses, system name resolution with timeouts, asynchronous TCP and UDP sockets with broadcast and TTL options, Linux ICMP `ping` and UDP/ICMP `traceroute`, and capability-gated probe errors for unavailable platforms or denied socket access
-- **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
-- **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
-- **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
-- **Temporal values** — `tyrus:temporal` provides a checked-in IANA `TimeZone` enum, `Instant`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `PlainMonthDay`, `ZonedDateTime`, and `Duration` with native parsing, formatting, comparison, signed calendar arithmetic, field construction, immutable replacement, duration application and subtraction, fixed-length instant arithmetic, zoned conversion, configurable date/time differences, duration rounding with explicit calendar references, nanosecond clock arithmetic, calendar queries, fixed-unit totals, epoch conversion, and typed `TemporalError` failures
-- **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
+- **Console I/O**, `print`, `printRaw`, `console.log`, `console.error`, `console.warn` share the same codegen emission path: a string-literal argument is written straight to a static buffer at compile time (no runtime string concatenation), and every argument is printed through direct `printf`/`dprintf` calls
+- **HTTP routing**, `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, etc.) with native async request handling
+- **File system**, `tyrus:fs` module (`readFile`, `readFileSync`, `writeFile`, `writeFileSync`, `exists`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `stat`, `metadata`, `diskUsage`, `mime`, `chmod`, `chown`, `readlink`, `symlink`, `hardLink`, `canonicalize`, `glob`, `search`, `diff`, `atomicWrite`, `tempDir`, `tempFile`, `watch`) with recoverable `FsError`, async variants, and cross-platform path resolution
+- **Operating system**, `tyrus:os` module: system/user identification (`platform`, `arch`, `EOL`, `hostname`, `userInfo`, standard directories), hardware (`cpus`, `totalMem`, `battery`, `cpuTemp`), networking (`networkInterfaces`), notifications and desktop interaction (`notify`, `openUrl`, `trash`, clipboard), screen/session state and sleep prevention (`isDarkMode`, `terminalSize`, `preventSleep`), fonts and accessibility (`systemFonts`, `accessibleColorContrast`), and capability detection (`hasCapability`)
+- **Networking**, `tyrus:net` module: validated IP and socket addresses, system name resolution with timeouts, asynchronous TCP and UDP sockets with broadcast and TTL options, Linux ICMP `ping` and UDP/ICMP `traceroute`, and capability-gated probe errors for unavailable platforms or denied socket access
+- **Interactive prompts**, `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
+- **Text utilities**, `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
+- **Cryptography**, `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
+- **Temporal values**, `tyrus:temporal` provides a checked-in IANA `TimeZone` enum, `Instant`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `PlainMonthDay`, `ZonedDateTime`, and `Duration` with native parsing, formatting, comparison, signed calendar arithmetic, field construction, immutable replacement, duration application and subtraction, fixed-length instant arithmetic, zoned conversion, configurable date/time differences, duration rounding with explicit calendar references, nanosecond clock arithmetic, calendar queries, fixed-unit totals, epoch conversion, and typed `TemporalError` failures
+- **String operations**, native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
-- **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
-- **Sorting algorithms** — `tyrus:algorithm` exposes `mergeSort`, `quickSort`, `heapSort`, `countingSort`, `radixSort`, `bucketSort`, `timSort`, `insertionSort`, `shellSort`, `selectionSort`, `bubbleSort`, and `shakerSort` for ascending `i32[]` copies; `bubbleSortInfo` returns independent original/sorted `i32[]` snapshots and deterministic comparison, swap, and pass counts through explicitly imported `BubbleSortInfo`
-- **Search and selection algorithms** — `tyrus:algorithm` exposes `quickselect`, `binarySearch`, `interpolationSearch`, and `exponentialSearch` for integer selection and ordered `i32[]` lookup
-- **Search and selection study results** — `binarySearchInfo`, `interpolationSearchInfo`, `exponentialSearchInfo`, and `quickselectInfo` return imported result interfaces with input snapshots and deterministic search, probe, range, partition, comparison, and swap metrics
-- **Graph traversal study results** — `bfsInfo`, `dfsInfo`, and `iddfsInfo` accept adjacency arrays or `Graph` and return explicitly imported `TraversalInfo`/`IddfsInfo` values with visit order, edge, frontier, depth, and iteration metrics
-- **Shortest-path study results** — `dijkstraInfo`, `aStarInfo`, `bellmanFordInfo`, `spfaInfo`, `johnsonInfo`, and `floydWarshallInfo` accept the same array or `Graph` inputs as their direct counterparts and return explicitly imported result interfaces with distances, predecessors, relaxations, queue/heuristic/pass metrics, all-pairs execution counts, and negative-cycle evidence where available
-- **Spanning-tree study results** — `kruskalInfo`, `primInfo`, `boruvkaInfo`, and `steinerTreeInfo` accept weighted arrays or `Graph` and return explicitly imported result interfaces with selected edges, weights, component, examination, union, heap, phase, terminal, and dynamic-programming metrics
-- **Flow study results** — `edmondsKarpInfo`, `dinicInfo`, `pushRelabelInfo`, `minCutInfo`, and `minCostMaxFlowInfo` return explicitly imported snapshots of flow, cuts, partitions, costs, augmentations, and algorithm-specific construction metrics
-- **Eulerian study results** — `fleuryEulerianInfo` and `hierholzerEulerianInfo` accept undirected adjacency arrays or `Graph` and return explicitly imported result interfaces with the optional path, edge counts, circuit status, bridge decisions, and stack metrics
-- **String algorithms** — `tyrus:algorithm` exposes `kmpSearch`, `zAlgorithm`, `rabinKarp`, `boyerMoore`, `ahoCorasick`, and `levenshtein` for substring matching, multi-pattern search, prefix preprocessing, and edit distance
-- **String algorithm study results** — `kmpSearchInfo`, `zAlgorithmInfo`, `rabinKarpInfo`, `boyerMooreInfo`, `ahoCorasickInfo`, `levenshteinInfo`, and `suffixArrayInfo` return explicitly imported result interfaces with input snapshots and deterministic preprocessing, comparison, transition, failure, edit-distance, and suffix-sorting metrics
+- **Array operations**, native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
+- **Sorting algorithms**, `tyrus:algorithm` exposes `mergeSort`, `quickSort`, `heapSort`, `countingSort`, `radixSort`, `bucketSort`, `timSort`, `insertionSort`, `shellSort`, `selectionSort`, `bubbleSort`, and `shakerSort` for ascending `i32[]` copies; `bubbleSortInfo` returns independent original/sorted `i32[]` snapshots and deterministic comparison, swap, and pass counts through explicitly imported `BubbleSortInfo`
+- **Search and selection algorithms**, `tyrus:algorithm` exposes `quickselect`, `binarySearch`, `interpolationSearch`, and `exponentialSearch` for integer selection and ordered `i32[]` lookup
+- **Search and selection study results**, `binarySearchInfo`, `interpolationSearchInfo`, `exponentialSearchInfo`, and `quickselectInfo` return imported result interfaces with input snapshots and deterministic search, probe, range, partition, comparison, and swap metrics
+- **Graph traversal study results**, `bfsInfo`, `dfsInfo`, and `iddfsInfo` accept adjacency arrays or `Graph` and return explicitly imported `TraversalInfo`/`IddfsInfo` values with visit order, edge, frontier, depth, and iteration metrics
+- **Shortest-path study results**, `dijkstraInfo`, `aStarInfo`, `bellmanFordInfo`, `spfaInfo`, `johnsonInfo`, and `floydWarshallInfo` accept the same array or `Graph` inputs as their direct counterparts and return explicitly imported result interfaces with distances, predecessors, relaxations, queue/heuristic/pass metrics, all-pairs execution counts, and negative-cycle evidence where available
+- **Spanning-tree study results**, `kruskalInfo`, `primInfo`, `boruvkaInfo`, and `steinerTreeInfo` accept weighted arrays or `Graph` and return explicitly imported result interfaces with selected edges, weights, component, examination, union, heap, phase, terminal, and dynamic-programming metrics
+- **Flow study results**, `edmondsKarpInfo`, `dinicInfo`, `pushRelabelInfo`, `minCutInfo`, and `minCostMaxFlowInfo` return explicitly imported snapshots of flow, cuts, partitions, costs, augmentations, and algorithm-specific construction metrics
+- **Eulerian study results**, `fleuryEulerianInfo` and `hierholzerEulerianInfo` accept undirected adjacency arrays or `Graph` and return explicitly imported result interfaces with the optional path, edge counts, circuit status, bridge decisions, and stack metrics
+- **String algorithms**, `tyrus:algorithm` exposes `kmpSearch`, `zAlgorithm`, `rabinKarp`, `boyerMoore`, `ahoCorasick`, and `levenshtein` for substring matching, multi-pattern search, prefix preprocessing, and edit distance
+- **String algorithm study results**, `kmpSearchInfo`, `zAlgorithmInfo`, `rabinKarpInfo`, `boyerMooreInfo`, `ahoCorasickInfo`, `levenshteinInfo`, and `suffixArrayInfo` return explicitly imported result interfaces with input snapshots and deterministic preprocessing, comparison, transition, failure, edit-distance, and suffix-sorting metrics
 
 The runtime exposes a C ABI that the generated LLVM code links against at compile time. The runtime is statically linked into the final binary and does not use a tracing garbage collector. Generated code and runtime services currently combine stack allocation, explicit heap allocation and targeted cleanup; deterministic destruction for every resource type and a formal absence-of-leaks guarantee remain pending.
 
@@ -443,7 +443,7 @@ The optional `security.envFile` points at a `.env` file whose variables are stat
 
 ## Environment variables
 
-When `tyrus.json` sets `security.envFile`, the compiler reads that `.env` file and exposes its variables through `process.env` with full static typing — no loader code, and secrets are never embedded in the binary. The compiler and the Language Server share the same analysis, so the editor and the terminal report identical diagnostics.
+When `tyrus.json` sets `security.envFile`, the compiler reads that `.env` file and exposes its variables through `process.env` with full static typing, no loader code, and secrets are never embedded in the binary. The compiler and the Language Server share the same analysis, so the editor and the terminal report identical diagnostics.
 
 ```json
 {
@@ -459,12 +459,12 @@ When `tyrus.json` sets `security.envFile`, the compiler reads that `.env` file a
 The file keeps the standard `KEY=VALUE` format, so it remains readable by other tooling. Parsing rules:
 
 - **Key/value split at the first `=`.** Everything after the first `=` is the value, so secrets may contain further `=` characters (`SECRET=key=with=multiple=equals` is one value).
-- **A value is required.** A bare `KEY` or an empty `KEY=` is an `env-missing-value` error — declaring a type without a value has no meaning. Keep secrets in the (git-ignored) `.env`; the real environment overrides it.
+- **A value is required.** A bare `KEY` or an empty `KEY=` is an `env-missing-value` error, declaring a type without a value has no meaning. Keep secrets in the (git-ignored) `.env`; the real environment overrides it.
 - **Quotes are optional and stripped.** `KEY="value"` and `KEY='value'` both yield `value`. Double quotes process escapes (`\n`, `\t`, `\r`, `\\`, `\"`); single quotes are literal.
 - **`${VAR}` interpolation.** A value may reference another variable in the same file: `URL=http://${HOST}:${PORT}/api`. References always resolve against the file's own values. Single-quoted values are not interpolated. Undefined or cyclic references are errors.
 - **Comments and blank lines** (`# ...`) are ignored.
 - **No inline comments.** A `#` after a value is part of the value.
-- **An `export` prefix is accepted** (`export KEY=value`) for files that are also sourced by a shell. When any variable uses `export`, the whole file is meant to be shell-sourced, so **every** validator decoration must be commented (`# @type(...)`) — a raw decorator anywhere in such a file would break the shell and is an `env-export-raw-decorator` error (with a quick fix that comments them all).
+- **An `export` prefix is accepted** (`export KEY=value`) for files that are also sourced by a shell. When any variable uses `export`, the whole file is meant to be shell-sourced, so **every** validator decoration must be commented (`# @type(...)`), a raw decorator anywhere in such a file would break the shell and is an `env-export-raw-decorator` error (with a quick fix that comments them all).
 
 Each variable is annotated with Validator Decorations: the `.env`-only `@type(T, message?)` plus any of the existing [Validator Decorations](#validator-decorations) (`@min`, `@max`, `@email`, `@regex`, ...) that are compatible with the declared type.
 
@@ -481,7 +481,7 @@ PORT=3000
 SECRET=key=with=multiple=equals
 ```
 
-`@port` accepts registered ports `1024..=49151` — above the privileged range (`< 1024`) and below the ephemeral range (`> 49151`).
+`@port` accepts registered ports `1024..=49151`, above the privileged range (`< 1024`) and below the ephemeral range (`> 49151`).
 
 #### `@type` is required
 
@@ -489,7 +489,7 @@ Every variable must declare a `@type` so the compiler can give it a concrete sta
 
 #### Raw or commented decorators
 
-Decorators may be written raw (`@type(u32)`) or inside a comment (`# @type(u32)`). Both forms are equivalent to tyrus. Use the **commented** form when the same `.env` is also consumed by other services — Docker, `docker-compose`, `dotenv`, and most `.env` loaders reject non-`KEY=VALUE` lines, so the leading `#` keeps the file a valid plain `.env` everywhere while tyrus still reads the decorators.
+Decorators may be written raw (`@type(u32)`) or inside a comment (`# @type(u32)`). Both forms are equivalent to tyrus. Use the **commented** form when the same `.env` is also consumed by other services, Docker, `docker-compose`, `dotenv`, and most `.env` loaders reject non-`KEY=VALUE` lines, so the leading `#` keeps the file a valid plain `.env` everywhere while tyrus still reads the decorators.
 
 ```dotenv
 # @type(u32)
@@ -538,7 +538,7 @@ Values resolve at runtime, so the same binary works across environments without 
 1. The **real process environment** wins.
 2. The **`.env` file** is the fallback.
 
-At startup the runtime validates every declared variable — presence, `@type`, and each validator — before any user code runs. A failure is written to `stderr` and aborts with a non-zero exit status:
+At startup the runtime validates every declared variable, presence, `@type`, and each validator, before any user code runs. A failure is written to `stderr` and aborts with a non-zero exit status:
 
 ```console
 $ PORT=80 my-app
@@ -551,7 +551,7 @@ $ PORT=9999 my-app   # overrides the .env value
 
 The literal values present in the `.env` file are additionally checked at compile time (`env-value-invalid`), so a bad default is caught during the build.
 
-A `.env` diagnostic never prints the value it rejects. It names the variable and the rule that failed, and its code frame shows the value as `<redacted>` — not a mask of the same width, which would still publish how many characters the secret has. A failing build writes its diagnostics straight into a CI log, and the code frame prints the line it points at, so a careful message alone would not be enough.
+A `.env` diagnostic never prints the value it rejects. It names the variable and the rule that failed, and its code frame shows the value as `<redacted>`, not a mask of the same width, which would still publish how many characters the secret has. A failing build writes its diagnostics straight into a CI log, and the code frame prints the line it points at, so a careful message alone would not be enough.
 
 ### Sealed environment files
 
@@ -580,7 +580,7 @@ On build (and in the editor) tyrus keeps a `<envFile>.example` next to the env f
 !.env*.example
 ```
 
-So switching `security.envFile` to another name (e.g. `.env.test`) needs no `.gitignore` change — the file stays ignored and its mirror stays committable.
+So switching `security.envFile` to another name (e.g. `.env.test`) needs no `.gitignore` change, the file stays ignored and its mirror stays committable.
 
 ---
 
@@ -656,7 +656,7 @@ The official VS Code extension lives in `editors/vscode`. It keeps syntax highli
 - hover information with symbol types;
 - go to definition within a file or across imported modules;
 - find all references to a symbol across the whole project;
-- **Rename Symbol** (`F2`) across the project — it updates the definition, every `import` (the imported name, keeping any `as` alias), and every use in a single refactor. Selecting the name and typing over it is a plain text edit that changes only that one spot; use `F2` (or right-click → "Rename Symbol") to propagate the rename to the imports in other files;
+- **Rename Symbol** (`F2`) across the project, it updates the definition, every `import` (the imported name, keeping any `as` alias), and every use in a single refactor. Selecting the name and typing over it is a plain text edit that changes only that one spot; use `F2` (or right-click → "Rename Symbol") to propagate the rename to the imports in other files;
 - signature help with parameter names while filling in a call;
 - completion for local symbols and exported workspace symbols, with function call snippets and Tab-selectable arguments;
 - parameter name Inlay Hints at call sites;
@@ -708,7 +708,7 @@ Compiler and editor updates are intentionally separate. To update both:
 
 For extension development, open `editors/vscode` in VS Code and press `F5`. The `tyrus` executable must be available in `PATH`; alternatively configure `tyrus.server.path` with an absolute path.
 
-**Format on save** — open user settings (`Ctrl+Shift+P` → "Preferences: Open User Settings (JSON)") and add:
+**Format on save**, open user settings (`Ctrl+Shift+P` → "Preferences: Open User Settings (JSON)") and add:
 
 ```json
 "[tyrus]": {
@@ -723,7 +723,7 @@ The Language Server is written in Rust and reuses the compiler analysis. The VS 
 
 ---
 
-## Language Reference — v1
+## Language Reference, v1
 
 ### Primitive types
 
@@ -747,9 +747,9 @@ The Language Server is written in Rust and reuses the compiler analysis. The VS 
 | `boolean` | boolean (`true` / `false`) | ✅ |
 | `char` | a single Unicode character (a code point) | ✅ |
 | `string` | UTF-8 string | ❌ (moved) |
-| `unknown` | top type — accepts all values, requires narrowing to use | — |
-| `never` | bottom type — no value can inhabit this type | ✅ |
-| `void` | no value (function return) | — |
+| `unknown` | top type, accepts all values, requires narrowing to use | ❌ |
+| `never` | bottom type, no value can inhabit this type | ✅ |
+| `void` | no value (function return) | ❌ |
 
 Fixed-width numeric types and `decimal` expose `MIN` and `MAX` constants through type-name property syntax:
 
@@ -796,13 +796,13 @@ const upper: char = letter.toUpperCase();     // 'A'
 const isLetter: boolean = letter.isAlphabetic();
 const code: u32 = letter as u32;              // 65
 const back: char = code as char;              // checked: not every integer is a character
-const maybe: char? = 55296 as char?;          // absent — a surrogate is not a character
+const maybe: char? = 55296 as char?;          // absent, a surrogate is not a character
 const letters: char[] = "héllo".chars();      // 5 characters, not 6 bytes
 ```
 
-The quotes carry no meaning — the annotation is what makes a value a `char` — but `tyrus fmt` writes a `char` with single quotes and a `string` with the configured quote style, so the two read differently at a glance.
+The quotes carry no meaning, the annotation is what makes a value a `char`, but `tyrus fmt` writes a `char` with single quotes and a `string` with the configured quote style, so the two read differently at a glance.
 
-"One Unicode character" means one Unicode scalar value — a single code point — not a grapheme cluster, which is what a reader perceives as one symbol. Some emoji are a single scalar value and fit in a `char`; many are written with several code points and must be a `string`:
+"One Unicode character" means one Unicode scalar value, a single code point, not a grapheme cluster, which is what a reader perceives as one symbol. Some emoji are a single scalar value and fit in a `char`; many are written with several code points and must be a `string`:
 
 | Emoji | Code points | Count | `char` |
 |-------|-------------|-------|--------|
@@ -812,7 +812,7 @@ The quotes carry no meaning — the annotation is what makes a value a `char` �
 | 👍🏽 | thumbs up plus skin-tone modifier | 2 | ❌ |
 | 👨‍👩‍👧‍👦 | family, a ZWJ sequence | 7 | ❌ |
 
-So `const emoji: char = '😀';` is accepted, while a composed emoji such as `'🇧🇷'` fails at compile time — `a char holds exactly one character, but 🇧🇷 has 2` — and the diagnostic points you to `string`.
+So `const emoji: char = '😀';` is accepted, while a composed emoji such as `'🇧🇷'` fails at compile time, `a char holds exactly one character, but 🇧🇷 has 2`, and the diagnostic points you to `string`.
 
 `char` also carries `toLowerCase`, `isDigit`, `isAlphanumeric`, `isWhitespace` and `toString`. The case and classification methods answer with Unicode's rules, not ASCII's, so `'ç'.toUpperCase()` is `'Ç'`. Converting an integer into a `char` is checked: a value that is not a Unicode scalar aborts, and `as char?` yields absence instead.
 
@@ -870,7 +870,7 @@ const status: Status = "active";
 const result: Result = { tag: "ok", data: 1 };
 ```
 
-A bare literal type is **not** allowed as a standalone binding or parameter annotation — `const status: "active" = "active";` is rejected with `E0316`, because it would pin the value to a single constant that it already is. Use the underlying primitive (`string`, `i32`, `boolean`) or a union. Literal types are widened to their underlying primitive for operations (e.g., `42` behaves as `i32` in arithmetic), and are most useful in discriminated unions and flow-based narrowing.
+A bare literal type is **not** allowed as a standalone binding or parameter annotation, `const status: "active" = "active";` is rejected with `E0316`, because it would pin the value to a single constant that it already is. Use the underlying primitive (`string`, `i32`, `boolean`) or a union. Literal types are widened to their underlying primitive for operations (e.g., `42` behaves as `i32` in arithmetic), and are most useful in discriminated unions and flow-based narrowing.
 
 ### Const assertions
 
@@ -906,21 +906,21 @@ export function main(): void {
 }
 ```
 
-The annotation is required — there is nothing else for the qualifier to attach to — and the keyword goes before `const`; `const readonly` is rejected with the order as the fix. `readonly const x: T` and `const x: readonly T` are the same declaration, and the formatter settles on the first spelling, except in a `for` initializer, where the grammar admits only `const` and `let`. A global `readonly const` whose initializer is a literal table is emitted into read-only memory, with no allocation, no element stores and nothing to release.
+The annotation is required, there is nothing else for the qualifier to attach to, and the keyword goes before `const`; `const readonly` is rejected with the order as the fix. `readonly const x: T` and `const x: readonly T` are the same declaration, and the formatter settles on the first spelling, except in a `for` initializer, where the grammar admits only `const` and `let`. A global `readonly const` whose initializer is a literal table is emitted into read-only memory, with no allocation, no element stores and nothing to release.
 
 ### Type assertions
 
-`value as T` is a **conversion**, never a reinterpretation of the bits a value already holds. It is allowed between numbers — infallibly with `as T` (which aborts when the value does not fit) or fallibly with `as T?` (which yields absence instead) — and to read an enum back as the primitive it is represented by (`HttpStatus.Ok as i64`). Asserting a type the value already has is redundant but harmless. Everything else is rejected with `E0605`: a string is not a number, and one interface is not another even when their fields line up, because interfaces are nominal.
+`value as T` is a **conversion**, never a reinterpretation of the bits a value already holds. It is allowed between numbers, infallibly with `as T` (which aborts when the value does not fit) or fallibly with `as T?` (which yields absence instead), and to read an enum back as the primitive it is represented by (`HttpStatus.Ok as i64`). Asserting a type the value already has is redundant but harmless. Everything else is rejected with `E0605`: a string is not a number, and one interface is not another even when their fields line up, because interfaces are nominal.
 
-This is what keeps a validated type honest. A `User` whose `age` is declared `@min(18)` is guaranteed to satisfy that rule, and it is exactly that guarantee that lets the rest of the program skip re-checking it. A conversion into `User` that did not run its validators would make the guarantee false, so it is an error: build the value — and handle the `ValidationError` its construction may throw.
+This is what keeps a validated type honest. A `User` whose `age` is declared `@min(18)` is guaranteed to satisfy that rule, and it is exactly that guarantee that lets the rest of the program skip re-checking it. A conversion into `User` that did not run its validators would make the guarantee false, so it is an error: build the value, and handle the `ValidationError` its construction may throw.
 
 ### Variables
 
 ```typescript
-// immutable — cannot be reassigned or mutably borrowed
+// immutable, cannot be reassigned or mutably borrowed
 const name: string = "tyrus";
 
-// mutable — can be reassigned and mutably borrowed
+// mutable, can be reassigned and mutably borrowed
 let counter: i32 = 0;
 counter = counter + 1;
 counter += 1;
@@ -928,7 +928,7 @@ counter += 1;
 
 ### Reserved keywords
 
-tyrus reserves its language keywords: they cannot be used as an identifier — the name of a `const`/`let` binding, function, parameter, type, interface, enum, import binding, loop variable, or catch binding. Using one as a name is a compile error (`E0003`):
+tyrus reserves its language keywords: they cannot be used as an identifier, the name of a `const`/`let` binding, function, parameter, type, interface, enum, import binding, loop variable, or catch binding. Using one as a name is a compile error (`E0003`):
 
 ```typescript
 const class = 1;
@@ -939,15 +939,15 @@ Three groups are reserved. The first is the keywords already in the language (`c
 
 `abstract`, `asserts`, `await`, `class`, `constructor`, `debugger`, `declare`, `delete`, `get`, `implements`, `infer`, `instanceof`, `intrinsic`, `is`, `keyof`, `module`, `namespace`, `out`, `override`, `package`, `private`, `protected`, `public`, `require`, `satisfies`, `set`, `static`, `super`, `this`, `unique`, `var`, `with`, `yield`.
 
-The third is the set of ambient builtin functions — `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, `assertThrows`, `panic` — always callable without an import, but never given a dedicated token or keyword coloring: they lex as ordinary identifiers and a declaration can never redefine one, so the same call always means the same thing everywhere.
+The third is the set of ambient builtin functions, `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, `assertThrows`, `panic`, always callable without an import, but never given a dedicated token or keyword coloring: they lex as ordinary identifiers and a declaration can never redefine one, so the same call always means the same thing everywhere.
 
 A reserved word is still valid where it names a member rather than a binding: object-literal keys (`{ type: 1 }`) and member access (`config.type`) are accepted.
 
-TypeScript type names that tyrus does not have are **not** reserved and remain ordinary identifiers: `number`, `any`, `object`, `symbol`, `bigint`, and `undefined`. tyrus uses `i32`/`i64`/`f64` and the other sized numeric types, `unknown`, records and interfaces, and `T?` for absence instead — so `number`, for example, is free to use as a name (it is also the `tyrus:cli` numeric prompt).
+TypeScript type names that tyrus does not have are **not** reserved and remain ordinary identifiers: `number`, `any`, `object`, `symbol`, `bigint`, and `undefined`. tyrus uses `i32`/`i64`/`f64` and the other sized numeric types, `unknown`, records and interfaces, and `T?` for absence instead, so `number`, for example, is free to use as a name (it is also the `tyrus:cli` numeric prompt).
 
 ### Type inference
 
-When a `const` or `let` declaration has an initializer, the type annotation is optional for values with an unambiguous named or primitive type. Integer literals infer `i32`, widening to `i64` and then `i128` as needed, float literals infer `f64`, and common initializers take their natural type (`string`, `boolean`, arrays, call results, …). Unsigned integer types are never inferred; literals beyond `i128.MAX` require an explicit unsigned annotation such as `: u128`. Object literals are the exception: because interfaces are nominal, a literal **names the interface it builds** rather than having one guessed from its shape. An unannotated object literal is `E0310`, and the `help:` names every interface whose shape matches, which the editor offers as a Quick Fix. Guessing by shape used to make a file's meaning depend on every interface in the program — declaring a second interface with the same fields anywhere broke a file nobody had touched:
+When a `const` or `let` declaration has an initializer, the type annotation is optional for values with an unambiguous named or primitive type. Integer literals infer `i32`, widening to `i64` and then `i128` as needed, float literals infer `f64`, and common initializers take their natural type (`string`, `boolean`, arrays, call results, …). Unsigned integer types are never inferred; literals beyond `i128.MAX` require an explicit unsigned annotation such as `: u128`. Object literals are the exception: because interfaces are nominal, a literal **names the interface it builds** rather than having one guessed from its shape. An unannotated object literal is `E0310`, and the `help:` names every interface whose shape matches, which the editor offers as a Quick Fix. Guessing by shape used to make a file's meaning depend on every interface in the program, declaring a second interface with the same fields anywhere broke a file nobody had touched:
 
 ```typescript
 const count = 42;          // i32
@@ -966,7 +966,7 @@ interface User {
 const user: User = { id: 1 };  // the interface is named, not guessed
 ```
 
-A `for` counter is the one integer literal that does not simply infer `i32`: it takes its type from the bound in the loop condition, so `for (let i = 0; i < items.length; i++)` gives `i` the `usize` that `length` yields and indexes the array with no annotation at all. The bound decides rather than one type being forced on every counter, because a counter is not always an index — one measured against a signed bound stays `i32`, so `takes(i)` against `takes(n: i32)` and an intermediate `i - 5` remain valid. An explicit annotation still wins over the bound.
+A `for` counter is the one integer literal that does not simply infer `i32`: it takes its type from the bound in the loop condition, so `for (let i = 0; i < items.length; i++)` gives `i` the `usize` that `length` yields and indexes the array with no annotation at all. The bound decides rather than one type being forced on every counter, because a counter is not always an index, one measured against a signed bound stays `i32`, so `takes(i)` against `takes(n: i32)` and an intermediate `i - 5` remain valid. An explicit annotation still wins over the bound.
 
 ```typescript
 const items = [10, 20, 30];
@@ -988,13 +988,13 @@ tyrus strings are UTF-8. Quoted strings support common escapes such as `\n`, `\r
 
 A `string` carries its own byte length and character count, so U+0000 is an ordinary character in one: the text is delimited by that recorded length rather than by a terminator. `"a\u{0}b".length` is `3`, and the whole of it survives comparison, interpolation and printing. `length` is therefore a field read rather than a scan, which is what makes it cost the same on a three-character string and a three-million-character one.
 
-Keeping a `string` beyond the value it was read from — pushing it into an array, capturing it in a closure, storing it in a field — no longer copies the text. The two share one buffer and each holds a reference to it, which is sound precisely because a `string` is immutable: two readers of one buffer can never disagree.
+Keeping a `string` beyond the value it was read from, pushing it into an array, capturing it in a closure, storing it in a field, no longer copies the text. The two share one buffer and each holds a reference to it, which is sound precisely because a `string` is immutable: two readers of one buffer can never disagree.
 
-A chain of `+` costs one allocation, not one per operator: `a + b + c + d` measures every operand first — each `string` carries its own length, so measuring reads nothing — and then fills a single buffer.
+A chain of `+` costs one allocation, not one per operator: `a + b + c + d` measures every operand first, each `string` carries its own length, so measuring reads nothing, and then fills a single buffer.
 
-UTF-8 is the storage format, not the addressing unit: `length` and every string position — `charAt`, `charCodeAt`, `slice`, `substring`, `indexOf`, `lastIndexOf`, `padStart`, `padEnd` — count characters (Unicode scalar values), never bytes. So `"héllo".length` is `5`, `"a🚀b".charAt(1)` is `🚀`, and `text.charAt(text.length - 1)` is the last character of any string.
+UTF-8 is the storage format, not the addressing unit: `length` and every string position, `charAt`, `charCodeAt`, `slice`, `substring`, `indexOf`, `lastIndexOf`, `padStart`, `padEnd`, count characters (Unicode scalar values), never bytes. So `"héllo".length` is `5`, `"a🚀b".charAt(1)` is `🚀`, and `text.charAt(text.length - 1)` is the last character of any string.
 
-`graphemes()` answers the other question: the user-perceived characters, where `"👨‍🚀"` is one cluster and `chars()` sees the three scalar values it is written with. It returns `string[]`, because a cluster can hold more than one scalar value — the addressing unit stays the scalar value, so every position above keeps meaning what it meant.
+`graphemes()` answers the other question: the user-perceived characters, where `"👨‍🚀"` is one cluster and `chars()` sees the three scalar values it is written with. It returns `string[]`, because a cluster can hold more than one scalar value, the addressing unit stays the scalar value, so every position above keeps meaning what it meant.
 
 ```typescript
 const acute: string = "\u00E9";
@@ -1009,7 +1009,7 @@ const message: string = `Hello, ${name}
 welcome to tyrus`;
 ```
 
-An interpolation may carry a format specifier after `:` — `.Nf` fixes a float to exactly `N` decimal places, and `0Nd` zero-pads an integer to a total width of `N` characters:
+An interpolation may carry a format specifier after `:`, `.Nf` fixes a float to exactly `N` decimal places, and `0Nd` zero-pads an integer to a total width of `N` characters:
 
 ```typescript
 const pi: f64 = 3.141592;
@@ -1068,12 +1068,12 @@ console.log(a);        // ERROR: use of moved value `a`
 console.log(b);        // OK
 ```
 
-Primitive (Copy) types are **copied** — no move occurs:
+Primitive (Copy) types are **copied**, no move occurs:
 
 ```typescript
 const x: i32 = 10;
 const y: i32 = x;   // copy
-console.log(x);     // OK — x is still valid
+console.log(x);     // OK, x is still valid
 console.log(y);     // OK
 ```
 
@@ -1086,7 +1086,7 @@ const greet = (name: string): void => {
 
 const name: string = "Ada";
 greet(name);
-console.log(name);  // OK — function calls do not move read-only arguments
+console.log(name);  // OK, function calls do not move read-only arguments
 ```
 
 Use explicit `&T` only when the API itself needs to expose a borrowed reference, for example when returning a reference tied to an input value.
@@ -1096,13 +1096,13 @@ Use explicit `&T` only when the API itself needs to expose a borrowed reference,
 Borrow a value without transferring ownership:
 
 ```typescript
-// Immutable borrow — multiple allowed simultaneously
+// Immutable borrow, multiple allowed simultaneously
 const name: string = "tyrus";
 const r: &string = &name;
-console.log(name); // OK — name still owns the value
-console.log(r); // OK — reading through the borrow
+console.log(name); // OK, name still owns the value
+console.log(r); // OK, reading through the borrow
 
-// Mutable borrow — only one allowed, no other borrows may exist
+// Mutable borrow, only one allowed, no other borrows may exist
 let counter: i32 = 0;
 const m: &mut i32 = &mut counter;
 // console.log(counter); // ERROR: cannot use while mutably borrowed
@@ -1127,7 +1127,7 @@ Reference lifetimes are inferred. A reference cannot outlive the value it points
 
 ```typescript
 const identity = (name: &string): &string => {
-    return name; // OK — returns a reference received from the caller
+    return name; // OK, returns a reference received from the caller
 };
 
 const bad = (): &string => {
@@ -1144,11 +1144,11 @@ Rules enforced at compile time:
 ```
 1. Each value has exactly one owner.
 2. When the owner goes out of scope, the value is freed.
-3. You may have N immutable borrows (&T) OR one mutable borrow (&mut T) — never both.
+3. You may have N immutable borrows (&T) OR one mutable borrow (&mut T), never both.
 4. Borrows cannot outlive the owner.
 ```
 
-Inside an `async` function a borrow may be taken and used like anywhere else, but it may not still be live at an `await`: holding one across a suspension is rejected with "borrow `b` of `a` crosses `await`". That rule is what makes borrows cheap to compile there — the state machine keeps the borrowed bytes in its frame and releases none of them, because the borrow is written and read inside a single resumption and can never outlive the value it points at.
+Inside an `async` function a borrow may be taken and used like anywhere else, but it may not still be live at an `await`: holding one across a suspension is rejected with "borrow `b` of `a` crosses `await`". That rule is what makes borrows cheap to compile there, the state machine keeps the borrowed bytes in its frame and releases none of them, because the borrow is written and read inside a single resumption and can never outlive the value it points at.
 
 ### Nullable types (`T?`)
 
@@ -1203,7 +1203,7 @@ let value: string;
 console.log(value);       // error[E0381]: `value` is used before being assigned a value
 ```
 
-The editor shows a use-before-assignment as a warning while you type; `tyrus build` treats it as an error. A `const` must always be initialized at its declaration (`let` is required for deferred initialization). A bare `let x;` without a type annotation is still rejected — the type is required.
+The editor shows a use-before-assignment as a warning while you type; `tyrus build` treats it as an error. A `const` must always be initialized at its declaration (`let` is required for deferred initialization). A bare `let x;` without a type annotation is still rejected, the type is required.
 
 ### Functions
 
@@ -1304,7 +1304,7 @@ const increment = (mut n: i32): i32 => {
 | Membership | `in` `not in` |
 | Range | `..` `..=` |
 
-`and`, `or`, and `not` are exact written equivalents of `&&`, `||`, and `!` — the lexer maps each pair to the same token, so both spellings can be mixed freely in the same expression: `active and not suspended or isAdmin` and `active && !suspended || isAdmin` compile identically.
+`and`, `or`, and `not` are exact written equivalents of `&&`, `||`, and `!`, the lexer maps each pair to the same token, so both spellings can be mixed freely in the same expression: `active and not suspended or isAdmin` and `active && !suspended || isAdmin` compile identically.
 
 ### Membership and Ranges
 
@@ -1351,11 +1351,11 @@ console.warn("message");    // stderr
 
 All accept `string`, `i32`, `i64`, `f32`, `f64`, or `boolean`.
 
-In a terminal, `console.warn` colors its whole line yellow and `console.error` colors it red — opened before the first argument and reset after the last, so inter-argument spaces stay colored too. The decision to colorize is made once per process from `stderr`'s own terminal detection, respecting `NO_COLOR` (wins if non-empty) and `FORCE_COLOR`, the same precedence [`styleText`](#text-styling-styletext) already documents. `console.log` never colorizes.
+In a terminal, `console.warn` colors its whole line yellow and `console.error` colors it red, opened before the first argument and reset after the last, so inter-argument spaces stay colored too. The decision to colorize is made once per process from `stderr`'s own terminal detection, respecting `NO_COLOR` (wins if non-empty) and `FORCE_COLOR`, the same precedence [`styleText`](#text-styling-styletext) already documents. `console.log` never colorizes.
 
 ### `print`, `printRaw`, `printCR`
 
-`print`, `printRaw`, and `printCR` are ambient global functions — no import needed, just like `assert`. `print(...)` is `console.log(...)`'s sibling: identical space-joined arguments, identical trailing `\n`, identical accepted argument types. `printRaw(...)` is `print(...)` without the trailing `\n`, useful for building output on a single line across several calls (progress indicators, prompts). Because `printRaw` doesn't end in `\n`, tyrus flushes stdout explicitly after it — without a `\n`, the OS's own line buffering never gets a chance to flush it on its own, which would otherwise leave the text sitting in the buffer, invisible, until something else happened to flush it later:
+`print`, `printRaw`, and `printCR` are ambient global functions, no import needed, just like `assert`. `print(...)` is `console.log(...)`'s sibling: identical space-joined arguments, identical trailing `\n`, identical accepted argument types. `printRaw(...)` is `print(...)` without the trailing `\n`, useful for building output on a single line across several calls (progress indicators, prompts). Because `printRaw` doesn't end in `\n`, tyrus flushes stdout explicitly after it, without a `\n`, the OS's own line buffering never gets a chance to flush it on its own, which would otherwise leave the text sitting in the buffer, invisible, until something else happened to flush it later:
 
 ```typescript
 print("Year:", 2026);        // stdout, same as console.log("Year:", 2026)
@@ -1365,20 +1365,20 @@ printRaw(".");
 printRaw(".\n");              // "Loading...\n" on one line, no gaps between calls
 ```
 
-`printCR(...)` is `printRaw(...)` that also erases whatever the previous `printCR` call left on the current line first — `\r` (return to column 0) followed by the ANSI "clear to end of line" escape (`\x1B[K`), then the new text, then the same explicit flush as `printRaw`:
+`printCR(...)` is `printRaw(...)` that also erases whatever the previous `printCR` call left on the current line first, `\r` (return to column 0) followed by the ANSI "clear to end of line" escape (`\x1B[K`), then the new text, then the same explicit flush as `printRaw`:
 
 ```typescript
 printCR("=====>");  // prints "=====>"
 printCR("=>");       // erases it in place, prints "=>"
 ```
 
-The `\r\x1B[K` clearing sequence is skipped entirely when stdout is not a real terminal — a pipe, a CI log — since it would not clear anything there, only corrupt the log with raw escape bytes; `printCR` degrades to writing its text plainly, like `printRaw`, in that case.
+The `\r\x1B[K` clearing sequence is skipped entirely when stdout is not a real terminal, a pipe, a CI log, since it would not clear anything there, only corrupt the log with raw escape bytes; `printCR` degrades to writing its text plainly, like `printRaw`, in that case.
 
-`console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, `assertThrows`, and `panic` are reserved: they lex as ordinary identifiers (not language keywords), but a declaration reusing one of these names — a function, variable, type, parameter, catch binding, import alias, or destructured name — is rejected with `E0003`, exactly like a real reserved keyword such as `const` or `throw`. This guarantees the same call always means the same thing, in every file.
+`console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, `assertThrows`, and `panic` are reserved: they lex as ordinary identifiers (not language keywords), but a declaration reusing one of these names, a function, variable, type, parameter, catch binding, import alias, or destructured name, is rejected with `E0003`, exactly like a real reserved keyword such as `const` or `throw`. This guarantees the same call always means the same thing, in every file.
 
 ### `panic`
 
-`panic(message: string)` is an ambient global function — no import needed, just like `assert`. It unconditionally aborts the process: `message` is written to stderr and the process exits with a non-zero status, immediately, without running anything after it.
+`panic(message: string)` is an ambient global function, no import needed, just like `assert`. It unconditionally aborts the process: `message` is written to stderr and the process exits with a non-zero status, immediately, without running anything after it.
 
 ```typescript
 function validate(age: i32): void {
@@ -1389,7 +1389,7 @@ function validate(age: i32): void {
 }
 ```
 
-`panic` is recognized only as a bare statement (`panic("message");`), not as a value — `const x: i32 = panic("...")` or passing its result to a function is rejected with `E0425` (`panic` can only be used as a statement), because propagating the diverging call correctly through arbitrary expression positions (variable initializers, call arguments, binary operands, ...) is not implemented yet. `panic` is for irrecoverable failures; it does not replace `Result<T, E>`, which remains the way to signal a recoverable error.
+`panic` is recognized only as a bare statement (`panic("message");`), not as a value, `const x: i32 = panic("...")` or passing its result to a function is rejected with `E0425` (`panic` can only be used as a statement), because propagating the diverging call correctly through arbitrary expression positions (variable initializers, call arguments, binary operands, ...) is not implemented yet. `panic` is for irrecoverable failures; it does not replace `Result<T, E>`, which remains the way to signal a recoverable error.
 
 ### `fs` methods
 
@@ -1435,7 +1435,7 @@ function loadConfig(path: string): string
 }
 ```
 
-`exists` returns `boolean` and never throws. Every path is resolved transparently before it reaches the operating system: separators are normalized (a backslash written the Windows way becomes a forward slash on Linux/macOS; Windows itself already accepts both natively) and `./`/`../` segments are resolved against the current working directory, so the same source runs unmodified on every platform without importing a `path` module. This is a lexical resolution — the same semantics as Node's `path.resolve` — not filesystem canonicalization: it never requires the path to already exist, so `writeFileSync` creating a brand-new file still works.
+`exists` returns `boolean` and never throws. Every path is resolved transparently before it reaches the operating system: separators are normalized (a backslash written the Windows way becomes a forward slash on Linux/macOS; Windows itself already accepts both natively) and `./`/`../` segments are resolved against the current working directory, so the same source runs unmodified on every platform without importing a `path` module. This is a lexical resolution, the same semantics as Node's `path.resolve`, not filesystem canonicalization: it never requires the path to already exist, so `writeFileSync` creating a brand-new file still works.
 
 ### `os` methods
 
@@ -1457,7 +1457,7 @@ console.log(`${systemName()} ${release()} (${hostname()})${EOL}locale ${locale()
 const info: UserInfo = userInfo(); // { username, homedir, shell }
 console.log(`${userName()} at ${homeDir()}`);
 
-const realName: string? = whoami(); // e.g. "Ada Lovelace" — the GECOS real name, not the login
+const realName: string? = whoami(); // e.g. "Ada Lovelace", the GECOS real name, not the login
 const desktop: string? = desktopDir(); // absent on headless systems
 
 console.log(`cache: ${cacheDir()}, config: ${configDir()}, data: ${dataDir()}, temp: ${tempDir()}`);
@@ -1468,7 +1468,7 @@ console.log(`${cores.length} cores, ${cores[0].model}`);
 
 console.log(`${freeMem()} of ${totalMem()} bytes free, up for ${uptime()}s`);
 
-const load: f64[] = loadAvg(); // [one, five, fifteen] — [0.0, 0.0, 0.0] on Windows
+const load: f64[] = loadAvg(); // [one, five, fifteen], [0.0, 0.0, 0.0] on Windows
 const batteryInfo: BatteryInfo? = battery(); // absent on desktops/servers
 const celsius: f32? = cpuTemp(); // defaults to "celsius"; or cpuTemp("fahrenheit")
 
@@ -1476,13 +1476,13 @@ const interfaces: NetworkInterface[] = networkInterfaces(); // one entry per loc
 console.log(`${interfaces[0].name}: ${interfaces[0].address} (${interfaces[0].family})`);
 ```
 
-`platform()`/`arch()` reflect the target the binary was compiled for. `systemName()` is the POSIX-style (`uname -s`) name — `"Linux"`, `"Darwin"`, or `"Windows"` — deliberately not the Linux distribution name. `release()` is the kernel release/build version. `hostname()`, `release()`, and `systemName()` fall back to `"unknown"` if the operating system does not report a value. `locale()` returns the full locale tag (e.g. `"en-US"`); `language()` returns just its leading language subtag (e.g. `"en"`); both fall back to `"und"` (the standard "undetermined locale" subtag) if the OS-reported locale cannot be read. `EOL` is a native constant — `"\r\n"` on Windows, `"\n"` elsewhere — resolved when the compiler itself was built, not a function call.
+`platform()`/`arch()` reflect the target the binary was compiled for. `systemName()` is the POSIX-style (`uname -s`) name, `"Linux"`, `"Darwin"`, or `"Windows"`, deliberately not the Linux distribution name. `release()` is the kernel release/build version. `hostname()`, `release()`, and `systemName()` fall back to `"unknown"` if the operating system does not report a value. `locale()` returns the full locale tag (e.g. `"en-US"`); `language()` returns just its leading language subtag (e.g. `"en"`); both fall back to `"und"` (the standard "undetermined locale" subtag) if the OS-reported locale cannot be read. `EOL` is a native constant, `"\r\n"` on Windows, `"\n"` elsewhere, resolved when the compiler itself was built, not a function call.
 
 `userName()`/`userInfo().username` return the login name; `whoami()` returns the real name (the user database's GECOS field) as `string?`, since not every account has one set. `homeDir()`/`cacheDir()`/`configDir()`/`dataDir()` are the platform's standard per-user directories; `tempDir()` is the system temporary directory. `desktopDir()`/`documentsDir()` return `string?` because not every platform (e.g. a headless server) has them. `appDataDir(app)` returns an application-specific subdirectory of the data directory.
 
-`cpus()` returns one `CpuInfo` (`model: string`, `speed: u32` in MHz) per logical core. `totalMem()`/`freeMem()` are in bytes; `uptime()` is the seconds since the system itself booted (not the current process's own uptime — see [`process.uptime()`](#process-information)). `loadAvg()` always returns exactly 3 values (1/5/15-minute averages). `battery()` returns `BatteryInfo?` (`level: f32` from `0.0` to `1.0`, `charging: boolean`, `timeToFull`/`timeToEmpty: u32?` in seconds) — absent on desktops and most servers. `cpuTemp(unit?: "celsius" | "fahrenheit")` returns the highest reported sensor temperature as `f32?` — an approximation of the CPU package temperature, since sensors are not labeled consistently across platforms; `unit` defaults to `"celsius"` when omitted, and any other value is a compile-time type error. `networkInterfaces()` returns one `NetworkInterface` (`name: string`, `address: string`, `netmask: string`, `family: string` — `"IPv4"` or `"IPv6"`) per local IP address; an adapter with both an IPv4 and an IPv6 address contributes two entries.
+`cpus()` returns one `CpuInfo` (`model: string`, `speed: u32` in MHz) per logical core. `totalMem()`/`freeMem()` are in bytes; `uptime()` is the seconds since the system itself booted (not the current process's own uptime, see [`process.uptime()`](#process-information)). `loadAvg()` always returns exactly 3 values (1/5/15-minute averages). `battery()` returns `BatteryInfo?` (`level: f32` from `0.0` to `1.0`, `charging: boolean`, `timeToFull`/`timeToEmpty: u32?` in seconds), absent on desktops and most servers. `cpuTemp(unit?: "celsius" | "fahrenheit")` returns the highest reported sensor temperature as `f32?`, an approximation of the CPU package temperature, since sensors are not labeled consistently across platforms; `unit` defaults to `"celsius"` when omitted, and any other value is a compile-time type error. `networkInterfaces()` returns one `NetworkInterface` (`name: string`, `address: string`, `netmask: string`, `family: string`, `"IPv4"` or `"IPv6"`) per local IP address; an adapter with both an IPv4 and an IPv6 address contributes two entries.
 
-All native interfaces above (`UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`) must be imported by name to use their fields — importing only the function that returns one (e.g. `cpus` without `CpuInfo`) is not enough, even when the type is never spelled out in an annotation.
+All native interfaces above (`UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`) must be imported by name to use their fields, importing only the function that returns one (e.g. `cpus` without `CpuInfo`) is not enough, even when the type is never spelled out in an annotation.
 
 `tyrus:os` also exposes notifications and desktop interaction:
 
@@ -1493,7 +1493,7 @@ notify("Build complete", "All 42 tests passed.");
 const options: NotifyOptions = { urgency: NotifyUrgency.Critical, timeout: 5000 };
 notify("Build failed", "3 tests failed.", options);
 
-requestAttention(false); // rings the terminal bell — Tyrus has no GUI window of its own
+requestAttention(false); // rings the terminal bell, Tyrus has no GUI window of its own
 revealInFolder("./report.txt"); // opens the file manager at the containing directory
 
 try {
@@ -1504,7 +1504,7 @@ try {
 }
 ```
 
-`notify(title, body, options?)` shows a native desktop notification; `options` defaults to the platform's own defaults for every field (`icon?: string`, `urgency?: NotifyUrgency` — `Low`/`Normal`/`Critical` — `timeout?: u32` in milliseconds) — a silent no-op on a headless machine with no notification daemon. `requestAttention(critical)` rings the terminal bell (`BEL`) on stderr, since Tyrus programs have no GUI window of their own to flash a taskbar icon on; `critical` rings it three times instead of once. `revealInFolder(path)` opens the platform's file manager at `path`'s containing directory — best effort, since no cross-platform crate can guarantee `path` itself ends up pre-selected. `openUrl(url)`/`trash(path)` throw `OsError` (`code: string`, `message: string`, the same structured shape as `HttpError`) on failure — `openUrl` when no application is registered for `url`, `trash` when `path` does not exist or cannot be moved.
+`notify(title, body, options?)` shows a native desktop notification; `options` defaults to the platform's own defaults for every field (`icon?: string`, `urgency?: NotifyUrgency`, `Low`/`Normal`/`Critical`, `timeout?: u32` in milliseconds), a silent no-op on a headless machine with no notification daemon. `requestAttention(critical)` rings the terminal bell (`BEL`) on stderr, since Tyrus programs have no GUI window of their own to flash a taskbar icon on; `critical` rings it three times instead of once. `revealInFolder(path)` opens the platform's file manager at `path`'s containing directory, best effort, since no cross-platform crate can guarantee `path` itself ends up pre-selected. `openUrl(url)`/`trash(path)` throw `OsError` (`code: string`, `message: string`, the same structured shape as `HttpError`) on failure, `openUrl` when no application is registered for `url`, `trash` when `path` does not exist or cannot be moved.
 
 `tyrus:os` also exposes the system clipboard:
 
@@ -1518,7 +1518,7 @@ if (clipboard) {
 }
 ```
 
-`clipboardWrite(text)` writes to the system clipboard; `clipboardRead()` reads its current text as `string?` — absent, not an error, if the clipboard is empty, holds non-text content, or cannot be reached (e.g. a headless machine). On Linux under X11, unlike Wayland/macOS/Windows, the clipboard is not centrally stored by the OS: the writing program keeps serving its content on request, handing that duty to a short-lived background process once it exits, so reading it back immediately afterward in the same program can transiently see it as absent before that handoff finishes — a real human paste a moment later is never fast enough to hit this.
+`clipboardWrite(text)` writes to the system clipboard; `clipboardRead()` reads its current text as `string?`, absent, not an error, if the clipboard is empty, holds non-text content, or cannot be reached (e.g. a headless machine). On Linux under X11, unlike Wayland/macOS/Windows, the clipboard is not centrally stored by the OS: the writing program keeps serving its content on request, handing that duty to a short-lived background process once it exits, so reading it back immediately afterward in the same program can transiently see it as absent before that handoff finishes, a real human paste a moment later is never fast enough to hit this.
 
 `tyrus:os` also exposes screen/session state and sleep prevention:
 
@@ -1542,7 +1542,7 @@ try {
 }
 ```
 
-`isDarkMode()` returns whether the desktop is in dark mode — best effort, `false` when no queryable setting is reachable (headless, unsupported desktop). `terminalSize()` returns `[columns, rows]` as `[u16, u16]?` — absent when stdout is not attached to a terminal. `isScreenLocked()`/`isSessionLocked()` report the screensaver/lock-screen and session-lock state respectively; both are Linux-only for now (via the freedesktop screensaver D-Bus interface and `systemd-logind`'s session state) and fall back to `false` on other platforms or when the underlying service cannot be reached. `preventSleep()`/`allowSleep()` inhibit and re-allow automatic system/display sleep — idempotent (calling either again while already in that state is a no-op success) and implemented per platform (`systemd-inhibit` on Linux, `caffeinate` on macOS, `SetThreadExecutionState` on Windows); both throw `OsError` if the platform's mechanism is unavailable.
+`isDarkMode()` returns whether the desktop is in dark mode, best effort, `false` when no queryable setting is reachable (headless, unsupported desktop). `terminalSize()` returns `[columns, rows]` as `[u16, u16]?`, absent when stdout is not attached to a terminal. `isScreenLocked()`/`isSessionLocked()` report the screensaver/lock-screen and session-lock state respectively; both are Linux-only for now (via the freedesktop screensaver D-Bus interface and `systemd-logind`'s session state) and fall back to `false` on other platforms or when the underlying service cannot be reached. `preventSleep()`/`allowSleep()` inhibit and re-allow automatic system/display sleep, idempotent (calling either again while already in that state is a no-op success) and implemented per platform (`systemd-inhibit` on Linux, `caffeinate` on macOS, `SetThreadExecutionState` on Windows); both throw `OsError` if the platform's mechanism is unavailable.
 
 `tyrus:os` also exposes system fonts and a color-contrast check:
 
@@ -1554,10 +1554,10 @@ console.log(`${fonts.length} faces, first: ${fonts[0].name} (${fonts[0].style})`
 
 const black: Color = { r: 0, g: 0, b: 0 };
 const white: Color = { r: 255, g: 255, b: 255 };
-console.log(accessibleColorContrast(black, white)); // true — 21:1, the maximum possible ratio
+console.log(accessibleColorContrast(black, white)); // true, 21:1, the maximum possible ratio
 ```
 
-`systemFonts()` returns one `FontInfo` (`name: string`, `style: string` — `"normal"`, `"italic"`, or `"oblique"` — `path: string`, empty for a font embedded in memory rather than backed by a file) per font face installed on the system; a family with regular/bold/italic/bold-italic variants contributes one entry per variant. `accessibleColorContrast(fg, bg)` returns whether the pair clears the WCAG 2.x AA contrast ratio (`4.5:1`) for normal-size text, computed from each color's relative luminance; `Color` (`r`/`g`/`b: u8`, each `0`-`255`) is built as a plain object literal, the same way `NotifyOptions` is.
+`systemFonts()` returns one `FontInfo` (`name: string`, `style: string`, `"normal"`, `"italic"`, or `"oblique"`, `path: string`, empty for a font embedded in memory rather than backed by a file) per font face installed on the system; a family with regular/bold/italic/bold-italic variants contributes one entry per variant. `accessibleColorContrast(fg, bg)` returns whether the pair clears the WCAG 2.x AA contrast ratio (`4.5:1`) for normal-size text, computed from each color's relative luminance; `Color` (`r`/`g`/`b: u8`, each `0`-`255`) is built as a plain object literal, the same way `NotifyOptions` is.
 
 `tyrus:os` also exposes a capability check:
 
@@ -1565,11 +1565,11 @@ console.log(accessibleColorContrast(black, white)); // true — 21:1, the maximu
 import { SystemCapability, hasCapability } from "tyrus:os";
 
 if (hasCapability(SystemCapability.Notification)) {
-  // safe to call notify() — the notification service is reachable
+  // safe to call notify(), the notification service is reachable
 }
 ```
 
-`hasCapability(cap)` answers "can I find out?"/"would this work?" for a `SystemCapability` (`Notification`, `Clipboard`, `Battery`, `DarkMode`, `ScreenLock`, `SessionLock`, `SleepPrevention`, `Fonts`) without triggering the real effect — checking `Notification` does not pop up a notification, checking `SleepPrevention` does not spawn an inhibitor process.
+`hasCapability(cap)` answers "can I find out?"/"would this work?" for a `SystemCapability` (`Notification`, `Clipboard`, `Battery`, `DarkMode`, `ScreenLock`, `SessionLock`, `SleepPrevention`, `Fonts`) without triggering the real effect, checking `Notification` does not pop up a notification, checking `SleepPrevention` does not spawn an inhibitor process.
 
 ### Text styling (`styleText`)
 
@@ -1590,11 +1590,11 @@ const banner: string = "Ready" |> styleText.yellow.bold;
 "Migrating..." |> styleText(["cyan", "italic"]) |> console.log;
 ```
 
-All three produce a `string`, so the result composes with `+`, `console.log`, and any string API. The text may be dynamic (`styleText("blue", "Hello " + name)`), but the **styles must be string literals** — a style from a runtime variable is a `styletext-non-literal-style` error, and an unknown style name is `styletext-unknown-style`.
+All three produce a `string`, so the result composes with `+`, `console.log`, and any string API. The text may be dynamic (`styleText("blue", "Hello " + name)`), but the **styles must be string literals**, a style from a runtime variable is a `styletext-non-literal-style` error, and an unknown style name is `styletext-unknown-style`.
 
-The ANSI codes are computed at compile time; at runtime a small helper applies them only when color is enabled, honoring `NO_COLOR`, `FORCE_COLOR`, and whether stdout is a terminal — so piping to a file or `NO_COLOR=1` produces plain text with no escape codes.
+The ANSI codes are computed at compile time; at runtime a small helper applies them only when color is enabled, honoring `NO_COLOR`, `FORCE_COLOR`, and whether stdout is a terminal, so piping to a file or `NO_COLOR=1` produces plain text with no escape codes.
 
-Supported styles mirror Node's `util.inspect.colors`: modifiers (`reset`, `bold`, `dim`, `italic`, `underline`, `doubleunderline`, `blink`, `inverse`, `hidden`, `strikethrough`), foreground colors (`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray`, and the `*Bright` variants), and their `bg*` background counterparts. The pipeline form with a bare string format (`x |> styleText("green")`) is not supported — use an array (`|> styleText(["green"])`) or the chained form (`|> styleText.green`). Nesting resets with `\x1b[0m` (a follow-up may add per-attribute close codes for full nesting parity).
+Supported styles mirror Node's `util.inspect.colors`: modifiers (`reset`, `bold`, `dim`, `italic`, `underline`, `doubleunderline`, `blink`, `inverse`, `hidden`, `strikethrough`), foreground colors (`black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray`, and the `*Bright` variants), and their `bg*` background counterparts. The pipeline form with a bare string format (`x |> styleText("green")`) is not supported, use an array (`|> styleText(["green"])`) or the chained form (`|> styleText.green`). Nesting resets with `\x1b[0m` (a follow-up may add per-attribute close codes for full nesting parity).
 
 ### FIGlet banners (`figlet`)
 
@@ -1632,7 +1632,7 @@ The prompts and their return types are: `input`/`password`/`select` → `string`
 
 `confirm` renders as an arrow-navigable Yes/No selection (relabel with `yes`/`no`, e.g. `yes: "Sim", no: "Não"`); `default: true` starts the cursor on the affirmative option. `password` masks input with `*`, and `confirm: true` asks a second time to verify (customizable with `confirmMessage`).
 
-The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keeping **stdout** clean for the program's own `console.log` output — so `answer=$(program)` captures only real output, never the question text. `tyrus:cli` is importable from any target, but a prompt needs an interactive terminal: with no TTY (a pipe, a redirect, or CI) the prompt aborts with a clear message on stderr and a non-zero exit, and cancelling a prompt (Ctrl-C) does the same.
+The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keeping **stdout** clean for the program's own `console.log` output, so `answer=$(program)` captures only real output, never the question text. `tyrus:cli` is importable from any target, but a prompt needs an interactive terminal: with no TTY (a pipe, a redirect, or CI) the prompt aborts with a clear message on stderr and a non-zero exit, and cancelling a prompt (Ctrl-C) does the same.
 
 ### HTTP server
 
@@ -1681,7 +1681,7 @@ Custom response headers are not configurable in this API phase; HTTP responses a
 
 Route options may declare `params`, `query`, `headers`, `cookies`, and `body` schemas. The runtime extracts those request parts before the controller runs, parses them as flat JSON-compatible objects, and returns a structured HTTP `400` response with `statusCode`, `error`, `message`, and `issues` when parsing, conversion, or Validator Decorations fail. Path params use `:name` route segments and must match the `params` schema.
 
-Route options may also include a typed `config` object with per-route settings. Both `config` and each of its keys are optional, but a key that is present must be complete. `config.bodyLimit` is a string byte size that overrides the server default request body limit (2 MB): sizes follow the `bytesize` convention where decimal units (`kb`, `mb`, `gb`) are powers of 1000 and binary units (`kib`, `mib`, `gib`) are powers of 1024, and `"off"` disables the limit entirely (accepting any body size — a deliberate denial-of-service tradeoff, use it only for trusted internal routes). A request body over the effective limit is rejected with HTTP `413`. `config.rateLimit` declares `max` (an integer request count) and `timeWindow` (a duration string such as `"1m"`, `"30s"`, `"500ms"`, or the verbose `"10 seconds"`); both keys are required when `rateLimit` is present. The `bodyLimit` and `timeWindow` string formats are validated at compile time. `config.rateLimit` is validated but not yet enforced at runtime.
+Route options may also include a typed `config` object with per-route settings. Both `config` and each of its keys are optional, but a key that is present must be complete. `config.bodyLimit` is a string byte size that overrides the server default request body limit (2 MB): sizes follow the `bytesize` convention where decimal units (`kb`, `mb`, `gb`) are powers of 1000 and binary units (`kib`, `mib`, `gib`) are powers of 1024, and `"off"` disables the limit entirely (accepting any body size, a deliberate denial-of-service tradeoff, use it only for trusted internal routes). A request body over the effective limit is rejected with HTTP `413`. `config.rateLimit` declares `max` (an integer request count) and `timeWindow` (a duration string such as `"1m"`, `"30s"`, `"500ms"`, or the verbose `"10 seconds"`); both keys are required when `rateLimit` is present. The `bodyLimit` and `timeWindow` string formats are validated at compile time. `config.rateLimit` is validated but not yet enforced at runtime.
 
 ```typescript
 app.post("/users/:id", {
@@ -1783,7 +1783,7 @@ Synchronous cryptographic failures caused by untrusted input throw a catchable `
 
 ### Interfaces, types, and objects
 
-tyrus uses TypeScript-style `interface` declarations as native nominal structs. Object literals and field access keep familiar TypeScript syntax, while the compiler gives each interface a stable LLVM struct layout. The fields are stored widest-alignment-first rather than in the order they are written, so the padding a narrow field would force in front of a wide one disappears — `{ ok: boolean; id: i64; scale: u8; value: f64; stale: boolean; sequence: i32 }` is 40 bytes as written and 24 as stored. The order is a storage decision and is never observable: fields are used by name, an object literal evaluates its fields in the order it lists them, and printing a value shows them in the order the interface declares them. Interfaces that a `tyrus:*` module shares with the runtime keep the order they declare, because there the field order is a contract with native code:
+tyrus uses TypeScript-style `interface` declarations as native nominal structs. Object literals and field access keep familiar TypeScript syntax, while the compiler gives each interface a stable LLVM struct layout. The fields are stored widest-alignment-first rather than in the order they are written, so the padding a narrow field would force in front of a wide one disappears, `{ ok: boolean; id: i64; scale: u8; value: f64; stale: boolean; sequence: i32 }` is 40 bytes as written and 24 as stored. The order is a storage decision and is never observable: fields are used by name, an object literal evaluates its fields in the order it lists them, and printing a value shows them in the order the interface declares them. Interfaces that a `tyrus:*` module shares with the runtime keep the order they declare, because there the field order is a contract with native code:
 
 ```typescript
 interface User {
@@ -1807,7 +1807,7 @@ const renamed: User = {
 };
 ```
 
-When a field's value is a local variable with the same name, write the name once — `{ name }` is shorthand for `{ name: name }`, and mixes freely with explicit `key: value` fields and with a spread update:
+When a field's value is a local variable with the same name, write the name once, `{ name }` is shorthand for `{ name: name }`, and mixes freely with explicit `key: value` fields and with a spread update:
 
 ```typescript
 const id: i32 = 2;
@@ -1841,7 +1841,7 @@ const summary: SummaryUser = { id: complete.id };
 printId(summary);
 ```
 
-Two patterns replace structural subtyping. To adapt a value of a wider interface to a narrower one, build the target explicitly from its fields (like `summary` above). To hold values of several shapes in one collection, use a tagged union with a literal discriminant and `match` — it keeps every variant's fields and stays exhaustive, instead of relying on a shared base type:
+Two patterns replace structural subtyping. To adapt a value of a wider interface to a narrower one, build the target explicitly from its fields (like `summary` above). To hold values of several shapes in one collection, use a tagged union with a literal discriminant and `match`, it keeps every variant's fields and stays exhaustive, instead of relying on a shared base type:
 
 ```typescript
 type User =
@@ -1901,7 +1901,7 @@ point.x = 10;   // in-place field assignment
 point.y += 5;   // compound assignment on a Copy field
 ```
 
-A named object type can also be declared with a `type` alias. The two forms are equivalent — they produce the same native struct layout and nominal type — so use whichever reads better. The formatter preserves the form you write rather than rewriting one into the other:
+A named object type can also be declared with a `type` alias. The two forms are equivalent, they produce the same native struct layout and nominal type, so use whichever reads better. The formatter preserves the form you write rather than rewriting one into the other:
 
 ```typescript
 // These two declarations are equivalent:
@@ -1916,7 +1916,7 @@ interface Point {
 }
 ```
 
-A `type` alias is not limited to object shapes — it can name any type, such as a union of variants:
+A `type` alias is not limited to object shapes, it can name any type, such as a union of variants:
 
 ```typescript
 type Key = string | number;
@@ -1931,7 +1931,7 @@ The type system is structural and resolved entirely by the compiler. These are t
 | Feature | What it is for | How to use |
 |---------|----------------|------------|
 | Generic interfaces and aliases | Define a type parameterized by other types, so one definition serves many concrete types. | Declare `interface Container<T> { value: T; }` or `type Pair<A, B> = [A, B];`, then apply with type arguments: `Container<i32>`, `Pair<i32, string>`. |
-| `interface B extends A, C` | Reuse fields — `B` includes every field of the interfaces it extends. | `interface Admin extends User, Timestamps { role: string; }`. |
+| `interface B extends A, C` | Reuse fields, `B` includes every field of the interfaces it extends. | `interface Admin extends User, Timestamps { role: string; }`. |
 | `keyof T` | Get the property names of an object type as a union of string literals. | `keyof User` is `"name" \| "age"`. |
 | Literal unions (`"a" \| "b"`) | Restrict a value to a fixed set of literals. | `const c: "a" \| "b" = "a";`. |
 | `Partial<T>` | Make every field of `T` optional. | `type Patch = Partial<User>;`. |
@@ -1947,7 +1947,7 @@ The type system is structural and resolved entirely by the compiler. These are t
 | `Exclude<T, U>` | Remove from `T` the members assignable to `U`. | `Exclude<"a" \| "b" \| "c", "b">` is `"a" \| "c"`. |
 | `Extract<T, U>` | Keep only the members of `T` assignable to `U`. | `Extract<Level, "low" \| "high">`. |
 
-The types you declare yourself (like `Container<T>` or `Pair<A, B>` below) are illustrations of *how to declare* a generic — they are not built-in. `Partial`, `Pick`, `Record`, `ReturnType` and the other names in the table are provided by the language; you only apply them. For `ReturnType`/`Parameters`, give the function type through an alias (`type Handler = (i32) => string;`).
+The types you declare yourself (like `Container<T>` or `Pair<A, B>` below) are illustrations of *how to declare* a generic, they are not built-in. `Partial`, `Pick`, `Record`, `ReturnType` and the other names in the table are provided by the language; you only apply them. For `ReturnType`/`Parameters`, give the function type through an alias (`type Handler = (i32) => string;`).
 
 ```typescript
 interface Container<T> {
@@ -1988,14 +1988,14 @@ type Safe = Exclude<Level, "low">;  // "medium" | "high"
 type IsText<T> = T extends string ? boolean : i32; // conditional + infer engine
 ```
 
-#### Dynamic maps — `Record<string, T>`
+#### Dynamic maps, `Record<string, T>`
 
 When the keys are open (`Record<string, T>` instead of a literal-key union), the value is a real runtime hash map with string keys. A lookup returns `T?`, because a key may be absent at run time. Create it with a map literal (use `let` to mutate it afterwards), read and write entries by index, and query it with `size`, `has`, `delete` and `keys`.
 
 | Operation | What it does | Result |
 |-----------|--------------|--------|
 | `m["k"]` | Read the value at a key. | `T?` (`None` when absent) |
-| `m["k"] = v` | Insert or overwrite an entry. | — |
+| `m["k"] = v` | Insert or overwrite an entry. | `void` |
 | `m.size` | Number of entries. | `usize` |
 | `m.has("k")` | Whether the key is present. | `boolean` |
 | `m.delete("k")` | Remove the key, reporting whether it existed. | `boolean` |
@@ -2005,7 +2005,7 @@ When the keys are open (`Record<string, T>` instead of a literal-key union), the
 let stock: Record<string, i32> = { apples: 3, pears: 5 };
 stock["bananas"] = 12; // insert
 
-const apples: i32? = stock["apples"]; // T? — narrow before use
+const apples: i32? = stock["apples"]; // T?, narrow before use
 console.log(stock["oranges"] ?? 0);   // fallback for a missing key
 console.log(stock.size);              // 3
 console.log(stock.has("pears"));      // true
@@ -2020,15 +2020,15 @@ for (const item of stock.keys()) {
 }
 ```
 
-### Collections — `Set` and `Map`
+### Collections, `Set` and `Map`
 
 `Set<T>` and `Map<K, V>` are runtime collections backed by native hash structures that preserve insertion order. Keys and set elements may be a string or a numeric or boolean type. Iterate a set with `for...of` over its values, and a map with `for...of` over its `[key, value]` entries.
 
-**`Set<T>`** — a collection of unique values.
+**`Set<T>`**, a collection of unique values.
 
 | Operation | What it does | Result |
 |-----------|--------------|--------|
-| `let s: Set<T>;` | Declare an empty set — the annotation is the construction, so no initializer is needed. | `Set<T>` |
+| `let s: Set<T>;` | Declare an empty set, the annotation is the construction, so no initializer is needed. | `Set<T>` |
 | `Set<T>()` / `Set([...])` | Create an empty set, or one seeded from an array (duplicates dropped). The type argument may be omitted whenever the annotation or the elements supply the type. | `Set<T>` |
 | `s.add(v)` | Add a value (ignored if already present). | `Set<T>` |
 | `s.has(v)` / `s.delete(v)` | Test or remove membership. | `boolean` |
@@ -2045,11 +2045,11 @@ for (const value of seen) {
 }
 ```
 
-**`Map<K, V>`** — keyed entries with the JavaScript `Map` API. (`Record<string, T>` above shares the same backend but is created from a literal and indexed with `m["k"]`.)
+**`Map<K, V>`**, keyed entries with the JavaScript `Map` API. (`Record<string, T>` above shares the same backend but is created from a literal and indexed with `m["k"]`.)
 
 | Operation | What it does | Result |
 |-----------|--------------|--------|
-| `let m: Map<K, V>;` | Declare an empty map — the annotation is the construction, so no initializer is needed. | `Map<K, V>` |
+| `let m: Map<K, V>;` | Declare an empty map, the annotation is the construction, so no initializer is needed. | `Map<K, V>` |
 | `Map<K, V>()` / `Map([[k, v], ...])` | Create an empty map, or one seeded from entry pairs. The type arguments may be omitted whenever the annotation or the entries supply the types. | `Map<K, V>` |
 | `m.set(k, v)` | Insert or overwrite an entry. | `Map<K, V>` |
 | `m.get(k)` | Read a value. | `V?` (`None` when absent) |
@@ -2063,7 +2063,7 @@ let scores: Map<string, i32> = Map();
 scores.set("ada", 10);
 scores.set("linus", 20);
 
-const ada: i32? = scores.get("ada"); // V? — narrow before use
+const ada: i32? = scores.get("ada"); // V?, narrow before use
 console.log(scores.size);            // 2
 
 for (const entry of scores) {
@@ -2483,7 +2483,7 @@ The Language Server offers validator autocomplete after `@` and hover documentat
 
 ### Enums
 
-tyrus uses TypeScript-style `enum` declarations, but lowers them like the modern `const` + `as const` pattern: each member becomes a native constant and the enum name is a closed nominal type. There is no runtime object — members are compiled directly to their underlying value.
+tyrus uses TypeScript-style `enum` declarations, but lowers them like the modern `const` + `as const` pattern: each member becomes a native constant and the enum name is a closed nominal type. There is no runtime object, members are compiled directly to their underlying value.
 
 A nominal enum has no explicit values; members receive automatic `i32` discriminants and never convert implicitly to an integer:
 
@@ -2497,7 +2497,7 @@ enum Status {
 const state: Status = Status.Pending;
 ```
 
-A primitive enum infers its representation from the member values — `i32` for integers, `string` for strings, and `boolean` for booleans:
+A primitive enum infers its representation from the member values, `i32` for integers, `string` for strings, and `boolean` for booleans:
 
 ```typescript
 enum HttpStatus {
@@ -2528,11 +2528,11 @@ enum Permission: i64 {
 
 Enums are validated for safety:
 
-- Members must be homogeneous — mixing integers, strings, and booleans is an error (`E0702`).
+- Members must be homogeneous, mixing integers, strings, and booleans is an error (`E0702`).
 - A primitive enum cannot mix automatic and valued members (`E0703`).
 - Float values are rejected (`E0701`).
 - A member value that does not fit the enum's representation is rejected (`E0705`): an inferred `i32` value suggests `i64` or `i128`, and a declared representation reports its own bounds.
-- There is no implicit conversion from an enum to its underlying primitive. An enum is **not** assignable to its representation type, so `const s: string =   Role.Admin;` is an error — unwrap it with an explicit `as` cast   (`const s: string = Role.Admin as string;`).
+- There is no implicit conversion from an enum to its underlying primitive. An enum is **not** assignable to its representation type, so `const s: string =   Role.Admin;` is an error, unwrap it with an explicit `as` cast   (`const s: string = Role.Admin as string;`).
 
 `console.log` prints an enum directly by its underlying value, just like TypeScript, so no cast is needed for output:
 
@@ -2592,7 +2592,7 @@ The `g`, `u`, `y`, and `d` flags are intentionally not supported. Global matchin
 | `sticky` | `boolean` | Always `false` |
 | `unicode` | `boolean` | Always `false` |
 | `hasIndices` | `boolean` | Always `false` |
-| `lastIndex` | `i32` | Always `0` (immutable — no global state) |
+| `lastIndex` | `i32` | Always `0` (immutable, no global state) |
 
 ```typescript
 const email: Regex = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/i;
@@ -2603,7 +2603,7 @@ console.log(email.ignoreCase);
 console.log(email.lastIndex); // 0
 ```
 
-#### Methods — `Regex`
+#### Methods, `Regex`
 
 | Signature | Returns | Description |
 |-----------|---------|-------------|
@@ -2647,7 +2647,7 @@ if (words) {
 }
 ```
 
-#### Methods — `String` with `Regex`
+#### Methods, `String` with `Regex`
 
 | Signature | Returns | Description |
 |-----------|---------|-------------|
@@ -2728,7 +2728,7 @@ console.log(words.join(" "));
 ```
 
 
-A field is read and written with the dot form and with a string literal in brackets — the two are the same access, compiled to the same fixed offset:
+A field is read and written with the dot form and with a string literal in brackets, the two are the same access, compiled to the same fixed offset:
 
 ```typescript
 let person: Person = { name: "Ada", age: 36 };
@@ -2748,7 +2748,7 @@ for (let i: usize = 0; i < values.length; i += 1) {
 }
 ```
 
-The proof is deliberately narrow — the counter has to be declared by the loop's own `init` from a non-negative literal, the condition has to be exactly `counter < array.length`, the update may only increase the counter by a constant, the array has to be a local, a parameter, or a `const` global nothing can grow, and inside the body the array may only be indexed or asked for its length while the counter may not be written at all. Anything else keeps its check: `values.push(...)` in the body, an index other than the counter, a rebinding of either name, or a mention of either from inside a closure. A check that is kept behaves exactly as before, reporting the offending index and the array's length on stderr before exiting non-zero.
+The proof is deliberately narrow, the counter has to be declared by the loop's own `init` from a non-negative literal, the condition has to be exactly `counter < array.length`, the update may only increase the counter by a constant, the array has to be a local, a parameter, or a `const` global nothing can grow, and inside the body the array may only be indexed or asked for its length while the counter may not be written at all. Anything else keeps its check: `values.push(...)` in the body, an index other than the counter, a rebinding of either name, or a mention of either from inside a closure. A check that is kept behaves exactly as before, reporting the offending index and the array's length on stderr before exiting non-zero.
 
 A second rule settles a literal index with no loop involved. When a binding is declared `const` from an array literal, its element count is written in the source, so an index below that count is in range:
 
@@ -2760,9 +2760,9 @@ function third(): i32 {
 }
 ```
 
-The check for `PRIMES[2]` is dropped, and an index past the end is a compile error rather than a runtime one — `PRIMES[8]` is rejected with `E0606`. What fixes the length is `const`, not the annotation: the binding cannot be reassigned and a mutating method on it is rejected, so a plain `const` array literal proves the same thing `readonly const` does. The binding also has to be read and nothing else — passing it to a function, capturing it in a closure, or calling any method on it keeps the check. A `const` global that passes that test is fixed-length for the whole run, which is why a counting loop over one qualifies as well even though it is not a binding of the function around the loop.
+The check for `PRIMES[2]` is dropped, and an index past the end is a compile error rather than a runtime one, `PRIMES[8]` is rejected with `E0606`. What fixes the length is `const`, not the annotation: the binding cannot be reassigned and a mutating method on it is rejected, so a plain `const` array literal proves the same thing `readonly const` does. The binding also has to be read and nothing else, passing it to a function, capturing it in a closure, or calling any method on it keeps the check. A `const` global that passes that test is fixed-length for the whole run, which is why a counting loop over one qualifies as well even though it is not a binding of the function around the loop.
 
-Indexing with a `Range` is sugar for `.slice()`: `statuses[0..2]` is `statuses.slice(0, 2)`, `statuses[0..=1]` is inclusive of index `1`, and every open-ended form works too — `statuses[1..]`, `statuses[..1]`, `statuses[..=1]`, and the full-range `statuses[..]`. Like `.slice()` itself, this always copies into a new array — tyrus arrays have no zero-copy borrowed-slice representation yet.
+Indexing with a `Range` is sugar for `.slice()`: `statuses[0..2]` is `statuses.slice(0, 2)`, `statuses[0..=1]` is inclusive of index `1`, and every open-ended form works too, `statuses[1..]`, `statuses[..1]`, `statuses[..=1]`, and the full-range `statuses[..]`. Like `.slice()` itself, this always copies into a new array, tyrus arrays have no zero-copy borrowed-slice representation yet.
 
 The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `first`, `last`, `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `rotate`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `splitAt`, `count`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `partition`, `windows`, `scan`, `cartesianProduct`, `transpose`, `unique`, `uniqueBy`, `groupBy`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sum`, `product`, `avg`, `sort`, `toSorted`, `sortBy`, `sortedBy`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
 
@@ -2776,7 +2776,7 @@ cargo bench -p tyrus-runtime --features benchmarking --bench array_utils
 
 The benchmark is an engineering baseline for native throughput and allocation behavior; results depend on the host, compiler profile, and runtime environment.
 
-`count()` returns the array's length; `count(value)` counts elements equal to `value`; `count(condition)` — a plain expression referencing exactly one identifier not already declared in the current scope — is promoted to an implicit per-element condition, sugar for `count((implicitParam): boolean => condition)`, with no arrow function to write:
+`count()` returns the array's length; `count(value)` counts elements equal to `value`; `count(condition)`, a plain expression referencing exactly one identifier not already declared in the current scope, is promoted to an implicit per-element condition, sugar for `count((implicitParam): boolean => condition)`, with no arrow function to write:
 
 ```typescript
 const numbers: i32[] = [1, 2, 3, 4, 5, 6];
@@ -2786,7 +2786,7 @@ console.log(numbers.count(value % 2 === 0));   // 3
 console.log(numbers.count(value > 3));         // 3
 ```
 
-An identifier that already resolves in scope — `let value = 10; numbers.count(value % 2 === 0);` — is not free, so this is not sugar: it is checked as an ordinary `count(value: T)` call, comparing the (constant) `boolean` result against `T`, which is a compile error naming the shadowed identifier. An expression referencing more than one undeclared identifier is also a compile error, since the sugar only ever introduces one implicit parameter.
+An identifier that already resolves in scope, `let value = 10; numbers.count(value % 2 === 0);`, is not free, so this is not sugar: it is checked as an ordinary `count(value: T)` call, comparing the (constant) `boolean` result against `T`, which is a compile error naming the shadowed identifier. An expression referencing more than one undeclared identifier is also a compile error, since the sugar only ever introduces one implicit parameter.
 
 `splitAt(index)` splits an array into `[T[], T[]]` at `index`: the roadmap describes it in terms of a fixed-size `[T; N]` array type, which tyrus does not have, so it always returns two ordinary, dynamically-sized arrays instead. `index` may equal the array's length (yielding an empty second half), but a larger index is a compile error when the array's length is statically known, and a runtime abort otherwise.
 
@@ -2811,7 +2811,7 @@ const built: i32[] = Array.of(1, 2, 3); // [1, 2, 3]
 const copy: i32[] = Array.from(a);      // shallow copy
 ```
 
-`for...of` also iterates a `Range` directly, binding each of its numeric values — no array is materialized:
+`for...of` also iterates a `Range` directly, binding each of its numeric values, no array is materialized:
 
 ```typescript
 let sum: i32 = 0;
@@ -2825,12 +2825,12 @@ console.log(sum); // 10 -- 0..5 excludes 5
 
 | Category | Supported | Divergent / not planned |
 |----------|-----------|-------------------------|
-| Access | `at`, indexing (bounds-checked), `length`, `capacity` | — |
-| Mutation | `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `fill`, `copyWithin`, `sort` (require `let`) | — |
+| Access | `at`, indexing (bounds-checked), `length`, `capacity` | not planned |
+| Mutation | `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `fill`, `copyWithin`, `sort` (require `let`) | not planned |
 | Copying | `slice`, `splitAt`, `concat`, `toReversed`, `toSorted`, `with`, `Array.of`, `Array.from` | `splitAt` returns `[T[], T[]]`, never a fixed-size `[T; N]` pair |
-| Search | `includes`, `indexOf`, `lastIndexOf`, `find`, `findLast`, `findIndex`, `findLastIndex`, `count` | — |
+| Search | `includes`, `indexOf`, `lastIndexOf`, `find`, `findLast`, `findIndex`, `findLastIndex`, `count` | not planned |
 | Iteration | `keys`, `values`, `entries`, `forEach`, `map`, `filter`, `some`, `every`, `reduce`, `reduceRight`, `flat`, `flatMap` | `flat` depth is a literal (static result type) |
-| Joining | `join` (string arrays) | — |
+| Joining | `join` (string arrays) | not planned |
 
 Functional methods contextually infer callback parameter and return types. A callback may consume any prefix of the `(value, index, array)` parameter list:
 
@@ -2867,17 +2867,17 @@ const label: string = (42).toString();     // "42"
 const flag: string = String(true);         // "true"
 const port: i64? = parseInt("8080/tcp");    // 8080 (leading integer)
 const ratio: f64? = parseFloat("3.5e2!");   // 350.0
-const strict: f64? = Number("2.5abc");      // None — whole string must parse
+const strict: f64? = Number("2.5abc");      // None, whole string must parse
 console.log(port ?? -1);
 ```
 
-The annotation picks the parse width, mirroring Rust's `str::parse::<T>()`. `parseInt` narrows to any integer type and `parseFloat`/`Number` to `f32` or `f64`; with no annotation they stay `i64?` and `f64?`. Text whose value does not fit the target simply does not parse as that type, so the result is absence rather than a truncated value — the same reason `"-5".parse::<u32>()` fails in Rust.
+The annotation picks the parse width, mirroring Rust's `str::parse::<T>()`. `parseInt` narrows to any integer type and `parseFloat`/`Number` to `f32` or `f64`; with no annotation they stay `i64?` and `f64?`. Text whose value does not fit the target simply does not parse as that type, so the result is absence rather than a truncated value, the same reason `"-5".parse::<u32>()` fails in Rust.
 
 ```typescript
 const port: i32? = parseInt("8080");         // 8080, parsed as i32
-const overflowed: i32? = parseInt("9999999999"); // empty — does not fit an i32
+const overflowed: i32? = parseInt("9999999999"); // empty, does not fit an i32
 const wide: i64? = parseInt("9999999999");   // 9999999999
-const count: u32? = parseInt("-5");          // empty — u32 has no negatives
+const count: u32? = parseInt("-5");          // empty, u32 has no negatives
 const single: f32? = parseFloat("3.5");      // 3.5, parsed as f32
 ```
 
@@ -2885,16 +2885,16 @@ A plain `as T` preserves the value or aborts; it never wraps around. What fits d
 
 ```typescript
 const large: i64 = 3000000000;
-const port = large as u32;                      // 3000000000 — fits a u32
+const port = large as u32;                      // 3000000000, fits a u32
 const negative: i32 = -5;
-const invalid = negative as u32;                // aborts — a u32 has no negatives
+const invalid = negative as u32;                // aborts, a u32 has no negatives
 ```
 
 `as T?` is a fallible cast and follows the same rule, except that a value outside the range of `T` becomes absence instead of aborting, which is how a program recovers from one. A cast from a float to an integer truncates toward zero, and `NaN` yields absence.
 
 ```typescript
 const wide: i64 = 9999999999;
-const narrowed = wide as i32?;                  // empty — does not fit an i32
+const narrowed = wide as i32?;                  // empty, does not fit an i32
 const fits = 7 as i32?;                         // 7
 const truncated = parseFloat("2.9") as i32?;    // 2
 const unbounded = parseFloat("1e30") as i32?;   // empty
@@ -2902,7 +2902,7 @@ const unbounded = parseFloat("1e30") as i32?;   // empty
 
 ### Command-line arguments
 
-`process.argv` is the process arguments as a `string[]`. A tyrus program *is* the executable, so index `0` is the program's own path and the user's arguments start at index `1` — the C and Rust convention.
+`process.argv` is the process arguments as a `string[]`. A tyrus program *is* the executable, so index `0` is the program's own path and the user's arguments start at index `1`, the C and Rust convention.
 
 ```typescript
 const main = (): void => {
@@ -2940,7 +2940,7 @@ const main = (): void => {
 
 ### Process information
 
-`process.pid` and `process.ppid` are the current process's own PID and its parent's PID, both `u32`. `process.cwd()` returns the current working directory as a `string`. `process.uptime()` returns how many milliseconds the process has been running, as a `u64`. `process.memoryUsage()` returns a `MemoryInfo` with the process's resident set size in bytes (`rss: u64`) — tyrus compiles to native code and allocates through the libc allocator directly, so there is no separate managed heap to report the way Node does on V8. `process.cpuUsage()` returns a `CpuUsage` with cumulative user/system CPU time in microseconds since the process started (`user: u64`, `system: u64`), matching Node's real `process.cpuUsage()` rather than an instantaneous percentage; on non-Unix targets it returns `{ user: 0, system: 0 }`.
+`process.pid` and `process.ppid` are the current process's own PID and its parent's PID, both `u32`. `process.cwd()` returns the current working directory as a `string`. `process.uptime()` returns how many milliseconds the process has been running, as a `u64`. `process.memoryUsage()` returns a `MemoryInfo` with the process's resident set size in bytes (`rss: u64`), tyrus compiles to native code and allocates through the libc allocator directly, so there is no separate managed heap to report the way Node does on V8. `process.cpuUsage()` returns a `CpuUsage` with cumulative user/system CPU time in microseconds since the process started (`user: u64`, `system: u64`), matching Node's real `process.cpuUsage()` rather than an instantaneous percentage; on non-Unix targets it returns `{ user: 0, system: 0 }`.
 
 ```typescript
 const main = (): void => {
@@ -2958,11 +2958,11 @@ const main = (): void => {
 
 ### Checking and testing
 
-`tyrus check` runs the full semantic analysis — types, ownership and borrows — across every module without generating a binary, so it is the fastest way to validate a change. Any error is reported with a `rustc`-style code frame (`^^^^`), related information, and a concrete `help:` line for the common cases, and the command exits non-zero.
+`tyrus check` runs the full semantic analysis, types, ownership and borrows, across every module without generating a binary, so it is the fastest way to validate a change. Any error is reported with a `rustc`-style code frame (`^^^^`), related information, and a concrete `help:` line for the common cases, and the command exits non-zero.
 
 `tyrus run <path>` compiles and executes the specified source file as a standalone entry point. This is useful for quick experiments and examples with top-level statements; without a path, `tyrus run` continues to execute `src/main.tyr`.
 
-Tests are functions annotated with `@test`. `tyrus test` runs each one in isolation and reports `ok`/`FAIL` per test, exiting non-zero if any assertion fails (`tyrus run` runs `main` and ignores tests). The built-in `assert(condition, message?)` and `assertEqual(a, b)` (for scalar values) throw on failure — the message becomes the reported reason.
+Tests are functions annotated with `@test`. `tyrus test` runs each one in isolation and reports `ok`/`FAIL` per test, exiting non-zero if any assertion fails (`tyrus run` runs `main` and ignores tests). The built-in `assert(condition, message?)` and `assertEqual(a, b)` (for scalar values) throw on failure, the message becomes the reported reason.
 
 ```typescript
 const double = (n: i32): i32 => n * 2;
@@ -3044,7 +3044,7 @@ Tuples follow the same Rust-inspired ownership rules as the rest of the language
 
 - A tuple is **Copy when all of its elements are Copy** (e.g. `[i32, i32]`), mirroring Rust's `(i32, i32)`. A tuple that contains a non-Copy type such as   `string` **moves** on assignment and cannot be used afterwards.
 - Declare the tuple with `let` to assign into a position by index. The element type is checked (`E0308`); assigning into a `const` tuple is rejected   (`E0384`).
-- A Copy tuple is passed to a function by value (copied), so no borrow is needed. A tuple can still be borrowed with `&` and indexed through the   reference (auto-deref, like Rust) — useful to avoid moving a non-Copy tuple.
+- A Copy tuple is passed to a function by value (copied), so no borrow is needed. A tuple can still be borrowed with `&` and indexed through the   reference (auto-deref, like Rust), useful to avoid moving a non-Copy tuple.
 
 ```typescript
 let pair: [i32, string] = [1, "a"];
@@ -3053,7 +3053,7 @@ pair[1] = "b";
 
 const sum = (p: [i32, i32]): i32 => p[0] + p[1];
 const coords: [i32, i32] = [3, 4];
-console.log(sum(coords)); // 7 — passed by value (Copy)
+console.log(sum(coords)); // 7, passed by value (Copy)
 ```
 
 #### Differences from TypeScript
@@ -3166,21 +3166,21 @@ Promise operations can settle across threads, and supported `await` expressions 
 
 The executable v0.1.0 Promise library includes `Promise.resolve`, `Promise.reject`, `Promise.all`, `Promise.race`, `Promise.allSettled`, `Promise.any`, `Promise.withResolvers`, `then`, `catch`, and `finally`. Method calls accept explicit generic arguments when inference is unavailable, including `Promise.reject<T>(error)` and `Promise.withResolvers<T>()`. Only native `Promise<T>` values are awaitable, rejections use `Error` or `AggregateError`, and tyrus does not claim JavaScript microtask ordering. Top-level `await` and Node.js interoperability remain outside v0.1.0.
 
-The native `tyrus:tasks` module provides `sleep(ms: u64): Promise<void>`, cooperative `cancel<T>(promise: Promise<T>, reason: string): boolean`, and `spawn<T>(task: () => Promise<T>): JoinHandle<T>`. `await sleep(ms)` suspends the current async function without blocking an executor thread. Cancelling a pending Promise settles it once with the supplied reason, which propagates through `await` and can be handled with `try`/`catch`; the blocking global `sleep` form is intentionally not supported. `spawn` runs an `async` task concurrently with its caller and returns a `JoinHandle<T>`; `JoinHandle<T>.join(): Promise<T>` resolves to the task's result, and `JoinHandle<T>.abort(): void` cooperatively cancels it through the same mechanism as `cancel`. `.join()` consumes the handle — mirroring Rust's own `JoinHandle::join(self)` — so joining the same handle twice, or calling `.abort()` after `.join()`, is rejected at compile time (`tasks-join-handle-already-consumed`); `.abort()` itself does not consume the handle, so it may be called any number of times before `.join()`. A thrown error inside a spawned task rejects the `Promise<T>` `join()` returns, exactly like any other async function. `await spawn(...)` directly and `await spawn(...).join()` chained in one expression are both rejected at compile time (`tasks-await-spawn-immediately`) — they defeat the purpose of running the task in the background — and a discarded `JoinHandle<T>` is rejected the same way an unused `Promise<T>` is. `JoinHandle<T>`, like `Promise<T>`, is a native type that never needs an import.
+The native `tyrus:tasks` module provides `sleep(ms: u64): Promise<void>`, cooperative `cancel<T>(promise: Promise<T>, reason: string): boolean`, and `spawn<T>(task: () => Promise<T>): JoinHandle<T>`. `await sleep(ms)` suspends the current async function without blocking an executor thread. Cancelling a pending Promise settles it once with the supplied reason, which propagates through `await` and can be handled with `try`/`catch`; the blocking global `sleep` form is intentionally not supported. `spawn` runs an `async` task concurrently with its caller and returns a `JoinHandle<T>`; `JoinHandle<T>.join(): Promise<T>` resolves to the task's result, and `JoinHandle<T>.abort(): void` cooperatively cancels it through the same mechanism as `cancel`. `.join()` consumes the handle, mirroring Rust's own `JoinHandle::join(self)`, so joining the same handle twice, or calling `.abort()` after `.join()`, is rejected at compile time (`tasks-join-handle-already-consumed`); `.abort()` itself does not consume the handle, so it may be called any number of times before `.join()`. A thrown error inside a spawned task rejects the `Promise<T>` `join()` returns, exactly like any other async function. `await spawn(...)` directly and `await spawn(...).join()` chained in one expression are both rejected at compile time (`tasks-await-spawn-immediately`), they defeat the purpose of running the task in the background, and a discarded `JoinHandle<T>` is rejected the same way an unused `Promise<T>` is. `JoinHandle<T>`, like `Promise<T>`, is a native type that never needs an import.
 
-`tyrus:tasks` also provides `channel<T>(capacity?: usize): [Sender<T>, Receiver<T>]` for moving typed values between concurrent tasks. `capacity` is optional — omit it for an unbounded channel, or pass a `usize` to bound how many values may be buffered. `Sender<T>.send(value: T): Promise<void>` waits for room and delivers `value`, rejecting once every `Receiver<T>` has been dropped; `Sender<T>.trySend(value: T): boolean` never waits, returning whether the value was accepted immediately. `Receiver<T>.recv(): Promise<T?>` waits for the next message, resolving to `None` once every `Sender<T>` has been dropped and nothing remains buffered; `Receiver<T>.tryRecv(): T?` never waits. `Receiver<T>.close(): void` is the channel's canonical close point — `send`/`trySend` start failing afterward, while `recv`/`tryRecv` still drain whatever was already buffered. Channel payloads are restricted to the same subset `Promise<T>` itself supports: `string`, arrays of `Copy` elements, and `Copy` scalars. A `Sender<T>`/`Receiver<T>` moved into a `spawn` task is consumed there like any other owned value, so capturing the same endpoint into two tasks is a compile-time move error. Like `Promise<T>` and `JoinHandle<T>`, `Sender<T>`/`Receiver<T>` are native types that never need an import.
+`tyrus:tasks` also provides `channel<T>(capacity?: usize): [Sender<T>, Receiver<T>]` for moving typed values between concurrent tasks. `capacity` is optional, omit it for an unbounded channel, or pass a `usize` to bound how many values may be buffered. `Sender<T>.send(value: T): Promise<void>` waits for room and delivers `value`, rejecting once every `Receiver<T>` has been dropped; `Sender<T>.trySend(value: T): boolean` never waits, returning whether the value was accepted immediately. `Receiver<T>.recv(): Promise<T?>` waits for the next message, resolving to `None` once every `Sender<T>` has been dropped and nothing remains buffered; `Receiver<T>.tryRecv(): T?` never waits. `Receiver<T>.close(): void` is the channel's canonical close point, `send`/`trySend` start failing afterward, while `recv`/`tryRecv` still drain whatever was already buffered. Channel payloads are restricted to the same subset `Promise<T>` itself supports: `string`, arrays of `Copy` elements, and `Copy` scalars. A `Sender<T>`/`Receiver<T>` moved into a `spawn` task is consumed there like any other owned value, so capturing the same endpoint into two tasks is a compile-time move error. Like `Promise<T>` and `JoinHandle<T>`, `Sender<T>`/`Receiver<T>` are native types that never need an import.
 
-`tyrus:tasks` composes multiple tasks with `joinAll<T>(handles: JoinHandle<T>[]): Promise<T[]>`, `race<T>(handles: JoinHandle<T>[]): Promise<T>`, and `timeout<T>(ms: u64, task: Promise<T>): Promise<T>`. `joinAll` resolves once every handle has, with the results in the same order as the input array, or rejects with the first rejection. `race` resolves or rejects with whichever handle settles first and cooperatively cancels every other handle through the same mechanism `cancel`/`JoinHandle<T>.abort()` use — cancelling an already-settled handle is a harmless no-op. `timeout` races `task` against a timer: if `task` settles first, `timeout` adopts its outcome; if the timer elapses first, `timeout` rejects and cooperatively cancels `task`. Every `JoinHandle<T>` passed to `joinAll`/`race` is consumed the same way `.join()` consumes one, so reusing a handle already passed to either is rejected at compile time (`tasks-join-handle-already-consumed`).
+`tyrus:tasks` composes multiple tasks with `joinAll<T>(handles: JoinHandle<T>[]): Promise<T[]>`, `race<T>(handles: JoinHandle<T>[]): Promise<T>`, and `timeout<T>(ms: u64, task: Promise<T>): Promise<T>`. `joinAll` resolves once every handle has, with the results in the same order as the input array, or rejects with the first rejection. `race` resolves or rejects with whichever handle settles first and cooperatively cancels every other handle through the same mechanism `cancel`/`JoinHandle<T>.abort()` use, cancelling an already-settled handle is a harmless no-op. `timeout` races `task` against a timer: if `task` settles first, `timeout` adopts its outcome; if the timer elapses first, `timeout` rejects and cooperatively cancels `task`. Every `JoinHandle<T>` passed to `joinAll`/`race` is consumed the same way `.join()` consumes one, so reusing a handle already passed to either is rejected at compile time (`tasks-join-handle-already-consumed`).
 
 `tyrus:tasks` also provides `Mutex<T>(value: T): Mutex<T>` for protecting exclusive access to a value shared between concurrently spawned tasks. `Mutex<T>.lock(): Promise<MutexGuard<T>>` waits for the lock and resolves with a guard; `Mutex<T>.tryLock(): MutexGuard<T>?` never waits, resolving immediately with the acquired guard or `None` if the lock is currently held elsewhere. `guard.value` reads and writes the protected value directly, in place, including compound assignment (`guard.value += 1`); the lock releases automatically once the guard goes out of scope, so there is no explicit unlock call. A `MutexGuard<T>` (or `MutexGuard<T>?` from `tryLock`) must not still be alive across an `await` (`tasks-guard-across-await`). `Mutex<T>`'s payload is restricted to the same subset `channel<T>` accepts: `string`, `Copy` scalars, and arrays of `Copy` elements (`tasks-mutex-unsupported-payload` otherwise). Unlike `Sender<T>`/`Receiver<T>`/`JoinHandle<T>`, `Mutex` is both the ambient type name and its own importable constructor function; `MutexGuard<T>` is a native type that never needs an import.
 
-`tyrus:tasks` also provides `RwLock<T>(value: T): RwLock<T>` for allowing multiple concurrent readers, or one exclusive writer, over a value shared between concurrently spawned tasks. `RwLock<T>.read(): Promise<RwReadGuard<T>>` waits for read access and resolves with a guard; any number of readers may hold the lock at the same time. `RwLock<T>.write(): Promise<RwWriteGuard<T>>` waits for exclusive write access. `RwLock<T>.tryRead(): RwReadGuard<T>?` and `RwLock<T>.tryWrite(): RwWriteGuard<T>?` never wait, resolving immediately with the acquired guard or `None` if the requested access is not currently available. `guard.value` reads the protected value directly, in place; on an `RwWriteGuard<T>` it also writes, including compound assignment, while on an `RwReadGuard<T>` it is read-only — assigning through it is a compile error. Either kind of guard releases its half of the lock automatically once it goes out of scope, and must not still be alive across an `await` (`tasks-guard-across-await`). `RwLock<T>`'s payload is restricted to the same subset `Mutex<T>` accepts (`tasks-rwlock-unsupported-payload` otherwise). Like `Mutex`, `RwLock` is both the ambient type name and its own importable constructor function; `RwReadGuard<T>`/`RwWriteGuard<T>` are native types that never need an import.
+`tyrus:tasks` also provides `RwLock<T>(value: T): RwLock<T>` for allowing multiple concurrent readers, or one exclusive writer, over a value shared between concurrently spawned tasks. `RwLock<T>.read(): Promise<RwReadGuard<T>>` waits for read access and resolves with a guard; any number of readers may hold the lock at the same time. `RwLock<T>.write(): Promise<RwWriteGuard<T>>` waits for exclusive write access. `RwLock<T>.tryRead(): RwReadGuard<T>?` and `RwLock<T>.tryWrite(): RwWriteGuard<T>?` never wait, resolving immediately with the acquired guard or `None` if the requested access is not currently available. `guard.value` reads the protected value directly, in place; on an `RwWriteGuard<T>` it also writes, including compound assignment, while on an `RwReadGuard<T>` it is read-only, assigning through it is a compile error. Either kind of guard releases its half of the lock automatically once it goes out of scope, and must not still be alive across an `await` (`tasks-guard-across-await`). `RwLock<T>`'s payload is restricted to the same subset `Mutex<T>` accepts (`tasks-rwlock-unsupported-payload` otherwise). Like `Mutex`, `RwLock` is both the ambient type name and its own importable constructor function; `RwReadGuard<T>`/`RwWriteGuard<T>` are native types that never need an import.
 
-`tyrus:tasks` also provides `Semaphore(permits: usize): Semaphore` for limiting how many tasks may enter a region of code at the same time. Unlike `Mutex<T>`/`RwLock<T>`, it protects no value of its own — it only counts concurrent access, so it carries no type parameter. `Semaphore.acquire(): Promise<SemaphorePermit>` waits for a permit and resolves once one is available; `Semaphore.tryAcquire(): SemaphorePermit?` never waits, resolving immediately with the acquired permit or `None` if every permit is already held. The permit releases automatically once it goes out of scope. Unlike a `MutexGuard<T>`/`RwReadGuard<T>`/`RwWriteGuard<T>`, a `SemaphorePermit` is allowed to stay alive across an `await` — bounding concurrent I/O while holding a permit is the intended use, not a hazard the compiler rejects. Like `Mutex`/`RwLock`, `Semaphore` is both the ambient type name and its own importable constructor function; `SemaphorePermit` is a native type that never needs an import.
+`tyrus:tasks` also provides `Semaphore(permits: usize): Semaphore` for limiting how many tasks may enter a region of code at the same time. Unlike `Mutex<T>`/`RwLock<T>`, it protects no value of its own, it only counts concurrent access, so it carries no type parameter. `Semaphore.acquire(): Promise<SemaphorePermit>` waits for a permit and resolves once one is available; `Semaphore.tryAcquire(): SemaphorePermit?` never waits, resolving immediately with the acquired permit or `None` if every permit is already held. The permit releases automatically once it goes out of scope. Unlike a `MutexGuard<T>`/`RwReadGuard<T>`/`RwWriteGuard<T>`, a `SemaphorePermit` is allowed to stay alive across an `await`, bounding concurrent I/O while holding a permit is the intended use, not a hazard the compiler rejects. Like `Mutex`/`RwLock`, `Semaphore` is both the ambient type name and its own importable constructor function; `SemaphorePermit` is a native type that never needs an import.
 
 Every task runs on a shared asynchronous runtime that needs no setup. By default it uses one worker thread per logical CPU; `runtime.workerThreads` in `tyrus.json` sets a different number, and the `TYRUS_WORKER_THREADS` environment variable overrides that at startup, so a deployment can fit a program to the machine it landed on without rebuilding it. The configured value is baked into the binary, a count below `1` is a build error, and a count well above the detected number of logical CPUs is honoured but reported on stderr. A program's asynchronous lifetime is `main`'s: once `main` settles, the runtime stops and any task still pending is cancelled rather than awaited. `TYRUS_REPORT_PENDING_TASKS=1` asks the runtime to name how many were left pending on stderr; it is opt-in rather than a default warning because `race` and `timeout` cancel the tasks they did not pick, so a correct program can end with pending tasks by design.
 
-A `Promise<T>` is consumed by `await` exactly as a `JoinHandle<T>` is by `.join()`: the runtime holds one reference and `await` takes it, so awaiting the same binding twice is rejected at compile time (`async-promise-already-awaited`) — bind the awaited value and read that instead. A loop in an `async` function whose condition is the literal `true` and whose body has no `await`, `break`, `return` or `throw` is warned about (`tasks-busy-wait-async`): it can neither end nor hand its worker thread back, so every other task sharing that thread waits behind it. A loop with a real condition is left alone. A literal capacity of `0` passed to `channel<T>` or `Semaphore` is rejected (`tasks-invalid-capacity`): neither can ever make progress, so the constant is caught where it was written rather than deadlocking at run time.
+A `Promise<T>` is consumed by `await` exactly as a `JoinHandle<T>` is by `.join()`: the runtime holds one reference and `await` takes it, so awaiting the same binding twice is rejected at compile time (`async-promise-already-awaited`), bind the awaited value and read that instead. A loop in an `async` function whose condition is the literal `true` and whose body has no `await`, `break`, `return` or `throw` is warned about (`tasks-busy-wait-async`): it can neither end nor hand its worker thread back, so every other task sharing that thread waits behind it. A loop with a real condition is left alone. A literal capacity of `0` passed to `channel<T>` or `Semaphore` is rejected (`tasks-invalid-capacity`): neither can ever make progress, so the constant is caught where it was written rather than deadlocking at run time.
 
 In the editor, signature help for a method on a `tyrus:tasks` value is resolved through the receiver's type rather than the method name, which is what lets `handle.join()` and `array.join(separator)` each show their own signature. `await spawn(...)` offers a Quick Fix that calls the task directly; the `await spawn(...).join()` form deliberately offers none, since what work belongs between the spawn and the join is the author's decision.
 
@@ -3233,7 +3233,7 @@ export { minus as difference } from "./math";  // forward one name, renamed
 export * from "./extra";                       // forward every named export
 ```
 
-`export *` forwards named exports only — it never forwards the source's `default`, matching ECMAScript. Two exports publishing the same public name are a compile error rather than a silent last-one-wins.
+`export *` forwards named exports only, it never forwards the source's `default`, matching ECMAScript. Two exports publishing the same public name are a compile error rather than a silent last-one-wins.
 
 `export default` accepts a named declaration (`export default function name() { ... }`), a reference to an existing binding (`export default name;`), or an anonymous function. It rejects other anonymous expressions such as `export default 42;`: an unnamed binding publishes a type importers cannot observe, so the compiler asks for a name first.
 
@@ -3576,17 +3576,17 @@ match (res) {
 Supported patterns:
 
 Parentheses around the pattern are always optional. For example, `"ready" =>` and `("ready") =>`, or `{ tag: "ok" } =>` and `({ tag: "ok" }) =>`, have identical meaning.
-- `<literal> =>` — matches a specific literal value (integers, floats, strings, booleans)
-- `_ =>` — wildcard, matches any value (acts as default)
-- `<name> =>` — captures the value in a new binding
-- `<pattern> if (<cond>) =>` — guarded arm (both pattern and guard must match)
-- `({ key: "literal", key2 }) =>` — object destructure with literal field matching and bindings
-- `[a, b, ...rest] =>` — parsed, but currently rejected with a semantic diagnostic until array-pattern codegen is implemented
-- `a..b =>` / `a..=b =>` / `..b =>` / `a.. =>` — range pattern over a numeric or `char` subject; `a..b` excludes `b`, `a..=b` includes it, and either bound may be omitted for an open range
+- `<literal> =>`, matches a specific literal value (integers, floats, strings, booleans)
+- `_ =>`, wildcard, matches any value (acts as default)
+- `<name> =>`, captures the value in a new binding
+- `<pattern> if (<cond>) =>`, guarded arm (both pattern and guard must match)
+- `({ key: "literal", key2 }) =>`, object destructure with literal field matching and bindings
+- `[a, b, ...rest] =>`, parsed, but currently rejected with a semantic diagnostic until array-pattern codegen is implemented
+- `a..b =>` / `a..=b =>` / `..b =>` / `a.. =>`, range pattern over a numeric or `char` subject; `a..b` excludes `b`, `a..=b` includes it, and either bound may be omitted for an open range
 
 The compiler narrows the matched variant and exposes only the fields present in that variant as typed bindings in the arm body and guard. For union subjects, `match` must cover every variant unless it has a wildcard or default arm. Arms that cannot be reached are reported as warnings.
 
-A range pattern's bounds must be assignable to the subject's own type, and an empty or inverted range (`10..5`) is a warning, not an error — it simply never matches:
+A range pattern's bounds must be assignable to the subject's own type, and an empty or inverted range (`10..5`) is a warning, not an error, it simply never matches:
 
 ```typescript
 const letterGrade = (score: i32): string => {
@@ -3603,7 +3603,7 @@ console.log(letterGrade(150)); // "F"
 
 ### Type Assertions (`as`)
 
-Type assertions use the `as` keyword to explicitly tell the compiler that a value should be treated as a different type. This is a compile-time-only construct — no runtime check is performed in release builds, though debug builds may validate the conversion.
+Type assertions use the `as` keyword to explicitly tell the compiler that a value should be treated as a different type. This is a compile-time-only construct, no runtime check is performed in release builds, though debug builds may validate the conversion.
 
 ```typescript
 const value: i32 = 42;
@@ -3624,7 +3624,7 @@ A numeric conversion between `i32`, `i64`, `i128`, `isize`, `u32`, `u64`, `u128`
 const big: i64 = i32.MAX as i64;       // widening: always fits
 const back: i32 = big as i32;          // fits, so it converts
 const float: f64 = 42 as f64;          // integer to float
-const whole: i32 = 3.99 as f64 as i32; // 3 — truncates toward zero
+const whole: i32 = 3.99 as f64 as i32; // 3, truncates toward zero
 
 const lost: u32 = u64.MAX as u32;      // aborts: the value does not fit
 const negative: u32 = (-1) as u32;     // aborts: a u32 has no negatives
@@ -3637,7 +3637,7 @@ const maybe: u32? = u64.MAX as u32?;   // empty, no abort
 console.log(maybe ?? 0);
 ```
 
-**Every profile emits these checks.** Signed arithmetic overflow and narrowing conversions are verified in release exactly as in debug, so a debug run predicts what the shipped binary does. Skipping them in release used to make `i32.MAX + 1` abort under test and silently produce `i32.MIN` in production; that difference is gone. Unsigned *arithmetic* still wraps by definition (`u8` `255 + 1` is `0`) — that is modular arithmetic on the type, not a lost conversion.
+**Every profile emits these checks.** Signed arithmetic overflow and narrowing conversions are verified in release exactly as in debug, so a debug run predicts what the shipped binary does. Skipping them in release used to make `i32.MAX + 1` abort under test and silently produce `i32.MIN` in production; that difference is gone. Unsigned *arithmetic* still wraps by definition (`u8` `255 + 1` is `0`), that is modular arithmetic on the type, not a lost conversion.
 
 Non-primitive assertions (object types, arrays) pass through as identity. This is equivalent to TypeScript's `value as Type` syntax.
 
@@ -3652,14 +3652,14 @@ const t3: string = typeof true;     // "boolean"
 const t4: string = typeof [1, 2];   // "object"
 ```
 
-**Type query** — captures the compile-time type of an expression in a type alias:
+**Type query**, captures the compile-time type of an expression in a type alias:
 
 ```typescript
 type T = typeof 42;
 const x: T = 100;   // T is i32
 ```
 
-**Narrowing** — `typeof` comparisons in `if` conditions narrow the flow type of the variable:
+**Narrowing**, `typeof` comparisons in `if` conditions narrow the flow type of the variable:
 
 ```typescript
 const value: string | i32 = 42;

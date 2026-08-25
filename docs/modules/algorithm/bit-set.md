@@ -42,15 +42,15 @@ description: "Compact bit set data structure with set-theoretic operations from 
 | `set` | O(1) |
 | `flip` | O(1) |
 | `get` | O(1) |
-| `count` | O(n) — number of machine words |
-| `isEmpty` | O(n) — number of machine words |
-| `isSubset` | O(n) — number of machine words |
-| `isSuperset` | O(n) — number of machine words |
-| `union` | O(n) — number of machine words |
-| `intersection` | O(n) — number of machine words |
-| `difference` | O(n) — number of machine words |
-| `complement` | O(n) — number of machine words |
-| `clear` | O(n) — number of machine words |
+| `count` | O(n), number of machine words |
+| `isEmpty` | O(n), number of machine words |
+| `isSubset` | O(n), number of machine words |
+| `isSuperset` | O(n), number of machine words |
+| `union` | O(n), number of machine words |
+| `intersection` | O(n), number of machine words |
+| `difference` | O(n), number of machine words |
+| `complement` | O(n), number of machine words |
+| `clear` | O(n), number of machine words |
 
 ## Examples
 

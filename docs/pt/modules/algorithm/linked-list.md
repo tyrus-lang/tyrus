@@ -30,7 +30,7 @@ O parâmetro de tipo `T` determina o tipo do elemento. `T` pode ser um tipo de v
 | `isEmpty` | `() => boolean` | `boolean` | Se a lista não tem elementos |
 | `clear` | `() => void` | `void` | Remove todos os elementos |
 
-`popFront`, `popBack`, `front` e `back` retornam `T?` — chame com uma checagem de presença ou valor padrão.
+`popFront`, `popBack`, `front` e `back` retornam `T?`, chame com uma checagem de presença ou valor padrão.
 
 ## Complexidade
 

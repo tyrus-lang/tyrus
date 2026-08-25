@@ -19,7 +19,7 @@ Toda lectura y escritura indexada se chequea en tiempo de ejecución, excepto do
 
 <!-- @include: ../../.fragments/language/collections/counting-loop.md -->
 
-La prueba es deliberadamente estrecha, porque equivocarse en ella quita lo único que hay entre un índice malo y una lectura fuera del buffer. Un bucle solo califica cuando el contador se declara en su propio `init` a partir de un literal no negativo, la condición es exactamente `contador < array.length`, la actualización solo aumenta el contador por una constante, el array es un local, un parámetro o un global `const` que nada puede hacer crecer y — dentro del cuerpo — el array nunca se usa para nada más que indexación y `length`, mientras el contador nunca se escribe. Cualquier otra cosa mantiene el chequeo: un `push` en el cuerpo, un índice distinto del contador, una redeclaración de cualquiera de los dos nombres o una mención a cualquiera de ellos desde dentro de una closure.
+La prueba es deliberadamente estrecha, porque equivocarse en ella quita lo único que hay entre un índice malo y una lectura fuera del buffer. Un bucle solo califica cuando el contador se declara en su propio `init` a partir de un literal no negativo, la condición es exactamente `contador < array.length`, la actualización solo aumenta el contador por una constante, el array es un local, un parámetro o un global `const` que nada puede hacer crecer y, dentro del cuerpo, el array nunca se usa para nada más que indexación y `length`, mientras el contador nunca se escribe. Cualquier otra cosa mantiene el chequeo: un `push` en el cuerpo, un índice distinto del contador, una redeclaración de cualquiera de los dos nombres o una mención a cualquiera de ellos desde dentro de una closure.
 
 Un chequeo que se mantiene se comporta exactamente como siempre, nombrando el índice ofensor y el tamaño del array en stderr antes de terminar con status distinto de cero.
 
@@ -29,9 +29,9 @@ Un bucle no es lo único que puede resolver un índice. Cuando un binding se dec
 
 <!-- @include: ../../.fragments/language/collections/fixed-table.md -->
 
-El chequeo de `PRIMES[2]` se elimina, y un índice más allá del final es un error de compilación en vez de uno de ejecución — `PRIMES[8]` se rechaza con `E0606`, nombrando el rango válido. Lo que fija el tamaño es el `const`, no la anotación: el binding no puede reasignarse, y un método mutante sobre él se rechaza. `readonly const` es como se escribe normalmente una tabla fija, pero un literal de array `const` simple prueba lo mismo.
+El chequeo de `PRIMES[2]` se elimina, y un índice más allá del final es un error de compilación en vez de uno de ejecución, `PRIMES[8]` se rechaza con `E0606`, nombrando el rango válido. Lo que fija el tamaño es el `const`, no la anotación: el binding no puede reasignarse, y un método mutante sobre él se rechaza. `readonly const` es como se escribe normalmente una tabla fija, pero un literal de array `const` simple prueba lo mismo.
 
-El binding también tiene que ser solo leído y nada más. Pasarlo a una función, capturarlo en una closure o llamar cualquier método sobre él termina la prueba y el chequeo permanece — la misma regla estrecha que sigue la forma de bucle, y por el mismo motivo.
+El binding también tiene que ser solo leído y nada más. Pasarlo a una función, capturarlo en una closure o llamar cualquier método sobre él termina la prueba y el chequeo permanece, la misma regla estrecha que sigue la forma de bucle, y por el mismo motivo.
 
 
 ::: warning Mutating methods require `let`
@@ -399,7 +399,7 @@ Extrae una copia de un subarray contiguo.
 
 <!-- @include: ../../.fragments/language/collections/functional-slice.md -->
 
-Indexar con un `Range` es azúcar para `.slice()`: `arr[a..b]` es `arr.slice(a, b)`, y toda forma abierta también funciona — `arr[a..]`, `arr[..b]`, `arr[..=b]` y el rango completo `arr[..]`. Igual que `.slice()`, esto siempre copia a un array nuevo; los arrays de tyrus todavía no tienen representación de slice prestado sin copia.
+Indexar con un `Range` es azúcar para `.slice()`: `arr[a..b]` es `arr.slice(a, b)`, y toda forma abierta también funciona, `arr[a..]`, `arr[..b]`, `arr[..=b]` y el rango completo `arr[..]`. Igual que `.slice()`, esto siempre copia a un array nuevo; los arrays de tyrus todavía no tienen representación de slice prestado sin copia.
 
 <!-- @include: ../../.fragments/language/collections/range-slicing.md -->
 
@@ -411,7 +411,7 @@ Divide el array en dos arrays en un índice dado.
 
 <!-- @include: ../../.fragments/language/collections/functional-splitAt.md -->
 
-`splitAt` siempre devuelve dos arrays comunes de tamaño dinámico (`[T[], T[]]`), nunca un par de tamaño fijo `[T; N]` — tyrus no tiene ese tipo. `index` puede ser igual a la longitud del array, produciendo una segunda mitad vacía, pero un índice mayor es un error de compilación cuando la longitud del array se conoce estáticamente, y un abort en tiempo de ejecución en caso contrario.
+`splitAt` siempre devuelve dos arrays comunes de tamaño dinámico (`[T[], T[]]`), nunca un par de tamaño fijo `[T; N]`, tyrus no tiene ese tipo. `index` puede ser igual a la longitud del array, produciendo una segunda mitad vacía, pero un índice mayor es un error de compilación cuando la longitud del array se conoce estáticamente, y un abort en tiempo de ejecución en caso contrario.
 
 ### Agregación
 
@@ -423,7 +423,7 @@ Devuelve la longitud, o cuenta ocurrencias de un valor o predicado.
 
 <!-- @include: ../../.fragments/language/collections/functional-count.md -->
 
-`count()` devuelve la longitud; `count(valor)` cuenta elementos iguales a `valor`; `count(condición)` — una expresión común que referencia exactamente un identificador todavía no declarado en el ámbito actual — se convierte en una condición implícita por elemento, azúcar para `count((implicitParam): boolean => condición)` sin necesidad de escribir ninguna arrow function. Un identificador que ya resuelve en el ámbito no es libre, así que la expresión se comprueba como una llamada común `count(valor)` — comparar su resultado (constante) `boolean` contra el tipo del elemento es un error de compilación que cita el identificador que ensombreció el parámetro implícito. Una expresión que referencia más de un identificador no declarado también es un error de compilación, ya que el azúcar solo introduce un parámetro implícito.
+`count()` devuelve la longitud; `count(valor)` cuenta elementos iguales a `valor`; `count(condición)`, una expresión común que referencia exactamente un identificador todavía no declarado en el ámbito actual, se convierte en una condición implícita por elemento, azúcar para `count((implicitParam): boolean => condición)` sin necesidad de escribir ninguna arrow function. Un identificador que ya resuelve en el ámbito no es libre, así que la expresión se comprueba como una llamada común `count(valor)`, comparar su resultado (constante) `boolean` contra el tipo del elemento es un error de compilación que cita el identificador que ensombreció el parámetro implícito. Una expresión que referencia más de un identificador no declarado también es un error de compilación, ya que el azúcar solo introduce un parámetro implícito.
 
 #### `sum()`
 

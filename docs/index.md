@@ -84,7 +84,7 @@ features:
 <div>
 <p class="tyrus-home-eyebrow">No null. No undefined. Just <code>T?</code></p>
 <h2>Absence is a state, not a value.</h2>
-<p>A bare <code>return;</code> produces absence. <code>?. </code> and <code>??</code> propagate it safely. The compiler forces you to handle the absent case before the value reaches production — no runtime surprises.</p>
+<p>A bare <code>return;</code> produces absence. <code>?. </code> and <code>??</code> propagate it safely. The compiler forces you to handle the absent case before the value reaches production, no runtime surprises.</p>
 </div>
 <div>
 
@@ -97,7 +97,7 @@ features:
 <div>
 <p class="tyrus-home-eyebrow">Pipe operator</p>
 <h2>Data flows top to bottom.</h2>
-<p>The <code>|&gt;</code> operator threads values through function chains. The <code>%</code> topic token lets you place the piped value exactly where it belongs — no intermediate variables, no nesting.</p>
+<p>The <code>|&gt;</code> operator threads values through function chains. The <code>%</code> topic token lets you place the piped value exactly where it belongs, no intermediate variables, no nesting.</p>
 </div>
 <div>
 
@@ -112,22 +112,22 @@ features:
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2a2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1m8 0h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></svg></template>
 <template #title>Type-level programming</template>
-<template #description>Conditional types, <code>infer</code>, <code>ReturnType</code>, <code>Partial</code>, <code>Omit</code>, and <code>Record</code> — the full TypeScript type algebra, compiled to native.</template>
+<template #description>Conditional types, <code>infer</code>, <code>ReturnType</code>, <code>Partial</code>, <code>Omit</code>, and <code>Record</code>, the full TypeScript type algebra, compiled to native.</template>
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12l2 2l4-4"/></g></svg></template>
 <template #title>Validator decorators</template>
-<template #description><code>@email</code>, <code>@min</code>, <code>@regex</code>, <code>@unique</code>, and more — declarative validation on interfaces with zero boilerplate.</template>
+<template #description><code>@email</code>, <code>@min</code>, <code>@regex</code>, <code>@unique</code>, and more, declarative validation on interfaces with zero boilerplate.</template>
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></g></svg></template>
 <template #title>Native crypto</template>
-<template #description>SHA-256, Argon2, AES, HMAC, JWT, UUID v7 — built into the runtime, no npm packages needed.</template>
+<template #description>SHA-256, Argon2, AES, HMAC, JWT, UUID v7, built into the runtime, no npm packages needed.</template>
 </GlowCard>
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2M6.453 15h11.094M8.5 2h7"/></svg></template>
 <template #title>Built-in tests</template>
-<template #description><code>@test</code> attributes, <code>assert</code>, <code>assertEqual</code>, <code>assertThrows</code> — test your code without installing a framework.</template>
+<template #description><code>@test</code> attributes, <code>assert</code>, <code>assertEqual</code>, <code>assertThrows</code>, test your code without installing a framework.</template>
 </GlowCard>
 </div>
 </section>

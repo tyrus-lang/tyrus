@@ -11,7 +11,7 @@ Começa a observar um arquivo ou diretório por mudanças no sistema de arquivos
 
 O tipo `FSWatcher` tem um único método:
 
-- `close(): void` — para de observar e libera todos os recursos.
+- `close(): void`, para de observar e libera todos os recursos.
 
 <SignatureBlock>watch(path: string): FSWatcher throws FsError</SignatureBlock>
 

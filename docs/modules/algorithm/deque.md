@@ -29,7 +29,7 @@ The type parameter `T` determines the element type. `T` can be a scalar value ty
 | `isEmpty` | `() => boolean` | `boolean` | Whether the deque has no elements |
 | `clear` | `() => void` | `void` | Remove all elements |
 
-`popFront`, `popBack`, `peekFront`, and `peekBack` return `T?` — call with a presence check or default value.
+`popFront`, `popBack`, `peekFront`, and `peekBack` return `T?`, call with a presence check or default value.
 
 The native handle is released automatically when the binding goes out of scope.
 

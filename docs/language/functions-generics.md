@@ -60,7 +60,7 @@ A closure that never leaves the function that declared it captures the bindings 
 
 <!-- @include: ../.fragments/language/functions-generics/confined-capture.md -->
 
-A closure only stays inside its function when every mention of it is a call. Returning it, passing it as an argument, aliasing it to another name, or storing it anywhere hands its value to something that may outlive the function — and then the bindings it captured are gone before it runs.
+A closure only stays inside its function when every mention of it is a call. Returning it, passing it as an argument, aliasing it to another name, or storing it anywhere hands its value to something that may outlive the function, and then the bindings it captured are gone before it runs.
 
 Such a closure captures a *copy* instead, taken when the closure is built. Reading a copy is well defined. Writing one is not useful: the write lands in the copy, and nothing outside can ever observe it. That is `E0436`, anchored on the write itself:
 

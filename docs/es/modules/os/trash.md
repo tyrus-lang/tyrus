@@ -5,7 +5,7 @@ description: Mueve una ruta a la papelera de la plataforma mediante el módulo n
 
 # trash
 
-`trash` mueve `path` a la papelera de la plataforma — recuperable, a diferencia de eliminarlo directamente.
+`trash` mueve `path` a la papelera de la plataforma, recuperable, a diferencia de eliminarlo directamente.
 
 <SignatureBlock>trash(path: string): void throws OsError</SignatureBlock>
 

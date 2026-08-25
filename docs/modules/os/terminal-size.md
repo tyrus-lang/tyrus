@@ -13,5 +13,5 @@ description: Read the terminal's columns and rows through the native tyrus:os mo
 
 <!-- @include: ../../.fragments/modules/os/usage-terminal-size.md -->
 ::: tip Absence is a valid outcome
-Returns absent, not an aborted program, when stdout is not attached to a terminal — piped output, redirected to a file, or a headless process.
+Returns absent, not an aborted program, when stdout is not attached to a terminal, piped output, redirected to a file, or a headless process.
 :::

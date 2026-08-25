@@ -11,7 +11,7 @@ Tyrus usa sintaxe de objeto no estilo TypeScript, mas interfaces nomeadas e alia
 
 <!-- @include: ../../.fragments/language/objects/interfaces.md -->
 
-`readonly` impede reatribuição do campo. Campos opcionais leem como `T?` e devem ser tratados com narrowing ou `??`. Literais de objeto são checados para campos ausentes, extras e com tipo incorreto. Object spread cria updates imutáveis com o mesmo layout de interface do objeto de origem. Quando o valor de um campo é uma variável local com o mesmo nome, escreva o nome uma única vez — `{ active }` é açúcar sintático para `{ active: active }`, e combina livremente com campos explícitos `key: value` e com um spread update.
+`readonly` impede reatribuição do campo. Campos opcionais leem como `T?` e devem ser tratados com narrowing ou `??`. Literais de objeto são checados para campos ausentes, extras e com tipo incorreto. Object spread cria updates imutáveis com o mesmo layout de interface do objeto de origem. Quando o valor de um campo é uma variável local com o mesmo nome, escreva o nome uma única vez, `{ active }` é açúcar sintático para `{ active: active }`, e combina livremente com campos explícitos `key: value` e com um spread update.
 
 ## Interfaces de comportamento com `at`
 
@@ -25,11 +25,11 @@ O receptor de `at` pode ser uma interface nomeada ou um tipo primitivo. A mesma 
 
 ## Acesso a propriedade por nome
 
-Um campo é lido e escrito com a forma de ponto e com um literal de string entre colchetes — os dois são o mesmo acesso: a chave está escrita no código, então ela nomeia um campo que o compilador conhece, e ambos compilam para o mesmo offset fixo.
+Um campo é lido e escrito com a forma de ponto e com um literal de string entre colchetes, os dois são o mesmo acesso: a chave está escrita no código, então ela nomeia um campo que o compilador conhece, e ambos compilam para o mesmo offset fixo.
 
 <!-- @include: ../../.fragments/language/objects/literal-property-access.md -->
 
-Só um literal se qualifica. `person[chave]`, com `chave` sendo uma variável, é erro de compilação (`E0608`): uma interface tem um conjunto fixo de campos e nenhuma busca em tempo de execução para onde recorrer. Um literal que não nomeia campo nenhum é `E0609`, reportado com o nome. Para chaves decididas em tempo de execução, use `Record<string, T>`, que é um hash map de verdade — `lookup["a"]` ali é uma busca que pode falhar, então devolve `T?`.
+Só um literal se qualifica. `person[chave]`, com `chave` sendo uma variável, é erro de compilação (`E0608`): uma interface tem um conjunto fixo de campos e nenhuma busca em tempo de execução para onde recorrer. Um literal que não nomeia campo nenhum é `E0609`, reportado com o nome. Para chaves decididas em tempo de execução, use `Record<string, T>`, que é um hash map de verdade, `lookup["a"]` ali é uma busca que pode falhar, então devolve `T?`.
 
 ## Atribuição de campo
 
@@ -41,7 +41,7 @@ A atribuição no lugar exige um binding mutável: um binding `const` é profund
 
 ## Herança de Interface
 
-Uma interface pode `extend` uma ou mais outras interfaces para herdar seus campos. A interface filha exige todos os campos herdados mais os próprios, então um valor do tipo filho precisa fornecer todos eles. A herança só faz merge de campos — ela não torna a filha atribuível à pai (veja o layout nominal abaixo).
+Uma interface pode `extend` uma ou mais outras interfaces para herdar seus campos. A interface filha exige todos os campos herdados mais os próprios, então um valor do tipo filho precisa fornecer todos eles. A herança só faz merge de campos, ela não torna a filha atribuível à pai (veja o layout nominal abaixo).
 
 <!-- @include: ../../.fragments/language/objects/interface-inheritance.md -->
 
@@ -51,7 +51,7 @@ Diferente de TypeScript, tyrus não trata todo formato de objeto compatível com
 
 <!-- @include: ../../.fragments/language/objects/nominal-native-layout.md -->
 
-Para guardar valores de várias formas numa mesma coleção, use uma tagged union com um campo discriminante literal e `match` em vez de uma interface base compartilhada — ela preserva os campos de cada variante e mantém a exaustividade:
+Para guardar valores de várias formas numa mesma coleção, use uma tagged union com um campo discriminante literal e `match` em vez de uma interface base compartilhada, ela preserva os campos de cada variante e mantém a exaustividade:
 
 <!-- @include: ../../.fragments/language/objects/tagged-union-narrowing.md -->
 
@@ -84,7 +84,7 @@ Para formatos de objeto, `type` e `interface` são equivalentes no layout nativo
 
 #### `Partial<T>`
 
-Torna todo campo opcional — quem chama pode fornecer qualquer subconjunto.
+Torna todo campo opcional, quem chama pode fornecer qualquer subconjunto.
 
 <SignatureBlock>Partial&lt;T&gt; = { [K in keyof T]?: T[K] }</SignatureBlock>
 
@@ -96,7 +96,7 @@ Torna todo campo opcional — quem chama pode fornecer qualquer subconjunto.
 
 #### `Required<T>`
 
-Torna todo campo opcional em obrigatório — todos os campos devem ser fornecidos.
+Torna todo campo opcional em obrigatório, todos os campos devem ser fornecidos.
 
 <SignatureBlock>Required&lt;T&gt; = { [K in keyof T]-?: T[K] }</SignatureBlock>
 
@@ -104,7 +104,7 @@ Torna todo campo opcional em obrigatório — todos os campos devem ser fornecid
 
 #### `Readonly<T>`
 
-Impede a reatribuição de campos — o objeto inteiro se torna profundamente imutável. É um dos seis lugares em que a palavra-chave aparece; a página [Readonly](/pt/language/readonly) cobre todos eles.
+Impede a reatribuição de campos, o objeto inteiro se torna profundamente imutável. É um dos seis lugares em que a palavra-chave aparece; a página [Readonly](/pt/language/readonly) cobre todos eles.
 
 <SignatureBlock>Readonly&lt;T&gt; = { readonly [K in keyof T]: Readonly&lt;T[K]&gt; }</SignatureBlock>
 
@@ -114,7 +114,7 @@ Impede a reatribuição de campos — o objeto inteiro se torna profundamente im
 
 #### `Pick<T, K>`
 
-Seleciona um subconjunto de campos por chave — o resultado tem apenas as chaves listadas.
+Seleciona um subconjunto de campos por chave, o resultado tem apenas as chaves listadas.
 
 <SignatureBlock>Pick&lt;T, K extends keyof T&gt; = { [P in K]: T[P] }</SignatureBlock>
 
@@ -122,7 +122,7 @@ Seleciona um subconjunto de campos por chave — o resultado tem apenas as chave
 
 #### `Omit<T, K>`
 
-Remove um subconjunto de campos por chave — o resultado tem tudo exceto as chaves listadas.
+Remove um subconjunto de campos por chave, o resultado tem tudo exceto as chaves listadas.
 
 <SignatureBlock>Omit&lt;T, K extends keyof T&gt; = { [P in Exclude&lt;keyof T, K&gt;]: T[P] }</SignatureBlock>
 
@@ -140,7 +140,7 @@ Extrai as chaves de um tipo como uma union literal de string.
 
 #### `Record<K, T>`
 
-Cria um tipo objeto com chave `K` e valor `T` — toda chave deve estar presente.
+Cria um tipo objeto com chave `K` e valor `T`, toda chave deve estar presente.
 
 <SignatureBlock>Record&lt;K extends string, T&gt; = { [P in K]: T }</SignatureBlock>
 
@@ -150,7 +150,7 @@ Cria um tipo objeto com chave `K` e valor `T` — toda chave deve estar presente
 
 #### `ReturnType<T>`
 
-Infere o tipo de retorno de um tipo função — extrai o que a função produz.
+Infere o tipo de retorno de um tipo função, extrai o que a função produz.
 
 <SignatureBlock>ReturnType&lt;T extends (...args: any) =&gt; any&gt; = T's return type</SignatureBlock>
 
@@ -158,7 +158,7 @@ Infere o tipo de retorno de um tipo função — extrai o que a função produz.
 
 #### `Parameters<T>`
 
-Infere os tipos dos parâmetros de um tipo função como tupla — extrai o que a função espera.
+Infere os tipos dos parâmetros de um tipo função como tupla, extrai o que a função espera.
 
 <SignatureBlock>Parameters&lt;T extends (...args: any) =&gt; any&gt; = T's parameter tuple</SignatureBlock>
 
@@ -168,7 +168,7 @@ Infere os tipos dos parâmetros de um tipo função como tupla — extrai o que 
 
 #### `Exclude<T, U>`
 
-Remove membros de `U` de `T` — mantém tudo em `T` que não está em `U`.
+Remove membros de `U` de `T`, mantém tudo em `T` que não está em `U`.
 
 <SignatureBlock>Exclude&lt;T, U&gt; = T extends U ? never : T</SignatureBlock>
 
@@ -176,7 +176,7 @@ Remove membros de `U` de `T` — mantém tudo em `T` que não está em `U`.
 
 #### `Extract<T, U>`
 
-Mantém apenas membros de `T` que também pertencem a `U` — calcula a interseção.
+Mantém apenas membros de `T` que também pertencem a `U`, calcula a interseção.
 
 <SignatureBlock>Extract&lt;T, U&gt; = T extends U ? T : never</SignatureBlock>
 
@@ -196,7 +196,7 @@ Um tipo condicional resolve para `X` quando `T` satisfaz a restrição `U`, e pa
 
 #### `infer R`
 
-Vincula uma variável de tipo dentro da restrição de um condicional — quando a restrição se mantém, o tipo inferido vira o ramo verdadeiro.
+Vincula uma variável de tipo dentro da restrição de um condicional, quando a restrição se mantém, o tipo inferido vira o ramo verdadeiro.
 
 <SignatureBlock>T extends (arg: i32) =&gt; infer R ? R : never</SignatureBlock>
 
