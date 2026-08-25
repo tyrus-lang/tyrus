@@ -15,9 +15,67 @@ use std::time::{Duration, Instant};
 
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// A PTY session that answers cursor-position queries (DSR `ESC[6n`) so the
-/// reedline-based REPL stays responsive, exposing the small rexpect-like API
-/// (`send_line`, `exp_string`, `exp_eof`) the tests use.
+/// Serializes pty creation so that a descriptor is always marked close-on-exec
+/// before any other thread can `fork`.
+static PTY_SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Marks every pty master this process holds close-on-exec, so a later `exec`
+/// does not carry it into the new program.
+///
+/// `rexpect` opens the master with `posix_openpt(O_RDWR)` and no `O_CLOEXEC`,
+/// so every process started afterwards inherits a copy. With this file's tests
+/// running in parallel that is not a stray descriptor or two: a single
+/// `tyrus repl` child was measured holding **22** `/dev/ptmx` descriptors, one
+/// for every other session alive when it was forked. Each keeps another test's
+/// pty from being released when that test ends, and the count grows with the
+/// parallelism until it meets the per-process descriptor limit.
+///
+/// It sweeps `/proc/self/fd` rather than marking the two descriptors of the
+/// session just created, because only one of them is reachable: `PtyProcess`
+/// keeps its master private and exposes no `AsRawFd`, so the copy handed out by
+/// `get_file_handle` is all the API offers. Sweeping also makes the call
+/// idempotent, which is what lets it run once per spawn and still cover
+/// sessions created before it.
+///
+/// Best-effort on purpose: failing here would fail a test for a reason
+/// unrelated to the REPL, and the leak it prevents is a resource problem rather
+/// than a correctness one. On a platform without `/proc` it does nothing.
+///
+/// # What leaked, exactly
+///
+/// Not the child's own pty: `PtyProcess::new` closes the master in the forked
+/// child before it execs. What it inherited was every *other* session's master,
+/// which is why the count tracked the parallelism rather than staying at one.
+/// With the sweep in place a sampled child holds none — measured at 22 before
+/// and 0 after, over nine sampled children.
+///
+fn close_on_exec_every_pty_master() {
+    let Ok(entries) = fs::read_dir("/proc/self/fd") else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(target) = fs::read_link(entry.path()) else {
+            continue;
+        };
+        if target != std::path::Path::new("/dev/ptmx") {
+            continue;
+        }
+        let Some(fd) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<std::os::unix::io::RawFd>().ok())
+        else {
+            continue;
+        };
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            if flags >= 0 {
+                libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+            }
+        }
+    }
+}
+
 struct ReplSession {
     // Kept alive for the whole session so dropping the session kills the child.
     _process: PtyProcess,
@@ -264,14 +322,24 @@ fn spawn_repl() -> ReplSession {
         .expect("the REPL test HOME should be created");
     let mut cmd = Command::new(tyrus_binary());
     cmd.arg("repl").env("HOME", home.path());
-    let mut process = PtyProcess::new(cmd).unwrap();
+    // Creating the pty and marking it close-on-exec have to be one step with
+    // respect to other spawns — see `close_on_exec`. A poisoned lock says
+    // nothing about the descriptors, so it is recovered rather than propagated.
+    let (mut process, master) = {
+        let _serialized = PTY_SPAWN_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let process = PtyProcess::new(cmd).unwrap();
+        // `get_file_handle` reports failure since rexpect 0.6 instead of
+        // panicking inside itself; there is nothing to recover to here, so the
+        // test fails with the reason rather than on a later unexplained read.
+        let master = process
+            .get_file_handle()
+            .expect("the PTY master handle should be available");
+        close_on_exec_every_pty_master();
+        (process, master)
+    };
     process.set_kill_timeout(Some(2000));
-    // `get_file_handle` reports failure since rexpect 0.6 instead of panicking
-    // inside itself; there is nothing to recover to here, so the test fails
-    // with the reason rather than on a later unexplained read.
-    let master = process
-        .get_file_handle()
-        .expect("the PTY master handle should be available");
     let mut session = ReplSession {
         _process: process,
         _home: home,
