@@ -12795,3 +12795,78 @@ fn a_panic_inside_a_capture_still_restores_stdout() {
         "stdout was not restored, got {after:?}"
     );
 }
+
+#[test]
+fn a_declared_interface_is_stored_widest_field_first() {
+    let source = r#"
+        interface Padded {
+            flag: boolean;
+            id: i64;
+            small: u8;
+            amount: f64;
+            ok: boolean;
+            count: i32;
+        }
+
+        function main(): void {
+            const row: Padded = {
+                flag: true,
+                id: 1,
+                small: 2,
+                amount: 0.5,
+                ok: false,
+                count: 3,
+            };
+            console.log(row.id, row.count, row.small);
+        }
+    "#;
+    let ir = compile_to_ir(source, "struct-storage-order");
+    // Written flag/id/small/amount/ok/count, which pads out to forty bytes.
+    // Stored widest-alignment-first it is twenty-four, and the fields that
+    // share an alignment keep the order they were written in.
+    assert!(
+        ir.contains("{ i64, double, i32, i1, i8, i1 }"),
+        "expected the packed storage order, got:\n{ir}"
+    );
+    assert!(
+        !ir.contains("{ i1, i64, i8, double, i1, i32 }"),
+        "the declared order is still being used as the layout:\n{ir}"
+    );
+}
+
+#[test]
+fn a_native_interface_keeps_the_field_order_the_runtime_agrees_on() {
+    let context = Context::create();
+    let mut codegen = Codegen::new(&context, "native-layout", false, CompileTarget::Native);
+
+    // `BatteryInfo` is `{ level: f32, charging: boolean, timeToFull: u32?,
+    // timeToEmpty: u32? }`, and sorting it would put the two pointers first.
+    // The `#[repr(C)]` struct the runtime writes through this pointer would
+    // then be read one field out of step — silently, because a struct read at
+    // the wrong offset does not fail, it just answers with the neighbour.
+    let native: Vec<String> = codegen.interfaces["BatteryInfo"]
+        .iter()
+        .map(|field| field.name.clone())
+        .collect();
+    assert_eq!(native, ["level", "charging", "timeToFull", "timeToEmpty"]);
+
+    // The same fields under a name the runtime does not know are permuted, so
+    // this is the gate doing the work rather than the sort finding nothing.
+    let fields = codegen.interfaces["BatteryInfo"].clone();
+    codegen.register_interface("UserBattery".to_string(), fields);
+    let permuted: Vec<String> = codegen.interfaces["UserBattery"]
+        .iter()
+        .map(|field| field.name.clone())
+        .collect();
+    assert_eq!(permuted, ["timeToFull", "timeToEmpty", "level", "charging"]);
+
+    // And the declared order is still recoverable, for the paths that show the
+    // fields to a reader.
+    let declared: Vec<String> = codegen
+        .declared_fields(&Type::Named("UserBattery".to_string()))
+        .unwrap()
+        .iter()
+        .map(|field| field.name.clone())
+        .collect();
+    assert_eq!(declared, ["level", "charging", "timeToFull", "timeToEmpty"]);
+}

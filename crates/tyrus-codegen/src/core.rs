@@ -115,7 +115,9 @@ impl<'ctx> Codegen<'ctx> {
             async_await_values: Vec::new(),
             async_prescan_types: HashMap::new(),
             type_aliases: HashMap::new(),
+            native_layout_interfaces: interfaces.keys().cloned().collect(),
             interfaces,
+            declared_interfaces: HashMap::new(),
             enums: tyrus_core::builtin_interfaces::builtin_enums(),
             arrow_fn_count: 0,
             main_block: None,
@@ -3013,6 +3015,141 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value)
     }
 
+    /// Register a user-declared interface, choosing where its fields are stored.
+    ///
+    /// The source order is kept in `declared_interfaces` for the paths that
+    /// present fields to a human; `interfaces` receives the storage order, which
+    /// is what the LLVM struct type is built from. Every site that turns a field
+    /// name into a position reads `interfaces`, so it follows the permutation
+    /// without knowing one happened.
+    ///
+    /// An interface the runtime also knows is left exactly as declared: its
+    /// field order is an ABI contract with a `#[repr(C)]` struct on the other
+    /// side of the call, and permuting it would not fail — it would read the
+    /// neighbouring field and carry on.
+    pub(super) fn register_interface(&mut self, name: String, fields: Vec<Field>) {
+        if self.native_layout_interfaces.contains(&name) {
+            self.interfaces.insert(name, fields);
+            return;
+        }
+        let stored = self.storage_order(&fields);
+        self.declared_interfaces.insert(name.clone(), fields);
+        self.interfaces.insert(name, stored);
+    }
+
+    /// The fields of a struct type in the order the source declared them.
+    ///
+    /// Falls back to the stored order for a type that was never permuted — a
+    /// native interface, or a structural `Type::Object`, whose declared order
+    /// *is* its storage order.
+    pub(super) fn declared_fields(&self, ty: &Type) -> Option<Vec<Field>> {
+        let resolved = self.resolve_type(ty);
+        match transparent_codegen_type(&resolved) {
+            Type::Named(name) => self
+                .declared_interfaces
+                .get(name.as_str())
+                .or_else(|| self.interfaces.get(name.as_str()))
+                .cloned(),
+            Type::Object(fields) => Some(fields.clone()),
+            _ => None,
+        }
+    }
+
+    /// The same fields, each paired with the index it is stored at.
+    ///
+    /// This is the pair a presentation path needs: walk in declared order, read
+    /// from the storage position.
+    pub(super) fn declared_fields_with_index(&self, ty: &Type) -> Option<Vec<(u32, Field)>> {
+        let declared = self.declared_fields(ty)?;
+        declared
+            .into_iter()
+            .map(|field| {
+                self.struct_field_index(ty, &field.name)
+                    .map(|index| (index, field))
+            })
+            .collect()
+    }
+
+    /// Sort fields widest-alignment-first, so the padding a narrow field would
+    /// otherwise force in front of a wide one disappears.
+    ///
+    /// `{ flag: boolean; id: i64; small: u8; amount: f64 }` written that way is
+    /// seven bytes of padding out of twenty-four; stored widest-first it is one.
+    /// The sort is stable, so fields that want the same alignment stay in the
+    /// order they were written.
+    fn storage_order(&self, fields: &[Field]) -> Vec<Field> {
+        let mut stored = fields.to_vec();
+        stored.sort_by_key(|field| {
+            let mut seen = HashSet::new();
+            let (align, size) = self.layout_weight(&field_storage_type(field), &mut seen);
+            std::cmp::Reverse((align, size))
+        });
+        stored
+    }
+
+    /// A field type's `(alignment, size)` in bytes, as far as it can be known
+    /// without asking LLVM for a layout that may not exist yet.
+    ///
+    /// This only has to rank fields, never to predict the final struct size, so
+    /// an aggregate it cannot see through is treated as pointer-aligned. A type
+    /// it gets wrong costs some padding; it cannot cost correctness, because
+    /// every reader takes the order from the same list this produces.
+    fn layout_weight(&self, ty: &Type, seen: &mut HashSet<String>) -> (u32, u32) {
+        let resolved = self.resolve_type(ty);
+        let pointer = (8, 8);
+        match transparent_codegen_type(&resolved) {
+            Type::Bool | Type::I8 | Type::U8 => (1, 1),
+            Type::I16 | Type::U16 => (2, 2),
+            Type::I32 | Type::U32 | Type::F32 | Type::Char => (4, 4),
+            Type::I64 | Type::U64 | Type::F64 | Type::Isize | Type::Usize => (8, 8),
+            Type::I128 | Type::U128 | Type::F128 => (16, 16),
+            // `{ i128, i32 }`, so the wide member sets the alignment.
+            Type::Decimal => (16, 32),
+            // `{ ptr, len, cap }` and the sixteen-byte string representation.
+            Type::Array(_) => (8, 24),
+            Type::Str | Type::Regex => (8, 16),
+            Type::Range(element) => {
+                let (align, size) = self.layout_weight(element, seen);
+                (align.max(1), size * 2 + 1)
+            }
+            Type::Tuple(elements) => {
+                let mut align = 1;
+                let mut size = 0;
+                for element in elements {
+                    let (element_align, element_size) = self.layout_weight(element, seen);
+                    align = align.max(element_align);
+                    size += element_size;
+                }
+                (align, size)
+            }
+            Type::Object(fields) => self.aggregate_weight(&fields.clone(), seen),
+            Type::Named(name) => {
+                // A cycle can only run through a pointer, and a pointer is where
+                // the recursion stops anyway — but guard it so a malformed
+                // program cannot spin here.
+                if !seen.insert(name.clone()) {
+                    return pointer;
+                }
+                match self.interfaces.get(name.as_str()) {
+                    Some(fields) => self.aggregate_weight(&fields.clone(), seen),
+                    None => pointer,
+                }
+            }
+            _ => pointer,
+        }
+    }
+
+    fn aggregate_weight(&self, fields: &[Field], seen: &mut HashSet<String>) -> (u32, u32) {
+        let mut align = 1;
+        let mut size = 0;
+        for field in fields {
+            let (field_align, field_size) = self.layout_weight(&field_storage_type(field), seen);
+            align = align.max(field_align);
+            size += field_size;
+        }
+        (align, size)
+    }
+
     /// The position of `field` inside a struct type's LLVM layout, when the
     /// type is a struct that has that field.
     ///
@@ -4421,7 +4558,7 @@ impl<'ctx> Codegen<'ctx> {
                 } else {
                     fields.clone()
                 };
-                self.interfaces.insert(name.clone(), merged);
+                self.register_interface(name.clone(), merged);
             }
             if let Item::EnumDecl {
                 name,
@@ -4452,11 +4589,11 @@ impl<'ctx> Codegen<'ctx> {
                 self.type_aliases.insert(name.clone(), ty.clone());
                 let ty = &ty;
                 if !merged_fields.is_empty() {
-                    self.interfaces.insert(name.clone(), merged_fields.clone());
+                    self.register_interface(name.clone(), merged_fields.clone());
                 } else if let Type::Union(variants) = ty {
                     let fields = merged_union_fields(variants);
                     if !fields.is_empty() {
-                        self.interfaces.insert(name.clone(), fields);
+                        self.register_interface(name.clone(), fields);
                     }
                 }
             }

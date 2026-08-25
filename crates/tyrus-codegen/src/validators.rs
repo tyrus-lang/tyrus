@@ -30,12 +30,12 @@ impl<'ctx> Codegen<'ctx> {
         name: &str,
         value: BasicValueEnum<'ctx>,
     ) -> Result<(), String> {
+        // Walked in declared order, because the issues are reported in the
+        // order they are raised and a reader expects them to follow the source.
         let fields = self
-            .interfaces
-            .get(name)
-            .cloned()
+            .declared_fields_with_index(&Type::Named(name.to_string()))
             .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
-        if fields.iter().all(|field| field.decorators.is_empty()) {
+        if fields.iter().all(|(_, field)| field.decorators.is_empty()) {
             return Ok(());
         }
         self.emit_object_value_validator_checks(value.into_struct_value(), &fields)
@@ -46,9 +46,7 @@ impl<'ctx> Codegen<'ctx> {
         name: &str,
     ) -> Result<FunctionValue<'ctx>, String> {
         let fields = self
-            .interfaces
-            .get(name)
-            .cloned()
+            .declared_fields_with_index(&Type::Named(name.to_string()))
             .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
         let symbol = format!("tyrus_validate_{name}_ok");
         if let Some(function) = self.module.get_function(&symbol) {
@@ -88,7 +86,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_object_value_validator_checks(
         &mut self,
         value: StructValue<'ctx>,
-        fields: &[Field],
+        fields: &[(u32, Field)],
     ) -> Result<(), String> {
         // Inside an enclosing construction the checks join its collection; on
         // their own — an object update, an `.env` startup — they open one.
@@ -96,14 +94,14 @@ impl<'ctx> Codegen<'ctx> {
         if owns_collection {
             self.emit_validation_issues_begin();
         }
-        for (index, field) in fields.iter().enumerate() {
+        for (index, field) in fields {
             if field.decorators.is_empty() {
                 continue;
             }
             let storage_type = field_storage_type(field);
             let field_value = self
                 .builder
-                .build_extract_value(value, index as u32, &field.name)
+                .build_extract_value(value, *index, &field.name)
                 .map_err(|error| error.to_string())?;
             self.emit_validator_checks(field_value, &storage_type, &field.decorators, &field.name)?;
         }
@@ -116,16 +114,16 @@ impl<'ctx> Codegen<'ctx> {
     fn emit_object_value_validator_predicate_checks(
         &mut self,
         value: StructValue<'ctx>,
-        fields: &[Field],
+        fields: &[(u32, Field)],
     ) -> Result<(), String> {
-        for (index, field) in fields.iter().enumerate() {
+        for (index, field) in fields {
             if field.decorators.is_empty() {
                 continue;
             }
             let storage_type = field_storage_type(field);
             let field_value = self
                 .builder
-                .build_extract_value(value, index as u32, &field.name)
+                .build_extract_value(value, *index, &field.name)
                 .map_err(|error| error.to_string())?;
             self.emit_validator_predicate_checks(field_value, &storage_type, &field.decorators)?;
         }

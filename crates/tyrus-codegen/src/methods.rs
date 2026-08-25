@@ -2589,16 +2589,39 @@ impl<'ctx> Codegen<'ctx> {
         newline: bool,
         output: ConsoleOutput,
     ) {
-        let Some(fields) = self.interfaces.get(type_name).cloned() else {
+        // Rendered in the order the source declared the fields, which is not
+        // the order they are stored in: a reader recognizes the interface they
+        // wrote, not the layout the compiler chose.
+        let Some(fields) = self.declared_fields_with_index(&Type::Named(type_name.to_string()))
+        else {
             return;
         };
-        self.emit_print_object_fields_to(struct_val, &fields, newline, output);
+        self.emit_print_fields_to(struct_val, &fields, newline, output);
     }
 
+    /// A structural object is stored exactly as its type lists it, so each
+    /// field's declared position is its storage position.
     fn emit_print_object_fields_to(
         &self,
         struct_val: StructValue<'ctx>,
         fields: &[Field],
+        newline: bool,
+        output: ConsoleOutput,
+    ) {
+        let fields: Vec<(u32, Field)> = fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| (index as u32, field.clone()))
+            .collect();
+        self.emit_print_fields_to(struct_val, &fields, newline, output);
+    }
+
+    /// Print each field, taking its label from the name and its value from the
+    /// position it is stored at.
+    fn emit_print_fields_to(
+        &self,
+        struct_val: StructValue<'ctx>,
+        fields: &[(u32, Field)],
         newline: bool,
         output: ConsoleOutput,
     ) {
@@ -2616,11 +2639,11 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
 
         self.emit_literal_to("{", "obj.open", output);
-        for (index, field) in fields.iter().enumerate() {
+        for (index, field) in fields {
             let storage = field_storage_type(field);
             let field_val = self
                 .builder
-                .build_extract_value(struct_val, index as u32, &field.name)
+                .build_extract_value(struct_val, *index, &field.name)
                 .unwrap();
             if let Type::Optional(inner) = &storage {
                 // Absent (`null`) optionals are skipped; only present ones print.

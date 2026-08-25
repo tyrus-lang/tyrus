@@ -55,6 +55,14 @@ To hold values of several shapes in one collection, use a tagged union with a li
 
 <!-- @include: ../.fragments/language/objects/tagged-union-narrowing.md -->
 
+### Field Storage Order
+
+Fields are stored in whatever order wastes the least space, which is not always the order they are written: a wide field is placed ahead of a narrow one so the gap the narrow one would leave in front of it disappears. The interface below is 40 bytes written this way and 24 bytes as stored, and holding a million of them is the difference between 40 MB and 24 MB.
+
+<!-- @include: ../.fragments/language/objects/field-storage-order.md -->
+
+Nothing about using the interface changes: fields are read, written, spread and destructured by name, an object literal still evaluates its fields in the order it lists them, and printing a value still shows the fields in the order the interface declares them. The order is a storage decision and is never observable from the program.
+
 ## Type Aliases
 
 <!-- @include: ../.fragments/language/objects/type-aliases.md -->

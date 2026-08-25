@@ -55,6 +55,14 @@ Para guardar valores de varias formas en una misma colección, usa una tagged un
 
 <!-- @include: ../../.fragments/language/objects/tagged-union-narrowing.md -->
 
+### Orden de Almacenamiento de los Campos
+
+Los campos se almacenan en el orden que desperdicia menos espacio, que no siempre es el orden en que fueron escritos: un campo ancho se coloca delante de uno estrecho para que el hueco que el estrecho dejaría antes de él desaparezca. La interface de abajo ocupa 40 bytes escrita así y 24 bytes almacenada, y guardar un millón de ellas es la diferencia entre 40 MB y 24 MB.
+
+<!-- @include: ../../.fragments/language/objects/field-storage-order.md -->
+
+Nada cambia en el uso de la interface: los campos se leen, escriben, esparcen y desestructuran por nombre, un literal de objeto sigue evaluando sus campos en el orden en que los lista, e imprimir un valor sigue mostrando los campos en el orden en que la interface los declara. El orden es una decisión de almacenamiento y nunca es observable desde el programa.
+
 ## Type Aliases
 
 <!-- @include: ../../.fragments/language/objects/type-aliases.md -->

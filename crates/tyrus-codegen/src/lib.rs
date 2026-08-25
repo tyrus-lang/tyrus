@@ -354,7 +354,24 @@ pub struct Codegen<'ctx> {
     /// types an `await` on such a local would not be recognized as a suspension.
     async_prescan_types: HashMap<String, Type>,
     type_aliases: HashMap<String, Type>,
+    /// Interface fields in **storage order** — the order the LLVM struct type is
+    /// built from, and therefore the order every positional field access has to
+    /// agree with. For a user-declared interface this is not the order the
+    /// source wrote: fields are sorted widest-alignment-first so the padding
+    /// between them collapses. Anything that computes a field's index reads it
+    /// from here and is correct by construction; anything that presents fields
+    /// to a human reads `declared_interfaces` instead.
     interfaces: HashMap<String, Vec<Field>>,
+    /// The same fields in the order the source declared them, for the paths
+    /// where that order is itself the contract — rendering a struct, and the
+    /// order validation issues are raised in. Holds only user-declared
+    /// interfaces; a name missing from here is stored exactly as declared.
+    declared_interfaces: HashMap<String, Vec<Field>>,
+    /// Interfaces whose field order is an ABI contract with the runtime, and so
+    /// must never be permuted. Captured from whatever `Codegen::new` seeded
+    /// before any user interface is registered, which is exactly the native
+    /// set — a gate that cannot fall out of date as native modules are added.
+    native_layout_interfaces: HashSet<String>,
     /// Resolved enums, keyed by name, for member lowering and repr resolution.
     enums: HashMap<String, ResolvedEnum>,
     /// Monotonic suffix for anonymous function symbols.

@@ -1783,7 +1783,7 @@ Synchronous cryptographic failures caused by untrusted input throw a catchable `
 
 ### Interfaces, types, and objects
 
-tyrus uses TypeScript-style `interface` declarations as native nominal structs. Object literals and field access keep familiar TypeScript syntax, while the compiler gives each interface a stable LLVM struct layout:
+tyrus uses TypeScript-style `interface` declarations as native nominal structs. Object literals and field access keep familiar TypeScript syntax, while the compiler gives each interface a stable LLVM struct layout. The fields are stored widest-alignment-first rather than in the order they are written, so the padding a narrow field would force in front of a wide one disappears — `{ ok: boolean; id: i64; scale: u8; value: f64; stale: boolean; sequence: i32 }` is 40 bytes as written and 24 as stored. The order is a storage decision and is never observable: fields are used by name, an object literal evaluates its fields in the order it lists them, and printing a value shows them in the order the interface declares them. Interfaces that a `tyrus:*` module shares with the runtime keep the order they declare, because there the field order is a contract with native code:
 
 ```typescript
 interface User {

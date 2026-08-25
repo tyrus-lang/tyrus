@@ -157,3 +157,213 @@ function main(): void {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+/// The same round trip, through an `async` function.
+///
+/// An async function is compiled into a state machine whose frame holds the
+/// locals across a suspension point, so a struct that lives across an `await`
+/// is stored into the frame field by field and read back out field by field —
+/// emission paths that a synchronous program never reaches.
+#[test]
+fn every_field_survives_an_async_round_trip() {
+    let root = project_root("struct-layout-async");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"interface Inner {
+    tag: u8;
+    weight: f64;
+}
+
+interface Padded {
+    flag: boolean;
+    id: i64;
+    small: u8;
+    amount: f64;
+    ok: boolean;
+    count: i32;
+    label: string;
+    inner: Inner;
+}
+
+const makeRow = async (): Promise<Padded> => {
+    return {
+        flag: true,
+        id: 900000000001,
+        small: 251,
+        amount: 2.5,
+        ok: false,
+        count: 77,
+        label: "edge",
+        inner: { tag: 9, weight: 0.5 },
+    };
+};
+
+const widenAsync = async (value: Padded): Promise<i64> => {
+    return value.id + (value.count as i64) + (value.small as i64);
+};
+
+async function main(): Promise<void> {
+    // Returned out of an async function: the struct is built inside the state
+    // machine and handed back through its result slot.
+    const row: Padded = await makeRow();
+    console.log(row.flag, row.id, row.small, row.amount);
+    console.log(row.ok, row.count, row.label, row.inner.tag);
+
+    // Passed into an async function: the struct crosses into another frame.
+    console.log(await widenAsync(await makeRow()));
+
+    // `row` is read after a suspension point, so it is spilled into the frame
+    // and reloaded afterwards.
+    const other: i64 = await widenAsync(await makeRow());
+    console.log(row.id, row.label, row.count, row.inner.weight);
+    console.log(other);
+
+    // A field written between two suspensions, then read back.
+    let mutated: Padded = await makeRow();
+    mutated.count = 5;
+    mutated.label = "written";
+    console.log(mutated.count, mutated.label, mutated.id, mutated.small);
+    console.log(await widenAsync(mutated));
+}
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "struct-layout-async");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "true 900000000001 251 2.5\n\
+         false 77 edge 9\n\
+         900000000329\n\
+         900000000001 edge 77 0.5\n\
+         900000000329\n\
+         5 written 900000000001 251\n\
+         900000000257\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// The same round trip, out through an HTTP response.
+///
+/// A response schema is serialized field by field into a JSON body, and a
+/// request schema is deserialized field by field back into a struct. Both walk
+/// the interface's fields positionally, so both have to agree with however the
+/// struct is stored, and a disagreement here is invisible from inside the
+/// program: the wrong value simply leaves over the network.
+#[test]
+fn every_field_survives_an_http_round_trip() {
+    let root = project_root("struct-layout-http");
+    let port = 34_517;
+    fs::write(
+        root.join("src/main.tyr"),
+        format!(
+            r#"import {{ createRouter, HttpReply, HttpStatus }} from "tyrus:http";
+
+export interface Padded {{
+    flag: boolean;
+    id: i64;
+    small: u32;
+    amount: f64;
+    ok: boolean;
+    count: i32;
+    label: string;
+}}
+
+type EmptyRequest = {{ }};
+
+export const paddedHandler = (request: EmptyRequest, reply: HttpReply<Padded>): void => {{
+    reply.status(HttpStatus.Ok).send({{
+        flag: true,
+        id: 900000000001,
+        small: 251,
+        amount: 2.5,
+        ok: false,
+        count: 77,
+        label: "edge",
+    }});
+}};
+
+function main(): void {{
+    const app: HttpRouter = createRouter();
+    app.get("/padded", {{
+        response: {{ 200: Padded }},
+        handler: paddedHandler,
+    }});
+    app.listen({port});
+}}
+"#
+        ),
+    )
+    .unwrap();
+
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let mut server = Command::new(root.join("target").join("struct-layout-http"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let body = request_body(port);
+    let _ = server.kill();
+    let _ = server.wait();
+    fs::remove_dir_all(root).unwrap();
+
+    // The body carries each field's own value. The keys come out in
+    // alphabetical order rather than declaration order, because the response
+    // builder holds them in a sorted map — so the body is already independent
+    // of the order the fields are stored in, and this asserts that it stays so.
+    assert_eq!(
+        body.as_deref(),
+        Some(
+            r#"{"amount":2.5,"count":77,"flag":true,"id":900000000001,"label":"edge","ok":false,"small":251}"#
+        ),
+        "unexpected response body"
+    );
+}
+
+/// `GET /padded` against a server that is still starting up, retried until it
+/// answers. Returns the response body, or `None` if it never answered.
+fn request_body(port: u16) -> Option<String> {
+    use std::io::{Read, Write};
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while std::time::Instant::now() < deadline {
+        let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) else {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            continue;
+        };
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        if stream
+            .write_all(b"GET /padded HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .is_err()
+        {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            continue;
+        }
+        let mut response = String::new();
+        if stream.read_to_string(&mut response).is_err() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            continue;
+        }
+        return response
+            .split_once("\r\n\r\n")
+            .map(|(_, body)| body.trim().to_string());
+    }
+    None
+}

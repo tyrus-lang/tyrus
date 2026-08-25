@@ -24,10 +24,11 @@ impl<'ctx> Codegen<'ctx> {
         name: &str,
         values: &[(String, Expr)],
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        // Declared order, not storage order: the field initializers are emitted
+        // in the order this list gives, and their side effects — and the order
+        // their validation issues come out — follow the source.
         let fields = self
-            .interfaces
-            .get(name)
-            .cloned()
+            .declared_fields(&Type::Named(name.to_string()))
             .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
         // The validation is emitted inside `emit_object_literal_with_fields`,
         // within the collection that construction owns.
@@ -73,7 +74,13 @@ impl<'ctx> Codegen<'ctx> {
         // fields are emitted, because that is the only point where an
         // allocation is still distinguishable from a static value.
         let mut field_plans: Vec<(usize, crate::ReleasePlan)> = Vec::new();
-        for (index, field) in fields.iter().enumerate() {
+        for (declared_index, field) in fields.iter().enumerate() {
+            // Where the field is written to, which is not where it is read from
+            // this list: the fields are emitted in declared order and stored at
+            // whatever position the layout gave them.
+            let index = self
+                .struct_field_index(ty, &field.name)
+                .unwrap_or(declared_index as u32) as usize;
             let storage_type = field_storage_type(field);
             let mut boxed_here = false;
             let value = if let Some((_, expression)) = values

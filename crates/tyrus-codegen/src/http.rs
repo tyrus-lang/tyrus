@@ -1310,14 +1310,14 @@ impl<'ctx> Codegen<'ctx> {
         body: StructValue<'ctx>,
         response_pointer: PointerValue<'ctx>,
     ) -> Result<StructValue<'ctx>, String> {
-        let fields = self
-            .interfaces
-            .get(name)
-            .cloned()
-            .ok_or_else(|| format!("error: unknown HTTP request schema `{name}`"))?;
         let schema_type = Type::Named(name.to_string());
+        // Read in declared order — the order a rejected request's fields are
+        // reported in — and written to wherever each field is stored.
+        let fields = self
+            .declared_fields_with_index(&schema_type)
+            .ok_or_else(|| format!("error: unknown HTTP request schema `{name}`"))?;
         let mut result = self.llvm_type(&schema_type).into_struct_type().get_undef();
-        for (index, field) in fields.iter().enumerate() {
+        for (index, field) in &fields {
             let storage_type = field_storage_type(field);
             let value = self.emit_http_json_field(
                 body,
@@ -1328,7 +1328,7 @@ impl<'ctx> Codegen<'ctx> {
             )?;
             result = self
                 .builder
-                .build_insert_value(result, value, index as u32, &field.name)
+                .build_insert_value(result, value, *index, &field.name)
                 .map_err(|error| error.to_string())?
                 .into_struct_value();
         }
@@ -1568,10 +1568,10 @@ impl<'ctx> Codegen<'ctx> {
         name: &str,
         value: StructValue<'ctx>,
     ) -> Result<StructValue<'ctx>, String> {
+        // Declared order, so the body is written in the order the schema was
+        // written, whatever order the struct stores its fields in.
         let fields = self
-            .interfaces
-            .get(name)
-            .cloned()
+            .declared_fields_with_index(&Type::Named(name.to_string()))
             .ok_or_else(|| format!("error: unknown HTTP response schema `{name}`"))?;
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
@@ -1584,7 +1584,7 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_pointer_value();
-        for (index, field) in fields.iter().enumerate() {
+        for (index, field) in &fields {
             let storage_type = field_storage_type(field);
             if matches!(transparent_codegen_type(&storage_type), Type::Optional(_)) {
                 return Err(format!(
@@ -1594,7 +1594,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             let field_value = self
                 .builder
-                .build_extract_value(value, index as u32, &field.name)
+                .build_extract_value(value, *index, &field.name)
                 .map_err(|error| error.to_string())?;
             self.emit_http_json_builder_add(builder, &field.name, field_value, &storage_type)?;
         }
