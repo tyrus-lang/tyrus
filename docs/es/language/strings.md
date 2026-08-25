@@ -71,7 +71,7 @@ Indexación, corte y `length` cuentan valores escalares, no grupos: esa es la un
 | Rebanado y extracción | [`slice()`](#slice), [`substring()`](#substring), [`charAt()`](#charat), [`charCodeAt()`](#charcodeat) |
 | Transformación | [`replace()`](#replace), [`repeat()`](#repeat), [`padStart()`](#padstart), [`padEnd()`](#padend), [`concat()`](#concat), [`split()`](#split) |
 | Coincidencia de patrones | [`match()`](#match), [`matchAll()`](#matchall) |
-| Iteración | [`chars()`](#chars) |
+| Iteración | [`chars()`](#chars), [`graphemes()`](#graphemes) |
 
 ### Conversión de mayúsculas/minúsculas
 
@@ -279,9 +279,18 @@ Encuentra todas las coincidencias de una expresión regular en la cadena.
 
 Itera sobre los caracteres de la cadena.
 
-<SignatureBlock>chars(): Iterable&lt;string&gt;</SignatureBlock>
+<SignatureBlock>chars(): char[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/chars.md -->
+
+#### `graphemes()`
+
+Itera sobre los grupos de grafemas de la cadena — los caracteres que un lector percibe, donde un grupo puede contener varios valores escalares.
+
+<SignatureBlock>graphemes(): string[]</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/strings/methods/graphemes.md -->
+
 
 ## Trabajando con números
 

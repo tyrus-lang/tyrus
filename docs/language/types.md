@@ -175,3 +175,10 @@ Function types compose with other type constructs:
 Functions can be stored in arrays and maps, enabling callback registries and event systems:
 
 <!-- @include: ../.fragments/language/types/function-registries.md -->
+
+Parentheses group a type, so an array of function type can be written inline instead of only through an alias:
+
+<!-- @include: ../.fragments/language/types/parenthesized-types.md -->
+
+What tells a group from a parameter list is the arrow, and it is only readable after the closing parenthesis: `(n: i32) => i32` is a function type, `(i32)[]` is an array of `i32`. A group holds one type, unnamed and without `...`; anything else is a parameter list and still needs its arrow.
+

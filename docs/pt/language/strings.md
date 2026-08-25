@@ -71,7 +71,7 @@ Indexação, fatiamento e `length` contam valores escalares, não grupos: essa �
 | Fatias e extração | [`slice()`](#slice), [`substring()`](#substring), [`charAt()`](#charat), [`charCodeAt()`](#charcodeat) |
 | Transformação | [`replace()`](#replace), [`repeat()`](#repeat), [`padStart()`](#padstart), [`padEnd()`](#padend), [`concat()`](#concat), [`split()`](#split) |
 | Correspondência de padrão | [`match()`](#match), [`matchAll()`](#matchall) |
-| Iteração | [`chars()`](#chars) |
+| Iteração | [`chars()`](#chars), [`graphemes()`](#graphemes) |
 
 ### Conversão de caixa
 
@@ -279,9 +279,18 @@ Encontra todas as correspondências de uma expressão regular na string.
 
 Itera sobre os caracteres da string.
 
-<SignatureBlock>chars(): Iterable&lt;string&gt;</SignatureBlock>
+<SignatureBlock>chars(): char[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/chars.md -->
+
+#### `graphemes()`
+
+Itera sobre os grupos de grafemas da string — os caracteres que um leitor percebe, onde um grupo pode conter vários valores escalares.
+
+<SignatureBlock>graphemes(): string[]</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/strings/methods/graphemes.md -->
+
 
 ## Trabalhando com números
 

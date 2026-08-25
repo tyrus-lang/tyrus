@@ -175,3 +175,10 @@ Tipos de função se compõem com outros construtos de tipo:
 Funções podem ser armazenadas em arrays e maps, habilitando registries de callbacks e sistemas de eventos:
 
 <!-- @include: ../../.fragments/language/types/function-registries.md -->
+
+Parênteses agrupam um tipo, então um array de tipo função pode ser escrito na forma inline em vez de só através de um alias:
+
+<!-- @include: ../../.fragments/language/types/parenthesized-types.md -->
+
+O que separa um grupo de uma lista de parâmetros é a seta, e ela só é legível depois do parêntese de fechamento: `(n: i32) => i32` é um tipo função, `(i32)[]` é um array de `i32`. Um grupo contém um tipo só, sem nome e sem `...`; qualquer outra coisa é lista de parâmetros e continua exigindo a seta.
+

@@ -71,7 +71,7 @@ Indexing, slicing and `length` count scalar values, not clusters: that is the un
 | Slicing & extracting | [`slice()`](#slice), [`substring()`](#substring), [`charAt()`](#charat), [`charCodeAt()`](#charcodeat) |
 | Transforming | [`replace()`](#replace), [`repeat()`](#repeat), [`padStart()`](#padstart), [`padEnd()`](#padend), [`concat()`](#concat), [`split()`](#split) |
 | Pattern matching | [`match()`](#match), [`matchAll()`](#matchall) |
-| Iteration | [`chars()`](#chars) |
+| Iteration | [`chars()`](#chars), [`graphemes()`](#graphemes) |
 
 ### Case conversion
 
@@ -279,9 +279,18 @@ Finds all matches of a regular expression in the string.
 
 Iterates over the characters of the string.
 
-<SignatureBlock>chars(): Iterable&lt;string&gt;</SignatureBlock>
+<SignatureBlock>chars(): char[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/chars.md -->
+
+#### `graphemes()`
+
+Iterates over the string's grapheme clusters — the characters a reader perceives, where one cluster may hold several scalar values.
+
+<SignatureBlock>graphemes(): string[]</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/graphemes.md -->
+
 
 ## Working with Numbers
 
