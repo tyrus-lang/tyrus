@@ -1,11 +1,11 @@
 ---
-title: Language Server
-description: Vista general del soporte de editor mediante el Language Server de tyrus.
+title: Language Server Protocol
+description: Vista general del soporte de editor de Tyrus mediante el Language Server Protocol.
 ---
 
-# Language Server
+# Language Server Protocol
 
-El Language Server de tyrus ofrece inteligencia compartida de editor para integraciones con VS Code, Neovim, Zed e IntelliJ/WebStorm.
+El Language Server de Tyrus ofrece inteligencia compartida de editor para integraciones con VS Code, Neovim, Zed, Kate e IntelliJ/WebStorm.
 
 ## Recursos
 
@@ -25,3 +25,56 @@ El server se comunica por stdio. Las integraciones de editor deben iniciar `tyru
 ## Diagnósticos y Fixes
 
 Los diagnósticos del compilador y del linter deben preservar códigos estables, rangos precisos, información relacionada y ayuda concreta. Cuando el compilador o linter tenga una edición determinística, el Language Server debe exponerla como code action.
+
+## Kate
+
+Kate soporta el Language Server Protocol a través del plugin LSP Client integrado. Tyrus se integra con Kate mediante el mismo server `tyrus lsp` que usan todos los demás editores.
+
+### Prerrequisitos
+
+- Tyrus instalado y `tyrus` disponible en el `PATH`.
+- Kate con el plugin LSP Client (incluido por defecto en la mayoría de las distribuciones).
+
+### Configuración del LSP
+
+Abre Kate y habilita **Settings > Configure Kate > Plugins > LSP Client**. Después ve a **Settings > Configure Kate > LSP Client > User Server Settings** y establece **Settings File** con el archivo de configuración. Crear solamente el archivo JSON no hace que Kate lo cargue.
+
+Usa la ruta correspondiente a tu instalación:
+
+| Instalación | Archivo de configuración |
+|---|---|
+| Linux (nativo) | `$HOME/.config/kate/lspclient/settings.json` |
+| Snap (`classic`) | `$HOME/.config/kate/lspclient/settings.json` |
+| Snap (confinamiento estricto) | `$HOME/snap/kate/current/.config/kate/lspclient/settings.json` |
+
+Ejecuta `snap list kate` y revisa la columna **Notes** para distinguir los dos modos de Snap. El Snap oficial de Kate usa actualmente `classic`, por lo que lee los mismos directorios del usuario que una instalación nativa.
+
+Agrega una entrada para Tyrus:
+
+<!-- @include: ../../.fragments/tooling/lsp-kate-settings.md -->
+
+| Campo | Propósito |
+|---|---|
+| `command` | Binario y subcomando que inician el LSP. |
+| `path` | Rutas adicionales para buscar ejecutables. Esto permite que Kate iniciado desde la interfaz encuentre el binario de Tyrus instalado por Cargo aunque el `PATH` heredado no incluya `$HOME/.cargo/bin`. |
+| `highlightingModeRegex` | Debe coincidir con el nombre de la definición de syntax highlighting de Tyrus instalada en Kate. |
+| `rootIndicationFileNames` | Archivos que señalan la raíz del proyecto. Kate recorre el árbol de directorios buscando uno de ellos. |
+
+### Syntax Highlighting
+
+Kate usa definiciones de syntax basadas en XML. Instala la definición de Tyrus copiando `tyrus.xml` al directorio de syntax de tu plataforma:
+
+| Plataforma | Ruta |
+|---|---|
+| Linux (nativo) | `$HOME/.local/share/org.kde.syntax-highlighting/syntax/` |
+| Flatpak | `$HOME/.var/app/*package-name*/data/org.kde.syntax-highlighting/syntax/` |
+| Snap (`classic`) | `$HOME/.local/share/org.kde.syntax-highlighting/syntax/` |
+| Snap (confinamiento estricto) | `$HOME/snap/kate/current/.local/share/org.kde.syntax-highlighting/syntax/` |
+| Windows | `%USERPROFILE%\AppData\Local\org.kde.syntax-highlighting\syntax\` |
+| macOS | `$HOME/Library/Application Support/org.kde.syntax-highlighting/syntax/` |
+
+Reinicia Kate después de instalar o actualizar el archivo. Si un archivo `.tyr` ya está abierto, ve a **Tools > Editing Tools > Refresh Syntax Highlighting** y confirma que el modo de highlighting sea **Tyrus**. La entrada `highlightingModeRegex` activa el server solamente para documentos que usan exactamente ese modo.
+
+### Verificación
+
+Abre un archivo `.tyr` dentro de un directorio que contenga `tyrus.json`. El LSP se inicia automáticamente y ofrece diagnósticos, completion, hover y otras funcionalidades. Kate no muestra un indicador persistente de conexión, y un archivo válido puede dejar vacío el panel de diagnósticos. Prueba la conexión con hover o completion y usa **View > Tool Views > Diagnostics** y **Symbol Outline** para obtener resultados visibles. Después de cambiar el JSON, usa **Tools > LSP Client > Restart LSP Server** o reinicia Kate.
