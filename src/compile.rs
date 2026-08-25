@@ -138,10 +138,166 @@ impl ReplCompiler {
             if !stderr.is_empty() {
                 return Err(stderr.into_owned());
             }
+            // A failure that said nothing used to be reported as success with
+            // whatever the program had managed to print — usually nothing at
+            // all. An empty `Ok` is indistinguishable from a program that ran
+            // and printed nothing, so the failure surfaced far from here, as a
+            // caller comparing "" against what it expected.
+            return Err(match run.status.code() {
+                Some(code) => format!("error: the compiled program exited with status {code} and wrote nothing to stderr"),
+                None => "error: the compiled program was killed by a signal and wrote nothing to stderr".to_string(),
+            });
         }
 
         Ok(stdout)
     }
+}
+
+/// Which profile-guided optimization step a build is performing.
+///
+/// PGO is two builds and a run in between: the first is instrumented and writes
+/// a profile of what the program actually did, and the second is compiled
+/// against that profile so the optimizer knows which branches are taken and
+/// which code is cold. What it buys is layout — hot blocks together, cold ones
+/// out of the way — which is the one thing `-O3` cannot guess from the source
+/// alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PgoMode {
+    /// An ordinary build, with no profile involved.
+    #[default]
+    Off,
+    /// Instrument the binary so that running it writes profile data.
+    Generate,
+    /// Compile against a profile a previous instrumented run produced.
+    Use,
+}
+
+/// Where a project keeps its profile data.
+pub(crate) fn pgo_directory(target_dir: &Path) -> PathBuf {
+    target_dir.join("pgo")
+}
+
+/// The merged profile a `--pgo-use` build reads.
+pub(crate) fn pgo_profile_path(target_dir: &Path) -> PathBuf {
+    pgo_directory(target_dir).join("merged.profdata")
+}
+
+/// Adds the profile-generation or profile-use flags for `mode`.
+///
+/// Returns an error message when a `Use` build has no profile to read, rather
+/// than letting clang fail with its own wording: the fix is to run the
+/// instrumented binary, which is a workflow step and not a compiler problem.
+pub(crate) fn configure_pgo(
+    command: &mut process::Command,
+    mode: PgoMode,
+    target_dir: &Path,
+) -> Result<(), String> {
+    match mode {
+        PgoMode::Off => Ok(()),
+        PgoMode::Generate => {
+            let directory = pgo_directory(target_dir);
+            fs::create_dir_all(&directory).map_err(|error| {
+                format!("error: cannot create `{}`: {error}", directory.display())
+            })?;
+            command.arg(format!("-fprofile-generate={}", directory.display()));
+            Ok(())
+        }
+        PgoMode::Use => {
+            let profile = pgo_profile_path(target_dir);
+            if !profile.exists() {
+                return Err(format!(
+                    "error: no profile at `{}`\n\
+                     note: build with `--pgo-generate`, run the program on a real workload, then build with `--pgo-use`",
+                    profile.display()
+                ));
+            }
+            command.arg(format!("-fprofile-use={}", profile.display()));
+            Ok(())
+        }
+    }
+}
+
+/// Merges the raw profiles an instrumented run wrote into the single file a
+/// `--pgo-use` build reads.
+///
+/// Called after running an instrumented binary. `llvm-profdata` ships with
+/// LLVM; a missing one is reported by name rather than as a silent no-op,
+/// because the build that follows would otherwise fail for a reason that looks
+/// unrelated.
+pub(crate) fn merge_pgo_profiles(target_dir: &Path) -> Result<PathBuf, String> {
+    let directory = pgo_directory(target_dir);
+    let raw: Vec<PathBuf> = fs::read_dir(&directory)
+        .map_err(|error| format!("error: cannot read `{}`: {error}", directory.display()))?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "profraw"))
+        .collect();
+    if raw.is_empty() {
+        return Err(format!(
+            "error: no `.profraw` files in `{}`\n\
+             note: run the binary built with `--pgo-generate` before merging",
+            directory.display()
+        ));
+    }
+    let merged = pgo_profile_path(target_dir);
+    let tool = find_llvm_profdata();
+    let status = process::Command::new(&tool)
+        .arg("merge")
+        .arg("-output")
+        .arg(&merged)
+        .args(&raw)
+        .status()
+        .map_err(|error| {
+            format!("error: `{tool}` could not be started ({error}); it ships with LLVM")
+        })?;
+    if !status.success() {
+        return Err(format!("error: `{tool} merge` failed"));
+    }
+    Ok(merged)
+}
+
+/// The `llvm-profdata` to use.
+///
+/// Discovered the way [`find_clang`] discovers the driver, and for the same
+/// reason: a profile is written in a format tied to the LLVM that instrumented
+/// the binary, so the tool that reads it has to be from a matching toolchain.
+/// Distributions ship it versioned (`llvm-profdata-18`) and often without the
+/// unsuffixed name at all, which is why a bare `llvm-profdata` is the last
+/// candidate rather than the only one.
+fn find_llvm_profdata() -> String {
+    if let Some(tool) = std::env::var_os("TYRUS_LLVM_PROFDATA") {
+        return tool.to_string_lossy().into_owned();
+    }
+    // The one beside the driver that instrumented the binary. This is the
+    // candidate that matters: the raw profile carries a format version tied to
+    // the profile runtime clang linked in, and a tool from another toolchain
+    // refuses it outright — "raw profile version = 10; expected version = 9",
+    // which reads like a corrupt file rather than the version skew it is.
+    let driver = find_clang();
+    if let Some(directory) = std::path::Path::new(&driver).parent() {
+        let sibling = directory.join("llvm-profdata");
+        if sibling.is_file() {
+            return sibling.to_string_lossy().into_owned();
+        }
+    }
+    for candidate in &[
+        "llvm-profdata-22",
+        "llvm-profdata-21",
+        "llvm-profdata-20",
+        "llvm-profdata-19",
+        "llvm-profdata-18",
+        "llvm-profdata-17",
+        "llvm-profdata",
+    ] {
+        if process::Command::new(candidate)
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+        {
+            return (*candidate).to_string();
+        }
+    }
+    "llvm-profdata".to_string()
 }
 
 /// Link generated executables to the AddressSanitizer runtime when the host
@@ -394,7 +550,11 @@ mod tests {
         let source = "const main = (): void => { console.log(42); };\n";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(program_output(result.unwrap().trim()), "42");
+        // The raw capture is in the message because the two ways this fails
+        // look identical from the filtered value: a capture that picked up the
+        // harness's progress lines, and a capture that got nothing at all.
+        let raw = result.unwrap();
+        assert_eq!(program_output(raw.trim()), "42", "raw capture was {raw:?}");
     }
 
     #[test]

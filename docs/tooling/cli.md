@@ -33,7 +33,8 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus --init` | Adds missing default keys to `tyrus.json` while keeping existing values. |
 | `tyrus info` | Prints project metadata. |
 | `tyrus check` | Parses, type-checks, and borrow-checks without generating a native binary. |
-| `tyrus build [--release] [--rotate-seal-key]` | Compiles the project. |
+| `tyrus build [--release] [--rotate-seal-key] [--pgo-generate\|--pgo-use]` | Compiles the project. |
+| `tyrus pgo-merge` | Fuses the profiles an instrumented run wrote into one file. |
 | `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compiles and runs `src/main.tyr`, or the specified file as a standalone entry; arguments after `--` are passed to the program. |
 | `tyrus test [--release]` | Runs functions marked for the test harness. |
 
@@ -71,3 +72,15 @@ Normal program output belongs on stdout. Compiler, linter, runtime failure, prom
 ::: details CI example
 <!-- @include: ../.fragments/tooling/cli-ci-example.md -->
 :::
+
+### Profile-guided optimization
+
+`-O3` guesses which branches are taken; a profile knows. Building against one lets the optimizer put hot blocks together and move cold ones — an error path, a rarely taken branch — out of the way, which is the one thing the source alone cannot say.
+
+It is three steps, because a profile has to come from a real run:
+
+<!-- @include: ../.fragments/tooling/cli/pgo-workflow.md -->
+
+The gain is layout, so it shows up where there are branches to predict and not where there is arithmetic to do: measured at **1.20x** on a validation loop with five skewed branches and cold error paths, and **1.03x** on a plain arithmetic loop. Both flags require `--release`; an instrumented `-O0` build profiles code the optimizer never sees.
+
+`llvm-profdata` has to come from the same toolchain as the compiler driver, because the raw profile carries a format version tied to it. The right one is found automatically; `TYRUS_LLVM_PROFDATA` overrides the choice.

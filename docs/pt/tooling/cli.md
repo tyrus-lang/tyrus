@@ -33,7 +33,8 @@ Execute `tyrus new` sem informação suficiente para usar o fluxo interativo. A 
 | `tyrus --init` | Adiciona chaves default ausentes em `tyrus.json` preservando valores existentes. |
 | `tyrus info` | Imprime metadados do projeto. |
 | `tyrus check` | Faz parse, type-check e borrow-check sem gerar binário nativo. |
-| `tyrus build [--release] [--rotate-seal-key]` | Compila o projeto. |
+| `tyrus build [--release] [--rotate-seal-key] [--pgo-generate\|--pgo-use]` | Compila o projeto. |
+| `tyrus pgo-merge` | Funde os perfis que uma execução instrumentada escreveu num arquivo só. |
 | `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compila e executa `src/main.tyr`, ou o arquivo especificado como entrada independente; argumentos depois de `--` são repassados ao programa. |
 | `tyrus test [--release]` | Executa funções marcadas para o test harness. |
 
@@ -71,3 +72,15 @@ Saída normal do programa pertence ao stdout. Saída de compilador, linter, falh
 ::: details Exemplo de CI
 <!-- @include: ../../.fragments/tooling/cli-ci-example.md -->
 :::
+
+### Otimização guiada por perfil
+
+O `-O3` adivinha quais desvios são tomados; um perfil sabe. Compilar contra um deles deixa o otimizador juntar os blocos quentes e afastar os frios — um caminho de erro, um desvio raro —, que é a única coisa que o código-fonte sozinho não diz.
+
+São três passos, porque um perfil precisa vir de uma execução real:
+
+<!-- @include: ../../.fragments/tooling/cli/pgo-workflow.md -->
+
+O ganho é de layout, então aparece onde há desvios a prever e não onde há contas a fazer: medido em **1,20x** num laço de validação com cinco desvios desiguais e caminhos de erro frios, e **1,03x** num laço aritmético simples. As duas flags exigem `--release`; um build instrumentado em `-O0` mede código que o otimizador nunca vê.
+
+O `llvm-profdata` precisa vir do mesmo toolchain do driver do compilador, porque o perfil bruto carrega uma versão de formato ligada a ele. O correto é encontrado automaticamente; `TYRUS_LLVM_PROFDATA` sobrescreve a escolha.

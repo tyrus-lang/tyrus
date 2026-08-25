@@ -43,6 +43,14 @@ Una unión de literales es un valor común: compárala con cualquiera de sus var
 Usa literales de cadena para dominios textuales cerrados pequeños. Usa `enum` cuando el dominio necesita miembros nombrados y semántica nativa de enum.
 :::
 
+## Grupos de grafemas
+
+`chars()` devuelve valores escalares Unicode; `graphemes()` devuelve lo que un lector llama caracteres. Los dos difieren siempre que un carácter visible se escribe con varios valores escalares — un emoji armado con secuencia de zero-width joiner, o una letra seguida de acento combinante.
+
+<!-- @include: ../../.fragments/language/strings/graphemes.md -->
+
+Indexación, corte y `length` cuentan valores escalares, no grupos: esa es la unidad en la que se mide toda posición de la API de cadenas, y es lo que hace que `text.charAt(text.length - 1)` sea el último. `graphemes()` responde a la pregunta de visualización — cuántos caracteres ve un lector, y dónde se detendría un cursor — y devuelve `string[]`, porque un grupo puede contener más de un valor escalar.
+
 ## Propiedades de cadena
 
 ### length

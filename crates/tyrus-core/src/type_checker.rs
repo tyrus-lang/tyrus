@@ -3235,6 +3235,22 @@ impl TypeChecker {
                         Some(name),
                     );
                 }
+                // `row["name"] = v` is `row.name = v`: the key is written in
+                // the source, so it names a field rather than a run-time slot.
+                // Only a literal key on a struct receiver — the same pair of
+                // conditions the read form uses.
+                if let ExprKind::StrLit(field) = index.kind() {
+                    if self.is_struct_like(&target.ty) {
+                        let field_ty = self.check_field_on_value(target.ty.clone(), field);
+                        if let ValueType::Known(expected) = field_ty {
+                            let actual = self.check_expr_as(value, &expected);
+                            self.require_assignable(&expected, &actual, field, "E0308");
+                        } else {
+                            self.check_expr(value);
+                        }
+                        return;
+                    }
+                }
                 // A dynamic map is keyed by string; every other indexable type
                 // (arrays, tuples) is keyed by an integer.
                 if let ValueType::Known(Type::Map(key_ty, value_ty)) = &target.ty {
@@ -5227,6 +5243,18 @@ impl TypeChecker {
                     return ValueType::Error;
                 }
                 let object_ty = self.check_expr(object);
+                // `row["name"]` is `row.name` when the receiver is a struct: the
+                // key is written in the source, so the field it names is known
+                // at compile time and the access is a fixed offset. Only a
+                // *literal* key qualifies — `row[key]` stays `E0608`, because a
+                // struct has no run-time lookup — and only a struct receiver,
+                // since `Record<string, T>` is a real hash map whose string
+                // index is a genuine lookup and is handled just below.
+                if let ExprKind::StrLit(field) = index.kind() {
+                    if self.is_struct_like(&object_ty) {
+                        return self.check_field_on_value(object_ty, field);
+                    }
+                }
                 // Reading `m[k]` on a map yields `V?`, since the key may be absent
                 // at runtime. The index must be assignable to the key type.
                 if let ValueType::Known(Type::Map(key, value)) = &object_ty {
@@ -9978,6 +10006,9 @@ impl TypeChecker {
                 // The string's Unicode scalar values, in order. Indexing by
                 // byte would split a character apart; this does not.
                 "chars" => (0, 0, Type::Array(Box::new(Type::Char))),
+                // A grapheme cluster is a `string`, not a `char`: it can hold
+                // several scalar values, which is the whole point of asking.
+                "graphemes" => (0, 0, Type::Array(Box::new(Type::Str))),
                 "matchAll" => (
                     1,
                     1,
@@ -11714,6 +11745,28 @@ impl TypeChecker {
                 ),
                 expression_subject(target),
             );
+        }
+    }
+
+    /// Whether a value is a struct — an interface or an inline object type —
+    /// as opposed to an array, a map, or a scalar.
+    ///
+    /// This is what decides whether a string index is a field name or a
+    /// run-time key. A `Record<string, T>` is deliberately excluded: it is a
+    /// hash map, and `m["k"]` on one is a lookup that can miss, which is a
+    /// different operation with a different result type (`V?`).
+    fn is_struct_like(&self, value: &ValueType) -> bool {
+        match value {
+            ValueType::Known(ty) => match transparent_type(ty) {
+                Type::Object(_) => true,
+                Type::Named(name) => {
+                    self.interfaces.contains_key(name)
+                        || matches!(self.type_aliases.get(name), Some(Type::Object(_)))
+                }
+                _ => false,
+            },
+            ValueType::Object(_) => true,
+            _ => false,
         }
     }
 

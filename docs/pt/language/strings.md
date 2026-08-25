@@ -43,6 +43,14 @@ Uma união de literais é um valor comum: compare-a com qualquer uma de suas var
 Use strings literais para pequenos domínios textuais fechados. Use `enum` quando o domínio precisa de membros nomeados e semântica nativa de enum.
 :::
 
+## Grupos de grafemas
+
+O `chars()` devolve valores escalares Unicode; o `graphemes()` devolve o que um leitor chama de caracteres. Os dois diferem sempre que um caractere visível é escrito com vários valores escalares — um emoji montado com sequência de zero-width joiner, ou uma letra seguida de acento combinante.
+
+<!-- @include: ../../.fragments/language/strings/graphemes.md -->
+
+Indexação, fatiamento e `length` contam valores escalares, não grupos: essa é a unidade em que toda posição da API de string é medida, e é o que faz `text.charAt(text.length - 1)` ser o último. O `graphemes()` responde à pergunta de exibição — quantos caracteres um leitor vê, e onde um cursor pararia — e devolve `string[]`, porque um grupo pode conter mais de um valor escalar.
+
 ## Propriedades de string
 
 ### length

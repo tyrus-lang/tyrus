@@ -3516,3 +3516,51 @@ function code(status: Status): i32 {
         "E0004",
     );
 }
+
+/// A literal key on a struct names a field; a dynamic key on one still cannot,
+/// because a struct has no run-time lookup to fall back on.
+#[test]
+fn a_literal_key_on_a_struct_is_a_field_access() {
+    assert_eq!(
+        diagnostics(
+            r#"
+interface Person { name: string; age: i32; }
+function greet(person: Person): string {
+    return person["name"];
+}
+"#
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    // A key the compiler cannot read is not a field name.
+    assert_error(
+        r#"
+interface Person { name: string; }
+function greet(person: Person, key: string): string {
+    return person[key];
+}
+"#,
+        "E0608",
+    );
+    // A literal that names nothing is reported by name.
+    assert_error(
+        r#"
+interface Person { name: string; }
+function greet(person: Person): string {
+    return person["nope"];
+}
+"#,
+        "E0609",
+    );
+    // Writing through a `const` binding stays refused, literal key or not.
+    assert_error(
+        r#"
+interface Person { age: i32; }
+function birthday(): void {
+    const person: Person = { age: 1 };
+    person["age"] = 2;
+}
+"#,
+        "E0384",
+    );
+}

@@ -4708,6 +4708,7 @@ dependencies = [
  "tyrus-temporal-data",
  "tyrus-validators",
  "ulid",
+ "unicode-segmentation",
  "uom",
  "uuid",
  "whoami",
@@ -4727,6 +4728,7 @@ dependencies = [
  "tyrus-string",
  "tyrus-temporal-data",
  "tyrus-validators",
+ "unicode-segmentation",
 ]
 
 [[package]]

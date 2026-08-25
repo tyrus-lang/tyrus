@@ -14,6 +14,7 @@ crate-type = ["staticlib", "rlib"]
 os-entropy = []
 
 [dependencies]
+unicode-segmentation.workspace = true
 tyrus-validators = { path = "../tyrus-validators" }
 tyrus-decimal = { path = "../tyrus-decimal" }
 # The shared modules speak the same `string` representation as the native

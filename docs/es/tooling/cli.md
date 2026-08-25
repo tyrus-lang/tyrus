@@ -33,7 +33,8 @@ Ejecuta `tyrus new` sin información suficiente para usar el flujo interactivo. 
 | `tyrus --init` | Agrega claves default ausentes en `tyrus.json` preservando valores existentes. |
 | `tyrus info` | Imprime metadatos del proyecto. |
 | `tyrus check` | Hace parse, type-check y borrow-check sin generar binario nativo. |
-| `tyrus build [--release] [--rotate-seal-key]` | Compila el proyecto. |
+| `tyrus build [--release] [--rotate-seal-key] [--pgo-generate\|--pgo-use]` | Compila el proyecto. |
+| `tyrus pgo-merge` | Fusiona los perfiles que una ejecución instrumentada escribió en un archivo. |
 | `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compila y ejecuta `src/main.tyr`, o el archivo especificado como entrada independiente; los argumentos después de `--` se pasan al programa. |
 | `tyrus test [--release]` | Ejecuta funciones marcadas para el test harness. |
 
@@ -71,3 +72,15 @@ La salida normal del programa pertenece a stdout. La salida de compilador, linte
 ::: details Ejemplo de CI
 <!-- @include: ../../.fragments/tooling/cli-ci-example.md -->
 :::
+
+### Optimización guiada por perfil
+
+El `-O3` adivina qué ramas se toman; un perfil lo sabe. Compilar contra uno deja que el optimizador junte los bloques calientes y aparte los fríos — un camino de error, una rama rara —, que es lo único que el código fuente por sí solo no dice.
+
+Son tres pasos, porque un perfil tiene que venir de una ejecución real:
+
+<!-- @include: ../../.fragments/tooling/cli/pgo-workflow.md -->
+
+La ganancia es de layout, así que aparece donde hay ramas que predecir y no donde hay cuentas que hacer: medido en **1,20x** en un bucle de validación con cinco ramas desiguales y caminos de error fríos, y **1,03x** en un bucle aritmético simple. Ambas flags exigen `--release`; un build instrumentado en `-O0` mide código que el optimizador nunca ve.
+
+`llvm-profdata` tiene que venir del mismo toolchain que el driver del compilador, porque el perfil crudo lleva una versión de formato ligada a él. El correcto se encuentra automáticamente; `TYRUS_LLVM_PROFDATA` sobrescribe la elección.

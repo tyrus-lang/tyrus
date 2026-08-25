@@ -24,8 +24,12 @@ Usage:
   tyrus --init              Add missing default keys to tyrus.json (keeps existing values)
   tyrus info                Show project metadata
    tyrus build [--release] [--rotate-seal-key] [--sandbox] [--compile-target native|wasm]
+               [--pgo-generate | --pgo-use]
                             Compile the project in the current directory
                             --sandbox skips env loading (for playground use)
+                            --pgo-generate builds an instrumented binary that writes a profile
+                            --pgo-use builds against the merged profile (needs --release)
+   tyrus pgo-merge           Merge the profiles an instrumented run wrote into one file
    tyrus check               Type-check and borrow-check the project without generating code
    tyrus test [--release]    Run every `@test` function and report pass/fail
    tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]
@@ -64,15 +68,28 @@ fn main() {
             let dir = env::current_dir().unwrap();
             let compile_target = parse_compile_target(&args[2..]);
             let sandbox = args.iter().any(|arg| arg == "--sandbox");
+            let release = args.iter().any(|arg| arg == "--release");
+            let pgo = parse_pgo_mode(&args[2..], release);
             cmd_build(
                 &dir,
-                args.iter().any(|arg| arg == "--release"),
+                release,
                 args.iter().any(|arg| arg == "--rotate-seal-key"),
                 false,
                 None,
                 compile_target,
                 sandbox,
+                pgo,
             );
+        }
+        Some("pgo-merge") => {
+            let dir = env::current_dir().unwrap();
+            match compile::merge_pgo_profiles(&dir.join("target")) {
+                Ok(path) => println!("  Merged profile → {}", path.display()),
+                Err(message) => {
+                    eprintln!("{message}");
+                    process::exit(1);
+                }
+            }
         }
         Some("check") => {
             let dir = env::current_dir().unwrap();
@@ -88,6 +105,7 @@ fn main() {
                 None,
                 codegen::CompileTarget::Native,
                 false,
+                compile::PgoMode::Off,
             );
             cmd_run(&binary, &[]);
         }
@@ -115,6 +133,7 @@ fn main() {
                 entry.as_deref(),
                 compile_target,
                 false,
+                compile::PgoMode::Off,
             );
             cmd_run(&binary, &forwarded);
         }
@@ -1029,6 +1048,41 @@ fn inject_test_harness(program: &mut tyrus_core::ast::Program) {
     program.items.push(harness);
 }
 
+#[allow(clippy::too_many_arguments)]
+/// Reads `--pgo-generate` / `--pgo-use` off a build's arguments.
+///
+/// Both are refused without `--release`: an instrumented `-O0` build measures a
+/// program the optimizer never sees, and feeding that profile back changes
+/// nothing. Failing here says so, instead of producing a build that looks like
+/// it did something.
+fn parse_pgo_mode(args: &[String], release: bool) -> compile::PgoMode {
+    match pgo_mode_from(args, release) {
+        Ok(mode) => mode,
+        Err(message) => {
+            eprintln!("{message}");
+            process::exit(1);
+        }
+    }
+}
+
+/// The decision itself, separated from exiting so it can be tested.
+fn pgo_mode_from(args: &[String], release: bool) -> Result<compile::PgoMode, String> {
+    let generate = args.iter().any(|arg| arg == "--pgo-generate");
+    let use_profile = args.iter().any(|arg| arg == "--pgo-use");
+    if generate && use_profile {
+        return Err("error: `--pgo-generate` and `--pgo-use` are the two halves of the same workflow; pass one at a time".to_string());
+    }
+    if (generate || use_profile) && !release {
+        return Err("error: profile-guided optimization needs `--release`\nnote: an instrumented `-O0` build profiles code the optimizer never sees".to_string());
+    }
+    Ok(match (generate, use_profile) {
+        (true, _) => compile::PgoMode::Generate,
+        (_, true) => compile::PgoMode::Use,
+        _ => compile::PgoMode::Off,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 fn cmd_build(
     dir: &Path,
     release: bool,
@@ -1037,6 +1091,7 @@ fn cmd_build(
     entry_path: Option<&Path>,
     compile_target: codegen::CompileTarget,
     sandbox: bool,
+    pgo: compile::PgoMode,
 ) -> PathBuf {
     // 1. Load project config
     let config = project::load_project(dir).unwrap_or_else(|e| {
@@ -1209,6 +1264,10 @@ fn cmd_build(
             }
             compile::configure_sanitizer_linking(&mut clang_command);
             compile::configure_dead_code_stripping(&mut clang_command);
+            if let Err(message) = compile::configure_pgo(&mut clang_command, pgo, &target_dir) {
+                eprintln!("{message}");
+                process::exit(1);
+            }
             let binary_arg = binary_path.to_string_lossy().to_string();
             let status = clang_command
                 .args(["-o", &binary_arg])
@@ -1550,6 +1609,54 @@ fn find_wasm_runtime_library() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Profile-guided optimization is two builds and a run between them, so the
+    /// two flags are steps and not options: asking for both at once is a
+    /// mistake worth naming rather than resolving by precedence.
+    #[test]
+    fn pgo_flags_are_steps_of_one_workflow() {
+        let generate = ["--release".to_string(), "--pgo-generate".to_string()];
+        assert_eq!(
+            pgo_mode_from(&generate, true).unwrap(),
+            compile::PgoMode::Generate
+        );
+
+        let use_profile = ["--release".to_string(), "--pgo-use".to_string()];
+        assert_eq!(
+            pgo_mode_from(&use_profile, true).unwrap(),
+            compile::PgoMode::Use
+        );
+
+        let neither = ["--release".to_string()];
+        assert_eq!(
+            pgo_mode_from(&neither, true).unwrap(),
+            compile::PgoMode::Off
+        );
+
+        let both = ["--pgo-generate".to_string(), "--pgo-use".to_string()];
+        assert!(
+            pgo_mode_from(&both, true)
+                .unwrap_err()
+                .contains("one at a time"),
+            "asking for both steps at once must be refused by name"
+        );
+    }
+
+    /// Without `--release` the instrumented build profiles code the optimizer
+    /// never sees, so the profile describes a program that will not be built.
+    /// Refusing says that; accepting would produce a build that looks like it
+    /// did something.
+    #[test]
+    fn pgo_requires_release() {
+        for flag in ["--pgo-generate", "--pgo-use"] {
+            let args = [flag.to_string()];
+            let message = pgo_mode_from(&args, false).unwrap_err();
+            assert!(
+                message.contains("--release"),
+                "expected the reason to name `--release`, got {message:?}"
+            );
+        }
+    }
     use super::*;
 
     /// The check that decides whether a release build is about to link an

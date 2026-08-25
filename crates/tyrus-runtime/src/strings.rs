@@ -1029,6 +1029,58 @@ pub extern "C" fn tyrus_char_is_whitespace(value: u32) -> bool {
     scalar(value).is_whitespace()
 }
 
+/// `string.graphemes()` — the string's user-perceived characters, in order.
+///
+/// A grapheme cluster is what a reader calls "one character" and what a cursor
+/// moves over: `"👨‍🚀"` is a man, a zero-width joiner and a rocket — three
+/// scalar values that render and delete as one. `chars()` gives the three;
+/// this gives the one.
+///
+/// The two are different questions and both are needed. Indexing, slicing and
+/// `length` count scalar values, because that is the unit the rest of the
+/// string API is measured in and changing it would make every position mean
+/// something else. Grapheme clusters are what a caller wants when the answer is
+/// about display or editing rather than about storage.
+///
+/// # Safety
+/// `out_array` must point to a writable `TyrusArray`.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_graphemes(s: TyrusString, out_array: *mut TyrusArray) {
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let set_empty = |arr: *mut TyrusArray| {
+        if !arr.is_null() {
+            unsafe {
+                (*arr).data = std::ptr::null_mut();
+                (*arr).length = 0;
+                (*arr).capacity = 0;
+            }
+        }
+    };
+    let Ok(text) = text(&s) else {
+        return set_empty(out_array);
+    };
+    // `true` selects the extended grapheme clusters of UAX #29, which is the
+    // definition that keeps an emoji ZWJ sequence together.
+    let clusters: Vec<&str> = text.graphemes(true).collect();
+    if clusters.is_empty() {
+        return set_empty(out_array);
+    }
+    let mut data: Vec<TyrusString> = Vec::with_capacity(clusters.len());
+    for cluster in clusters {
+        data.push(alloc_string(cluster));
+    }
+    let ptr = data.as_mut_ptr();
+    let len = data.len();
+    let cap = data.capacity();
+    std::mem::forget(data);
+    unsafe {
+        (*out_array).data = ptr as *mut u8;
+        (*out_array).length = len;
+        (*out_array).capacity = cap;
+    }
+}
+
 /// `string.chars()` — the string's Unicode scalar values, in order. This is the
 /// unit of iteration a `char` is for: it counts characters, where indexing by
 /// byte would split one apart.

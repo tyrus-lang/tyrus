@@ -136,6 +136,8 @@ This is on whenever the compiler knows an `ld.lld` from the LLVM it was built ag
 
 `tyrus build --release` optimizes your program with `-O3` and links a runtime staticlib built with the matching profile. An installed compiler carries one staticlib next to it and always uses that one; in a development checkout of this repository the compiler is `target/debug/tyrus`, so a release build reaches for `target/release/libtyrus_runtime.a` and falls back to the debug one only when it is missing — printing a `note:` on stderr when it does.
 
+`-O3` guesses which branches are taken; a profile knows. `tyrus build --release --pgo-generate` produces an instrumented binary, running it writes profiles into `target/pgo/`, `tyrus pgo-merge` fuses them, and `tyrus build --release --pgo-use` compiles against the result — the optimizer then puts hot blocks together and moves cold ones out of the way. Measured at **1.20x** on a validation loop with five skewed branches and cold error paths, and **1.03x** on a plain arithmetic loop: the gain is layout, so it appears where there are branches to predict rather than arithmetic to do.
+
 The note is worth acting on before measuring anything: an unoptimized runtime keeps `debug_assert`s and overflow checks, and it is not a small difference. On a loop of 300,000 awaited async calls the same program took **4.63 s against 0.40 s** — about **11.6×** — from that one choice. Run `cargo build --release -p tyrus-runtime` first.
 
 ### Memory allocator
@@ -311,6 +313,7 @@ Built on safe Rust bindings to LLVM, the codegen:
 - Generates runtime checks (bounds checks for arrays, null checks for `T?` unwraps, overflow checks in debug mode, division-by-zero guards)
 - Monomorphizes generic functions — one LLVM function per concrete type combination
 - Emits closures as typed `{ fn_ptr, env_ptr }` structs with two environment strategies: **heap-allocated** (`malloc`) for closures whose value escapes the function that built them, and **stack-allocated** (`alloca`) for those confined to it — which covers both the common `array.map/filter/forEach` callback and any closure that is only ever called, eliminating the heap allocation and giving the closure the captured bindings themselves rather than copies
+- Accepts parentheses as type grouping, so an array of function type is written inline (`((n: i32) => i32)[]`) instead of only through an alias
 - Calls the native runtime (`tyrus-runtime`) for console I/O, HTTP, and file operations
 
 The LLVM IR is serialized to a `.ll` file and handed to `clang` for optimization and machine-code generation.
@@ -990,6 +993,8 @@ Keeping a `string` beyond the value it was read from — pushing it into an arra
 A chain of `+` costs one allocation, not one per operator: `a + b + c + d` measures every operand first — each `string` carries its own length, so measuring reads nothing — and then fills a single buffer.
 
 UTF-8 is the storage format, not the addressing unit: `length` and every string position — `charAt`, `charCodeAt`, `slice`, `substring`, `indexOf`, `lastIndexOf`, `padStart`, `padEnd` — count characters (Unicode scalar values), never bytes. So `"héllo".length` is `5`, `"a🚀b".charAt(1)` is `🚀`, and `text.charAt(text.length - 1)` is the last character of any string.
+
+`graphemes()` answers the other question: the user-perceived characters, where `"👨‍🚀"` is one cluster and `chars()` sees the three scalar values it is written with. It returns `string[]`, because a cluster can hold more than one scalar value — the addressing unit stays the scalar value, so every position above keeps meaning what it meant.
 
 ```typescript
 const acute: string = "\u00E9";
@@ -2721,6 +2726,17 @@ const immutableReverse: i32[] = statuses.toReversed();
 const words: string[] = ["native", "Rust", "arrays"];
 console.log(words.join(" "));
 ```
+
+
+A field is read and written with the dot form and with a string literal in brackets — the two are the same access, compiled to the same fixed offset:
+
+```typescript
+let person: Person = { name: "Ada", age: 36 };
+console.log(person["name"]);
+person["age"] = 42;
+```
+
+Only a literal qualifies. `person[key]`, with `key` a variable, is `E0608`: an interface has a fixed set of fields and no run-time lookup to fall back on, and a literal naming no field is `E0609` reported by name. For keys decided at run time use `Record<string, T>`, a real hash map whose `lookup["a"]` can miss and so yields `T?`.
 
 Both `T[]` and `Array<T>` are accepted. Elements are checked against the declared type, empty literals require contextual typing, and every indexed read or write performs a runtime bounds check. Element writes require a `let` array.
 

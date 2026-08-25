@@ -754,6 +754,29 @@ impl<'ctx> Codegen<'ctx> {
                 let (array_slot, array_type) = self
                     .load_var(name)
                     .ok_or_else(|| format!("internal: `{name}` not found in codegen"))?;
+                // `row["name"] = v` on a struct is `row.name = v`: a store at a
+                // fixed offset, the same one the dot form uses.
+                if let ExprKind::StrLit(field) = index.kind() {
+                    if let Some(field_index) = self.struct_field_index(&array_type, field) {
+                        let field_ptr = self
+                            .builder
+                            .build_struct_gep(
+                                self.llvm_type(&array_type),
+                                array_slot,
+                                field_index,
+                                field,
+                            )
+                            .map_err(|error| error.to_string())?;
+                        let field_type = self
+                            .struct_field_type(&array_type, field)
+                            .ok_or_else(|| format!("internal: field `{field}` has no type"))?;
+                        let new_value = self.emit_expr_as(value, &field_type)?;
+                        self.builder
+                            .build_store(field_ptr, new_value)
+                            .map_err(|error| error.to_string())?;
+                        return Ok(());
+                    }
+                }
                 // `m[k] = v` on a dynamic map inserts into the runtime hash map.
                 if let Type::Map(key_ty, value_ty) = transparent_codegen_type(&array_type).clone() {
                     let handle = self

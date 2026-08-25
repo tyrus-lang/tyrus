@@ -2524,6 +2524,7 @@ pub(super) fn string_completion_items() -> Vec<CompletionItem> {
     let mut items = [
         ("charAt", "(index: i64) => string", &["index"][..]),
         ("chars", "() => char[]", &[][..]),
+        ("graphemes", "() => string[]", &[][..]),
         ("charCodeAt", "(index: i64) => i32", &["index"][..]),
         ("includes", "(search: string) => boolean", &["search"][..]),
         ("startsWith", "(search: string) => boolean", &["search"][..]),

@@ -23,6 +23,14 @@ Shorthand bindings name functions declared in the same module or imported from a
 
 The receiver of `at` may be a named interface or a primitive type. The same member-call syntax works for numeric values, strings, booleans and chars.
 
+## Property access by name
+
+A field is read and written with the dot form, and with a string literal in brackets — the two are the same access: the key is written in the source, so it names a field the compiler knows, and both compile to the same fixed offset.
+
+<!-- @include: ../.fragments/language/objects/literal-property-access.md -->
+
+Only a literal qualifies. `person[key]`, where `key` is a variable, is a compile error (`E0608`): an interface has a fixed set of fields and no run-time lookup to fall back on. A literal that names no field is `E0609`, reported with the name. For keys decided at run time, use `Record<string, T>`, which is a real hash map — `lookup["a"]` there is a lookup that can miss, so it yields `T?`.
+
 ## Field assignment
 
 A field can be assigned in place with `object.field = value`, including compound forms such as `+=`, through nested receivers, and on indexed elements.

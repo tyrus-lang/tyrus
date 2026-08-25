@@ -924,9 +924,9 @@ impl<'ctx> Codegen<'ctx> {
             if string_method_allocates(method) {
                 self.record_owned_native_result(result, Type::Str);
             }
-            // `split` is the one string method that hands back an array: the
-            // buffer and every element string belong to the caller.
-            if method == "split" {
+            // `split` and `graphemes` hand back an array: the buffer and every
+            // element string belong to the caller.
+            if matches!(method, "split" | "graphemes") {
                 self.record_owned_native_result(result, Type::Array(Box::new(Type::Str)));
             }
             // `chars` builds a fresh array of `char` (Copy, but the buffer

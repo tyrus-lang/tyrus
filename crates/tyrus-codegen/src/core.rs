@@ -3013,6 +3013,40 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value)
     }
 
+    /// The position of `field` inside a struct type's LLVM layout, when the
+    /// type is a struct that has that field.
+    ///
+    /// Shared by the dot form and the literal-index form so the two cannot
+    /// disagree about where a field lives — `row.name` and `row["name"]` are
+    /// the same access written two ways, and both are a fixed offset.
+    pub(super) fn struct_field_index(&self, ty: &Type, field: &str) -> Option<u32> {
+        let resolved = self.resolve_type(ty);
+        let fields = match transparent_codegen_type(&resolved) {
+            Type::Named(name) => self.interfaces.get(name.as_str())?,
+            Type::Object(fields) => fields,
+            _ => return None,
+        };
+        fields
+            .iter()
+            .position(|candidate| candidate.name == field)
+            .map(|index| index as u32)
+    }
+
+    /// The declared type of a struct field, alongside
+    /// [`struct_field_index`](Self::struct_field_index).
+    pub(super) fn struct_field_type(&self, ty: &Type, field: &str) -> Option<Type> {
+        let resolved = self.resolve_type(ty);
+        let fields = match transparent_codegen_type(&resolved) {
+            Type::Named(name) => self.interfaces.get(name.as_str())?,
+            Type::Object(fields) => fields,
+            _ => return None,
+        };
+        fields
+            .iter()
+            .find(|candidate| candidate.name == field)
+            .map(|candidate| self.resolve_type(&field_storage_type(candidate)))
+    }
+
     /// Map a variant index to its type string for `typeof`.
     pub(super) fn type_string_for_variant(variant: &Type) -> &'static str {
         match transparent_codegen_type(variant) {

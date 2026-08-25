@@ -778,10 +778,15 @@ impl Parser {
         if matches!(self.peek(), Some(Token::LParen)) {
             self.advance();
             let mut params = Vec::new();
+            // Whether anything in the parentheses could only belong to a
+            // parameter list — a name or a rest marker. `(T)` without either is
+            // ambiguous until the token after `)` decides it.
+            let mut parameter_list_only = false;
             while !matches!(self.peek(), Some(Token::RParen) | None) {
                 // Optional rest marker: `(...args: i32[]) => void`.
                 if matches!(self.peek(), Some(Token::Ellipsis)) {
                     self.advance();
+                    parameter_list_only = true;
                 }
                 // Optional parameter name: `name:` or `name?:`. Requires the
                 // colon so an optional type name like `(Foo?) => R` is not
@@ -791,6 +796,7 @@ impl Parser {
                         || (matches!(self.peek2(), Some(Token::Question))
                             && matches!(self.tokens.get(self.pos + 2), Some(Token::Colon))));
                 if named {
+                    parameter_list_only = true;
                     self.advance(); // parameter name
                     if matches!(self.peek(), Some(Token::Question)) {
                         self.advance();
@@ -805,6 +811,33 @@ impl Parser {
                 }
             }
             self.expect(&Token::RParen)?;
+            // No arrow after `)`: the parentheses were grouping a type, not
+            // listing parameters. `((n: i32) => i32)[]` is the shape that
+            // needs this — the grammar saw `)` followed by `[` and demanded the
+            // arrow of a function type, so an array of function type could only
+            // be written through an alias. One unnamed entry and no rest marker
+            // is what makes the group unambiguous.
+            if !matches!(self.peek(), Some(Token::Arrow))
+                && params.len() == 1
+                && !parameter_list_only
+            {
+                let mut grouped = params.pop().expect("length checked above");
+                let mut array_depth = 0;
+                while matches!(self.peek(), Some(Token::LBracket)) {
+                    array_depth += 1;
+                    if array_depth > MAX_RECURSION_DEPTH {
+                        return Err("type is nested too deeply".to_string());
+                    }
+                    self.advance();
+                    self.expect(&Token::RBracket)?;
+                    grouped = Type::Array(Box::new(grouped));
+                }
+                if allow_optional && matches!(self.peek(), Some(Token::Question)) {
+                    self.advance();
+                    grouped = Type::Optional(Box::new(grouped));
+                }
+                return Ok(grouped);
+            }
             self.expect(&Token::Arrow)?;
             let ret = self.parse_type()?;
             return Ok(Type::Function {

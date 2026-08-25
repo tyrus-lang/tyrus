@@ -43,6 +43,14 @@ A literal union is an ordinary value: compare it with any of its variants (`stat
 Use literal strings for small closed text domains. Use `enum` when the domain needs named members and native enum semantics.
 :::
 
+## Grapheme clusters
+
+`chars()` gives Unicode scalar values; `graphemes()` gives what a reader calls characters. They differ wherever one visible character is written with several scalar values — an emoji built from a zero-width joiner sequence, or a letter followed by a combining accent.
+
+<!-- @include: ../.fragments/language/strings/graphemes.md -->
+
+Indexing, slicing and `length` count scalar values, not clusters: that is the unit every position in the string API is measured in, and it is what makes `text.charAt(text.length - 1)` the last one. `graphemes()` is the answer to the display question — how many characters a reader sees, and where a cursor would stop — and it returns `string[]`, because a cluster can hold more than one scalar value.
+
 ## String Properties
 
 ### length

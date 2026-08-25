@@ -2588,3 +2588,33 @@ fn readonly_in_type_position_is_not_a_binding_qualifier() {
     let program = parse("const f = (xs: readonly i32[]): void => {};");
     assert!(matches!(&program.items[0], Item::FnDecl { .. }));
 }
+
+/// Parentheses group a type, not only a parameter list.
+///
+/// `((n: i32) => i32)[]` used to fail with `Expected Arrow, found LBracket`:
+/// the grammar saw `)` followed by `[` and demanded the arrow of a function
+/// type, so an array of function type could only be written through an alias.
+/// The arrow's absence is what tells the two apart, and it is only readable
+/// after `)`.
+#[test]
+fn parentheses_group_a_type() {
+    for source in [
+        "const fns: ((n: i32) => i32)[] = [];",
+        "const grouped: (i32)[] = [];",
+        "const nested: (i32)[][] = [];",
+        "let maybe: (i32)?;",
+        // The function type itself still parses, with and without names.
+        "const fn: (n: i32) => i32 = double;",
+        "const bare: (i32) => i32 = double;",
+        "const many: (i32, string) => i32 = pair;",
+        "const rest: (...args: i32[]) => i32 = sum;",
+    ] {
+        let tokens = crate::lexer::lex(source).expect("lexes");
+        let parsed = Parser::new(tokens).parse_program();
+        assert!(
+            parsed.is_ok(),
+            "expected `{source}` to parse, got {:?}",
+            parsed.err()
+        );
+    }
+}

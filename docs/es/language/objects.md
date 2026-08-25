@@ -23,6 +23,14 @@ Los shorthand bindings nombran funciones declaradas en el mismo módulo o import
 
 El receptor de `at` puede ser una interface nombrada o un tipo primitivo. La misma sintaxis de llamada por miembro funciona para valores numéricos, strings, booleanos y chars.
 
+## Acceso a propiedad por nombre
+
+Un campo se lee y se escribe con la forma de punto y con un literal de cadena entre corchetes — los dos son el mismo acceso: la clave está escrita en el código, así que nombra un campo que el compilador conoce, y ambos compilan al mismo offset fijo.
+
+<!-- @include: ../../.fragments/language/objects/literal-property-access.md -->
+
+Solo un literal califica. `person[clave]`, con `clave` siendo una variable, es error de compilación (`E0608`): una interfaz tiene un conjunto fijo de campos y ninguna búsqueda en tiempo de ejecución a la que recurrir. Un literal que no nombra ningún campo es `E0609`, reportado con el nombre. Para claves decididas en tiempo de ejecución, usa `Record<string, T>`, que es un hash map de verdad — `lookup["a"]` allí es una búsqueda que puede fallar, así que devuelve `T?`.
+
 ## Asignación de campo
 
 Un campo puede asignarse en el lugar con `object.field = value`, incluidas las formas compuestas como `+=`, a través de receptores anidados y en elementos indexados.

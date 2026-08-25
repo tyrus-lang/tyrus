@@ -32,14 +32,53 @@ fn object_json(object: serde_json::Map<String, serde_json::Value>) -> String {
     serde_json::Value::Object(object).to_string()
 }
 
-fn path_params_json(route_path: &str, request_path: &str) -> String {
+/// The parameters a route declares, resolved once when the route is registered.
+///
+/// A route's shape never changes, so scanning its path for `:name` segments
+/// belongs at registration and not in the request path. Holding the segment
+/// index alongside the name is what lets a request pick the value straight out
+/// of its own path instead of walking both paths in step and testing every
+/// segment for a prefix.
+///
+/// The empty case is the one worth naming: a static route like `/health` has no
+/// parameters at all, and every request to it used to split the route, split the
+/// path, zip them, test each segment, and then build an empty JSON object. Now
+/// it answers with a constant.
+#[derive(Debug, Default, Clone)]
+struct RouteParams {
+    /// `(segment index, parameter name)`, in the order they appear.
+    names: Vec<(usize, String)>,
+}
+
+impl RouteParams {
+    fn parse(route_path: &str) -> Self {
+        let names = route_path
+            .split('/')
+            .enumerate()
+            .filter_map(|(index, segment)| {
+                segment
+                    .strip_prefix(':')
+                    .filter(|name| !name.is_empty())
+                    .map(|name| (index, name.to_string()))
+            })
+            .collect();
+        Self { names }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+}
+
+fn path_params_json(params: &RouteParams, request_path: &str) -> String {
+    if params.is_empty() {
+        return empty_json_object();
+    }
+    let segments: Vec<&str> = request_path.split('/').collect();
     let mut object = serde_json::Map::new();
-    for (route, value) in route_path.split('/').zip(request_path.split('/')) {
-        if let Some(name) = route.strip_prefix(':') {
-            if !name.is_empty() {
-                object.insert(name.to_string(), http_text_value(value));
-            }
-        }
+    for (index, name) in &params.names {
+        let value = segments.get(*index).copied().unwrap_or_default();
+        object.insert(name.clone(), http_text_value(value));
     }
     object_json(object)
 }
@@ -136,7 +175,7 @@ fn effective_body_limit(body_limit: i64) -> usize {
 
 async fn invoke(
     handler: HttpHandler,
-    route_path: Option<String>,
+    route_params: std::sync::Arc<RouteParams>,
     body_limit: i64,
     pre_handlers: Vec<HttpPreHandler>,
     request: Request,
@@ -144,10 +183,7 @@ async fn invoke(
     let method = request.method().to_string();
     let path = request.uri().path().to_string();
     let query = request.uri().query().unwrap_or_default().to_string();
-    let params = route_path
-        .as_deref()
-        .map(|route_path| path_params_json(route_path, &path))
-        .unwrap_or_else(empty_json_object);
+    let params = path_params_json(&route_params, &path);
     let query = query_json(&query);
     let headers = headers_json(request.headers());
     let cookies = cookies_json(request.headers());
@@ -326,12 +362,12 @@ unsafe fn add_route(
         eprintln!("error: HTTP route `{path}` must start with `/`");
         return -1;
     }
-    let route_path = path.clone();
+    let route_params = std::sync::Arc::new(RouteParams::parse(&path));
     let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
     let service = move |request| {
         invoke(
             handler,
-            Some(route_path.clone()),
+            route_params.clone(),
             body_limit,
             pre_handlers.clone(),
             request,
@@ -405,7 +441,7 @@ pub unsafe extern "C" fn tyrus_http_router_all(
         return -1;
     }
     let current = std::mem::take(&mut router.router);
-    let route_path = path.clone();
+    let route_params = std::sync::Arc::new(RouteParams::parse(&path));
     let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
     let axum_path = axum_route_path(&path);
     router.router = current.route(
@@ -413,7 +449,7 @@ pub unsafe extern "C" fn tyrus_http_router_all(
         any(move |request| {
             invoke(
                 handler,
-                Some(route_path.clone()),
+                route_params.clone(),
                 body_limit,
                 pre_handlers.clone(),
                 request,
@@ -433,7 +469,15 @@ pub unsafe extern "C" fn tyrus_http_router_fallback(
     };
     let current = std::mem::take(&mut router.router);
     // The fallback has no route config or preHandlers; it uses the server default.
-    router.router = current.fallback(move |request| invoke(handler, None, -1, Vec::new(), request));
+    router.router = current.fallback(move |request| {
+        invoke(
+            handler,
+            std::sync::Arc::new(RouteParams::default()),
+            -1,
+            Vec::new(),
+            request,
+        )
+    });
     0
 }
 
@@ -579,4 +623,47 @@ fn invalid_cookie_value(value: &str) -> bool {
     value.bytes().any(|byte| {
         byte < 0x21 || byte == b'"' || byte == b',' || byte == b';' || byte == b'\\' || byte == 0x7f
     })
+}
+
+#[cfg(test)]
+mod route_params_tests {
+    use super::*;
+
+    /// A route's shape is fixed, so its parameters are resolved once at
+    /// registration. What a request then does is index its own segments.
+    #[test]
+    fn parameters_are_resolved_from_the_route_once() {
+        let params = RouteParams::parse("/users/:id/posts/:slug");
+        assert_eq!(
+            params.names,
+            vec![(2, "id".to_string()), (4, "slug".to_string())]
+        );
+
+        let json = path_params_json(&params, "/users/42/posts/hello");
+        assert!(json.contains("\"id\""), "{json}");
+        assert!(json.contains("42"), "{json}");
+        assert!(json.contains("hello"), "{json}");
+    }
+
+    /// A static route answers with a constant instead of splitting two paths
+    /// and building an empty object per request.
+    #[test]
+    fn a_static_route_has_no_parameters() {
+        let params = RouteParams::parse("/health");
+        assert!(params.is_empty());
+        assert_eq!(path_params_json(&params, "/health"), empty_json_object());
+    }
+
+    /// A `:` with no name after it is not a parameter, and a request shorter
+    /// than the route yields an empty value rather than panicking on the index.
+    #[test]
+    fn malformed_and_short_paths_do_not_panic() {
+        let bare = RouteParams::parse("/users/:");
+        assert!(bare.is_empty());
+
+        let params = RouteParams::parse("/users/:id/posts/:slug");
+        let json = path_params_json(&params, "/users/42");
+        assert!(json.contains("\"id\""), "{json}");
+        assert!(json.contains("\"slug\""), "{json}");
+    }
 }

@@ -2546,6 +2546,18 @@ impl<'ctx> Codegen<'ctx> {
                 let object_type = self
                     .expr_type_hint(object)
                     .ok_or_else(|| "error: cannot infer indexed value type".to_string())?;
+                // `row["name"]` on a struct is `row.name`: the type checker
+                // already resolved it as a field, so this emits the same fixed
+                // offset the dot form does rather than any kind of lookup.
+                if let ExprKind::StrLit(field) = index.kind() {
+                    if let Some(index) = self.struct_field_index(&object_type, field) {
+                        let value = self.emit_expr(object)?.into_struct_value();
+                        return self
+                            .builder
+                            .build_extract_value(value, index, field)
+                            .map_err(|error| error.to_string());
+                    }
+                }
                 // `m[k]` on a dynamic map returns `V?` (the key may be absent).
                 if let Type::Map(key_ty, value_ty) = transparent_codegen_type(&object_type) {
                     let key_ty = key_ty.as_ref().clone();
@@ -13866,6 +13878,7 @@ impl<'ctx> Codegen<'ctx> {
                     let result = match method.as_str() {
                         "charAt" => Some(Type::Str),
                         "chars" => Some(Type::Array(Box::new(Type::Char))),
+                        "graphemes" => Some(Type::Array(Box::new(Type::Str))),
                         "charCodeAt" => Some(Type::I32),
                         "indexOf" | "lastIndexOf" => Some(Type::I64),
                         "includes" | "startsWith" | "endsWith" => Some(Type::Bool),

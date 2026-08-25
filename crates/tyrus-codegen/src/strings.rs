@@ -573,6 +573,26 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(result)
             }
 
+            "graphemes" => {
+                let array_type = self.llvm_type(&Type::Array(Box::new(Type::Str)));
+                let out_slot = self
+                    .entry_alloca(array_type, "graphemes_out")
+                    .expect("a stack slot needs an enclosing function");
+                let function = self.declare_libc_fn(
+                    "tyrus_string_graphemes",
+                    &[str_ty, ptr_type.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(function, &[s.into(), out_slot.into()], "graphemes")
+                    .unwrap();
+                let result = self
+                    .builder
+                    .build_load(array_type, out_slot, "graphemes_result")
+                    .unwrap();
+                Ok(result)
+            }
+
             "split" => {
                 let array_type = self.llvm_type(&Type::Array(Box::new(Type::Str)));
                 let out_slot = self
