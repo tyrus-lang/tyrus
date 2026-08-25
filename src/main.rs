@@ -1576,6 +1576,14 @@ fn find_clang() -> String {
 
 /// Find an available `llc` binary for WASM object compilation.
 fn find_llc() -> String {
+    // The generated IR belongs to the LLVM embedded in this compiler. Prefer
+    // its adjacent `llc`, recorded by `build.rs`, because an older system
+    // executable may fail to parse otherwise valid IR.
+    if let Some(llc) = option_env!("TYRUS_TOOLCHAIN_LLC") {
+        if Path::new(llc).is_file() {
+            return llc.to_string();
+        }
+    }
     for candidate in &["llc-22", "llc-21", "llc-20", "llc-19", "llc-18", "llc"] {
         if process::Command::new(candidate)
             .arg("--version")
@@ -1590,6 +1598,11 @@ fn find_llc() -> String {
 
 /// Find an available `wasm-ld` binary for linking WASM objects.
 fn find_wasm_ld() -> String {
+    if let Some(wasm_ld) = option_env!("TYRUS_TOOLCHAIN_WASM_LD") {
+        if Path::new(wasm_ld).is_file() {
+            return wasm_ld.to_string();
+        }
+    }
     for candidate in &["wasm-ld-17", "wasm-ld-16", "wasm-ld"] {
         if process::Command::new(candidate)
             .arg("--version")

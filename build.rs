@@ -191,6 +191,21 @@ fn record_toolchain_clang() {
     if clang.is_file() {
         println!("cargo:rustc-env=TYRUS_TOOLCHAIN_CLANG={}", clang.display());
     }
+    // The WebAssembly path also consumes textual LLVM IR. Keep `llc` paired
+    // with the inkwell LLVM exactly as `clang` is for native builds: an older
+    // system `llc` can reject valid newer IR before the playground program
+    // reaches its runtime or linker.
+    let llc = bin.join("llc");
+    if llc.is_file() {
+        println!("cargo:rustc-env=TYRUS_TOOLCHAIN_LLC={}", llc.display());
+    }
+    let wasm_ld = bin.join("wasm-ld");
+    if wasm_ld.is_file() {
+        println!(
+            "cargo:rustc-env=TYRUS_TOOLCHAIN_WASM_LD={}",
+            wasm_ld.display()
+        );
+    }
     // `ld.lld` from the same toolchain, which is what makes link-time
     // optimization across the generated code and the runtime possible: it reads
     // the bitcode the runtime staticlib carries natively, where the system
