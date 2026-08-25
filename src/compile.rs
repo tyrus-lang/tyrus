@@ -358,6 +358,34 @@ mod tests {
         );
     }
 
+    /// The program's own output, with the test harness's progress lines taken
+    /// out.
+    ///
+    /// Capturing a JIT run redirects file descriptor 1, which belongs to the
+    /// process and not to this thread — see `capture_stdout`. While the
+    /// redirection is in place, a *different* test finishing writes its
+    /// `test some::name ... ok` line into the same pipe, and it arrives here as
+    /// if the program had printed it. That is not a race this end can close:
+    /// the harness knows nothing about the capture. What it can do is drop what
+    /// only the harness writes.
+    ///
+    /// The check stays exact after the filtering. Asserting `contains` instead
+    /// would have passed for a program that printed `1042` where `42` was
+    /// expected.
+    fn program_output(captured: &str) -> String {
+        captured
+            .lines()
+            .filter(|line| {
+                let line = line.trim_start();
+                !(line.starts_with("test ")
+                    || line.starts_with("running ")
+                    || line.starts_with("test result:")
+                    || line.is_empty())
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     #[test]
     fn jit_basic_expression() {
         let _guard = acquire_jit_lock();
@@ -366,7 +394,7 @@ mod tests {
         let source = "const main = (): void => { console.log(42); };\n";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(result.unwrap().trim(), "42");
+        assert_eq!(program_output(result.unwrap().trim()), "42");
     }
 
     #[test]
@@ -378,7 +406,7 @@ mod tests {
             "const main = (): void => { let x: i32 = 10; let y: i32 = 20; console.log(x + y); };\n";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(result.unwrap().trim(), "30");
+        assert_eq!(program_output(result.unwrap().trim()), "30");
     }
 
     #[test]
@@ -392,7 +420,7 @@ const main = (): void => { console.log(add(40, 2)); };
 ";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(result.unwrap().trim(), "42");
+        assert_eq!(program_output(result.unwrap().trim()), "42");
     }
 
     #[test]
@@ -409,7 +437,7 @@ const main = (): void => {
 ";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(result.unwrap().trim(), "42\n42");
+        assert_eq!(program_output(result.unwrap().trim()), "42\n42");
     }
 
     #[test]
@@ -430,7 +458,7 @@ const main = (): void => {
 ";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(result.unwrap().trim(), "45\n45");
+        assert_eq!(program_output(result.unwrap().trim()), "45\n45");
     }
 
     #[test]
@@ -452,7 +480,7 @@ const main = (): void => {
             "const main = (): void => { console.log(\"hello\"); console.log(\"world\"); };\n";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(result.unwrap().trim(), "hello\nworld");
+        assert_eq!(program_output(result.unwrap().trim()), "hello\nworld");
     }
 
     #[test]
@@ -463,7 +491,7 @@ const main = (): void => {
         let source = "const main = (): void => { const byte = 10u8; const money = 5.0d; print(byte, money); };\n";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(result.unwrap().trim(), "10 5");
+        assert_eq!(program_output(result.unwrap().trim()), "10 5");
     }
 
     #[test]

@@ -145,6 +145,24 @@ impl ReplSession {
     /// Sends a line followed by Enter. The REPL runs the terminal in raw mode,
     /// where the Enter key arrives as `\r` (CR); `\n` (LF) would be read as a
     /// Ctrl+J character instead of submitting the line.
+    ///
+    /// # A known REPL defect this can expose
+    ///
+    /// Nothing here waits for the REPL to catch up, so a test's lines can all
+    /// be sitting in the pty input queue at once. When the REPL is slow enough
+    /// to still be busy — a loaded machine is enough — its line editor takes
+    /// the whole burst in a single `read` and honours only the first line or
+    /// two; the rest is consumed and dropped, and the REPL then waits forever
+    /// for input that no longer exists. That is what these tests fail on under
+    /// load, and it is a property of the REPL's input stack, not of the
+    /// harness: it reproduces outside it with a plain pty driver.
+    ///
+    /// Synchronizing here was tried and does not fix it. Waiting for the echo
+    /// breaks on auto-close, which rewrites what comes back; waiting for a new
+    /// line break breaks on a line the REPL treats as unfinished; and
+    /// `TIOCOUTQ` on a pty master answers 0 whether or not the slave has read
+    /// anything, so a wait built on it does nothing at all. The fix belongs in
+    /// the REPL — see `../tyrus-roadmaps/repl-v2.md`.
     fn send_line(&mut self, line: &str) -> Result<(), String> {
         write!(self.master, "{line}\r").map_err(|e| e.to_string())
     }

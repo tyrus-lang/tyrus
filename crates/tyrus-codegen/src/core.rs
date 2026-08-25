@@ -21333,51 +21333,89 @@ static STDOUT_CAPTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// that is not capturing cannot be — the descriptor is shared state, and the
 /// only defence is not printing from another thread while this runs.
 pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
-    // A panic inside `run` leaves the descriptor restored by the code below
-    // only on the normal path, so a poisoned lock says nothing useful about
-    // this capture's own state — recover it rather than propagating.
+    // A panic inside `run` leaves the descriptor restored by the guard below,
+    // so a poisoned lock says nothing useful about this capture's own state —
+    // recover it rather than propagating.
     let _serialized = STDOUT_CAPTURE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    unsafe {
-        let mut fds: [i32; 2] = [-1, -1];
-        if libc::pipe(fds.as_mut_ptr()) != 0 {
-            return Err("error: failed to create pipe for stdout capture".to_string());
-        }
-        let read_fd = fds[0];
-        let write_fd = fds[1];
 
-        let orig_stdout = libc::dup(1);
-        if orig_stdout < 0 {
+    let mut fds: [i32; 2] = [-1, -1];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return Err("error: failed to create pipe for stdout capture".to_string());
+    }
+    let read_fd = fds[0];
+    let write_fd = fds[1];
+
+    let orig_stdout = unsafe { libc::dup(1) };
+    if orig_stdout < 0 {
+        unsafe {
             libc::close(read_fd);
             libc::close(write_fd);
-            return Err("error: failed to dup stdout".to_string());
         }
+        return Err("error: failed to dup stdout".to_string());
+    }
 
-        libc::dup2(write_fd, 1);
-        libc::close(write_fd);
+    // The reader runs *while* the program does, which is what keeps a pipe
+    // from being a deadlock. A pipe holds about 64 KB; draining it only after
+    // `run` returned meant a program printing more than that filled the buffer
+    // and blocked forever on its next write, with nobody left to read — the
+    // REPL hung permanently on any evaluation with enough output, and no
+    // amount of waiting recovered it. Confirmed against this function before
+    // the change: 128 KB never came back.
+    let reader = std::thread::spawn(move || {
+        // The `File` owns the descriptor and closes it when the thread ends.
+        let mut pipe = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(read_fd) };
+        let mut output = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut pipe, &mut output);
+        output
+    });
+
+    // Restoring on the way out, however that happens: a panic inside `run`
+    // used to leave file descriptor 1 pointing at a pipe for the rest of the
+    // process, which silently swallowed everything printed afterwards.
+    struct RestoreStdout(i32);
+    impl Drop for RestoreStdout {
+        fn drop(&mut self) {
+            unsafe {
+                libc::dup2(self.0, 1);
+                libc::close(self.0);
+            }
+        }
+    }
+
+    {
+        let _restore = RestoreStdout(orig_stdout);
+        unsafe {
+            libc::dup2(write_fd, 1);
+            libc::close(write_fd);
+        }
 
         run();
 
-        libc::fflush(std::ptr::null_mut());
-
-        libc::dup2(orig_stdout, 1);
-        libc::close(orig_stdout);
-
-        let mut output = Vec::new();
-        let mut buf = [0u8; 4096];
-        loop {
-            let n = libc::read(read_fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len());
-            if n <= 0 {
-                break;
-            }
-            output.extend_from_slice(&buf[..n as usize]);
-        }
-        libc::close(read_fd);
-
-        Ok(String::from_utf8_lossy(&output).into_owned())
+        // Into the pipe before the descriptor is switched back, or libc's own
+        // buffer would be flushed to the restored stdout instead.
+        unsafe { libc::fflush(std::ptr::null_mut()) };
+        // `_restore` drops here, which puts the real stdout back on descriptor
+        // 1. That leaves no open handle to the write end of the pipe, so the
+        // reader sees end-of-file and finishes.
     }
+
+    let output = reader
+        .join()
+        .map_err(|_| "error: the stdout capture reader panicked".to_string())?;
+
+    Ok(String::from_utf8_lossy(&output).into_owned())
 }
+
+/// # What this cannot do
+///
+/// File descriptor 1 belongs to the process, so while a capture is in flight
+/// *every* thread's stdout goes into the pipe, not only the caller's. The lock
+/// above serializes captures against each other; it cannot serialize them
+/// against a writer that knows nothing about it. A caller that needs its own
+/// output exactly has to bracket it — see `strip_test_harness_lines` in the
+/// JIT tests, which drops the test harness's progress lines for that reason.
 
 /// The runtime helpers that compute a value from their scalar arguments and do
 /// nothing else: no memory touched, no unwinding, and a return on every input.

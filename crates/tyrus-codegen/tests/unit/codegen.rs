@@ -12747,3 +12747,51 @@ fn matching_a_union_compares_its_tag() {
         "matching a literal union must not compare text:\n{ir}"
     );
 }
+/// A capture must not deadlock on the size of what it captures.
+///
+/// A pipe holds about 64 KB. Draining it only after the program returned meant
+/// a program printing more than that filled the buffer and blocked forever on
+/// its next write, with nobody left to read: the REPL hung permanently on any
+/// evaluation with enough output, and no amount of waiting recovered it. The
+/// fix reads the pipe on a thread of its own while the program runs.
+///
+/// The size is deliberately twice the buffer, so the test fails by hanging
+/// rather than by an assertion if the reader ever goes away again.
+#[test]
+fn a_capture_larger_than_the_pipe_buffer_completes() {
+    let chunk = "x".repeat(1024) + "\n";
+    let captured = crate::core::capture_stdout(|| unsafe {
+        for _ in 0..128 {
+            libc::write(1, chunk.as_ptr().cast(), chunk.len());
+        }
+    })
+    .expect("capture must succeed");
+    assert!(
+        captured.len() >= 128 * 1025,
+        "expected the whole write back, got {} bytes",
+        captured.len()
+    );
+}
+
+/// A panic inside the captured program must not leave stdout redirected.
+///
+/// Without the restore guard, descriptor 1 kept pointing at a pipe nobody was
+/// reading for the rest of the process — every later `println!` vanished, and
+/// the cause was nowhere near where the output stopped appearing.
+#[test]
+fn a_panic_inside_a_capture_still_restores_stdout() {
+    let panicked = std::panic::catch_unwind(|| {
+        let _ = crate::core::capture_stdout(|| panic!("inside the capture"));
+    });
+    assert!(panicked.is_err(), "the panic must propagate");
+
+    let after = crate::core::capture_stdout(|| unsafe {
+        let text = "still here\n";
+        libc::write(1, text.as_ptr().cast(), text.len());
+    })
+    .expect("capture must succeed");
+    assert!(
+        after.contains("still here"),
+        "stdout was not restored, got {after:?}"
+    );
+}
