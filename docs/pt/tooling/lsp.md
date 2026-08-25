@@ -62,7 +62,7 @@ Adicione uma entrada para o Tyrus:
 
 ### Syntax Highlighting
 
-O Kate usa definições de syntax baseadas em XML. Instale a definição do Tyrus copiando `tyrus.xml` para o diretório de syntax da sua plataforma:
+O Kate usa definições de syntax baseadas em XML. A definição do Tyrus é gerada pelo crate xtask a partir da mesma fonte de keywords dos outros editores. Instale-a copiando `editors/kate/tyrus.xml` do repositório para o diretório de syntax da sua plataforma:
 
 | Plataforma | Caminho |
 |---|---|

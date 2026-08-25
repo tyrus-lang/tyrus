@@ -320,6 +320,153 @@ fn render_intellij_grammar() -> Result<String, String> {
     render_grammar(&content)
 }
 
+/// Kate XML syntax definition. The `<keywords>` section is generated from the
+/// compiler lexicon; the rest of the XML (contexts, number formats, comments,
+/// strings) is static.
+fn render_kate_syntax() -> String {
+    use tyrus_core::keywords::{
+        ACTIVE_KEYWORDS, PRIMITIVE_TYPES, RESERVED_FUTURE,
+    };
+    let mut all_keywords: Vec<&str> = ACTIVE_KEYWORDS
+        .iter()
+        .chain(RESERVED_FUTURE.iter())
+        .copied()
+        .collect();
+    all_keywords.sort();
+    all_keywords.dedup();
+    let keyword_items: String = all_keywords
+        .iter()
+        .map(|w| format!("    <item> {w} </item>"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let primitive_suffixes = PRIMITIVE_TYPES.join(" ");
+    let single_quote = "'";
+    let double_quote = "&quot;";
+    format!(
+        r##"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE language SYSTEM "https://raw.githubusercontent.com/KDE/syntax-highlighting/master/data/syntax.dtd">
+<language name="Tyrus" version="1.0" kateversion="5.79" section="Sources" extensions="*.tyr" case-insensitive="false" highlightSpaces="\S" highlightTrailingSpaces="true" highlightAnchorDelimiter="">
+
+  <keywords>
+{keyword_items}
+  </keywords>
+
+  <context name="Detect" attribute="Normal" lineEndContext="#Stay">
+    <DetectChar char="{single_quote}" context="CharLiteral"/>
+    <DetectChar char="{double_quote}" context="StringLiteral"/>
+    <DetectChar char="/" context="PotentialCommentOrRegex"/>
+    <Detect2Chars char="#" char2="!" context="Shebang" firstNonSpace="true"/>
+    <StringDetect String="//" context="SingleLineComment" toEndOfLine="true"/>
+    <StringDetect String="/*" context="MultiLineComment"/>
+    <keywordString String="@validate @min @max @pattern @length @range @custom" context="Decorator" attribute="Decorator"/>
+    <DetectIdentifier context="Identifier"/>
+    <DetectChar char="0" context="Number" column="0"/>
+    <Int regex="[0-9]" context="Number" attribute="Float"/>
+    <DetectChar char="%" context="Topic" attribute="Special"/>
+  </context>
+
+  <context name="Identifier" attribute="Normal" lineEndContext="#Pop">
+    <DetectIdentifier/>
+    <keyword attribute="Keyword" context="#Pop" weak="true"/>
+    <DetectChar char="(" context="#Pop" attribute="Normal"/>
+    <DetectChar char=":" context="#Pop" attribute="Normal"/>
+    <DetectChar char="=" context="#Pop" attribute="Normal"/>
+  </context>
+
+  <context name="SingleLineComment" attribute="Comment" lineEndContext="#Pop" transparent="true">
+    <DetectChar char="\n" context="#Pop"/>
+  </context>
+
+  <context name="MultiLineComment" attribute="Comment" lineEndContext="#Stay">
+    <DetectChar char="*" context="MultiLineCommentEnd"/>
+  </context>
+
+  <context name="MultiLineCommentEnd" attribute="Comment" lineEndContext="#Stay">
+    <DetectChar char="/" context="#Pop"/>
+    <DetectChar char="*" context="MultiLineCommentEnd"/>
+    <DetectNone char="" context="#Pop"/>
+  </context>
+
+  <context name="PotentialCommentOrRegex" attribute="Normal" lineEndContext="#Pop" fallthrough="true" fallthroughContext="Regex">
+    <DetectChar char="/" context="SingleLineComment"/>
+    <DetectChar char="*" context="MultiLineComment"/>
+  </context>
+
+  <context name="Regex" attribute="String" lineEndContext="#Pop">
+    <HlCStringChar char="\""/>
+    <DetectChar char="/" context="#Pop"/>
+  </context>
+
+  <context name="StringLiteral" attribute="String" lineEndContext="#Pop">
+    <HlCStringChar char="\""/>
+  </context>
+
+  <context name="CharLiteral" attribute="Char" lineEndContext="#Pop">
+    <HlCStringChar char="\""/>
+    <DetectChar char="{single_quote}" context="#Pop"/>
+  </context>
+
+  <context name="Number" attribute="Float" lineEndContext="#Pop">
+    <Int regex="[0-9]" attribute="Float"/>
+    <DetectChar char="." context="NumberDot"/>
+    <StringDetect String="x" context="HexNumber" attribute="BaseN"/>
+    <StringDetect String="b" context="BinNumber" attribute="BaseN"/>
+    <StringDetect String="o" context="OctNumber" attribute="BaseN"/>
+    <DetectChar char="e" context="Exponent" attribute="Float"/>
+    <DetectChar char="E" context="Exponent" attribute="Float"/>
+    <DetectChar char="_" context="#Stay" attribute="Float"/>
+    <keywordString String="{primitive_suffixes}" context="#Pop" attribute="Type" weak="true"/>
+  </context>
+
+  <context name="NumberDot" attribute="Float" lineEndContext="#Pop">
+    <Int regex="[0-9]" attribute="Float"/>
+    <DetectChar char="e" context="Exponent" attribute="Float"/>
+    <DetectChar char="E" context="Exponent" attribute="Float"/>
+    <keywordString String="f32 f64 f128" context="#Pop" attribute="Type" weak="true"/>
+  </context>
+
+  <context name="HexNumber" attribute="BaseN" lineEndContext="#Pop">
+    <DetectChar regex="[0-9a-fA-F]" context="#Stay" attribute="BaseN"/>
+    <DetectChar char="_" context="#Stay" attribute="BaseN"/>
+    <keywordString String="u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize f32 f64 f128" context="#Pop" attribute="Type" weak="true"/>
+  </context>
+
+  <context name="BinNumber" attribute="BaseN" lineEndContext="#Pop">
+    <DetectChar regex="[01]" context="#Stay" attribute="BaseN"/>
+    <DetectChar char="_" context="#Stay" attribute="BaseN"/>
+    <keywordString String="u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize" context="#Pop" attribute="Type" weak="true"/>
+  </context>
+
+  <context name="OctNumber" attribute="BaseN" lineEndContext="#Pop">
+    <DetectChar regex="[0-7]" context="#Stay" attribute="BaseN"/>
+    <DetectChar char="_" context="#Stay" attribute="BaseN"/>
+    <keywordString String="u8 u16 u32 u64 u128 usize i8 i16 i32 i64 i128 isize" context="#Pop" attribute="Type" weak="true"/>
+  </context>
+
+  <context name="Exponent" attribute="Float" lineEndContext="#Pop">
+    <DetectChar regex="[0-9]" context="#Stay" attribute="Float"/>
+    <DetectChar char="+" context="#Stay" attribute="Float"/>
+    <DetectChar char="-" context="#Stay" attribute="Float"/>
+    <DetectChar char="_" context="#Stay" attribute="Float"/>
+    <keywordString String="f32 f64 f128" context="#Pop" attribute="Type" weak="true"/>
+  </context>
+
+  <context name="Shebang" attribute="Comment" lineEndContext="#Pop">
+    <DetectChar char="\n" context="#Pop"/>
+  </context>
+
+  <context name="Decorator" attribute="Decorator" lineEndContext="#Pop">
+    <DetectIdentifier/>
+    <DetectChar char="(" context="#Pop"/>
+  </context>
+
+  <context name="Topic" attribute="Special" lineEndContext="#Pop"/>
+
+</language>
+"##
+    )
+}
+
 /// Every generated artifact as `(path, desired content)`.
 fn artifacts() -> Result<Vec<(PathBuf, String)>, String> {
     let grammar_path = editors_dir().join("vscode/syntaxes/tyrus.tmLanguage.json");
@@ -338,6 +485,10 @@ fn artifacts() -> Result<Vec<(PathBuf, String)>, String> {
         (
             editors_dir().join("intellij/tyrus.tmLanguage"),
             render_intellij_grammar()?,
+        ),
+        (
+            editors_dir().join("kate/tyrus.xml"),
+            render_kate_syntax(),
         ),
     ])
 }
