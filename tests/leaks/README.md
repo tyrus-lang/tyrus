@@ -158,9 +158,9 @@ The failure mode is not untidiness. Every open category below leaks **per iterat
 
 ### Open
 
-The WASM string calling-convention defect that once blocked the playground is closed, and its record has been removed along with it. `scripts/wasm --check` is what remains of it: a real-link gate that builds the wasm runtime staticlib, rebuilds the compiler so both sides agree, and links a program exercising both a template literal and a runtime string method — the two shapes that failed. Its failure message names where a signature mismatch is usually introduced, since there is no longer a document to point at.
+The WASM string calling-convention defect that once blocked the playground is closed, and its record has been removed along with it. `scripts/wasm --check` is what remains of it: a real-link gate that builds the wasm runtime staticlib, rebuilds the compiler so both sides agree, and links a program exercising both a template literal and a runtime string method, the two shapes that failed. Its failure message names where a signature mismatch is usually introduced, since there is no longer a document to point at.
 
-`known/` is empty: every category recorded here has been closed. A new one is added the moment a leak is found and before any attempt to fix it, so that the fix cannot be merged without a measurement locking it in.
+`known/` currently contains `http-struct-layout-server-timeout.md`, a non-executable record for the HTTP integration test that builds and starts a generated server but receives no response before its deadline. Its root cause is still unknown, so the record does not classify it as a leak. A new executable case is added the moment a leak is measured and before any attempt to fix it, so that the fix cannot be merged without a measurement locking it in.
 
 <!-- Historical root-cause analysis retained for regression context.
 

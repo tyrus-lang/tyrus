@@ -394,14 +394,19 @@ pub(crate) fn configure_release_debug_stripping(command: &mut process::Command) 
 /// carries objects rather than bitcode, and linking it here simply optimizes
 /// nothing instead of failing.
 pub(crate) fn configure_release_link_time_optimization(command: &mut process::Command) {
-    let Some(lld) = option_env!("TYRUS_TOOLCHAIN_LLD") else {
+    let Some(lld) = release_link_time_optimization_linker() else {
         return;
     };
-    if !std::path::Path::new(lld).is_file() {
-        return;
-    }
     command.arg("-flto");
     command.arg(format!("-fuse-ld={lld}"));
+}
+
+pub(crate) fn release_link_time_optimization_is_available() -> bool {
+    release_link_time_optimization_linker().is_some()
+}
+
+fn release_link_time_optimization_linker() -> Option<&'static str> {
+    option_env!("TYRUS_TOOLCHAIN_LLD").filter(|lld| std::path::Path::new(lld).is_file())
 }
 
 fn find_clang() -> String {

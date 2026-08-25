@@ -1258,7 +1258,10 @@ fn cmd_build(
                 clang_command.arg("-O0");
             }
             clang_command.arg("-lm");
-            if let Some(runtime) = find_runtime_library(optimized) {
+            if let Some(runtime) = find_runtime_library(
+                optimized,
+                optimized && compile::release_link_time_optimization_is_available(),
+            ) {
                 clang_command.arg(runtime);
                 clang_command.args(["-lpthread", "-ldl", "-lrt", "-lutil"]);
             }
@@ -1431,18 +1434,17 @@ fn parse_run_args(args: &[String]) -> Result<(Option<PathBuf>, bool, bool, Vec<S
 /// The runtime staticlib to link, preferring one built with the same
 /// optimization profile the user asked for.
 ///
-/// An installed compiler sits next to a single staticlib (`scripts/tyrus`
-/// installs the release one), so the first candidate answers and the profile
-/// question never arises. It arises in a development checkout, where the
-/// compiler is `target/debug/tyrus` and `target/debug/libtyrus_runtime.a` sits
-/// right beside it: without the release candidate below, `tyrus build
-/// --release` optimized the user's own code with `-O3` and then linked an
-/// **unoptimized** runtime carrying debug assertions and overflow checks.
+/// An installed compiler has separate native-object and LTO staticlibs. Debug
+/// builds use the native archive because the system linker may not understand
+/// LLVM bitcode. Release builds prefer the LTO archive only when a compatible
+/// `ld.lld` is available. In a development checkout, the compiler is usually
+/// `target/debug/tyrus`, so a release build instead prefers the native archive
+/// from the sibling `target/release` profile.
 ///
 /// Measured on a loop of 300 000 awaited async calls: 4,63 s against 0,40 s —
 /// **11,6×** — from that one difference. Every benchmark run out of a
 /// development checkout was measuring the debug runtime.
-fn find_runtime_library(optimized: bool) -> Option<PathBuf> {
+fn find_runtime_library(optimized: bool, use_lto_runtime: bool) -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("TYRUS_RUNTIME_LIB").map(PathBuf::from) {
         if path.is_file() {
             return Some(path);
@@ -1450,18 +1452,7 @@ fn find_runtime_library(optimized: bool) -> Option<PathBuf> {
     }
     let executable = std::env::current_exe().ok()?;
     let executable_dir = executable.parent()?;
-    let mut candidates = Vec::new();
-    candidates.push(executable_dir.join("libtyrus_runtime.a"));
-    candidates.push(executable_dir.join("../lib/tyrus/libtyrus_runtime.a"));
-    if optimized {
-        // The sibling profile directory of the one the compiler was built into,
-        // so this can never reach outside the build tree. Built from `parent()`
-        // rather than joining `..`, which would leave a `debug` component in a
-        // path that resolves to `release` and fool the check below.
-        if let Some(profiles) = executable_dir.parent() {
-            candidates.insert(0, profiles.join("release").join("libtyrus_runtime.a"));
-        }
-    }
+    let candidates = runtime_library_candidates(executable_dir, optimized, use_lto_runtime);
     let chosen = candidates
         .into_iter()
         .find(|path| path.is_file())
@@ -1477,6 +1468,30 @@ fn find_runtime_library(optimized: bool) -> Option<PathBuf> {
         );
     }
     Some(chosen)
+}
+
+fn runtime_library_candidates(
+    executable_dir: &Path,
+    optimized: bool,
+    use_lto_runtime: bool,
+) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if use_lto_runtime {
+        candidates.push(executable_dir.join("libtyrus_runtime_lto.a"));
+        candidates.push(executable_dir.join("../lib/tyrus/libtyrus_runtime_lto.a"));
+    }
+    if optimized {
+        // The sibling profile directory of the one the compiler was built into,
+        // so this can never reach outside the build tree. Built from `parent()`
+        // rather than joining `..`, which would leave a `debug` component in a
+        // path that resolves to `release` and fool the check below.
+        if let Some(profiles) = executable_dir.parent() {
+            candidates.push(profiles.join("release").join("libtyrus_runtime.a"));
+        }
+    }
+    candidates.push(executable_dir.join("libtyrus_runtime.a"));
+    candidates.push(executable_dir.join("../lib/tyrus/libtyrus_runtime.a"));
+    candidates
 }
 
 /// Whether the staticlib sits directly in a Cargo `debug/` profile directory.
@@ -1679,6 +1694,29 @@ mod tests {
         assert!(!runtime_library_is_unoptimized(Path::new(
             "/home/debug/target/release/libtyrus_runtime.a"
         )));
+    }
+
+    #[test]
+    fn installed_lto_runtime_is_used_only_when_release_lto_is_available() {
+        let executable_dir = Path::new("/home/user/.cargo/bin");
+
+        assert_eq!(
+            runtime_library_candidates(executable_dir, false, false),
+            vec![
+                PathBuf::from("/home/user/.cargo/bin/libtyrus_runtime.a"),
+                PathBuf::from("/home/user/.cargo/bin/../lib/tyrus/libtyrus_runtime.a"),
+            ]
+        );
+        assert_eq!(
+            runtime_library_candidates(executable_dir, true, true),
+            vec![
+                PathBuf::from("/home/user/.cargo/bin/libtyrus_runtime_lto.a"),
+                PathBuf::from("/home/user/.cargo/bin/../lib/tyrus/libtyrus_runtime_lto.a"),
+                PathBuf::from("/home/user/.cargo/release/libtyrus_runtime.a"),
+                PathBuf::from("/home/user/.cargo/bin/libtyrus_runtime.a"),
+                PathBuf::from("/home/user/.cargo/bin/../lib/tyrus/libtyrus_runtime.a"),
+            ]
+        );
     }
 
     #[test]

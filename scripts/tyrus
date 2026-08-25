@@ -8,6 +8,8 @@ install_dir="${TYRUS_INSTALL_DIR:-${cargo_home}/bin}"
 destination="${install_dir}/tyrus"
 runtime_dir="${TYRUS_RUNTIME_DIR:-${cargo_home}/lib/tyrus}"
 runtime_destination="${runtime_dir}/libtyrus_runtime.a"
+lto_runtime_destination="${runtime_dir}/libtyrus_runtime_lto.a"
+lto_target_dir="${project_dir}/target/tyrus-lto"
 
 cd "${project_dir}"
 
@@ -29,18 +31,20 @@ if [ "${test_status}" -ne 0 ]; then
 fi
 
 echo "==> Building in release mode"
+cargo build --release --package tyrus --package tyrus-runtime
+
 # `-Clinker-plugin-lto` makes the runtime staticlib carry bitcode instead of
 # object code, which is what lets a `tyrus build --release` optimize across the
 # boundary between the generated program and the runtime. It is applied here
 # rather than in a profile because `lto` in Cargo is a whole-profile setting and
 # this must reach only the runtime.
 #
-# Safe to skip: a staticlib without it links exactly as before, just without the
-# cross-boundary optimization. It is the reverse pairing that would not work — a
-# bitcode staticlib needs a linker that reads bitcode, which is why the compiler
-# only passes `-flto` when it knows an `ld.lld` from its own toolchain.
+# The LTO archive lives separately because debug builds use the system linker
+# and need the native-object archive. A bitcode-only `libtyrus_runtime.a` makes
+# `tyrus run` fail before symbol resolution when that linker has no LLVM plugin.
 RUSTFLAGS="${RUSTFLAGS:-} -Clinker-plugin-lto" \
-    cargo build --release --package tyrus --package tyrus-runtime
+    CARGO_TARGET_DIR="${lto_target_dir}" \
+    cargo build --release --package tyrus-runtime
 
 echo "==> Updating ${destination}"
 mkdir -p "${install_dir}"
@@ -56,6 +60,13 @@ runtime_temporary="$(mktemp "${runtime_dir}/.libtyrus_runtime.XXXXXX")"
 trap 'rm -f "${runtime_temporary}"' EXIT
 install -m 644 target/release/libtyrus_runtime.a "${runtime_temporary}"
 mv -f "${runtime_temporary}" "${runtime_destination}"
+trap - EXIT
+
+echo "==> Updating ${lto_runtime_destination}"
+lto_runtime_temporary="$(mktemp "${runtime_dir}/.libtyrus_runtime_lto.XXXXXX")"
+trap 'rm -f "${lto_runtime_temporary}"' EXIT
+install -m 644 "${lto_target_dir}/release/libtyrus_runtime.a" "${lto_runtime_temporary}"
+mv -f "${lto_runtime_temporary}" "${lto_runtime_destination}"
 trap - EXIT
 
 echo "==> tyrus updated successfully"
