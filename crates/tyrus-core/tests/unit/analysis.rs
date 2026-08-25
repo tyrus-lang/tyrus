@@ -2258,7 +2258,7 @@ fn reserved_keyword_rejected_across_binding_sites() {
     // position; all must report E0003 at parse time.
     let cases = [
         "function and(): void {}\n",                         // function name
-        "function foo(is: i32): void {}\n",                  // function parameter
+        "function foo(when: i32): void {}\n",                // function parameter
         "type or = i32;\n",                                  // type alias name
         "interface get {}\n",                                // interface name
         "enum Color { get }\n",                              // enum variant name

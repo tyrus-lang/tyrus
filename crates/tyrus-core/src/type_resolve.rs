@@ -1353,6 +1353,10 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             resolve_in_place(ty, defs, diags);
             normalize_expr(value, defs, diags);
         }
+        ExprKind::Is { expr, ty } => {
+            resolve_in_place(ty, defs, diags);
+            normalize_expr(expr, defs, diags);
+        }
         ExprKind::CallValue {
             callee,
             type_args,

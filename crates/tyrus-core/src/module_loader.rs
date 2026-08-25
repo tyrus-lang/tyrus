@@ -3478,6 +3478,10 @@ impl Renamer {
                 self.rename_expr(value);
                 self.rename_type(ty);
             }
+            ExprKind::Is { expr, ty } => {
+                self.rename_expr(expr);
+                self.rename_type(ty);
+            }
             ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => self.rename_expr(inner),
             ExprKind::PrefixIncr(inner)
             | ExprKind::PrefixDecr(inner)

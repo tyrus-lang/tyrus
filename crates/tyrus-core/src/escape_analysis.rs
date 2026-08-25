@@ -744,6 +744,7 @@ impl Walker<'_> {
                 self.expr(else_expr);
             }
             ExprKind::TypeAssert { value, .. } => self.expr(value),
+            ExprKind::Is { expr, .. } => self.expr(expr),
             ExprKind::OptionalFieldAccess { object, .. } => self.expr(object),
             ExprKind::OptionalMethodCall { object, args, .. }
             | ExprKind::MethodCall { object, args, .. } => {
@@ -1029,6 +1030,7 @@ pub(crate) fn child_expressions(expr: &Expr) -> Vec<&Expr> {
             children.push(else_expr);
         }
         ExprKind::TypeAssert { value, .. } => children.push(value),
+        ExprKind::Is { expr, .. } => children.push(expr),
         ExprKind::IndexAccess { object, index } => {
             children.push(object);
             children.push(index);

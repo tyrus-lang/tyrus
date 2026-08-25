@@ -5619,12 +5619,14 @@ impl TypeChecker {
                 let result_narrow = result_narrowing(cond);
                 let typeof_narrow = typeof_narrowing(cond);
                 let discriminant_narrow = discriminant_narrowing(cond);
+                let is_narrow = is_narrowing(cond);
                 self.check_narrowed_block(
                     then_block,
                     null_narrow.as_ref(),
                     result_narrow.as_ref(),
                     typeof_narrow.as_ref(),
                     discriminant_narrow.as_ref(),
+                    is_narrow.as_ref(),
                     true,
                 );
                 if let Some(block) = else_block {
@@ -5634,6 +5636,7 @@ impl TypeChecker {
                         result_narrow.as_ref(),
                         typeof_narrow.as_ref(),
                         discriminant_narrow.as_ref(),
+                        is_narrow.as_ref(),
                         false,
                     );
                 }
@@ -5775,6 +5778,7 @@ impl TypeChecker {
                 }
             }
             ExprKind::In { key, object } => self.check_in(key, object),
+            ExprKind::Is { expr, ty } => self.check_is(expr, ty),
             ExprKind::Range { start, end, .. } => {
                 let start_ty = self.check_expr(start);
                 let end_ty = self.check_expr(end);
@@ -5868,6 +5872,33 @@ impl TypeChecker {
                     expression_subject(object),
                 );
             }
+        }
+        ValueType::Known(Type::Bool)
+    }
+
+    fn check_is(&mut self, expr: &Expr, ty: &Type) -> ValueType {
+        let expr_ty = self.check_expr(expr);
+        // The `is` operator is a compile-time type check that always returns bool.
+        // Type narrowing is handled separately in if-condition analysis.
+        // For now, we validate that the expression type and the checked type
+        // are part of the same union or that the expression could potentially
+        // be of the checked type at runtime.
+        match &expr_ty {
+            ValueType::Known(Type::Union(variants)) => {
+                if !variants
+                    .iter()
+                    .any(|v| self.is_assignable(ty, &ValueType::Known(v.clone())))
+                {
+                    self.error(
+                        "E0308",
+                        format!("`{}` can never be of type `{}`", expr_ty.display(), ty),
+                        expression_subject(expr),
+                    );
+                }
+            }
+            ValueType::Unknown => {}
+            ValueType::Error => return ValueType::Error,
+            _ => {}
         }
         ValueType::Known(Type::Bool)
     }
@@ -10800,6 +10831,7 @@ impl TypeChecker {
         result_narrowing: Option<&ResultNarrowing>,
         typeof_narrowing: Option<&(String, String, bool)>,
         discriminant_narrowing: Option<&DiscriminantNarrowing>,
+        is_narrowing: Option<&(String, Type, bool)>,
         then_branch: bool,
     ) {
         self.push_scope();
@@ -10876,6 +10908,38 @@ impl TypeChecker {
                                 ..symbol
                             },
                         );
+                    }
+                }
+            }
+        }
+        if let Some((name, target_type, narrow_in_then)) = is_narrowing {
+            if *narrow_in_then == then_branch {
+                if let Some(symbol) = self.lookup(name).cloned() {
+                    if let ValueType::Known(current_ty) = &symbol.ty {
+                        if let Some(narrowed_ty) = narrowed_is_type(current_ty, target_type, true) {
+                            self.declare(
+                                name,
+                                Symbol {
+                                    ty: ValueType::Known(narrowed_ty),
+                                    ..symbol
+                                },
+                            );
+                        }
+                    }
+                }
+            } else {
+                if let Some(symbol) = self.lookup(name).cloned() {
+                    if let ValueType::Known(current_ty) = &symbol.ty {
+                        if let Some(narrowed_ty) = narrowed_is_type(current_ty, target_type, false)
+                        {
+                            self.declare(
+                                name,
+                                Symbol {
+                                    ty: ValueType::Known(narrowed_ty),
+                                    ..symbol
+                                },
+                            );
+                        }
                     }
                 }
             }
@@ -15826,6 +15890,7 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
+        | ExprKind::Is { expr: inner, .. }
         | ExprKind::ConstAssert(inner)
         | ExprKind::Comptime(inner) => first_await_in_expr(inner),
         ExprKind::Ternary {
@@ -15918,6 +15983,7 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
         | ExprKind::Typeof(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
+        | ExprKind::Is { expr: inner, .. }
         | ExprKind::ConstAssert(inner)
         | ExprKind::Comptime(inner) => first_await_dependency_in_expr(inner),
         ExprKind::Try(inner) => first_await_dependency_in_expr(inner),
@@ -19073,6 +19139,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
             walk_expr_mutations(else_expr, names);
         }
         ExprKind::TypeAssert { value, .. } => walk_expr_mutations(value, names),
+        ExprKind::Is { expr, .. } => walk_expr_mutations(expr, names),
         ExprKind::ArrayLit(values) => values
             .iter()
             .for_each(|value| walk_expr_mutations(value, names)),
@@ -19301,6 +19368,80 @@ fn typeof_narrowing(condition: &Expr) -> Option<(String, String, bool)> {
         BinOp::Eq => Some((var_name, type_name.clone(), true)),
         BinOp::Neq => Some((var_name, type_name.clone(), false)),
         _ => None,
+    }
+}
+
+/// Detects `x is Type` / `x not is Type` (via `Not(Is { .. })`) in a condition.
+/// Returns `(variable_name, target_type, narrow_in_then_branch)`.
+fn is_narrowing(condition: &Expr) -> Option<(String, Type, bool)> {
+    match condition.kind() {
+        ExprKind::Is { expr, ty } => {
+            let var_name = match expr.kind() {
+                ExprKind::Ident(name) => name.clone(),
+                _ => return None,
+            };
+            Some((var_name, ty.clone(), true))
+        }
+        ExprKind::Not(inner) => {
+            if let ExprKind::Is { expr, ty } = inner.kind() {
+                let var_name = match expr.kind() {
+                    ExprKind::Ident(name) => name.clone(),
+                    _ => return None,
+                };
+                Some((var_name, ty.clone(), false))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Narrows a type based on an `is` check. In the then-branch, the type is
+/// narrowed to the intersection; in the else-branch, the type is narrowed to
+/// the subtraction.
+fn narrowed_is_type(current: &Type, target: &Type, in_then_branch: bool) -> Option<Type> {
+    match current {
+        Type::Union(variants) => {
+            if in_then_branch {
+                let narrowed = variants
+                    .iter()
+                    .filter(|v| types_intersect(v, target))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                type_from_narrowed_variants(narrowed)
+            } else {
+                let narrowed = variants
+                    .iter()
+                    .filter(|v| !types_intersect(v, target))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                type_from_narrowed_variants(narrowed)
+            }
+        }
+        ty if in_then_branch && types_intersect(ty, target) => Some(ty.clone()),
+        ty if !in_then_branch && !types_intersect(ty, target) => Some(ty.clone()),
+        _ => None,
+    }
+}
+
+/// Whether two types could possibly overlap at runtime.
+fn types_intersect(a: &Type, b: &Type) -> bool {
+    match (transparent_type(a), transparent_type(b)) {
+        (Type::Union(variants), _) => variants.iter().any(|v| types_intersect(v, b)),
+        (_, Type::Union(variants)) => variants.iter().any(|v| types_intersect(a, v)),
+        (Type::Never, _) | (_, Type::Never) => false,
+        (Type::Unknown, _) | (_, Type::Unknown) => true,
+        (Type::Object(_), Type::Object(_)) => true,
+        (Type::Array(_), Type::Array(_)) => true,
+        (Type::Map(_, _), Type::Map(_, _)) => true,
+        (Type::Set(_), Type::Set(_)) => true,
+        (Type::Result { .. }, Type::Result { .. }) => true,
+        (Type::Named(a_name), Type::Named(b_name)) => a_name == b_name,
+        _ => {
+            std::mem::discriminant(transparent_type(a))
+                == std::mem::discriminant(transparent_type(b))
+        }
     }
 }
 

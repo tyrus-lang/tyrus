@@ -19835,7 +19835,8 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
         | ExprKind::Null
         | ExprKind::None
         | ExprKind::Borrow { .. }
-        | ExprKind::Topic => {}
+        | ExprKind::Topic
+        | ExprKind::Is { .. } => {}
     }
     Ok(())
 }
@@ -20140,7 +20141,8 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
         | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
-        | ExprKind::Borrow { .. } => {}
+        | ExprKind::Borrow { .. }
+        | ExprKind::Is { .. } => {}
     }
 }
 

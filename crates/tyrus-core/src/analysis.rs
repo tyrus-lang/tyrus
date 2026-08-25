@@ -1672,6 +1672,9 @@ impl<'a> NodeSpanCollector<'a> {
             ExprKind::TypeAssert { value, .. } => {
                 self.expression(value);
             }
+            ExprKind::Is { expr, .. } => {
+                self.expression(expr);
+            }
             ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {
                 self.expression(inner);
             }
@@ -1864,6 +1867,7 @@ impl<'a> NodeSpanCollector<'a> {
             | ExprKind::Unwrap(inner)
             | ExprKind::Spread(inner) => self.synthetic_expression(inner, range),
             ExprKind::TypeAssert { value, .. } => self.synthetic_expression(value, range),
+            ExprKind::Is { expr, .. } => self.synthetic_expression(expr, range),
             ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {
                 self.synthetic_expression(inner, range)
             }
@@ -4364,6 +4368,7 @@ fn collect_expr(
         | ExprKind::Unwrap(inner)
         | ExprKind::Spread(inner) => collect_expr(inner, prototypes, interfaces),
         ExprKind::TypeAssert { value, .. } => collect_expr(value, prototypes, interfaces),
+        ExprKind::Is { expr, .. } => collect_expr(expr, prototypes, interfaces),
         ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {
             collect_expr(inner, prototypes, interfaces)
         }

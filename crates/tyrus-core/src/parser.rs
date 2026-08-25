@@ -2766,6 +2766,30 @@ impl Parser {
             };
         }
 
+        // `is` / `not is` — type check with narrowing. Same precedence level
+        // as `in`/`not in`. `not is` uses the same two-token lookahead pattern.
+        loop {
+            let negate =
+                matches!(self.peek(), Some(Token::Bang)) && matches!(self.peek2(), Some(Token::Is));
+            if negate {
+                self.advance();
+            } else if !matches!(self.peek(), Some(Token::Is)) {
+                break;
+            }
+            self.advance();
+            let ty = self.parse_type()?;
+            let is_expr = ExprKind::Is {
+                expr: Box::new(left),
+                ty,
+            }
+            .spanned(self.finish_span(__start));
+            left = if negate {
+                ExprKind::Not(Box::new(is_expr)).spanned(self.finish_span(__start))
+            } else {
+                is_expr
+            };
+        }
+
         Ok(left)
     }
 

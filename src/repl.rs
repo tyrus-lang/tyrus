@@ -421,6 +421,7 @@ fn token_style(
         | Token::For
         | Token::Of
         | Token::In
+        | Token::Is
         | Token::Break
         | Token::Continue
         | Token::Do

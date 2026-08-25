@@ -1302,6 +1302,7 @@ const increment = (mut n: i32): i32 => {
 | Null safety | `??` `?.` `!` (postfix unwrap) |
 | Borrow | `&` `&mut` |
 | Membership | `in` `not in` |
+| Type check | `is` `not is` |
 | Range | `..` `..=` |
 
 `and`, `or`, and `not` are exact written equivalents of `&&`, `||`, and `!`, the lexer maps each pair to the same token, so both spellings can be mixed freely in the same expression: `active and not suspended or isAdmin` and `active && !suspended || isAdmin` compile identically.
@@ -3669,6 +3670,36 @@ if (typeof value === "i32") {
 ```
 
 At runtime, `typeof` on a union reads the union tag and returns the native type name of the active variant.
+
+### `is` / `not is` Operators
+
+The `is` operator checks whether a runtime value matches a specific type within a union, returning `boolean`. It is the primary mechanism for type narrowing on union types:
+
+```typescript
+function process(value: string | number): void {
+    if (value is string) {
+        console.log(value.length); // string length
+    } else {
+        console.log(value + 1); // number
+    }
+}
+```
+
+Inside the `true` branch, the compiler narrows `value` to `string`. Outside, it remains `string | number`.
+
+`not is` is the negated form:
+
+```typescript
+function handle(value: string | number): void {
+    if (value not is string) {
+        console.log(value + 1); // number
+    } else {
+        console.log(value.length); // string
+    }
+}
+```
+
+`is`/`not is` also work in `while` conditions and boolean assignments. The check runs at runtime by comparing the union's type tag against the target type.
 
 ---
 

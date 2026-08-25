@@ -21,6 +21,7 @@ tyrus mantiene operadores familiares cuando la semántica puede comprobarse est�
 | Null safety | `??` `?.` |
 | Borrow | `&` `&mut` |
 | Pertenencia | `in` `not in` |
+| Chequeo de tipo | `is` `not is` |
 | Range | `..` `..=` |
 
 `and`, `or` y `not` son equivalentes escritos exactos de `&&`, `||` y `!`, el lexer mapea cada par al mismo token, así que ambas grafías pueden mezclarse libremente en la misma expresión: `active and not suspended or isAdmin` y `active && !suspended || isAdmin` compilan de forma idéntica.
@@ -70,6 +71,20 @@ Las comparaciones con `typeof` hacen narrowing de valores union en el flujo de c
 Esto también funciona con enums, `typeof` retorna la representación subyacente:
 
 <!-- @include: ../../.fragments/language/operators/typeof-enum.md -->
+
+## is / not is
+
+El operador `is` comprueba si un valor en runtime coincide con un tipo específico dentro de una union, retornando `boolean`. Es el mecanismo principal para narrowing de union types.
+
+<!-- @include: ../../.fragments/language/operators/is-narrowing.md -->
+
+Dentro del branch `true`, el compilador estrecha `value` a `string`. Fuera, `value` permanece `string | number`.
+
+`not is` es la forma negada:
+
+<!-- @include: ../../.fragments/language/operators/is-not-is.md -->
+
+`is`/`not is` también funcionan en condiciones de `while` y asignaciones booleanas. La comprobación se ejecuta en runtime comparando la tag de tipo de la union contra el tipo objetivo.
 
 ## Type Assertions
 

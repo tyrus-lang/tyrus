@@ -406,6 +406,7 @@ impl BorrowChecker {
             | ExprKind::Typeof(inner)
             | ExprKind::Spread(inner)
             | ExprKind::TypeAssert { value: inner, .. }
+            | ExprKind::Is { expr: inner, .. }
             | ExprKind::ConstAssert(inner)
             | ExprKind::Comptime(inner)
             | ExprKind::PrefixIncr(inner)
@@ -1353,7 +1354,8 @@ impl BorrowChecker {
             | ExprKind::Neg(inner)
             | ExprKind::BitNot(inner)
             | ExprKind::Typeof(inner)
-            | ExprKind::Spread(inner) => self.check_expr_read(inner),
+            | ExprKind::Spread(inner)
+            | ExprKind::Is { expr: inner, .. } => self.check_expr_read(inner),
 
             ExprKind::PrefixIncr(inner)
             | ExprKind::PrefixDecr(inner)
@@ -2039,6 +2041,7 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
             | ExprKind::Unwrap(v)
             | ExprKind::Spread(v) => expr_refs(v, names),
             ExprKind::TypeAssert { value, .. }
+            | ExprKind::Is { expr: value, .. }
             | ExprKind::ConstAssert(value)
             | ExprKind::Comptime(value) => expr_refs(value, names),
             ExprKind::PrefixIncr(v)

@@ -465,6 +465,7 @@ module.exports = grammar({
         $.arrow_function,
         $.binary_expression,
         $.in_expression,
+        $.is_expression,
         $.range_expression,
         $.unary_expression,
         $.borrow_expression,
@@ -658,6 +659,16 @@ module.exports = grammar({
           field('left', $._expression),
           field('operator', choice('in', seq('not', 'in'))),
           field('right', $._expression),
+        ),
+      ),
+
+    is_expression: $ =>
+      prec.left(
+        PREC.in,
+        seq(
+          field('left', $._expression),
+          field('operator', choice('is', seq('not', 'is'))),
+          field('right', $._type),
         ),
       ),
 

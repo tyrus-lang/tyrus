@@ -523,6 +523,10 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
             collect_expr_names(key, used);
             collect_expr_names(object, used);
         }
+        ExprKind::Is { expr, ty } => {
+            collect_expr_names(expr, used);
+            collect_type_names(ty, used);
+        }
         ExprKind::Range { start, end, .. } => {
             collect_expr_names(start, used);
             collect_expr_names(end, used);

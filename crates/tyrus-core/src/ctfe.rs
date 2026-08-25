@@ -2765,6 +2765,7 @@ fn visit_expr_children<'a>(expr: &'a Expr, visitor: &mut impl FnMut(&'a Expr)) {
             visitor(else_expr);
         }
         ExprKind::TypeAssert { value, .. } => visitor(value),
+        ExprKind::Is { expr, .. } => visitor(expr),
         ExprKind::OptionalMethodCall { object, args, .. }
         | ExprKind::MethodCall { object, args, .. } => {
             visitor(object);
@@ -2880,6 +2881,7 @@ fn visit_expr_children_mut(expr: &mut Expr, visitor: &mut impl FnMut(&mut Expr))
             visitor(else_expr);
         }
         ExprKind::TypeAssert { value, .. } => visitor(value),
+        ExprKind::Is { expr, .. } => visitor(expr),
         ExprKind::OptionalMethodCall { object, args, .. }
         | ExprKind::MethodCall { object, args, .. } => {
             visitor(object);

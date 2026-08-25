@@ -446,6 +446,7 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
             key: left,
             object: right,
         } => contains_outer_topic(left) || contains_outer_topic(right),
+        ExprKind::Is { expr, .. } => contains_outer_topic(expr),
         ExprKind::Range { start, end, .. } => {
             contains_outer_topic(start) || contains_outer_topic(end)
         }
@@ -1089,6 +1090,12 @@ pub enum ExprKind {
     In {
         key: Box<Expr>,
         object: Box<Expr>,
+    },
+
+    /// `expr is Type` — compile-time type check with narrowing
+    Is {
+        expr: Box<Expr>,
+        ty: Type,
     },
 
     /// `start..end` (exclusive) / `start..=end` (inclusive) — a bounded numeric range.
@@ -1968,6 +1975,7 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<S
             collect_expr_identifiers(key, names);
             collect_expr_identifiers(object, names);
         }
+        ExprKind::Is { expr, .. } => collect_expr_identifiers(expr, names),
         ExprKind::Range { start, end, .. } => {
             collect_expr_identifiers(start, names);
             collect_expr_identifiers(end, names);

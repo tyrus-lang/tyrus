@@ -8271,6 +8271,11 @@ impl<'ctx> Codegen<'ctx> {
             } => self.emit_in(key, object),
 
             Expr {
+                kind: ExprKind::Is { expr, ty },
+                ..
+            } => self.emit_is(expr, ty),
+
+            Expr {
                 kind:
                     ExprKind::Range {
                         start,
@@ -8322,6 +8327,68 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_set_method(object, &element, "has", std::slice::from_ref(key))
             }
             _ => self.emit_in_object_field_check(key, object),
+        }
+    }
+
+    /// `expr is Type` — runtime type tag check for union types.
+    /// Returns `true` if the runtime variant matches the target type.
+    fn emit_is(&mut self, expr: &Expr, ty: &Type) -> Result<BasicValueEnum<'ctx>, String> {
+        let expr_ty = self.expr_type_hint(expr);
+        let resolved = expr_ty.as_ref().map(|t| self.resolve_type(t));
+        let bool_ty = self.context.bool_type();
+
+        match resolved.as_ref().map(transparent_codegen_type) {
+            Some(Type::Union(variants)) => {
+                // Find the index of the target type in the union variants
+                let target_idx = variants.iter().position(|v| self.types_assignable(v, ty));
+                match target_idx {
+                    Some(idx) => {
+                        // Load the union tag and compare
+                        let emitted = self.emit_expr(expr)?;
+                        let union_ptr = emitted.into_pointer_value();
+                        let tag = self.load_union_tag(variants, union_ptr)?;
+                        let cmp = self
+                            .builder
+                            .build_int_compare(
+                                IntPredicate::EQ,
+                                tag,
+                                self.context.i8_type().const_int(idx as u64, false),
+                                "is.cmp",
+                            )
+                            .map_err(|e| format!("is cmp: {e}"))?;
+                        Ok(cmp.into())
+                    }
+                    None => {
+                        // Target type is not in the union — always false
+                        Ok(bool_ty.const_int(0, false).into())
+                    }
+                }
+            }
+            Some(_) => {
+                // Non-union type: check type compatibility at compile time
+                let compatible = self.types_assignable(&resolved.unwrap(), ty);
+                Ok(bool_ty.const_int(compatible as u64, false).into())
+            }
+            None => {
+                // No type hint available: emit the expression and return true
+                // (conservative fallback — the type checker should have caught errors)
+                self.emit_expr(expr)?;
+                Ok(bool_ty.const_int(1, false).into())
+            }
+        }
+    }
+
+    /// Whether `candidate` is assignable to `target` for the purpose of `is` checks.
+    fn types_assignable(&self, candidate: &Type, target: &Type) -> bool {
+        match (
+            transparent_codegen_type(candidate),
+            transparent_codegen_type(target),
+        ) {
+            (Type::Union(variants), _) => variants.iter().any(|v| self.types_assignable(v, target)),
+            (_, Type::Union(variants)) => {
+                variants.iter().any(|v| self.types_assignable(candidate, v))
+            }
+            (a, b) => a == b,
         }
     }
 
@@ -14235,6 +14302,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
             ExprKind::In { .. } => Some(Type::Bool),
+            ExprKind::Is { .. } => Some(Type::Bool),
             ExprKind::Range { start, end, .. } => {
                 let element = self
                     .expr_type_hint(start)
