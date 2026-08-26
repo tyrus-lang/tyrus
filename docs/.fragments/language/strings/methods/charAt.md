@@ -3,6 +3,7 @@ const word: string = "tyrus";
 const letter: string = word.charAt(0); // "t"
 ```
 
+::: danger error
 ```tyrus
 const word: string = "tyrus";
 const letter: string = word.charAt("0"); // [!code error]
@@ -17,3 +18,4 @@ error[E0308]: mismatched types
    |
 help: pass a numeric index
 ```
+:::

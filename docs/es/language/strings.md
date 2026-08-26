@@ -59,21 +59,25 @@ Indexación, corte y `length` cuentan valores escalares, no grupos: esa es la un
 
 `length` se lee del valor, no se cuenta: una `string` lleva su recuento de caracteres junto al texto, así que preguntarlo cuesta lo mismo con tres caracteres que con tres millones. U+0000 es un carácter corriente en una `string`, el texto lo delimita la longitud registrada, no un terminador, así que `"a\u{0}b".length` es `3` y sobrevive entero a la comparación, la interpolación y la impresión.
 
-`length` cuenta caracteres, valores escalares Unicode, nunca los bytes UTF-8 subyacentes, por lo que coincide con `@chars()` en cualquier texto. Toda posición de la API de cadenas usa esa misma unidad: `@charAt()`, `@charCodeAt()`, `@slice()`, `@substring()`, `@indexOf()`, `@lastIndexOf()`, `@padStart()` y `@padEnd()` cuentan caracteres, que es lo que hace que `text.charAt(text.length - 1)` sea el último carácter de cualquier cadena, acentuada o no.
+`length` cuenta caracteres, valores escalares Unicode, nunca los bytes UTF-8 subyacentes, por lo que coincide con `chars()` en cualquier texto. Toda posición de la API de cadenas usa esa misma unidad: `charAt()`, `charCodeAt()`, `slice()`, `substring()`, `indexOf()`, `lastIndexOf()`, `padStart()` y `padEnd()` cuentan caracteres, que es lo que hace que `text.charAt(text.length - 1)` sea el último carácter de cualquier cadena, acentuada o no.
 
 ## Métodos de cadena
 
 | Categoría | Métodos |
 | --- | --- |
 | Conversión de mayúsculas/minúsculas | [`toUpperCase()`](#touppercase), [`toLowerCase()`](#tolowercase) |
+| Transformación de caso | [`toSlugCase()`](#toslugcase), [`toDashCase()`](#todashcase), [`toKebabCase()`](#tokebabcase), [`toPascalCase()`](#topascalcase), [`toCamelCase()`](#tocamelcase), [`toSnakeCase()`](#tosnakecase) |
 | Eliminación de espacios | [`trim()`](#trim), [`trimStart()`](#trimstart), [`trimEnd()`](#trimend) |
 | Búsqueda | [`includes()`](#includes), [`startsWith()`](#startswith), [`endsWith()`](#endswith), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof), [`search()`](#search) |
-| Rebanado y extracción | [`slice()`](#slice), [`substring()`](#substring), [`charAt()`](#charat), [`charCodeAt()`](#charcodeat) |
+| Rebanado y extracción | [`slice()`](#slice), [`substring()`](#substring), [`charAt()`](#charat), [`charCodeAt()`](#charcodeat), [`truncate()`](#truncate), [`truncateEllipsis()`](#truncateellipsis) |
 | Transformación | [`replace()`](#replace), [`repeat()`](#repeat), [`padStart()`](#padstart), [`padEnd()`](#padend), [`concat()`](#concat), [`split()`](#split) |
+| HTML y codificación | [`stripHtml()`](#striphtml), [`escapeHtml()`](#escapehtml), [`urlEncode()`](#urlencode), [`urlDecode()`](#urldecode) |
 | Coincidencia de patrones | [`match()`](#match), [`matchAll()`](#matchall) |
 | Iteración | [`chars()`](#chars), [`graphemes()`](#graphemes) |
 
 ### Conversión de mayúsculas/minúsculas
+
+---
 
 #### `toUpperCase()`
 
@@ -83,6 +87,8 @@ Devuelve la cadena con todos los caracteres en mayúscula.
 
 <!-- @include: ../../.fragments/language/strings/methods/toUpperCase.md -->
 
+---
+
 #### `toLowerCase()`
 
 Devuelve la cadena con todos los caracteres en minúscula.
@@ -91,7 +97,71 @@ Devuelve la cadena con todos los caracteres en minúscula.
 
 <!-- @include: ../../.fragments/language/strings/methods/toLowerCase.md -->
 
+### Transformación de caso
+
+---
+
+#### `toSlugCase()`
+
+Normaliza la cadena en un slug amigable para URLs. Elimina acentos mediante descomposición NFKD, elimina caracteres no alfanuméricos y une palabras con guiones.
+
+<SignatureBlock>toSlugCase(): string</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/strings/methods/toSlugCase.md -->
+
+---
+
+#### `toDashCase()`
+
+Convierte la cadena a dash-case (palabras en minúscula unidas por guiones). Tokeniza por espacios, guiones bajos, guiones y límites de camelCase. A diferencia de `toSlugCase()`, los acentos se preservan.
+
+<SignatureBlock>toDashCase(): string</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/strings/methods/toDashCase.md -->
+
+---
+
+#### `toKebabCase()`
+
+Alias de `toDashCase()`.
+
+<SignatureBlock>toKebabCase(): string</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/strings/methods/toKebabCase.md -->
+
+---
+
+#### `toPascalCase()`
+
+Convierte la cadena a PascalCase. Cada palabra se capitaliza y se une sin separadores.
+
+<SignatureBlock>toPascalCase(): string</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/strings/methods/toPascalCase.md -->
+
+---
+
+#### `toCamelCase()`
+
+Convierte la cadena a camelCase. La primera palabra está en minúscula, las siguientes se capitalizan.
+
+<SignatureBlock>toCamelCase(): string</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/strings/methods/toCamelCase.md -->
+
+---
+
+#### `toSnakeCase()`
+
+Convierte la cadena a snake_case (palabras en minúscula unidas por guiones bajos).
+
+<SignatureBlock>toSnakeCase(): string</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/strings/methods/toSnakeCase.md -->
+
 ### Eliminación de espacios
+
+---
 
 #### `trim()`
 
@@ -101,6 +171,8 @@ Elimina espacios en blanco de ambos extremos de la cadena.
 
 <!-- @include: ../../.fragments/language/strings/methods/trim.md -->
 
+---
+
 #### `trimStart()`
 
 Elimina espacios en blanco del inicio de la cadena.
@@ -108,6 +180,8 @@ Elimina espacios en blanco del inicio de la cadena.
 <SignatureBlock>trimStart(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/trimStart.md -->
+
+---
 
 #### `trimEnd()`
 
@@ -119,6 +193,8 @@ Elimina espacios en blanco del final de la cadena.
 
 ### Búsqueda
 
+---
+
 #### `includes()`
 
 Comprueba si la cadena contiene una subcadena.
@@ -126,6 +202,8 @@ Comprueba si la cadena contiene una subcadena.
 <SignatureBlock>includes(search: string): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/includes.md -->
+
+---
 
 #### `startsWith()`
 
@@ -135,6 +213,8 @@ Comprueba si la cadena comienza con una subcadena.
 
 <!-- @include: ../../.fragments/language/strings/methods/startsWith.md -->
 
+---
+
 #### `endsWith()`
 
 Comprueba si la cadena termina con una subcadena.
@@ -142,6 +222,8 @@ Comprueba si la cadena termina con una subcadena.
 <SignatureBlock>endsWith(search: string): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/endsWith.md -->
+
+---
 
 #### `indexOf()`
 
@@ -151,6 +233,8 @@ Devuelve el índice de la primera aparición de una subcadena, o `-1`.
 
 <!-- @include: ../../.fragments/language/strings/methods/indexOf.md -->
 
+---
+
 #### `lastIndexOf()`
 
 Devuelve el índice de la última aparición de una subcadena, o `-1`.
@@ -158,6 +242,8 @@ Devuelve el índice de la última aparición de una subcadena, o `-1`.
 <SignatureBlock>lastIndexOf(search: string, start?: i64): i64</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/lastIndexOf.md -->
+
+---
 
 #### `search()`
 
@@ -169,6 +255,8 @@ Busca un patrón usando una expresión regular y devuelve el índice de la coinc
 
 ### Rebanado y extracción
 
+---
+
 #### `slice()`
 
 Extrae una sección de la cadena y la devuelve como una nueva cadena.
@@ -176,6 +264,8 @@ Extrae una sección de la cadena y la devuelve como una nueva cadena.
 <SignatureBlock>slice(start?: i64, end?: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/slice.md -->
+
+---
 
 #### `substring()`
 
@@ -185,6 +275,8 @@ Devuelve una subcadena a partir de un índice dado.
 
 <!-- @include: ../../.fragments/language/strings/methods/substring.md -->
 
+---
+
 #### `charAt()`
 
 Devuelve el carácter en un índice especificado.
@@ -192,6 +284,8 @@ Devuelve el carácter en un índice especificado.
 <SignatureBlock>charAt(index: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/charAt.md -->
+
+---
 
 #### `charCodeAt()`
 
@@ -201,7 +295,29 @@ Devuelve el código Unicode del carácter en un índice especificado.
 
 <!-- @include: ../../.fragments/language/strings/methods/charCodeAt.md -->
 
+---
+
+#### `truncate()`
+
+Trunca la cadena a un número máximo de code points.
+
+<SignatureBlock>truncate(maxLength: i64): string</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/strings/methods/truncate.md -->
+
+---
+
+#### `truncateEllipsis()`
+
+Trunca la cadena a un número máximo de code points y agrega `...` cuando el texto excede el límite.
+
+<SignatureBlock>truncateEllipsis(maxLength: i64): string</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/strings/methods/truncateEllipsis.md -->
+
 ### Transformación
+
+---
 
 #### `replace()`
 
@@ -211,6 +327,8 @@ Reemplaza una subcadena o patrón con una cadena de reemplazo.
 
 <!-- @include: ../../.fragments/language/strings/methods/replace.md -->
 
+---
+
 #### `repeat()`
 
 Devuelve una nueva cadena con la original repetida un número dado de veces.
@@ -218,6 +336,8 @@ Devuelve una nueva cadena con la original repetida un número dado de veces.
 <SignatureBlock>repeat(count: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/repeat.md -->
+
+---
 
 #### `padStart()`
 
@@ -227,6 +347,8 @@ Rellena el inicio de la cadena con un carácter de relleno hasta alcanzar una lo
 
 <!-- @include: ../../.fragments/language/strings/methods/padStart.md -->
 
+---
+
 #### `padEnd()`
 
 Rellena el final de la cadena con un carácter de relleno hasta alcanzar una longitud objetivo.
@@ -234,6 +356,8 @@ Rellena el final de la cadena con un carácter de relleno hasta alcanzar una lon
 <SignatureBlock>padEnd(targetLength: i64, fill?: string): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/padEnd.md -->
+
+---
 
 #### `concat()`
 
@@ -243,9 +367,11 @@ Conservar una `string` más allá del valor del que se leyó, meterla en un arre
 
 Una cadena de `+` cuesta una asignación, no una por operador: `a + b + c + d` mide todos los operandos primero, cada `string` lleva su propia longitud, así que medir no lee nada, y solo entonces llena un único búfer.
 
-<SignatureBlock>@concat(...strings: string[]): string</SignatureBlock>
+<SignatureBlock>concat(...strings: string[]): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/concat.md -->
+
+---
 
 #### `split()`
 
@@ -255,7 +381,51 @@ Divide la cadena en un array de subcadenas usando un separador.
 
 <!-- @include: ../../.fragments/language/strings/methods/split.md -->
 
+### HTML y codificación
+
+---
+
+#### `stripHtml()`
+
+Elimina todas las etiquetas HTML de la cadena, dejando solo el contenido textual. Decodifica entidades HTML comunes (`&lt;`, `&gt;`, `&amp;`, `&quot;`, `&#39;`).
+
+<SignatureBlock>stripHtml(): string</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/strings/methods/stripHtml.md -->
+
+---
+
+#### `escapeHtml()`
+
+Escapa caracteres especiales a entidades HTML (`&` `<` `>` `"` `'`), previniendo inyección XSS.
+
+<SignatureBlock>escapeHtml(): string</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/strings/methods/escapeHtml.md -->
+
+---
+
+#### `urlEncode()`
+
+Codifica la cadena con percent-encoding para uso como parámetro de query URL. Codifica todos los caracteres excepto los no reservados (letras, dígitos, `-`, `_`, `.`, `~`).
+
+<SignatureBlock>urlEncode(): string</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/strings/methods/urlEncode.md -->
+
+---
+
+#### `urlDecode()`
+
+Decodifica una cadena codificada con percent-encoding de vuelta a su forma original.
+
+<SignatureBlock>urlDecode(): string</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/strings/methods/urlDecode.md -->
+
 ### Coincidencia de patrones
+
+---
 
 #### `match()`
 
@@ -264,6 +434,8 @@ Compara la cadena con una expresión regular y devuelve grupos capturados.
 <SignatureBlock>match(pattern: Regex): string[]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/match.md -->
+
+---
 
 #### `matchAll()`
 
@@ -275,6 +447,8 @@ Encuentra todas las coincidencias de una expresión regular en la cadena.
 
 ### Iteración
 
+---
+
 #### `chars()`
 
 Itera sobre los caracteres de la cadena.
@@ -282,6 +456,8 @@ Itera sobre los caracteres de la cadena.
 <SignatureBlock>chars(): char[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/chars.md -->
+
+---
 
 #### `graphemes()`
 

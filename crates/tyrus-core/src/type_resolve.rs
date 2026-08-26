@@ -24,6 +24,14 @@ pub const UTILITY_NAMES: &[&str] = &[
     "Extract",
     "ReturnType",
     "Parameters",
+    "PickByType",
+    "OmitByType",
+    "CamelCaseKeys",
+    "SnakeCaseKeys",
+    "DataOnly",
+    "DeepPartial",
+    "Require",
+    "AtLeastOne",
 ];
 
 /// A diagnostic produced while resolving a type. `subject` feeds the analysis
@@ -240,6 +248,14 @@ impl GenericDefs {
             "ReturnType" => return self.return_type(&args, diags),
             "Parameters" => return self.parameters(&args, diags),
             "KeysOfByType" => return self.keys_of_by_type(&args, diags),
+            "PickByType" => return self.pick_by_type(&args, diags),
+            "OmitByType" => return self.omit_by_type(&args, diags),
+            "CamelCaseKeys" => return self.camel_case_keys(&args, diags),
+            "SnakeCaseKeys" => return self.snake_case_keys(&args, diags),
+            "DataOnly" => return self.data_only(&args, diags),
+            "DeepPartial" => return self.deep_partial(&args, diags),
+            "Require" => return self.require_fields(&args, diags),
+            "AtLeastOne" => return self.at_least_one(&args, diags),
             "HttpReply" if args.len() == 1 => {
                 return Type::Apply {
                     name: name.to_string(),
@@ -613,6 +629,238 @@ impl GenericDefs {
         Type::Object(fields)
     }
 
+    /// `PickByType<T, Type>` keeps the fields whose type matches `Type`.
+    fn pick_by_type(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
+        if !self.check_utility_arity("PickByType", args, 2, diags) {
+            return Type::Unknown;
+        }
+        let Some(fields) = self.object_fields(&args[0], diags) else {
+            return self.utility_non_object("PickByType", &args[0], diags);
+        };
+        let filter = &args[1];
+        let fields = fields
+            .into_iter()
+            .filter(|field| type_matches(&field.ty, filter))
+            .collect();
+        Type::Object(fields)
+    }
+
+    /// `OmitByType<T, Type>` removes the fields whose type matches `Type`.
+    fn omit_by_type(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
+        if !self.check_utility_arity("OmitByType", args, 2, diags) {
+            return Type::Unknown;
+        }
+        let Some(fields) = self.object_fields(&args[0], diags) else {
+            return self.utility_non_object("OmitByType", &args[0], diags);
+        };
+        let filter = &args[1];
+        let fields = fields
+            .into_iter()
+            .filter(|field| !type_matches(&field.ty, filter))
+            .collect();
+        Type::Object(fields)
+    }
+
+    /// `CamelCaseKeys<T>` transforms all `snake_case` field names to `camelCase`.
+    fn camel_case_keys(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
+        if !self.check_utility_arity("CamelCaseKeys", args, 1, diags) {
+            return Type::Unknown;
+        }
+        let Some(fields) = self.object_fields(&args[0], diags) else {
+            return self.utility_non_object("CamelCaseKeys", &args[0], diags);
+        };
+        let fields = fields
+            .into_iter()
+            .map(|field| Field {
+                name: snake_to_camel(&field.name),
+                ..field
+            })
+            .collect();
+        Type::Object(fields)
+    }
+
+    /// `SnakeCaseKeys<T>` transforms all `camelCase` field names to `snake_case`.
+    fn snake_case_keys(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
+        if !self.check_utility_arity("SnakeCaseKeys", args, 1, diags) {
+            return Type::Unknown;
+        }
+        let Some(fields) = self.object_fields(&args[0], diags) else {
+            return self.utility_non_object("SnakeCaseKeys", &args[0], diags);
+        };
+        let fields = fields
+            .into_iter()
+            .map(|field| Field {
+                name: camel_to_snake(&field.name),
+                ..field
+            })
+            .collect();
+        Type::Object(fields)
+    }
+
+    /// `DataOnly<T>` removes all fields whose type is a function.
+    fn data_only(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
+        if !self.check_utility_arity("DataOnly", args, 1, diags) {
+            return Type::Unknown;
+        }
+        let Some(fields) = self.object_fields(&args[0], diags) else {
+            return self.utility_non_object("DataOnly", &args[0], diags);
+        };
+        let fields = fields
+            .into_iter()
+            .filter(|field| {
+                !matches!(
+                    field.ty,
+                    Type::Function { .. } | Type::GenericFunction { .. }
+                )
+            })
+            .collect();
+        Type::Object(fields)
+    }
+
+    /// `DeepPartial<T>` makes all fields recursively optional up to 5 levels.
+    fn deep_partial(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
+        if !self.check_utility_arity("DeepPartial", args, 1, diags) {
+            return Type::Unknown;
+        }
+        let Some(fields) = self.object_fields(&args[0], diags) else {
+            return self.utility_non_object("DeepPartial", &args[0], diags);
+        };
+        let fields = fields
+            .into_iter()
+            .map(|field| Field {
+                optional: true,
+                ty: self.deep_partial_type(field.ty, 5),
+                ..field
+            })
+            .collect();
+        Type::Object(fields)
+    }
+
+    fn deep_partial_type(&self, ty: Type, depth: usize) -> Type {
+        if depth == 0 {
+            return ty;
+        }
+        match ty {
+            Type::Object(fields) => {
+                let fields = fields
+                    .into_iter()
+                    .map(|field| Field {
+                        optional: true,
+                        ty: self.deep_partial_type(field.ty, depth - 1),
+                        ..field
+                    })
+                    .collect();
+                Type::Object(fields)
+            }
+            Type::Named(name) => {
+                let mut ignored = Vec::new();
+                self.interface_fields(&name, &mut ignored)
+                    .map(|fields| {
+                        Type::Object(
+                            fields
+                                .into_iter()
+                                .map(|field| Field {
+                                    optional: true,
+                                    ty: self.deep_partial_type(field.ty, depth - 1),
+                                    ..field
+                                })
+                                .collect(),
+                        )
+                    })
+                    .unwrap_or(Type::Named(name))
+            }
+            other => other,
+        }
+    }
+
+    /// `Require<T, K>` makes the specified optional fields required.
+    fn require_fields(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
+        if !self.check_utility_arity("Require", args, 2, diags) {
+            return Type::Unknown;
+        }
+        let Some(fields) = self.object_fields(&args[0], diags) else {
+            return self.utility_non_object("Require", &args[0], diags);
+        };
+        let Some(keys) = literal_key_names(&args[1]) else {
+            diags.push(ResolveDiag {
+                code: "utility-key-not-literal",
+                message: "the keys of `Require` must be string literal types".to_string(),
+                subject: None,
+            });
+            return Type::Unknown;
+        };
+        let fields = fields
+            .into_iter()
+            .map(|field| {
+                if keys.contains(&field.name) {
+                    Field {
+                        optional: false,
+                        ..field
+                    }
+                } else {
+                    field
+                }
+            })
+            .collect();
+        Type::Object(fields)
+    }
+
+    /// `AtLeastOne<T, K>` makes all specified fields optional but requires at
+    /// least one of them to be present. The check is enforced by the type
+    /// checker at use sites; here we just make the fields optional.
+    fn at_least_one(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
+        if !self.check_utility_arity("AtLeastOne", args, 2, diags) {
+            return Type::Unknown;
+        }
+        let Some(fields) = self.object_fields(&args[0], diags) else {
+            return self.utility_non_object("AtLeastOne", &args[0], diags);
+        };
+        let Some(keys) = literal_key_names(&args[1]) else {
+            diags.push(ResolveDiag {
+                code: "utility-key-not-literal",
+                message: "the keys of `AtLeastOne` must be string literal types".to_string(),
+                subject: None,
+            });
+            return Type::Unknown;
+        };
+        let selected = fields
+            .iter()
+            .filter(|field| keys.contains(&field.name))
+            .map(|field| field.name.clone())
+            .collect::<Vec<_>>();
+        if selected.is_empty() {
+            diags.push(ResolveDiag {
+                code: "utility-unknown-key",
+                message: "`AtLeastOne` requires at least one key from the source type".to_string(),
+                subject: None,
+            });
+            return Type::Unknown;
+        }
+        Type::Union(
+            selected
+                .iter()
+                .map(|required| {
+                    Type::Object(
+                        fields
+                            .iter()
+                            .cloned()
+                            .map(|field| {
+                                if keys.contains(&field.name) {
+                                    Field {
+                                        optional: field.name != *required,
+                                        ..field
+                                    }
+                                } else {
+                                    field
+                                }
+                            })
+                            .collect(),
+                    )
+                })
+                .collect(),
+        )
+    }
+
     /// `Record<K, T>` with literal keys becomes an object with those keys, each
     /// typed `T`. A `string`/open key is left for the runtime map phase.
     fn record(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
@@ -974,6 +1222,122 @@ fn literal_key_names(ty: &Type) -> Option<Vec<String>> {
         Type::Union(variants) => variants.iter().map(one).collect(),
         other => one(other).map(|name| vec![name]),
     }
+}
+
+/// Resolves well-known named type aliases to their canonical forms.
+/// `bool` -> `Type::Bool`, `string` -> `Type::Str`, etc.
+fn resolve_named_type_alias(ty: &Type) -> Type {
+    match ty {
+        Type::Named(name) => match name.as_str() {
+            "bool" | "boolean" => Type::Bool,
+            "string" => Type::Str,
+            "void" => Type::Void,
+            "number" => Type::F64,
+            "any" => Type::Unknown,
+            "never" => Type::Never,
+            "undefined" | "null" => Type::Void,
+            _ => ty.clone(),
+        },
+        _ => ty.clone(),
+    }
+}
+
+/// Structural type equality used by `PickByType`/`OmitByType`.
+fn type_matches(a: &Type, b: &Type) -> bool {
+    let a = resolve_named_type_alias(a);
+    let b = resolve_named_type_alias(b);
+    match (&a, &b) {
+        (Type::I8, Type::I8)
+        | (Type::I16, Type::I16)
+        | (Type::I32, Type::I32)
+        | (Type::I64, Type::I64)
+        | (Type::I128, Type::I128)
+        | (Type::Isize, Type::Isize)
+        | (Type::U8, Type::U8)
+        | (Type::U16, Type::U16)
+        | (Type::U32, Type::U32)
+        | (Type::U64, Type::U64)
+        | (Type::U128, Type::U128)
+        | (Type::Usize, Type::Usize)
+        | (Type::F32, Type::F32)
+        | (Type::F64, Type::F64)
+        | (Type::F128, Type::F128)
+        | (Type::Decimal, Type::Decimal)
+        | (Type::Bool, Type::Bool)
+        | (Type::Char, Type::Char)
+        | (Type::Str, Type::Str)
+        | (Type::Void, Type::Void) => true,
+        (Type::Array(a_inner), Type::Array(b_inner)) => type_matches(a_inner, b_inner),
+        (Type::Optional(a_inner), Type::Optional(b_inner)) => type_matches(a_inner, b_inner),
+        (Type::Named(a_name), Type::Named(b_name)) => a_name == b_name,
+        (Type::Object(a_fields), Type::Object(b_fields)) => {
+            a_fields.len() == b_fields.len()
+                && a_fields.iter().zip(b_fields.iter()).all(|(af, bf)| {
+                    af.name == bf.name && af.optional == bf.optional && type_matches(&af.ty, &bf.ty)
+                })
+        }
+        (Type::Tuple(a_items), Type::Tuple(b_items)) => {
+            a_items.len() == b_items.len()
+                && a_items
+                    .iter()
+                    .zip(b_items.iter())
+                    .all(|(a, b)| type_matches(a, b))
+        }
+        (Type::Union(a_variants), Type::Union(b_variants)) => {
+            a_variants.len() == b_variants.len()
+                && a_variants
+                    .iter()
+                    .all(|a| b_variants.iter().any(|b| type_matches(a, b)))
+        }
+        (
+            Type::Function {
+                params: ap,
+                ret: ar,
+            },
+            Type::Function {
+                params: bp,
+                ret: br,
+            },
+        ) => {
+            ap.len() == bp.len()
+                && ap.iter().zip(bp.iter()).all(|(a, b)| type_matches(a, b))
+                && type_matches(ar, br)
+        }
+        _ => false,
+    }
+}
+
+/// Converts a `snake_case` name to `camelCase`.
+fn snake_to_camel(name: &str) -> String {
+    let mut result = String::with_capacity(name.len());
+    let mut capitalize_next = false;
+    for ch in name.chars() {
+        if ch == '_' {
+            capitalize_next = true;
+        } else if capitalize_next {
+            result.extend(ch.to_uppercase());
+            capitalize_next = false;
+        } else {
+            result.push(ch);
+        }
+    }
+    result
+}
+
+/// Converts a `camelCase` name to `snake_case`.
+fn camel_to_snake(name: &str) -> String {
+    let mut result = String::with_capacity(name.len() + 4);
+    for ch in name.chars() {
+        if ch.is_uppercase() {
+            result.push('_');
+            for lower in ch.to_lowercase() {
+                result.push(lower);
+            }
+        } else {
+            result.push(ch);
+        }
+    }
+    result
 }
 
 /// The underlying primitive of a literal expression (`"x"` → `string`).
@@ -1352,6 +1716,10 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
         ExprKind::TypeAssert { value, ty } => {
             resolve_in_place(ty, defs, diags);
             normalize_expr(value, defs, diags);
+        }
+        ExprKind::Is { expr, ty } => {
+            resolve_in_place(ty, defs, diags);
+            normalize_expr(expr, defs, diags);
         }
         ExprKind::CallValue {
             callee,
@@ -1966,5 +2334,208 @@ mod tests {
             resolve_ok(&defs, &Type::Named("UnionFind".into())),
             Type::UnionFind(Box::new(Type::Usize))
         );
+    }
+
+    #[test]
+    fn resolves_pick_by_type_and_omit_by_type() {
+        let (d, _) = defs("interface User { id: i32; name: string; email: string; active: bool; }");
+        let apply = |name: &str, args: Vec<Type>| Type::Apply {
+            name: name.into(),
+            args,
+        };
+        let user = || Type::Named("User".into());
+
+        // PickByType<User, string> -> only string fields.
+        let Type::Object(fields) = resolve_ok(&d, &apply("PickByType", vec![user(), Type::Str]))
+        else {
+            panic!()
+        };
+        assert_eq!(
+            fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["name", "email"]
+        );
+        // OmitByType<User, string> -> non-string fields.
+        let Type::Object(fields) = resolve_ok(&d, &apply("OmitByType", vec![user(), Type::Str]))
+        else {
+            panic!()
+        };
+        assert_eq!(
+            fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["id", "active"]
+        );
+        // PickByType<User, i32> -> only i32 fields.
+        let Type::Object(fields) = resolve_ok(&d, &apply("PickByType", vec![user(), Type::I32]))
+        else {
+            panic!()
+        };
+        assert_eq!(
+            fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["id"]
+        );
+        // PickByType<User, bool> -> only bool fields.
+        let Type::Object(fields) = resolve_ok(&d, &apply("PickByType", vec![user(), Type::Bool]))
+        else {
+            panic!()
+        };
+        assert_eq!(
+            fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["active"]
+        );
+    }
+
+    #[test]
+    fn resolves_camel_case_keys_and_snake_case_keys() {
+        let (d1, _) = defs("interface Api { user_id: i32; first_name: string; is_active: bool; }");
+        let apply = |name: &str, args: Vec<Type>| Type::Apply {
+            name: name.into(),
+            args,
+        };
+        let api = || Type::Named("Api".into());
+
+        // CamelCaseKeys<Api> -> userId, firstName, isActive.
+        let Type::Object(fields) = resolve_ok(&d1, &apply("CamelCaseKeys", vec![api()])) else {
+            panic!()
+        };
+        assert_eq!(
+            fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["userId", "firstName", "isActive"]
+        );
+        // SnakeCaseKeys with camelCase input.
+        let (d2, _) = defs("interface Internal { userId: i32; firstName: string; }");
+        let internal = || Type::Named("Internal".into());
+        let Type::Object(fields) = resolve_ok(&d2, &apply("SnakeCaseKeys", vec![internal()]))
+        else {
+            panic!()
+        };
+        assert_eq!(
+            fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["user_id", "first_name"]
+        );
+    }
+
+    #[test]
+    fn resolves_data_only() {
+        let (d, _) = defs(
+            "interface Service { id: i32; name: string; save: () => bool; notify: (string) => void; }",
+        );
+        let apply = |name: &str, args: Vec<Type>| Type::Apply {
+            name: name.into(),
+            args,
+        };
+        let service = || Type::Named("Service".into());
+
+        // DataOnly<Service> -> only non-function fields.
+        let Type::Object(fields) = resolve_ok(&d, &apply("DataOnly", vec![service()])) else {
+            panic!()
+        };
+        assert_eq!(
+            fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["id", "name"]
+        );
+    }
+
+    #[test]
+    fn resolves_deep_partial() {
+        let (defs, _) =
+            defs("interface Config { db: { host: string; port: i32; }; active: bool; }");
+        let apply = |name: &str, args: Vec<Type>| Type::Apply {
+            name: name.into(),
+            args,
+        };
+        let config = || Type::Named("Config".into());
+
+        // DeepPartial<Config> -> all fields optional recursively.
+        let Type::Object(fields) = resolve_ok(&defs, &apply("DeepPartial", vec![config()])) else {
+            panic!()
+        };
+        assert!(fields.iter().all(|f| f.optional));
+    }
+
+    #[test]
+    fn deep_partial_expands_named_interface_fields() {
+        let (defs, _) = defs(
+            "interface Credentials { user: string; password: string; } interface Config { credentials: Credentials; }",
+        );
+        let Type::Object(fields) = resolve_ok(
+            &defs,
+            &Type::Apply {
+                name: "DeepPartial".into(),
+                args: vec![Type::Named("Config".into())],
+            },
+        ) else {
+            panic!()
+        };
+        let credentials = fields
+            .iter()
+            .find(|field| field.name == "credentials")
+            .unwrap();
+        let Type::Object(nested) = &credentials.ty else {
+            panic!("expected named interface to expand into a partial object")
+        };
+        assert!(nested.iter().all(|field| field.optional));
+    }
+
+    #[test]
+    fn resolves_require() {
+        let (defs, _) =
+            defs("interface Client { id: i32; name: string; email?: string; phone?: string; }");
+        let apply = |name: &str, args: Vec<Type>| Type::Apply {
+            name: name.into(),
+            args,
+        };
+        let client = || Type::Named("Client".into());
+        let lit = |s: &str| Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(s.into()))));
+
+        // Require<Client, "email"> -> email becomes required.
+        let Type::Object(fields) =
+            resolve_ok(&defs, &apply("Require", vec![client(), lit("email")]))
+        else {
+            panic!()
+        };
+        let email_field = fields.iter().find(|f| f.name == "email").unwrap();
+        assert!(!email_field.optional);
+        // phone remains optional.
+        let phone_field = fields.iter().find(|f| f.name == "phone").unwrap();
+        assert!(phone_field.optional);
+    }
+
+    #[test]
+    fn resolves_at_least_one() {
+        let (defs, _) = defs("interface Form { name: string; email?: string; phone?: string; }");
+        let apply = |name: &str, args: Vec<Type>| Type::Apply {
+            name: name.into(),
+            args,
+        };
+        let form = || Type::Named("Form".into());
+        let lit = |s: &str| Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(s.into()))));
+
+        // AtLeastOne is a union: each member requires one selected field.
+        let keys = Type::Union(vec![lit("email"), lit("phone")]);
+        let Type::Union(variants) = resolve_ok(&defs, &apply("AtLeastOne", vec![form(), keys]))
+        else {
+            panic!()
+        };
+        assert_eq!(variants.len(), 2);
+        for variant in variants {
+            let Type::Object(fields) = variant else {
+                panic!()
+            };
+            assert!(
+                !fields
+                    .iter()
+                    .find(|field| field.name == "name")
+                    .unwrap()
+                    .optional
+            );
+            assert_eq!(
+                fields
+                    .iter()
+                    .filter(
+                        |field| matches!(field.name.as_str(), "email" | "phone") && !field.optional
+                    )
+                    .count(),
+                1
+            );
+        }
     }
 }

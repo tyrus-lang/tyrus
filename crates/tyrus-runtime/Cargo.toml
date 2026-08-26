@@ -43,7 +43,9 @@ mimalloc.workspace = true
 notify-rust.workspace = true
 open.workspace = true
 regex.workspace = true
+unicode-normalization.workspace = true
 unicode-segmentation.workspace = true
+percent-encoding.workspace = true
 tyrus-string = { path = "../tyrus-string" }
 tyrus-validators = { path = "../tyrus-validators" }
 serde_json.workspace = true

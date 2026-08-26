@@ -3,6 +3,7 @@ const label: string = "Name";
 const padded: string = label.padEnd(20, "."); // "Name................"
 ```
 
+::: danger error
 ```tyrus
 const label: string = "Name";
 const padded: string = label.padEnd("20"); // [!code error]
@@ -17,3 +18,4 @@ error[E0308]: mismatched types
    |
 help: pass a numeric target length
 ```
+:::

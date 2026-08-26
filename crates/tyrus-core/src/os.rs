@@ -14,6 +14,8 @@ pub fn os_platform_enum() -> ResolvedEnum {
             ("Windows".to_string(), Expr::synthetic(ExprKind::IntLit(2))),
             ("Other".to_string(), Expr::synthetic(ExprKind::IntLit(3))),
         ],
+        member_kinds: vec![EnumPayload::Unit; 4],
+        is_algebraic: false,
     }
 }
 
@@ -28,6 +30,8 @@ pub fn os_arch_enum() -> ResolvedEnum {
             ("Arm".to_string(), Expr::synthetic(ExprKind::IntLit(3))),
             ("Other".to_string(), Expr::synthetic(ExprKind::IntLit(4))),
         ],
+        member_kinds: vec![EnumPayload::Unit; 5],
+        is_algebraic: false,
     }
 }
 
@@ -40,6 +44,8 @@ pub fn notify_urgency_enum() -> ResolvedEnum {
             ("Normal".to_string(), Expr::synthetic(ExprKind::IntLit(1))),
             ("Critical".to_string(), Expr::synthetic(ExprKind::IntLit(2))),
         ],
+        member_kinds: vec![EnumPayload::Unit; 3],
+        is_algebraic: false,
     }
 }
 
@@ -74,6 +80,8 @@ pub fn system_capability_enum() -> ResolvedEnum {
             ),
             ("Fonts".to_string(), Expr::synthetic(ExprKind::IntLit(7))),
         ],
+        member_kinds: vec![EnumPayload::Unit; 8],
+        is_algebraic: false,
     }
 }
 

@@ -4,6 +4,7 @@ const second: string = " World";
 const combined: string = first.concat(second); // "Hello World"
 ```
 
+::: danger error
 ```tyrus
 const first: string = "Hello";
 const combined: string = first.concat(42); // [!code error]
@@ -18,3 +19,4 @@ error[E0308]: mismatched types
    |
 help: call `.toString()` first or pass a string
 ```
+:::

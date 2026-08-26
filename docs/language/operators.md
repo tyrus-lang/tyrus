@@ -21,6 +21,7 @@ tyrus keeps familiar operators where the semantics can be checked statically and
 | Null safety | `??` `?.` |
 | Borrow | `&` `&mut` |
 | Membership | `in` `not in` |
+| Type check | `is` `not is` |
 | Range | `..` `..=` |
 
 `and`, `or`, and `not` are exact written equivalents of `&&`, `||`, and `!`, the lexer maps each pair to the same token, so both spellings can be mixed freely in the same expression: `active and not suspended or isAdmin` and `active && !suspended || isAdmin` compile identically.
@@ -70,6 +71,20 @@ The `typeof` operator returns a `string` describing the native tyrus type of a v
 This works with enums as well, `typeof` returns the underlying representation:
 
 <!-- @include: ../.fragments/language/operators/typeof-enum.md -->
+
+## is / not is
+
+The `is` operator checks whether a runtime value matches a specific type within a union, returning `boolean`. It is the primary mechanism for type narrowing on union types.
+
+<!-- @include: ../.fragments/language/operators/is-narrowing.md -->
+
+Inside the `true` branch, the compiler narrows `value` to `string`. Outside, it remains `string | number`.
+
+`not is` is the negated form:
+
+<!-- @include: ../.fragments/language/operators/is-not-is.md -->
+
+`is`/`not is` also work in `while` conditions and boolean assignments. The check runs at runtime by comparing the union's type tag against the target type.
 
 ## Type Assertions
 

@@ -160,6 +160,17 @@ fn ordinary_programs_hold_the_invariant() {
             "#,
         ),
         (
+            "at-least-one-object-union",
+            r#"
+                interface Form { name: string; email?: string; phone?: string; }
+                type ValidForm = AtLeastOne<Form, "email" | "phone">;
+                const main = (): void => {
+                    const form: ValidForm = { name: "Ada", email: "ada@example.com" };
+                    console.log(form.name);
+                };
+            "#,
+        ),
+        (
             "switch-and-loops",
             r#"
                 const classify = (n: i32): string => {

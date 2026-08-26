@@ -80,6 +80,69 @@ impl TypeChecker {
         ValueType::Known(Type::Array(Box::new(element.clone())))
     }
 
+    pub(super) fn check_array_keyed_aggregate(
+        &mut self,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        self.require_method_arity(method, args, 1, 1);
+        let key = match args.first().map(|arg| arg.kind()) {
+            Some(ExprKind::StrLit(key)) => key.clone(),
+            Some(argument) => {
+                self.check_expr(&Expr {
+                    kind: argument.clone(),
+                    span: args[0].span,
+                });
+                self.error(
+                    "E0308",
+                    format!("`{method}` expects a string literal field name as its argument"),
+                    Some(method),
+                );
+                String::new()
+            }
+            None => String::new(),
+        };
+        let fields = match transparent_type(element) {
+            Type::Named(name) => self.interfaces.get(name).cloned(),
+            Type::Object(fields) => Some(fields.clone()),
+            _ => None,
+        };
+        let field = fields
+            .as_ref()
+            .and_then(|fields| fields.iter().find(|field| field.name == key));
+        let Some(field) = field else {
+            self.error(
+                "E0609",
+                format!("`{method}` key `{key}` is not a field of `{element}`"),
+                Some(method),
+            );
+            return ValueType::Known(if method == "avgBy" {
+                Type::Optional(Box::new(Type::F64))
+            } else {
+                element.clone()
+            });
+        };
+        let field_type = self.resolve_type_annotation(&field_value_type(field));
+        if !is_numeric_type(&field_type) {
+            self.error(
+                "E0277",
+                format!("`{method}` requires a numeric field, but `{key}` has type `{field_type}`"),
+                Some(method),
+            );
+        }
+        if method == "avgBy" {
+            let average_type = if matches!(&field_type, Type::F128) {
+                Type::F128
+            } else {
+                Type::F64
+            };
+            ValueType::Known(Type::Optional(Box::new(average_type)))
+        } else {
+            ValueType::Known(field_type)
+        }
+    }
+
     pub(super) fn check_functional_array_method(
         &mut self,
         object: &Expr,

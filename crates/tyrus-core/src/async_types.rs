@@ -50,6 +50,18 @@ pub fn owned_string_frame_method(method: &str) -> bool {
             | "repeat"
             | "padStart"
             | "padEnd"
+            | "toSlugCase"
+            | "toDashCase"
+            | "toKebabCase"
+            | "toPascalCase"
+            | "toCamelCase"
+            | "toSnakeCase"
+            | "truncate"
+            | "truncateEllipsis"
+            | "stripHtml"
+            | "escapeHtml"
+            | "urlEncode"
+            | "urlDecode"
     )
 }
 

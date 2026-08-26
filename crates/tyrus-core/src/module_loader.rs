@@ -691,6 +691,8 @@ pub fn dir_entry_type_enum() -> ResolvedEnum {
             ("Symlink".to_string(), Expr::synthetic(ExprKind::IntLit(2))),
             ("Other".to_string(), Expr::synthetic(ExprKind::IntLit(3))),
         ],
+        member_kinds: vec![EnumPayload::Unit; 4],
+        is_algebraic: false,
     }
 }
 
@@ -770,6 +772,8 @@ pub fn file_mode_enum() -> ResolvedEnum {
             ),
             ("Full".to_string(), Expr::synthetic(ExprKind::IntLit(0o777))),
         ],
+        member_kinds: vec![EnumPayload::Unit; 20],
+        is_algebraic: false,
     }
 }
 
@@ -880,6 +884,8 @@ pub fn http_status_enum() -> ResolvedEnum {
                 Expr::synthetic(ExprKind::IntLit(500)),
             ),
         ],
+        member_kinds: vec![EnumPayload::Unit; 12],
+        is_algebraic: false,
     }
 }
 
@@ -2737,6 +2743,7 @@ impl ModuleLoader<'_> {
                     .map(|(name, value)| EnumMember {
                         name: name.clone(),
                         value: Some(value.clone()),
+                        payload: EnumPayload::Unit,
                     })
                     .collect(),
             });
@@ -3476,6 +3483,10 @@ impl Renamer {
             | ExprKind::Spread(inner) => self.rename_expr(inner),
             ExprKind::TypeAssert { value, ty } => {
                 self.rename_expr(value);
+                self.rename_type(ty);
+            }
+            ExprKind::Is { expr, ty } => {
+                self.rename_expr(expr);
                 self.rename_type(ty);
             }
             ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => self.rename_expr(inner),

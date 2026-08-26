@@ -3027,6 +3027,177 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_sort(view, &[], copy, Some((field_index, field_type, descending)))
     }
 
+    pub(super) fn emit_keyed_aggregate(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+        average: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let key = match args.first().map(|argument| argument.kind()) {
+            Some(ExprKind::StrLit(key)) => key,
+            _ => {
+                return Err(
+                    "error: keyed array aggregation requires a string literal field name"
+                        .to_string(),
+                )
+            }
+        };
+        let fields = match transparent_codegen_type(&view.element_type) {
+            Type::Named(name) => self.interfaces.get(name),
+            Type::Object(fields) => Some(fields),
+            _ => None,
+        }
+        .ok_or_else(|| {
+            format!(
+                "error: keyed array aggregation requires object elements, found `{}`",
+                view.element_type
+            )
+        })?;
+        let field_index = fields
+            .iter()
+            .position(|field| field.name == *key)
+            .ok_or_else(|| {
+                format!(
+                    "error: aggregate key `{key}` is not a field of `{}`",
+                    view.element_type
+                )
+            })?;
+        let field = &fields[field_index];
+        let field_type = self.resolve_type(&field_storage_type(field));
+        let field_llvm = self.llvm_type(&field_type);
+
+        let data = view.data;
+        let length = view.length;
+
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: keyed aggregate outside function")?;
+
+        let accumulator = self.builder.build_alloca(field_llvm, "agg_acc").unwrap();
+        let initial: BasicValueEnum<'ctx> = if field_llvm.is_float_type() {
+            field_llvm.into_float_type().const_float(0.0).into()
+        } else {
+            field_llvm.into_int_type().const_int(0, false).into()
+        };
+        self.builder.build_store(accumulator, initial).unwrap();
+
+        let index = self
+            .builder
+            .build_alloca(self.context.i64_type(), "agg_index")
+            .unwrap();
+        self.builder
+            .build_store(index, self.context.i64_type().const_zero())
+            .unwrap();
+
+        let cond_block = self.context.append_basic_block(function, "agg_cond");
+        let body_block = self.context.append_basic_block(function, "agg_body");
+        let done_block = self.context.append_basic_block(function, "agg_done");
+
+        self.builder.build_unconditional_branch(cond_block).unwrap();
+        self.builder.position_at_end(cond_block);
+        let cur = self
+            .builder
+            .build_load(self.context.i64_type(), index, "agg_idx")
+            .unwrap()
+            .into_int_value();
+        let more = self
+            .builder
+            .build_int_compare(IntPredicate::ULT, cur, length, "agg_more")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(more, body_block, done_block)
+            .unwrap();
+
+        self.builder.position_at_end(body_block);
+        let elem_ptr = unsafe {
+            self.builder.build_gep(
+                self.llvm_type(&view.element_type),
+                data,
+                &[cur],
+                "agg_elem_ptr",
+            )
+        }
+        .map_err(|e| e.to_string())?;
+        let elem = self
+            .builder
+            .build_load(self.llvm_type(&view.element_type), elem_ptr, "agg_elem")
+            .map_err(|e| e.to_string())?;
+        let field_val = self
+            .builder
+            .build_extract_value(elem.into_struct_value(), field_index as u32, "agg_field")
+            .map_err(|e| e.to_string())?;
+
+        let cur_acc = self
+            .builder
+            .build_load(field_llvm, accumulator, "agg_cur_acc")
+            .map_err(|e| e.to_string())?;
+        let next_acc: BasicValueEnum<'ctx> = if field_llvm.is_float_type() {
+            self.builder
+                .build_float_add(
+                    cur_acc.into_float_value(),
+                    field_val.into_float_value(),
+                    "agg_next",
+                )
+                .unwrap()
+                .into()
+        } else {
+            self.builder
+                .build_int_add(
+                    cur_acc.into_int_value(),
+                    field_val.into_int_value(),
+                    "agg_next",
+                )
+                .unwrap()
+                .into()
+        };
+        self.builder.build_store(accumulator, next_acc).unwrap();
+
+        let next_idx = self
+            .builder
+            .build_int_add(
+                cur,
+                self.context.i64_type().const_int(1, false),
+                "agg_next_idx",
+            )
+            .unwrap();
+        self.builder.build_store(index, next_idx).unwrap();
+        self.builder.build_unconditional_branch(cond_block).unwrap();
+
+        self.builder.position_at_end(done_block);
+        let final_acc = self
+            .builder
+            .build_load(field_llvm, accumulator, "agg_final")
+            .map_err(|e| e.to_string())?;
+
+        if average {
+            let float_acc = if field_llvm.is_float_type() {
+                final_acc.into_float_value()
+            } else {
+                self.builder
+                    .build_signed_int_to_float(
+                        final_acc.into_int_value(),
+                        self.context.f64_type(),
+                        "agg_to_float",
+                    )
+                    .unwrap()
+            };
+            let len_f64 = self
+                .builder
+                .build_signed_int_to_float(length, self.context.f64_type(), "agg_len_f64")
+                .unwrap();
+            let avg = self
+                .builder
+                .build_float_div(float_acc, len_f64, "agg_avg")
+                .unwrap();
+            let boxed = self.emit_optional_box(avg.into(), &Type::F64)?;
+            return Ok(boxed.into());
+        }
+
+        Ok(final_acc)
+    }
+
     fn emit_default_sort_comparison(
         &self,
         element_type: &Type,

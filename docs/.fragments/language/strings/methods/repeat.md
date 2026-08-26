@@ -3,6 +3,7 @@ const divider: string = "-".repeat(20); // "--------------------"
 const pattern: string = "ab".repeat(3); // "ababab"
 ```
 
+::: danger error
 ```tyrus
 const divider: string = "-".repeat("20"); // [!code error]
 ```
@@ -16,3 +17,4 @@ error[E0308]: mismatched types
    |
 help: pass a numeric count
 ```
+:::

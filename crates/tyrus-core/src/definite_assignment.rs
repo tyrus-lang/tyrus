@@ -498,6 +498,7 @@ impl Analyzer {
                 self.reads(else_expr, assigned, out);
             }
             ExprKind::TypeAssert { value, .. } => self.reads(value, assigned, out),
+            ExprKind::Is { expr, .. } => self.reads(expr, assigned, out),
             ExprKind::ArrayLit(values) => values
                 .iter()
                 .for_each(|value| self.reads(value, assigned, out)),

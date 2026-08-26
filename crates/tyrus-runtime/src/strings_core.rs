@@ -245,6 +245,258 @@ pub(crate) fn split<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
     }
 }
 
+// --- Advanced string utilities ---
+
+/// Tokenize `text` into words by splitting on whitespace, underscores, hyphens,
+/// and camelCase/PascalCase boundaries. Every token is lowercased.
+fn tokenize_words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut prev_was_upper = false;
+    let mut prev_was_separator = true;
+
+    for c in text.chars() {
+        if c == ' ' || c == '_' || c == '-' {
+            if !current.is_empty() {
+                words.push(std::mem::take(&mut current));
+            }
+            prev_was_upper = false;
+            prev_was_separator = true;
+        } else if c.is_uppercase() {
+            if !current.is_empty() && !prev_was_upper && !prev_was_separator {
+                words.push(std::mem::take(&mut current));
+            }
+            current.push(c.to_lowercase().next().unwrap_or(c));
+            prev_was_upper = true;
+            prev_was_separator = false;
+        } else {
+            current.push(c);
+            prev_was_upper = false;
+            prev_was_separator = false;
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+/// `string.toSlugCase()` — URL-friendly slug with accent normalization.
+///
+/// Normalizes via NFKD, strips combining marks and non-alphanumeric characters
+/// (except separators), tokenizes by word boundaries (including camelCase),
+/// lowercases, and joins with hyphens.
+pub(crate) fn to_slug_case(text: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+
+    // NFKD decompose, strip combining marks, then keep only alphanumeric chars
+    // and common separators (space, underscore, hyphen) for tokenization.
+    let normalized: String = text
+        .nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '_' || *c == '-')
+        .collect::<String>();
+
+    let words = tokenize_words(&normalized);
+    words.join("-")
+}
+
+/// Whether `c` is a Unicode combining mark (General Category Mn, Mc, or Me).
+/// Used to strip diacritics after NFKD decomposition.
+fn is_combining_mark(c: char) -> bool {
+    let cp = c as u32;
+    matches!(cp,
+        0x0300..=0x036F |  // Combining Diacritical Marks
+        0x1AB0..=0x1AFF |  // Combining Diacritical Marks Extended
+        0x1DC0..=0x1DFF |  // Combining Diacritical Marks Supplement
+        0x20D0..=0x20FF |  // Combining Diacritical Marks for Symbols
+        0xFE20..=0xFE2F    // Combining Half Marks
+    )
+}
+
+/// `string.toDashCase()` — like `toSlugCase` but without accent normalization.
+///
+/// Tokenizes on whitespace, underscores, hyphens and camelCase boundaries, then
+/// joins with hyphens. Accented characters are preserved.
+pub(crate) fn to_dash_case(text: &str) -> String {
+    let words = tokenize_words(text);
+    words.join("-")
+}
+
+/// `string.toPascalCase()` — each word capitalized, no separators.
+pub(crate) fn to_pascal_case(text: &str) -> String {
+    let words = tokenize_words(text);
+    let mut result = String::with_capacity(text.len());
+    for word in &words {
+        if let Some(first) = word.chars().next() {
+            for c in first.to_uppercase() {
+                result.push(c);
+            }
+            result.push_str(&word[first.len_utf8()..]);
+        }
+    }
+    result
+}
+
+/// `string.toCamelCase()` — first word lowercase, subsequent words capitalized.
+pub(crate) fn to_camel_case(text: &str) -> String {
+    let words = tokenize_words(text);
+    let mut result = String::with_capacity(text.len());
+    for (i, word) in words.iter().enumerate() {
+        if i == 0 {
+            result.push_str(word);
+        } else if let Some(first) = word.chars().next() {
+            for c in first.to_uppercase() {
+                result.push(c);
+            }
+            result.push_str(&word[first.len_utf8()..]);
+        }
+    }
+    result
+}
+
+/// `string.toSnakeCase()` — like `toDashCase` but with underscores.
+pub(crate) fn to_snake_case(text: &str) -> String {
+    let words = tokenize_words(text);
+    words.join("_")
+}
+
+/// `string.truncate(maxLength)` — first `max_length` code points.
+///
+/// Characters are counted as Unicode scalar values (code points), matching the
+/// rest of the string API.
+pub(crate) fn truncate(text: &str, max_length: i64) -> String {
+    let max = max_length.max(0) as usize;
+    text.chars().take(max).collect()
+}
+
+/// `string.truncateEllipsis(maxLength)` — truncate and append `...` when text
+/// overflows. The `...` occupies 3 of the `max_length` budget when present.
+pub(crate) fn truncate_ellipsis(text: &str, max_length: i64) -> String {
+    let max = max_length.max(0) as usize;
+    let char_count = text.chars().count();
+    if char_count <= max {
+        return text.to_string();
+    }
+    if max <= 3 {
+        return text.chars().take(max).collect();
+    }
+    let mut result: String = text.chars().take(max - 3).collect();
+    result.push_str("...");
+    result
+}
+
+/// `string.stripHtml()` — remove all HTML/XML tags, leaving only text content.
+pub(crate) fn strip_html(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut in_tag = false;
+
+    for c in text.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            '&' if !in_tag => {
+                // Start of an HTML entity; handled below.
+                result.push(c);
+            }
+            _ if !in_tag => result.push(c),
+            _ => {}
+        }
+    }
+
+    // Decode common HTML entities that were left in the text.
+    decode_html_entities(&result)
+}
+
+/// Decode common HTML entities in `text`.
+fn decode_html_entities(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        if c == '&' {
+            let mut entity = String::new();
+            entity.push(c);
+            while let Some(&next) = chars.peek() {
+                if next == ';' {
+                    entity.push(next);
+                    chars.next();
+                    break;
+                }
+                entity.push(next);
+                chars.next();
+                // Safety valve: entities are short.
+                if entity.len() > 10 {
+                    result.push_str(&entity);
+                    entity.clear();
+                    break;
+                }
+            }
+            match entity.as_str() {
+                "&lt;" => result.push('<'),
+                "&gt;" => result.push('>'),
+                "&amp;" => result.push('&'),
+                "&quot;" => result.push('"'),
+                "&#39;" | "&apos;" => result.push('\''),
+                "&#60;" => result.push('<'),
+                "&#62;" => result.push('>'),
+                "&#38;" => result.push('&'),
+                "&#34;" => result.push('"'),
+                _ => result.push_str(&entity),
+            }
+        } else {
+            result.push(c);
+        }
+    }
+    result
+}
+
+/// `string.escapeHtml()` — escape special characters into HTML entities.
+///
+/// `&` `<` `>` `"` `'` are escaped, preventing XSS injection.
+pub(crate) fn escape_html(text: &str) -> String {
+    let mut result = String::with_capacity(text.len() + text.len() / 4);
+    for c in text.chars() {
+        match c {
+            '&' => result.push_str("&amp;"),
+            '<' => result.push_str("&lt;"),
+            '>' => result.push_str("&gt;"),
+            '"' => result.push_str("&quot;"),
+            '\'' => result.push_str("&#39;"),
+            _ => result.push(c),
+        }
+    }
+    result
+}
+
+/// `string.urlEncode()` — percent-encode for use as a URL query parameter.
+///
+/// Encodes all characters except unreserved characters (letters, digits, `-`,
+/// `_`, `.`, `~`), matching `encodeURIComponent`.
+pub(crate) fn url_encode(text: &str) -> String {
+    use percent_encoding::{percent_encode, AsciiSet, NON_ALPHANUMERIC};
+
+    // Characters that are NOT encoded: letters, digits, and - _ . ~
+    // Everything else (including /, :, ?, #, &, =, +, space, etc.) is encoded.
+    const ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'~');
+
+    percent_encode(text.as_bytes(), ENCODE_SET).collect::<String>()
+}
+
+/// `string.urlDecode()` — decode percent-encoded text.
+///
+/// Returns the original text when the input is not valid percent-encoding.
+pub(crate) fn url_decode(text: &str) -> String {
+    match percent_encoding::percent_decode_str(text).decode_utf8() {
+        Ok(decoded) => decoded.into_owned(),
+        Err(_) => text.to_string(),
+    }
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/strings_core.rs"]
 mod tests;

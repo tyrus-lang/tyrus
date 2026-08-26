@@ -3,6 +3,7 @@ const sentence: string = "tyrus is native";
 const found: boolean = sentence.includes("native"); // true
 ```
 
+::: danger error
 ```tyrus
 const sentence: string = "tyrus is native";
 const found: boolean = sentence.includes(42); // [!code error]
@@ -17,3 +18,4 @@ error[E0308]: mismatched types
    |
 help: convert the argument to a string first
 ```
+:::

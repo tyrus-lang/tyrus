@@ -73,8 +73,12 @@ For object shapes, `type` and `interface` are equivalent in native layout. A `ty
 
 | Category | Utilities |
 | --- | --- |
-| Object transformation | [`Partial<T>`](#partial-t), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t) |
+| Object transformation | [`Partial<T>`](#partial-t), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t), [`DeepPartial<T>`](#deeppartial-t) |
 | Key selection | [`Pick<T, K>`](#pick-t-k), [`Omit<T, K>`](#omit-t-k) |
+| Type-based selection | [`PickByType<T, Type>`](#pickbytype-t-type), [`OmitByType<T, Type>`](#omitbytype-t-type) |
+| Key renaming | [`CamelCaseKeys<T>`](#camelcasekeys-t), [`SnakeCaseKeys<T>`](#snakecasekeys-t) |
+| Field control | [`Require<T, K>`](#require-t-k), [`AtLeastOne<T, K>`](#atleastone-t-k) |
+| Data extraction | [`DataOnly<T>`](#dataonly-t) |
 | Key/value mapping | [`keyof`](#keyof), [`Record<K, T>`](#record-k-t) |
 | Function types | [`ReturnType<T>`](#returntype-t), [`Parameters<T>`](#parameters-t) |
 | Union manipulation | [`Exclude<T, U>`](#exclude-t-u), [`Extract<T, U>`](#extract-t-u) |
@@ -110,6 +114,18 @@ Prevents field reassignment, the entire object becomes deeply immutable. It is o
 
 <!-- @include: ../.fragments/language/objects/type-utilities/readonly.md -->
 
+#### `DeepPartial<T>`
+
+Makes every field optional recursively, up to 5 levels deep. Ideal for partial update payloads (PATCH).
+
+<SignatureBlock>DeepPartial&lt;T&gt; = { [K in keyof T]?: DeepPartial&lt;T[K]&gt; }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/deep-partial.md -->
+
+::: danger error
+<!-- @include: ../.fragments/language/objects/type-utilities/deep-partial-error.md -->
+:::
+
 ### Key selection
 
 #### `Pick<T, K>`
@@ -127,6 +143,32 @@ Removes a subset of fields by key, the result has everything except the listed k
 <SignatureBlock>Omit&lt;T, K extends keyof T&gt; = { [P in Exclude&lt;keyof T, K&gt;]: T[P] }</SignatureBlock>
 
 <!-- @include: ../.fragments/language/objects/type-utilities/omit.md -->
+
+### Type-based selection
+
+#### `PickByType<T, Type>`
+
+Selects fields by their value type, keeps only the fields whose type matches `Type`.
+
+<SignatureBlock>PickByType&lt;T, Type&gt; = { [K in keyof T as T[K] extends Type ? K : never]: T[K] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/pick-by-type.md -->
+
+::: danger error
+<!-- @include: ../.fragments/language/objects/type-utilities/pick-by-type-error.md -->
+:::
+
+#### `OmitByType<T, Type>`
+
+Removes fields by their value type, excludes all fields whose type matches `Type`.
+
+<SignatureBlock>OmitByType&lt;T, Type&gt; = { [K in keyof T as T[K] extends Type ? never : K]: T[K] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/omit-by-type.md -->
+
+::: danger error
+<!-- @include: ../.fragments/language/objects/type-utilities/omit-by-type-error.md -->
+:::
 
 ### Key/value mapping
 
@@ -146,6 +188,32 @@ Creates an object type with key type `K` and value type `T`, every key must be p
 
 <!-- @include: ../.fragments/language/objects/type-utilities/record.md -->
 
+### Key renaming
+
+#### `CamelCaseKeys<T>`
+
+Transforms all `snake_case` field names to `camelCase`. Essential for integrating with external APIs.
+
+<SignatureBlock>CamelCaseKeys&lt;T&gt; = { [K in camelCase&lt;keyof T&gt;]: T[snake_case&lt;K&gt;] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/camel-case-keys.md -->
+
+::: danger error
+<!-- @include: ../.fragments/language/objects/type-utilities/camel-case-keys-error.md -->
+:::
+
+#### `SnakeCaseKeys<T>`
+
+Transforms all `camelCase` field names to `snake_case`. Useful for legacy API payloads and databases.
+
+<SignatureBlock>SnakeCaseKeys&lt;T&gt; = { [K in snake_case&lt;keyof T&gt;]: T[camelCase&lt;K&gt;] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/snake-case-keys.md -->
+
+::: danger error
+<!-- @include: ../.fragments/language/objects/type-utilities/snake-case-keys-error.md -->
+:::
+
 ### Function types
 
 #### `ReturnType<T>`
@@ -163,6 +231,46 @@ Infers the parameter types of a function type as a tuple, extracts what the func
 <SignatureBlock>Parameters&lt;T extends (...args: any) =&gt; any&gt; = T's parameter tuple</SignatureBlock>
 
 <!-- @include: ../.fragments/language/objects/type-utilities/parameters.md -->
+
+### Field control
+
+#### `Require<T, K>`
+
+Makes specific optional fields required. A noop if the field is already required.
+
+<SignatureBlock>Require&lt;T, K extends keyof T&gt; = T & { [P in K]-?: T[P] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/require.md -->
+
+::: danger error
+<!-- @include: ../.fragments/language/objects/type-utilities/require-error.md -->
+:::
+
+#### `AtLeastOne<T, K>`
+
+Makes all specified fields optional but requires at least one of them to be present.
+
+<SignatureBlock>AtLeastOne&lt;T, K extends keyof T&gt; = { [P in keyof T]: P extends K ? T[P]? : T[P] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/at-least-one.md -->
+
+::: danger error
+<!-- @include: ../.fragments/language/objects/type-utilities/at-least-one-error.md -->
+:::
+
+### Data extraction
+
+#### `DataOnly<T>`
+
+Removes all function-typed fields, keeping only pure data properties. Ideal for API payloads.
+
+<SignatureBlock>DataOnly&lt;T&gt; = { [K in keyof T as T[K] extends Function ? never : K]: T[K] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/data-only.md -->
+
+::: danger error
+<!-- @include: ../.fragments/language/objects/type-utilities/data-only-error.md -->
+:::
 
 ### Union manipulation
 
@@ -211,3 +319,9 @@ Tagged unions narrow through literal discriminant checks. The compiler tracks po
 Unions also work with enums for type-safe event payloads:
 
 <!-- @include: ../.fragments/language/objects/union-with-enums.md -->
+
+## Algebraic enums
+
+Algebraic enums model a closed set of variants, where each variant may have no payload, positional payload fields, or named payload fields. A `match` over an algebraic enum must be exhaustive unless it includes `_`; tuple and struct patterns bind the selected payload directly.
+
+<!-- @include: ../.fragments/language/objects/algebraic-enums.md -->

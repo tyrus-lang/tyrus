@@ -3,6 +3,7 @@ const path: string = "src/main.ts";
 const updated: string = path.replace(".ts", ".tyr"); // "src/main.tyr"
 ```
 
+::: danger error
 ```tyrus
 const path: string = "src/main.ts";
 const updated: string = path.replace(".ts", 42); // [!code error]
@@ -17,3 +18,4 @@ error[E0308]: mismatched types
    |
 help: pass a string replacement
 ```
+:::

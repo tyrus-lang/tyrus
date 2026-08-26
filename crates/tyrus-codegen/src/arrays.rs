@@ -1569,6 +1569,14 @@ impl<'ctx> Codegen<'ctx> {
                 let view = self.functional_array_view(object)?;
                 self.emit_keyed_sort(&view, args, true)
             }
+            "sumBy" => {
+                let view = self.functional_array_view(object)?;
+                self.emit_keyed_aggregate(&view, args, false)
+            }
+            "avgBy" => {
+                let view = self.functional_array_view(object)?;
+                self.emit_keyed_aggregate(&view, args, true)
+            }
             "keys" => {
                 let keys_array_type = self.llvm_type(&Type::Array(Box::new(Type::Usize)));
                 let output = self

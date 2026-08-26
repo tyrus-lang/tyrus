@@ -8,6 +8,7 @@ const words: string[] = sentence.split(" ");
 // ["hello", "world"]
 ```
 
+::: danger error
 ```tyrus
 const csv: string = "rust,go,tyrus";
 const languages: string[] = csv.split(42); // [!code error]
@@ -22,3 +23,4 @@ error[E0308]: mismatched types
    |
 help: pass a string or `RegExp` separator
 ```
+:::

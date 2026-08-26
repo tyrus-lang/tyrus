@@ -8,6 +8,7 @@ if (matches) {
 }
 ```
 
+::: danger error
 ```tyrus
 const text: string = "a1 b2 c3";
 const matches: string[][]? = text.matchAll("[a-z]"); // [!code error]
@@ -22,3 +23,4 @@ error[E0308]: mismatched types
    |
 help: use a `RegExp` literal (`/pattern/`) instead of a string
 ```
+:::

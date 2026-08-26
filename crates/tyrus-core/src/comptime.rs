@@ -1981,6 +1981,11 @@ fn collect_pattern_names(pattern: &MatchPattern, names: &mut BTreeSet<String>) {
                 collect_pattern_names(pattern, names);
             }
         }
+        MatchPattern::EnumVariant { binding, .. } => {
+            if let Some(binding) = binding {
+                collect_pattern_names(binding, names);
+            }
+        }
         _ => {}
     }
 }
@@ -2022,6 +2027,16 @@ fn scan_pattern(pattern: &MatchPattern, scanner: &mut EntityScanner<'_>) {
             }
         }
         MatchPattern::Wildcard | MatchPattern::Binding(_) => {}
+        MatchPattern::Tuple(patterns) => {
+            for pattern in patterns {
+                scan_pattern(pattern, scanner);
+            }
+        }
+        MatchPattern::EnumVariant { binding, .. } => {
+            if let Some(binding) = binding {
+                scan_pattern(binding, scanner);
+            }
+        }
     }
 }
 
@@ -2111,6 +2126,7 @@ fn visit_expr_children(expr: &Expr, visitor: &mut impl FnMut(&Expr)) {
             visitor(else_expr);
         }
         ExprKind::TypeAssert { value, .. } => visitor(value),
+        ExprKind::Is { expr, .. } => visitor(expr),
         ExprKind::OptionalMethodCall { object, args, .. }
         | ExprKind::MethodCall { object, args, .. } => {
             visitor(object);

@@ -73,8 +73,12 @@ Para formas de objeto, `type` e `interface` son equivalentes en layout nativo. U
 
 | Categoría | Utilities |
 | --- | --- |
-| Transformación de objeto | [`Partial<T>`](#partial-t), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t) |
+| Transformación de objeto | [`Partial<T>`](#partial-t), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t), [`DeepPartial<T>`](#deeppartial-t) |
 | Selección de claves | [`Pick<T, K>`](#pick-t-k), [`Omit<T, K>`](#omit-t-k) |
+| Selección por tipo | [`PickByType<T, Type>`](#pickbytype-t-type), [`OmitByType<T, Type>`](#omitbytype-t-type) |
+| Renombrado de claves | [`CamelCaseKeys<T>`](#camelcasekeys-t), [`SnakeCaseKeys<T>`](#snakecasekeys-t) |
+| Control de campos | [`Require<T, K>`](#require-t-k), [`AtLeastOne<T, K>`](#atleastone-t-k) |
+| Extracción de datos | [`DataOnly<T>`](#dataonly-t) |
 | Mapeo clave/valor | [`keyof`](#keyof), [`Record<K, T>`](#record-k-t) |
 | Tipos de función | [`ReturnType<T>`](#returntype-t), [`Parameters<T>`](#parameters-t) |
 | Manipulación de uniones | [`Exclude<T, U>`](#exclude-t-u), [`Extract<T, U>`](#extract-t-u) |
@@ -110,6 +114,18 @@ Impide la reasignación de campos, el objeto entero se vuelve profundamente inmu
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/readonly.md -->
 
+#### `DeepPartial<T>`
+
+Vuelve todo campo opcional recursivamente, hasta 5 niveles de profundidad. Ideal para payloads de actualización parcial (PATCH).
+
+<SignatureBlock>DeepPartial&lt;T&gt; = { [K in keyof T]?: DeepPartial&lt;T[K]&gt; }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/deep-partial.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/deep-partial-error.md -->
+:::
+
 ### Selección de claves
 
 #### `Pick<T, K>`
@@ -127,6 +143,32 @@ Elimina un subconjunto de campos por clave, el resultado tiene todo excepto las 
 <SignatureBlock>Omit&lt;T, K extends keyof T&gt; = { [P in Exclude&lt;keyof T, K&gt;]: T[P] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/omit.md -->
+
+### Selección por tipo
+
+#### `PickByType<T, Type>`
+
+Selecciona campos por su tipo de valor, mantiene solo los campos cuyo tipo corresponde a `Type`.
+
+<SignatureBlock>PickByType&lt;T, Type&gt; = { [K in keyof T as T[K] extends Type ? K : never]: T[K] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/pick-by-type.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/pick-by-type-error.md -->
+:::
+
+#### `OmitByType<T, Type>`
+
+Elimina campos por su tipo de valor, excluye todos los campos cuyo tipo corresponde a `Type`.
+
+<SignatureBlock>OmitByType&lt;T, Type&gt; = { [K in keyof T as T[K] extends Type ? never : K]: T[K] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/omit-by-type.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/omit-by-type-error.md -->
+:::
 
 ### Mapeo clave/valor
 
@@ -146,6 +188,32 @@ Crea un tipo objeto con clave `K` y valor `T`, toda clave debe estar presente.
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/record.md -->
 
+### Renombrado de claves
+
+#### `CamelCaseKeys<T>`
+
+Transforma todos los nombres de campo de `snake_case` a `camelCase`. Esencial para integraciones con APIs externas.
+
+<SignatureBlock>CamelCaseKeys&lt;T&gt; = { [K in camelCase&lt;keyof T&gt;]: T[snake_case&lt;K&gt;] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/camel-case-keys.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/camel-case-keys-error.md -->
+:::
+
+#### `SnakeCaseKeys<T>`
+
+Transforma todos los nombres de campo de `camelCase` a `snake_case`. Útil para payloads de APIs legadas y bases de datos.
+
+<SignatureBlock>SnakeCaseKeys&lt;T&gt; = { [K in snake_case&lt;keyof T&gt;]: T[camelCase&lt;K&gt;] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/snake-case-keys.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/snake-case-keys-error.md -->
+:::
+
 ### Tipos de función
 
 #### `ReturnType<T>`
@@ -163,6 +231,46 @@ Infiera los tipos de los parámetros de un tipo función como tupla, extrae lo q
 <SignatureBlock>Parameters&lt;T extends (...args: any) =&gt; any&gt; = T's parameter tuple</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/parameters.md -->
+
+### Control de campos
+
+#### `Require<T, K>`
+
+Vuelve campos específicos obligatorios. Es un noop si el campo ya es obligatorio.
+
+<SignatureBlock>Require&lt;T, K extends keyof T&gt; = T & { [P in K]-?: T[P] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/require.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/require-error.md -->
+:::
+
+#### `AtLeastOne<T, K>`
+
+Vuelve todos los campos especificados opcionales pero requiere que al menos uno de ellos esté presente.
+
+<SignatureBlock>AtLeastOne&lt;T, K extends keyof T&gt; = { [P in keyof T]: P extends K ? T[P]? : T[P] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/at-least-one.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/at-least-one-error.md -->
+:::
+
+### Extracción de datos
+
+#### `DataOnly<T>`
+
+Elimina todos los campos con tipo función, mantiene solo propiedades de datos puros. Ideal para payloads de API.
+
+<SignatureBlock>DataOnly&lt;T&gt; = { [K in keyof T as T[K] extends Function ? never : K]: T[K] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/data-only.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/data-only-error.md -->
+:::
 
 ### Manipulación de uniones
 
@@ -211,3 +319,9 @@ Tagged unions hacen narrowing mediante comprobaciones de discriminante literal. 
 Las unions también funcionan con enums para payloads de eventos tipados:
 
 <!-- @include: ../../.fragments/language/objects/union-with-enums.md -->
+
+## Enums algebraicos
+
+Los enums algebraicos modelan un conjunto cerrado de variantes, donde cada variante puede no tener payload, tener campos posicionales o campos con nombre. Un `match` sobre un enum algebraico debe ser exhaustivo salvo que incluya `_`; los patrones de tupla y struct vinculan directamente el payload seleccionado.
+
+<!-- @include: ../../.fragments/language/objects/algebraic-enums.md -->

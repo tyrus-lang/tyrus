@@ -2584,6 +2584,22 @@ pub(super) fn string_completion_items() -> Vec<CompletionItem> {
         ),
         ("concat", "(...values: string[]) => string", &["value"][..]),
         ("count", "(sub?: string) => usize", &["sub"][..]),
+        ("toSlugCase", "() => string", &[][..]),
+        ("toDashCase", "() => string", &[][..]),
+        ("toKebabCase", "() => string", &[][..]),
+        ("toPascalCase", "() => string", &[][..]),
+        ("toCamelCase", "() => string", &[][..]),
+        ("toSnakeCase", "() => string", &[][..]),
+        ("truncate", "(maxLength: i64) => string", &["maxLength"][..]),
+        (
+            "truncateEllipsis",
+            "(maxLength: i64) => string",
+            &["maxLength"][..],
+        ),
+        ("stripHtml", "() => string", &[][..]),
+        ("escapeHtml", "() => string", &[][..]),
+        ("urlEncode", "() => string", &[][..]),
+        ("urlDecode", "() => string", &[][..]),
     ]
     .into_iter()
     .map(|(name, detail, parameters)| {

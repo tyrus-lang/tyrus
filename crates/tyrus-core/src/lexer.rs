@@ -369,6 +369,9 @@ pub enum Token {
     #[token("in")]
     In,
 
+    #[token("is")]
+    Is,
+
     #[token("break")]
     Break,
 

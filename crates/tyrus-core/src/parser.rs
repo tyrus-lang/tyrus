@@ -1741,17 +1741,74 @@ impl Parser {
             };
             self.expect(&Token::LBrace)?;
             let mut members = Vec::new();
+            let mut member_names = HashSet::new();
             while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                let member_span = self.failure_span();
                 let member_name = self.expect_binding_ident(BindingKind::Enum)?;
-                let value = if matches!(self.peek(), Some(Token::Eq)) {
+                if !member_names.insert(member_name.clone()) {
+                    let message =
+                        format!("enum variant `{member_name}` is declared more than once");
+                    self.pending_error = Some(ParseError {
+                        message: message.clone(),
+                        code: Some("E0428"),
+                        span: member_span,
+                        help: vec![format!("rename the duplicate variant `{member_name}`")],
+                        at_end_of_input: false,
+                    });
+                    return Err(message);
+                }
+                let (payload, value) = if matches!(self.peek(), Some(Token::LParen)) {
+                    // Tuple variant: Member(Type, Type, ...)
                     self.advance();
-                    Some(self.parse_expr()?)
+                    let mut types = Vec::new();
+                    while !matches!(self.peek(), Some(Token::RParen) | None) {
+                        types.push(self.parse_type()?);
+                        if matches!(self.peek(), Some(Token::Comma)) {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(&Token::RParen)?;
+                    (EnumPayload::Tuple(types), None)
+                } else if matches!(self.peek(), Some(Token::LBrace)) {
+                    // Struct variant: Member { field: Type, field: Type }
+                    self.advance();
+                    let mut fields = Vec::new();
+                    while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                        let field_name = self.expect_binding_ident(BindingKind::Variable)?;
+                        self.expect(&Token::Colon)?;
+                        let field_type = self.parse_type()?;
+                        fields.push(Field {
+                            name: field_name,
+                            ty: field_type,
+                            readonly: false,
+                            optional: false,
+                            decorators: Vec::new(),
+                            span: self.finish_span(self.start_span()),
+                        });
+                        if matches!(self.peek(), Some(Token::Comma)) {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.expect(&Token::RBrace)?;
+                    (EnumPayload::Struct(fields), None)
                 } else {
-                    None
+                    // Unit variant: Member or Member = value
+                    let value = if matches!(self.peek(), Some(Token::Eq)) {
+                        self.advance();
+                        Some(self.parse_expr()?)
+                    } else {
+                        None
+                    };
+                    (EnumPayload::Unit, value)
                 };
                 members.push(EnumMember {
                     name: member_name,
                     value,
+                    payload,
                 });
                 if matches!(self.peek(), Some(Token::Comma)) {
                     self.advance();
@@ -2766,6 +2823,30 @@ impl Parser {
             };
         }
 
+        // `is` / `not is` — type check with narrowing. Same precedence level
+        // as `in`/`not in`. `not is` uses the same two-token lookahead pattern.
+        loop {
+            let negate =
+                matches!(self.peek(), Some(Token::Bang)) && matches!(self.peek2(), Some(Token::Is));
+            if negate {
+                self.advance();
+            } else if !matches!(self.peek(), Some(Token::Is)) {
+                break;
+            }
+            self.advance();
+            let ty = self.parse_type()?;
+            let is_expr = ExprKind::Is {
+                expr: Box::new(left),
+                ty,
+            }
+            .spanned(self.finish_span(__start));
+            left = if negate {
+                ExprKind::Not(Box::new(is_expr)).spanned(self.finish_span(__start))
+            } else {
+                is_expr
+            };
+        }
+
         Ok(left)
     }
 
@@ -3144,6 +3225,18 @@ impl Parser {
                             method_span,
                             type_args,
                             args,
+                        }
+                        .spanned(self.finish_span(__start));
+                    } else if matches!(self.peek(), Some(Token::LBrace)) {
+                        // Struct enum variants use the Rust-like constructor
+                        // spelling `Enum.Variant { field: value }`.
+                        let argument = self.parse_primary()?;
+                        expr = ExprKind::MethodCall {
+                            object: Box::new(expr),
+                            method,
+                            method_span,
+                            type_args,
+                            args: vec![argument],
                         }
                         .spanned(self.finish_span(__start));
                     } else {
@@ -4491,6 +4584,85 @@ impl Parser {
                 let span = self.token_ranges.get(self.pos).cloned();
                 self.advance();
                 self.reject_reserved_name(&name, span)?;
+                // Check for enum variant pattern: EnumName.Variant or EnumName.Variant(payload)
+                if matches!(self.peek(), Some(Token::Dot)) {
+                    self.advance();
+                    let variant_name = match self.advance() {
+                        Some(Token::Ident(v)) => v.clone(),
+                        other => {
+                            return Err(format!(
+                                "Expected variant name after `.` in enum pattern, found {}",
+                                found(&other)
+                            ))
+                        }
+                    };
+                    // Check for payload binding
+                    let binding = if matches!(self.peek(), Some(Token::LParen)) {
+                        self.advance();
+                        // Parse comma-separated patterns for tuple variant destructuring
+                        let mut patterns = Vec::new();
+                        while !matches!(self.peek(), Some(Token::RParen) | None) {
+                            patterns.push(self.parse_match_pattern()?);
+                            if matches!(self.peek(), Some(Token::Comma)) {
+                                self.advance();
+                            } else {
+                                break;
+                            }
+                        }
+                        self.expect(&Token::RParen)?;
+                        let inner = if patterns.len() == 1 {
+                            patterns.into_iter().next().unwrap()
+                        } else {
+                            MatchPattern::Tuple(patterns)
+                        };
+                        Some(Box::new(inner))
+                    } else if matches!(self.peek(), Some(Token::LBrace)) {
+                        // Struct variant pattern: EnumName.Variant { field1: x, field2: y }
+                        self.advance();
+                        let mut fields = vec![];
+                        while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                            let field_name = match self.advance() {
+                                Some(Token::Ident(f)) => f.clone(),
+                                other => {
+                                    return Err(format!(
+                                        "Expected field name in struct pattern, found {}",
+                                        found(&other)
+                                    ))
+                                }
+                            };
+                            let field_binding =
+                                if matches!(self.peek(), Some(Token::Colon)) {
+                                    self.advance();
+                                    match self.parse_match_pattern()? {
+                                        MatchPattern::Binding(name) => name,
+                                        _ => return Err(
+                                            "expected an identifier binding in enum struct pattern"
+                                                .to_string(),
+                                        ),
+                                    }
+                                } else {
+                                    field_name.clone()
+                                };
+                            fields.push(ObjectMatchField {
+                                key: field_name,
+                                binding: Some(field_binding),
+                                literal: None,
+                            });
+                            if matches!(self.peek(), Some(Token::Comma)) {
+                                self.advance();
+                            }
+                        }
+                        self.expect(&Token::RBrace)?;
+                        Some(Box::new(MatchPattern::Object(fields)))
+                    } else {
+                        None
+                    };
+                    return Ok(MatchPattern::EnumVariant {
+                        enum_name: name,
+                        variant: variant_name,
+                        binding,
+                    });
+                }
                 Ok(MatchPattern::Binding(name))
             }
             Some(Token::LBrace) => {

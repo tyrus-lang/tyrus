@@ -1761,8 +1761,15 @@ impl Printer {
                 self.print_pipeline(left, right);
             }
             ExprKind::Not(inner) => {
-                self.push("!");
-                self.print_expr(inner);
+                // Special-case `not is` to print `not expr is Type` instead of `!expr is Type`
+                if let ExprKind::Is { expr, ty } = inner.kind() {
+                    self.print_expr(expr);
+                    self.push(" not is ");
+                    self.print_type(ty);
+                } else {
+                    self.push("!");
+                    self.print_expr(inner);
+                }
             }
             ExprKind::Neg(inner) => {
                 self.push("-");
@@ -1975,6 +1982,11 @@ impl Printer {
                 self.push(" in ");
                 self.print_expr(object);
             }
+            ExprKind::Is { expr, ty } => {
+                self.print_expr(expr);
+                self.push(" is ");
+                self.print_type(ty);
+            }
             ExprKind::Range {
                 start,
                 end,
@@ -2110,6 +2122,32 @@ impl Printer {
                     first = false;
                     self.print_match_pattern(p);
                 }
+            }
+            MatchPattern::EnumVariant {
+                enum_name,
+                variant,
+                binding,
+            } => {
+                self.push(enum_name);
+                self.push("::");
+                self.push(variant);
+                if let Some(binding) = binding {
+                    self.push("(");
+                    self.print_match_pattern(binding);
+                    self.push(")");
+                }
+            }
+            MatchPattern::Tuple(elements) => {
+                self.push("(");
+                let mut first = true;
+                for element in elements {
+                    if !first {
+                        self.push(", ");
+                    }
+                    first = false;
+                    self.print_match_pattern(element);
+                }
+                self.push(")");
             }
             MatchPattern::Range {
                 start,
@@ -2799,6 +2837,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         ExprKind::ConstAssert(inner) => expr_inline_len(inner) + 9,
         ExprKind::Comptime(inner) => expr_inline_len(inner) + 10,
         ExprKind::In { key, object } => expr_inline_len(key) + 4 + expr_inline_len(object),
+        ExprKind::Is { expr, ty } => expr_inline_len(expr) + 4 + type_inline_len(ty),
         ExprKind::Range {
             start,
             end,

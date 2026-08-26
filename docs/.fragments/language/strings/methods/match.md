@@ -7,6 +7,7 @@ if (result) {
 }
 ```
 
+::: danger error
 ```tyrus
 const text: string = "order-123";
 const result: string[]? = text.match("order"); // [!code error]
@@ -21,3 +22,4 @@ error[E0308]: mismatched types
    |
 help: use a `RegExp` literal (`/pattern/`) instead of a string
 ```
+:::

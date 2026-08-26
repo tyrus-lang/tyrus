@@ -558,6 +558,26 @@ fn rejects_semantically_invalid_programs() {
     }
 }
 
+#[test]
+fn rejects_duplicate_enum_variant_with_a_precise_diagnostic() {
+    let error = Parser::from_source("enum State { Ready, Ready }")
+        .unwrap()
+        .parse_program()
+        .unwrap_err();
+    assert_eq!(error.code, Some("E0428"));
+    assert!(error.message.contains("variant `Ready`"), "{error}");
+    assert_eq!(error.span, Some(20..25));
+    assert_eq!(error.help, vec!["rename the duplicate variant `Ready`"]);
+}
+
+#[test]
+fn at_least_one_rejects_an_object_without_a_selected_field() {
+    let codes = error_codes(
+        "interface Form { name: string; email?: string; phone?: string; } type ValidForm = AtLeastOne<Form, \"email\" | \"phone\">; const invalid: ValidForm = { name: \"Ada\" };",
+    );
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}
+
 fn error_codes_with_env(env_source: &str, source: &str) -> Vec<&'static str> {
     let (vars, diagnostics) = tyrus_core::env::parse_env_source(env_source);
     assert!(
@@ -1742,4 +1762,47 @@ fn rejects_map_entries_that_do_not_determine_one_pair_of_types() {
             "`Map({entries})` must report E0282"
         );
     }
+}
+
+#[test]
+fn rejects_enum_variant_arity_mismatch() {
+    let codes = error_codes(
+        r#"
+            enum Command {
+                Move(i32, i32),
+            }
+            function main(): void {
+                const cmd: Command = Command.Move(10, 20);
+                match (cmd) {
+                    Command.Move(x, y, z) => { console.log(x); }
+                }
+            }
+            "#,
+    );
+    assert!(
+        codes.contains(&"E0063"),
+        "must report E0063 for arity mismatch, got: {:?}",
+        codes
+    );
+}
+
+#[test]
+fn rejects_binding_on_unit_variant() {
+    assert!(
+        error_codes(
+            r#"
+            enum Command {
+                Quit,
+            }
+            function main(): void {
+                const cmd: Command = Command.Quit;
+                match (cmd) {
+                    Command.Quit(x) => { console.log(x); }
+                }
+            }
+            "#
+        )
+        .contains(&"E0063"),
+        "must report E0063 for binding on unit variant"
+    );
 }

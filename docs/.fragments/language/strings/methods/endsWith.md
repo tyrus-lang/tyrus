@@ -3,6 +3,7 @@ const filename: string = "main.tyr";
 const isTyrus: boolean = filename.endsWith(".tyr"); // true
 ```
 
+::: danger error
 ```tyrus
 const filename: string = "main.tyr";
 const isTyrus: boolean = filename.endsWith(42); // [!code error]
@@ -17,3 +18,4 @@ error[E0308]: mismatched types
    |
 help: pass a string literal or variable
 ```
+:::

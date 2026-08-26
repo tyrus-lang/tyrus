@@ -523,6 +523,10 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
             collect_expr_names(key, used);
             collect_expr_names(object, used);
         }
+        ExprKind::Is { expr, ty } => {
+            collect_expr_names(expr, used);
+            collect_type_names(ty, used);
+        }
         ExprKind::Range { start, end, .. } => {
             collect_expr_names(start, used);
             collect_expr_names(end, used);
@@ -678,6 +682,16 @@ fn collect_match_pattern_names(pattern: &MatchPattern, used: &mut BTreeSet<Strin
             }
         }
         MatchPattern::Wildcard | MatchPattern::Binding(_) => {}
+        MatchPattern::Tuple(elements) => {
+            for element in elements {
+                collect_match_pattern_names(element, used);
+            }
+        }
+        MatchPattern::EnumVariant { binding, .. } => {
+            if let Some(binding) = binding {
+                collect_match_pattern_names(binding, used);
+            }
+        }
         MatchPattern::Range { start, end, .. } => {
             if let Some(start) = start {
                 collect_expr_names(start, used);
