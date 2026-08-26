@@ -2527,6 +2527,26 @@ enum Permission: i64 {
 }
 ```
 
+An algebraic enum combines unit variants with tuple and named payload variants. Match expressions over an algebraic enum must handle every variant or include `_`, and payload fields are bound directly by the selected pattern:
+
+```typescript
+enum Command {
+    Quit,
+    Move(i32, i32),
+    ChangeColor { r: u8, g: u8, b: u8 },
+}
+
+const describe = (command: Command): i32 => {
+    match (command) {
+        Command.Quit => { return 0; }
+        Command.Move(x, y) => { return x + y; }
+        Command.ChangeColor { r, g, b } => { return r as i32 + g as i32 + b as i32; }
+    }
+};
+```
+
+Enum behavior remains separate from its data. Use `interface Name at Enum` to add methods, with the enum value declared as the first explicit parameter.
+
 Enums are validated for safety:
 
 - Members must be homogeneous, mixing integers, strings, and booleans is an error (`E0702`).

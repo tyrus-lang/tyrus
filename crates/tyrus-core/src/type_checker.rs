@@ -2,8 +2,8 @@ use crate::ast::ExprKind;
 use crate::ast::StmtKind;
 use crate::ast::{
     contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BehaviorInterfaceInfo, BinOp,
-    Expr, Field, FloatLiteral, FormatSpec, Item, MatchPattern, Param, ParamPattern, Program,
-    ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
+    EnumPayload, Expr, Field, FloatLiteral, FormatSpec, Item, MatchPattern, Param, ParamPattern,
+    Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
 };
 use crate::async_types::{
     owned_copy_array_frame_method, owned_string_array_frame_method, owned_string_frame_method,
@@ -760,7 +760,6 @@ impl TypeChecker {
             };
             let targets = behavior_targets.get(name).cloned().unwrap_or_default();
             for target in targets {
-                self.check_type_name(&target, item.span());
                 for method in methods {
                     if method.params.is_empty() {
                         self.error_at(
@@ -4093,10 +4092,27 @@ impl TypeChecker {
             ValueType::Known(Type::Result { success, error }) => {
                 Some(vec![success.as_ref().clone(), error.as_ref().clone()])
             }
-            ValueType::Known(Type::Named(name)) => match self.type_aliases.get(name) {
-                Some(Type::Union(variants)) => Some(variants.clone()),
-                _ => None,
-            },
+            ValueType::Known(Type::Named(name)) => {
+                // Check if it's an enum with variants.
+                if let Some(enum_info) = self.enums.get(name) {
+                    if enum_info.is_algebraic {
+                        // For algebraic enums, each member is a variant.
+                        return Some(
+                            enum_info
+                                .members
+                                .iter()
+                                .map(|(member_name, _)| {
+                                    Type::Named(format!("{}.{}", name, member_name))
+                                })
+                                .collect(),
+                        );
+                    }
+                }
+                match self.type_aliases.get(name) {
+                    Some(Type::Union(variants)) => Some(variants.clone()),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -9350,6 +9366,94 @@ impl TypeChecker {
         args: &[Expr],
         optional: bool,
     ) -> ValueType {
+        // Enum variant constructor: `EnumName.Variant(args)` or `EnumName.Variant`.
+        if !optional {
+            if let ExprKind::Ident(type_name) = object.kind() {
+                if let Some(enum_info) = self.enums.get(type_name).cloned() {
+                    if let Some((_, _)) = enum_info.members.iter().find(|(m, _)| m == method) {
+                        let member_index = enum_info
+                            .members
+                            .iter()
+                            .position(|(m, _)| m == method)
+                            .unwrap();
+                        // Check payload arity.
+                        match &enum_info.member_kinds[member_index] {
+                            EnumPayload::Unit => {
+                                if !args.is_empty() {
+                                    self.error(
+                                        "E0061",
+                                        format!(
+                                            "`{type_name}.{method}` takes no arguments, but {} were provided",
+                                            args.len()
+                                        ),
+                                        Some(method),
+                                    );
+                                }
+                            }
+                            EnumPayload::Tuple(types) => {
+                                if args.len() != types.len() {
+                                    self.error(
+                                        "E0061",
+                                        format!(
+                                            "`{type_name}.{method}` expects {} argument(s), but {} were provided",
+                                            types.len(),
+                                            args.len()
+                                        ),
+                                        Some(method),
+                                    );
+                                }
+                                for (arg, expected) in args.iter().zip(types) {
+                                    let actual = self.check_expr(arg);
+                                    if !self.is_assignable(expected, &actual) {
+                                        if let ValueType::Known(actual_ty) = &actual {
+                                            self.error(
+                                                "E0308",
+                                                format!(
+                                                    "expected `{expected}`, found `{actual_ty}`",
+                                                ),
+                                                expression_subject(arg),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            EnumPayload::Struct(fields) => {
+                                if args.len() != 1 {
+                                    self.error(
+                                        "E0061",
+                                        format!(
+                                            "`{type_name}.{method}` expects 1 argument (an object), but {} were provided",
+                                            args.len()
+                                        ),
+                                        Some(method),
+                                    );
+                                } else if let Some(arg) = args.first() {
+                                    let actual = self.check_expr(arg);
+                                    if !self.is_assignable(&Type::Object(fields.clone()), &actual) {
+                                        if let ValueType::Known(actual_ty) = &actual {
+                                            self.error(
+                                                "E0308",
+                                                format!(
+                                                    "expected `{{ {} }}`, found `{actual_ty}`",
+                                                    fields
+                                                        .iter()
+                                                        .map(|f| format!("{}: {}", f.name, f.ty))
+                                                        .collect::<Vec<_>>()
+                                                        .join(", "),
+                                                ),
+                                                expression_subject(arg),
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        self.mark_used(type_name);
+                        return ValueType::Known(Type::Named(type_name.clone()));
+                    }
+                }
+            }
+        }
         if !optional
             && matches!(object.kind(), ExprKind::Ident(name) if name == "Array")
             && !self.has_symbol("Array")
@@ -14548,6 +14652,68 @@ impl TypeChecker {
                     _ => {}
                 }
             }
+            MatchPattern::EnumVariant {
+                enum_name,
+                variant,
+                binding,
+            } => {
+                if let Some(binding) = binding {
+                    let payload_ty = self
+                        .enums
+                        .get(enum_name)
+                        .and_then(|enum_info| {
+                            enum_info
+                                .members
+                                .iter()
+                                .position(|(name, _)| name == variant)
+                                .map(|index| match &enum_info.member_kinds[index] {
+                                    EnumPayload::Unit => ValueType::Known(Type::Void),
+                                    EnumPayload::Tuple(types) if types.len() == 1 => {
+                                        ValueType::Known(types[0].clone())
+                                    }
+                                    EnumPayload::Tuple(types) => {
+                                        ValueType::Known(Type::Tuple(types.clone()))
+                                    }
+                                    EnumPayload::Struct(fields) => ValueType::Object(
+                                        fields
+                                            .iter()
+                                            .map(|field| {
+                                                (
+                                                    field.name.clone(),
+                                                    ValueType::Known(field_value_type(field)),
+                                                )
+                                            })
+                                            .collect(),
+                                    ),
+                                })
+                        })
+                        .unwrap_or_else(|| resolved_ty.clone());
+                    self.declare_match_bindings(binding, &payload_ty, arm_index);
+                }
+            }
+            MatchPattern::Tuple(elements) => {
+                // For tuple patterns inside enum variant payloads, the resolved_ty
+                // should carry the individual element types. We extract them if possible.
+                match &resolved_ty {
+                    ValueType::Known(Type::Tuple(element_types))
+                        if element_types.len() == elements.len() =>
+                    {
+                        for (element, ty) in elements.iter().zip(element_types.iter()) {
+                            self.declare_match_bindings(
+                                element,
+                                &ValueType::Known(ty.clone()),
+                                arm_index,
+                            );
+                        }
+                    }
+                    _ => {
+                        // Fallback: bind each element with the overall type.
+                        for element in elements {
+                            self.declare_match_bindings(element, &resolved_ty, arm_index);
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -14652,6 +14818,65 @@ impl TypeChecker {
                 let _ = (start_ty, end_ty);
             }
             MatchPattern::Lit(_) | MatchPattern::Wildcard | MatchPattern::Binding(_) => {}
+            MatchPattern::Tuple(elements) => {
+                for element in elements {
+                    self.check_match_pattern_support(element, subject_ty);
+                }
+            }
+            MatchPattern::EnumVariant {
+                enum_name,
+                variant,
+                binding,
+            } => {
+                // Validate arity: the number of bindings must match the variant's payload.
+                if let Some(enum_info) = self.enums.get(enum_name) {
+                    if let Some(member_idx) = enum_info
+                        .members
+                        .iter()
+                        .position(|(name, _)| name == variant)
+                    {
+                        if let Some(binding) = binding {
+                            match (&enum_info.member_kinds[member_idx], binding.as_ref()) {
+                                (
+                                    EnumPayload::Tuple(payload_types),
+                                    MatchPattern::Tuple(elements),
+                                ) => {
+                                    if payload_types.len() != elements.len() {
+                                        self.error(
+                                            "E0063",
+                                            format!(
+                                                "variant `{}.{}` expects {} field(s), but {} were given",
+                                                enum_name,
+                                                variant,
+                                                payload_types.len(),
+                                                elements.len()
+                                            ),
+                                            None,
+                                        );
+                                    }
+                                }
+                                (EnumPayload::Tuple(payload_types), _)
+                                    if !payload_types.is_empty() =>
+                                {
+                                    // Single binding on a multi-field variant: OK (binds the whole tuple).
+                                }
+                                (EnumPayload::Unit, _) => {
+                                    // Binding on a unit variant is an error.
+                                    self.error(
+                                        "E0063",
+                                        format!(
+                                            "variant `{}.{}` has no payload, but a binding was given",
+                                            enum_name, variant
+                                        ),
+                                        None,
+                                    );
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -19585,7 +19810,24 @@ fn match_pattern_variant_indices(pattern: &MatchPattern, variants: &[Type]) -> V
             }
             indices
         }
-        MatchPattern::Array(_) | MatchPattern::Range { .. } => Vec::new(),
+        MatchPattern::Array(_) | MatchPattern::Tuple(_) | MatchPattern::Range { .. } => Vec::new(),
+        MatchPattern::EnumVariant {
+            enum_name, variant, ..
+        } => {
+            // For algebraic enums, variants are Type::Named("EnumName.VariantName").
+            let full_name = format!("{}.{}", enum_name, variant);
+            variants
+                .iter()
+                .enumerate()
+                .filter_map(|(index, v)| {
+                    if matches!(v, Type::Named(name) if name == &full_name) {
+                        Some(index)
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        }
     }
 }
 
@@ -19672,7 +19914,8 @@ fn match_pattern_subject(pattern: &MatchPattern) -> Option<String> {
             ..
         }) => Some("None".to_string()),
         MatchPattern::Wildcard => Some("_".to_string()),
-        MatchPattern::Array(_) | MatchPattern::Or(_) => None,
+        MatchPattern::Array(_) | MatchPattern::Or(_) | MatchPattern::Tuple(_) => None,
+        MatchPattern::EnumVariant { variant, .. } => Some(variant.clone()),
         MatchPattern::Lit(_) => None,
         MatchPattern::Range {
             start,

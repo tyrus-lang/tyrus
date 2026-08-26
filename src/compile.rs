@@ -660,6 +660,40 @@ const main = (): void => {
     }
 
     #[test]
+    fn jit_matches_algebraic_enum_payloads() {
+        let _guard = acquire_jit_lock();
+        let compiler = ReplCompiler::new();
+        let dir = tempfile::TempDir::new().unwrap();
+        let source = r#"
+enum Command {
+    Quit,
+    Move(i32, i32),
+    Write(string),
+    ChangeColor { r: u8, g: u8, b: u8 }
+}
+interface CommandHandlers at Command {
+    describe(cmd): i32 {
+        match (cmd) {
+        Command.Quit => { return 0; }
+        Command.Move(x, y) => { return x + y; }
+        Command.Write(_) => { return 1; }
+        Command.ChangeColor { r, g, b } => { return r as i32 + g as i32 + b as i32; }
+        }
+    }
+}
+const main = (): void => {
+    const move: Command = Command.Move(10, 20);
+    const color: Command = Command.ChangeColor { r: 255u8, g: 0u8, b: 1u8 };
+    console.log(move.describe());
+    console.log(color.describe());
+};
+"#;
+        let result = compiler.compile_and_run(source, dir.path());
+        assert!(result.is_ok(), "JIT failed: {:?}", result.err());
+        assert_eq!(program_output(result.unwrap().trim()), "30\n256");
+    }
+
+    #[test]
     fn jit_native_runtime_symbols() {
         let _guard = acquire_jit_lock();
         let compiler = ReplCompiler::new();

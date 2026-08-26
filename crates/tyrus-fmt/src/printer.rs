@@ -2123,6 +2123,32 @@ impl Printer {
                     self.print_match_pattern(p);
                 }
             }
+            MatchPattern::EnumVariant {
+                enum_name,
+                variant,
+                binding,
+            } => {
+                self.push(enum_name);
+                self.push("::");
+                self.push(variant);
+                if let Some(binding) = binding {
+                    self.push("(");
+                    self.print_match_pattern(binding);
+                    self.push(")");
+                }
+            }
+            MatchPattern::Tuple(elements) => {
+                self.push("(");
+                let mut first = true;
+                for element in elements {
+                    if !first {
+                        self.push(", ");
+                    }
+                    first = false;
+                    self.print_match_pattern(element);
+                }
+                self.push(")");
+            }
             MatchPattern::Range {
                 start,
                 end,

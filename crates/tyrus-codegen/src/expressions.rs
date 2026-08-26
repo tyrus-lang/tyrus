@@ -2371,6 +2371,11 @@ impl<'ctx> Codegen<'ctx> {
                         if let Some((_, value)) =
                             enum_info.members.iter().find(|(member, _)| member == field)
                         {
+                            if enum_info.is_algebraic {
+                                // Algebraic enum: create a tagged union value.
+                                let enum_info = enum_info.clone();
+                                return self.emit_enum_variant(type_name, field, &enum_info);
+                            }
                             let value = value.clone();
                             let repr = enum_info.repr.clone();
                             return self.emit_expr_as(&value, &repr);
@@ -8118,6 +8123,25 @@ impl<'ctx> Codegen<'ctx> {
                     },
                 ..
             } => {
+                // Enum variant constructor: `EnumName.Variant(args)`
+                if let ExprKind::Ident(type_name) = object.as_ref().kind() {
+                    if let Some(enum_info) = self.enums.get(type_name).cloned() {
+                        if let Some((_, _)) = enum_info.members.iter().find(|(m, _)| m == method) {
+                            let variant_index = enum_info
+                                .members
+                                .iter()
+                                .position(|(m, _)| m == method)
+                                .unwrap();
+                            return self.emit_enum_variant_constructor(
+                                type_name,
+                                method,
+                                variant_index,
+                                &enum_info,
+                                args,
+                            );
+                        }
+                    }
+                }
                 if let Some(result) = self.emit_array_static_method(object, method, args) {
                     return result;
                 }
@@ -8729,6 +8753,172 @@ impl<'ctx> Codegen<'ctx> {
             }
             _ => None,
         }
+    }
+
+    /// Emit code to create an algebraic enum variant value (tagged union).
+    fn emit_enum_variant(
+        &mut self,
+        type_name: &str,
+        variant_name: &str,
+        enum_info: &tyrus_core::ast::ResolvedEnum,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        // Find the variant index.
+        let variant_index = enum_info
+            .members
+            .iter()
+            .position(|(name, _)| name == variant_name)
+            .ok_or_else(|| format!("enum variant `{}` not found", variant_name))?;
+
+        // Get the LLVM type for this enum.
+        let enum_ty = self.llvm_type(&Type::Named(type_name.to_string()));
+        let struct_ty = enum_ty.into_struct_type();
+
+        // Create the tag value.
+        let tag_ty = self.context.i8_type();
+        let tag_value = tag_ty.const_int(variant_index as u64, false);
+
+        // Create the payload (zero-initialized for unit variants).
+        let payload_ty = struct_ty
+            .get_field_type_at_index(1)
+            .unwrap()
+            .into_array_type();
+        let payload_value = payload_ty.const_zero();
+
+        Ok(struct_ty
+            .const_named_struct(&[tag_value.into(), payload_value.into()])
+            .into())
+    }
+
+    /// Emit code to construct an algebraic enum variant with payload data.
+    fn emit_enum_variant_constructor(
+        &mut self,
+        type_name: &str,
+        _variant_name: &str,
+        variant_index: usize,
+        enum_info: &tyrus_core::ast::ResolvedEnum,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        // Get the LLVM type for this enum.
+        let enum_ty = self.llvm_type(&Type::Named(type_name.to_string()));
+        let struct_ty = enum_ty.into_struct_type();
+
+        // Create the tag value.
+        let tag_ty = self.context.i8_type();
+        let tag_value = tag_ty.const_int(variant_index as u64, false);
+
+        // Create and fill the payload.
+        let payload_ty = struct_ty
+            .get_field_type_at_index(1)
+            .unwrap()
+            .into_array_type();
+        let byte_ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+
+        // Allocate payload space on stack.
+        let alloca = self
+            .builder
+            .build_alloca(payload_ty, "enum.payload")
+            .unwrap();
+        let byte_ptr = self
+            .builder
+            .build_pointer_cast(alloca, byte_ptr_ty, "enum.payload.byteptr")
+            .map_err(|e| format!("pointer cast failed: {e}"))?;
+
+        // Emit each argument and store it into the payload.
+        match &enum_info.member_kinds[variant_index] {
+            EnumPayload::Tuple(types) => {
+                let mut offset: u64 = 0;
+                for (arg, ty) in args.iter().zip(types) {
+                    let value = self.emit_expr_as(arg, ty)?;
+                    let llvm_ty = self.llvm_type(ty);
+                    let size = self.type_layout(ty).0 as u64;
+                    let arg_alloca = self.builder.build_alloca(llvm_ty, "enum.arg").unwrap();
+                    self.builder.build_store(arg_alloca, value).unwrap();
+                    let arg_byte_ptr = self
+                        .builder
+                        .build_pointer_cast(arg_alloca, byte_ptr_ty, "enum.arg.byteptr")
+                        .map_err(|e| format!("pointer cast failed: {e}"))?;
+                    let dest_ptr = unsafe {
+                        self.builder
+                            .build_gep(
+                                self.context.i8_type(),
+                                byte_ptr,
+                                &[self.context.i64_type().const_int(offset, false)],
+                                "enum.payload.offset",
+                            )
+                            .unwrap()
+                    };
+                    let size_val = self.context.i64_type().const_int(size, false);
+                    self.builder
+                        .build_memcpy(dest_ptr, 1, arg_byte_ptr, 1, size_val)
+                        .map_err(|e| format!("memcpy failed: {e}"))?;
+                    offset += size;
+                }
+            }
+            EnumPayload::Struct(fields) => {
+                if let Some(arg) = args.first() {
+                    let arg_value = self.emit_expr_as(arg, &Type::Object(fields.clone()))?;
+                    if let BasicValueEnum::StructValue(struct_val) = arg_value {
+                        let mut offset: u64 = 0;
+                        for (i, field) in fields.iter().enumerate() {
+                            let field_val = self
+                                .builder
+                                .build_extract_value(
+                                    struct_val,
+                                    i as u32,
+                                    &format!("enum.field.{}", field.name),
+                                )
+                                .map_err(|e| format!("extract_value failed: {e}"))?;
+                            let llvm_ty = self.llvm_type(&field.ty);
+                            let size = self.type_layout(&field.ty).0 as u64;
+                            let field_alloca = self
+                                .builder
+                                .build_alloca(llvm_ty, "enum.field.alloca")
+                                .unwrap();
+                            self.builder.build_store(field_alloca, field_val).unwrap();
+                            let field_byte_ptr = self
+                                .builder
+                                .build_pointer_cast(field_alloca, byte_ptr_ty, "enum.field.byteptr")
+                                .map_err(|e| format!("pointer cast failed: {e}"))?;
+                            let dest_ptr = unsafe {
+                                self.builder
+                                    .build_gep(
+                                        self.context.i8_type(),
+                                        byte_ptr,
+                                        &[self.context.i64_type().const_int(offset, false)],
+                                        "enum.payload.offset",
+                                    )
+                                    .unwrap()
+                            };
+                            let size_val = self.context.i64_type().const_int(size, false);
+                            self.builder
+                                .build_memcpy(dest_ptr, 1, field_byte_ptr, 1, size_val)
+                                .map_err(|e| format!("memcpy failed: {e}"))?;
+                            offset += size;
+                        }
+                    }
+                }
+            }
+            EnumPayload::Unit => {}
+        }
+
+        // Load the completed payload.
+        let payload_value = self
+            .builder
+            .build_load(payload_ty, alloca, "enum.payload.loaded")
+            .unwrap();
+
+        // The payload was assembled at runtime, so this cannot use
+        // `const_named_struct`: LLVM constants cannot contain a load result.
+        let with_tag = self
+            .builder
+            .build_insert_value(struct_ty.get_undef(), tag_value, 0, "enum.tag")
+            .map_err(|e| format!("insert enum tag failed: {e}"))?;
+        let enum_value = self
+            .builder
+            .build_insert_value(with_tag, payload_value, 1, "enum.value")
+            .map_err(|e| format!("insert enum payload failed: {e}"))?;
+
+        Ok(enum_value.into_struct_value().into())
     }
 
     pub(super) fn emit_expr_as(

@@ -682,6 +682,16 @@ fn collect_match_pattern_names(pattern: &MatchPattern, used: &mut BTreeSet<Strin
             }
         }
         MatchPattern::Wildcard | MatchPattern::Binding(_) => {}
+        MatchPattern::Tuple(elements) => {
+            for element in elements {
+                collect_match_pattern_names(element, used);
+            }
+        }
+        MatchPattern::EnumVariant { binding, .. } => {
+            if let Some(binding) = binding {
+                collect_match_pattern_names(binding, used);
+            }
+        }
         MatchPattern::Range { start, end, .. } => {
             if let Some(start) = start {
                 collect_expr_names(start, used);

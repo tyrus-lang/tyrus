@@ -251,7 +251,16 @@ module.exports = grammar({
       ),
 
     enum_member: $ =>
-      seq(field('name', $.identifier), optional(seq('=', $._expression))),
+      seq(
+        field('name', $.identifier),
+        choice(
+          optional(seq('=', $._expression)),
+          seq('(', commaSep($._type), optional(','), ')'),
+          seq('{', commaSep($.enum_variant_field), optional(','), '}'),
+        ),
+      ),
+
+    enum_variant_field: $ => seq(field('name', $.identifier), ':', field('type', $._type)),
 
     if_statement: $ =>
       prec.right(
@@ -499,6 +508,7 @@ module.exports = grammar({
         $.none,
         $.array_literal,
         $.object,
+        $.enum_struct_variant_expression,
         $.call_expression,
         $.member_expression,
         $.subscript_expression,
@@ -567,6 +577,9 @@ module.exports = grammar({
           field('property', $.identifier),
         ),
       ),
+
+    enum_struct_variant_expression: $ =>
+      prec(PREC.call, seq(field('enum', $.identifier), '.', field('variant', $.identifier), field('payload', $.object))),
 
     subscript_expression: $ =>
       prec(

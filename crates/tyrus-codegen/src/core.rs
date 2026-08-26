@@ -3512,6 +3512,12 @@ impl<'ctx> Codegen<'ctx> {
                         .ptr_type(inkwell::AddressSpace::default())
                         .into();
                 }
+                // Algebraic enum: generate a tagged union struct.
+                if let Some(enum_info) = self.enums.get(name) {
+                    if enum_info.is_algebraic {
+                        return self.enum_llvm_type(name, enum_info);
+                    }
+                }
                 let fields = self
                     .interfaces
                     .get(name)
@@ -3620,6 +3626,45 @@ impl<'ctx> Codegen<'ctx> {
                 unreachable!("unresolved utility type reached LLVM code generation: {ty}")
             }
         }
+    }
+
+    /// Generate the LLVM type for an algebraic enum (tagged union).
+    /// The layout is: { i8 tag, [largest_variant_size x i8] payload }
+    fn enum_llvm_type(
+        &self,
+        _name: &str,
+        enum_info: &tyrus_core::ast::ResolvedEnum,
+    ) -> BasicTypeEnum<'ctx> {
+        // Find the largest variant payload size.
+        let mut max_payload_size = 0;
+        for member_kind in &enum_info.member_kinds {
+            match member_kind {
+                EnumPayload::Unit => {}
+                EnumPayload::Tuple(types) => {
+                    let size: u64 = types
+                        .iter()
+                        .map(|ty| self.type_layout(ty).0 as u64)
+                        .sum::<u64>();
+                    max_payload_size = max_payload_size.max(size);
+                }
+                EnumPayload::Struct(fields) => {
+                    let size: u64 = fields
+                        .iter()
+                        .map(|field| self.type_layout(&field.ty).0 as u64)
+                        .sum::<u64>();
+                    max_payload_size = max_payload_size.max(size);
+                }
+            }
+        }
+
+        // Tag is i8 (up to 256 variants).
+        let tag_ty = self.context.i8_type();
+        // Payload is an array of i8 bytes (aligned to the largest variant).
+        let payload_ty = self.context.i8_type().array_type(max_payload_size as u32);
+
+        self.context
+            .struct_type(&[tag_ty.into(), payload_ty.into()], false)
+            .into()
     }
 
     pub(super) fn emit_zero(&self, ty: &Type) -> Result<BasicValueEnum<'ctx>, String> {
@@ -3788,7 +3833,15 @@ impl<'ctx> Codegen<'ctx> {
         };
         match &substituted {
             // A named enum lowers to its underlying representation.
-            Type::Named(name) if self.enums.contains_key(name) => self.enums[name].repr.clone(),
+            // Algebraic enums (with tuple/struct variants) stay as Type::Named.
+            Type::Named(name) if self.enums.contains_key(name) => {
+                let enum_info = &self.enums[name];
+                if enum_info.is_algebraic {
+                    substituted
+                } else {
+                    enum_info.repr.clone()
+                }
+            }
             Type::Named(name) => self.type_aliases.get(name).cloned().unwrap_or(substituted),
             Type::Apply { name, .. } if name == "HttpReply" || name == "__HttpReplyStatus" => {
                 substituted

@@ -28,19 +28,23 @@ fn temporal_function(target: &str, params: Vec<Type>, ret: Type, throws: bool) -
 }
 
 pub fn time_zone_enum() -> ResolvedEnum {
+    let members: Vec<(String, Expr)> = tyrus_temporal_data::TIME_ZONES
+        .iter()
+        .enumerate()
+        .map(|(ordinal, zone)| {
+            (
+                zone.member.to_string(),
+                Expr::synthetic(ExprKind::IntLit(ordinal as i128)),
+            )
+        })
+        .collect();
+    let count = members.len();
     ResolvedEnum {
         repr: Type::I32,
         nominal: false,
-        members: tyrus_temporal_data::TIME_ZONES
-            .iter()
-            .enumerate()
-            .map(|(ordinal, zone)| {
-                (
-                    zone.member.to_string(),
-                    Expr::synthetic(ExprKind::IntLit(ordinal as i128)),
-                )
-            })
-            .collect(),
+        members,
+        member_kinds: vec![EnumPayload::Unit; count],
+        is_algebraic: false,
     }
 }
 

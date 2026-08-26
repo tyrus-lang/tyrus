@@ -34,6 +34,20 @@ fn assert_well_typed(source: &str) {
     assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
 }
 
+fn assert_has_error(source: &str, expected_code: &str) {
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let errors = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(
+        errors.iter().any(|e| e.code == expected_code),
+        "expected error code `{expected_code}`, got: {errors:#?}"
+    );
+}
+
 #[test]
 fn accepts_none_as_explicit_optional_absence() {
     assert_well_typed(
@@ -2688,5 +2702,102 @@ fn accepts_maps_and_sets_that_take_their_types_from_the_context_or_the_entries()
                 console.log(marks.size);
             };
         "#,
+    );
+}
+
+#[test]
+fn accepts_algebraic_enum_with_tuple_variants() {
+    assert_well_typed(
+        r#"
+            enum Command {
+                Quit,
+                Move(i32, i32),
+                Write(string),
+            }
+            const cmd: Command = Command.Move(10, 20);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_algebraic_enum_with_struct_variants() {
+    assert_well_typed(
+        r#"
+            enum WebEvent {
+                PageLoad,
+                KeyPress(char),
+                Click(i32, i32),
+                Paste { text: string, source: string }
+            }
+            const event: WebEvent = WebEvent.Paste { text: "hello", source: "clipboard" };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_algebraic_enum_with_mixed_variants() {
+    assert_well_typed(
+        r#"
+            enum PaymentStatus {
+                Pending,
+                Paid(u32),
+                Failed { reason: string }
+            }
+            const status: PaymentStatus = PaymentStatus.Paid(150);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_match_on_algebraic_enum_with_exhaustive_patterns() {
+    assert_well_typed(
+        r#"
+            enum Command {
+                Quit,
+                Move(i32, i32),
+                Write(string),
+            }
+            const cmd: Command = Command.Move(10, 20);
+            match (cmd) {
+                Command.Quit => { console.log("quit"); }
+                Command.Move(x, y) => { console.log("move"); }
+                Command.Write(text) => { console.log("write"); }
+            }
+        "#,
+    );
+}
+
+#[test]
+fn binds_algebraic_enum_tuple_and_struct_payloads() {
+    assert_well_typed(
+        r#"
+            enum Command {
+                Move(i32, i32),
+                ChangeColor { r: u8, g: u8, b: u8 },
+            }
+            const move: Command = Command.Move(10, 20);
+            const color: Command = Command.ChangeColor { r: 255u8, g: 0u8, b: 0u8 };
+            match (move) {
+                Command.Move(x, y) => { const sum: i32 = x + y; console.log(sum); }
+                Command.ChangeColor { r, g, b } => { console.log(r + g + b); }
+            }
+            match (color) {
+                Command.Move(x, y) => { console.log(x + y); }
+                Command.ChangeColor { r: red, g, b } => { console.log(red + g + b); }
+            }
+        "#,
+    );
+}
+
+#[test]
+fn rejects_algebraic_enum_with_explicit_repr() {
+    assert_has_error(
+        r#"
+            enum Command: i32 {
+                Quit,
+                Move(i32, i32),
+            }
+        "#,
+        "E0706",
     );
 }

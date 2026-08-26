@@ -105,6 +105,16 @@ impl BorrowChecker {
                     }
                 }
             }
+            MatchPattern::EnumVariant { binding, .. } => {
+                if let Some(binding) = binding {
+                    self.declare_match_bindings(binding);
+                }
+            }
+            MatchPattern::Tuple(elements) => {
+                for element in elements {
+                    self.declare_match_bindings(element);
+                }
+            }
             _ => {}
         }
     }

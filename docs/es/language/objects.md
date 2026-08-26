@@ -319,3 +319,9 @@ Tagged unions hacen narrowing mediante comprobaciones de discriminante literal. 
 Las unions también funcionan con enums para payloads de eventos tipados:
 
 <!-- @include: ../../.fragments/language/objects/union-with-enums.md -->
+
+## Enums algebraicos
+
+Los enums algebraicos modelan un conjunto cerrado de variantes, donde cada variante puede no tener payload, tener campos posicionales o campos con nombre. Un `match` sobre un enum algebraico debe ser exhaustivo salvo que incluya `_`; los patrones de tupla y struct vinculan directamente el payload seleccionado.
+
+<!-- @include: ../../.fragments/language/objects/algebraic-enums.md -->

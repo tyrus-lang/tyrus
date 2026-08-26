@@ -673,6 +673,16 @@ fn pattern_bindings(pattern: &MatchPattern, bound: &mut HashSet<String>) {
                 pattern_bindings(pattern, bound);
             }
         }
+        MatchPattern::EnumVariant { binding, .. } => {
+            if let Some(binding) = binding {
+                pattern_bindings(binding, bound);
+            }
+        }
+        MatchPattern::Tuple(patterns) => {
+            for pattern in patterns {
+                pattern_bindings(pattern, bound);
+            }
+        }
         MatchPattern::Lit(_) | MatchPattern::Wildcard | MatchPattern::Range { .. } => {}
     }
 }

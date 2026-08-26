@@ -811,11 +811,24 @@ pub struct Field {
     pub span: Span,
 }
 
+/// The data payload carried by an enum variant.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EnumPayload {
+    /// No payload: `Pending`, `Ok = 200`
+    Unit,
+    /// Positional fields: `KeyPress(char)`, `Click(i32, i32)`
+    Tuple(Vec<Type>),
+    /// Named fields: `Paste { text: string, source: string }`
+    Struct(Vec<Field>),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumMember {
     pub name: String,
     /// Explicit value (`Member = expr`); `None` for nominal members.
     pub value: Option<Expr>,
+    /// Data payload carried by this variant.
+    pub payload: EnumPayload,
 }
 
 /// Binary operators
@@ -1347,6 +1360,8 @@ pub enum MatchPattern {
     Wildcard,
     /// Binding: x (captures value)
     Binding(String),
+    /// Tuple destructure: (a, b, ...rest)
+    Tuple(Vec<MatchPattern>),
     /// Object destructure: { key, key2 } or { key: "literal", key2 }
     Object(Vec<ObjectMatchField>),
     /// Array destructure: [a, b, ...rest]
@@ -1359,6 +1374,13 @@ pub enum MatchPattern {
         start: Option<Expr>,
         end: Option<Expr>,
         inclusive: bool,
+    },
+    /// Enum variant pattern: `EnumName.Variant` or `EnumName.Variant(payload)`
+    EnumVariant {
+        enum_name: String,
+        variant: String,
+        /// Optional binding for the payload: `EnumName.Variant(x)` or `EnumName.Variant { field: x }`
+        binding: Option<Box<MatchPattern>>,
     },
 }
 
@@ -1600,12 +1622,17 @@ impl ExportDecl {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedEnum {
     /// Underlying primitive: `I32`/`I64`/`I128`/`Str`/`Bool`. Nominal enums
-    /// lower to `I32` discriminants.
+    /// lower to `I32` discriminants. For enums with tuple/struct variants,
+    /// this is `Type::Void` (tagged union).
     pub repr: Type,
     /// True for a pure nominal enum (no explicit values, no declared repr).
     pub nominal: bool,
     /// Member name paired with its resolved literal value.
     pub members: Vec<(String, Expr)>,
+    /// For each member, the kind of payload it carries.
+    pub member_kinds: Vec<EnumPayload>,
+    /// True if any member has a tuple or struct payload (tagged union).
+    pub is_algebraic: bool,
 }
 
 /// A validation problem found while resolving an enum. `member` points at the
@@ -1694,6 +1721,11 @@ fn enum_repr_bounds(repr: &Type) -> Option<(i128, Option<i128>)> {
 pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<EnumDiagnostic>) {
     let mut diagnostics = Vec::new();
 
+    // Check if any member has a payload (tuple or struct variant).
+    let is_algebraic = members
+        .iter()
+        .any(|m| !matches!(m.payload, EnumPayload::Unit));
+
     // Validate a declared representation, if any.
     let declared = match repr {
         Type::Void => None,
@@ -1711,10 +1743,20 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
         }
     };
 
+    // Algebraic enums (with tuple/struct variants) cannot have an explicit repr.
+    if is_algebraic && declared.is_some() {
+        diagnostics.push(EnumDiagnostic {
+            code: "E0706",
+            message: "enum with tuple or struct variants cannot have an explicit representation; remove the repr annotation"
+                .to_string(),
+            member: None,
+        });
+    }
+
     let has_values = members.iter().any(|member| member.value.is_some());
 
     // Pure nominal enum: no declared repr and no explicit values.
-    if declared.is_none() && !has_values {
+    if declared.is_none() && !has_values && !is_algebraic {
         let resolved = members
             .iter()
             .enumerate()
@@ -1725,11 +1767,39 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
                 )
             })
             .collect();
+        let member_kinds = members.iter().map(|m| m.payload.clone()).collect();
         return (
             ResolvedEnum {
                 repr: Type::I32,
                 nominal: true,
                 members: resolved,
+                member_kinds,
+                is_algebraic: false,
+            },
+            diagnostics,
+        );
+    }
+
+    // Algebraic enum: no repr, members get sequential discriminants.
+    if is_algebraic {
+        let resolved = members
+            .iter()
+            .enumerate()
+            .map(|(index, member)| {
+                (
+                    member.name.clone(),
+                    Expr::synthetic(ExprKind::IntLit(index as i128)),
+                )
+            })
+            .collect();
+        let member_kinds = members.iter().map(|m| m.payload.clone()).collect();
+        return (
+            ResolvedEnum {
+                repr: Type::Void,
+                nominal: false,
+                members: resolved,
+                member_kinds,
+                is_algebraic: true,
             },
             diagnostics,
         );
@@ -1763,9 +1833,11 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
 
     // Validate each member value against the representation.
     let mut resolved_members = Vec::with_capacity(members.len());
+    let mut member_kinds = Vec::with_capacity(members.len());
     for member in members {
         let Some(value) = &member.value else {
             resolved_members.push((member.name.clone(), Expr::synthetic(ExprKind::IntLit(0))));
+            member_kinds.push(member.payload.clone());
             continue;
         };
         let kind = classify_enum_value(value);
@@ -1819,6 +1891,7 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
             }
         }
         resolved_members.push((member.name.clone(), value.clone()));
+        member_kinds.push(member.payload.clone());
     }
 
     (
@@ -1826,6 +1899,8 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
             repr: repr_ty,
             nominal: false,
             members: resolved_members,
+            member_kinds,
+            is_algebraic: false,
         },
         diagnostics,
     )

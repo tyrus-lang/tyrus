@@ -319,3 +319,9 @@ Tagged unions narrow through literal discriminant checks. The compiler tracks po
 Unions also work with enums for type-safe event payloads:
 
 <!-- @include: ../.fragments/language/objects/union-with-enums.md -->
+
+## Algebraic enums
+
+Algebraic enums model a closed set of variants, where each variant may have no payload, positional payload fields, or named payload fields. A `match` over an algebraic enum must be exhaustive unless it includes `_`; tuple and struct patterns bind the selected payload directly.
+
+<!-- @include: ../.fragments/language/objects/algebraic-enums.md -->

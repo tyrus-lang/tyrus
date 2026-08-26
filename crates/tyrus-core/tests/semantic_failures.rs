@@ -1743,3 +1743,46 @@ fn rejects_map_entries_that_do_not_determine_one_pair_of_types() {
         );
     }
 }
+
+#[test]
+fn rejects_enum_variant_arity_mismatch() {
+    let codes = error_codes(
+        r#"
+            enum Command {
+                Move(i32, i32),
+            }
+            function main(): void {
+                const cmd: Command = Command.Move(10, 20);
+                match (cmd) {
+                    Command.Move(x, y, z) => { console.log(x); }
+                }
+            }
+            "#,
+    );
+    assert!(
+        codes.contains(&"E0063"),
+        "must report E0063 for arity mismatch, got: {:?}",
+        codes
+    );
+}
+
+#[test]
+fn rejects_binding_on_unit_variant() {
+    assert!(
+        error_codes(
+            r#"
+            enum Command {
+                Quit,
+            }
+            function main(): void {
+                const cmd: Command = Command.Quit;
+                match (cmd) {
+                    Command.Quit(x) => { console.log(x); }
+                }
+            }
+            "#
+        )
+        .contains(&"E0063"),
+        "must report E0063 for binding on unit variant"
+    );
+}
