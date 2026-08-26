@@ -3,6 +3,7 @@ const path: string = "src/main.tyr";
 const lastSlash: i64 = path.lastIndexOf("/"); // 3
 ```
 
+::: danger error
 ```tyrus
 const path: string = "src/main.tyr";
 const lastSlash: i64 = path.lastIndexOf(42); // [!code error]
@@ -17,3 +18,4 @@ error[E0308]: mismatched types
    |
 help: pass a string value
 ```
+:::

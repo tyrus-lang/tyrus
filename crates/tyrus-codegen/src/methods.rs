@@ -3269,6 +3269,18 @@ fn string_method_allocates(method: &str) -> bool {
             | "repeat"
             | "padStart"
             | "padEnd"
+            | "toSlugCase"
+            | "toDashCase"
+            | "toKebabCase"
+            | "toPascalCase"
+            | "toCamelCase"
+            | "toSnakeCase"
+            | "truncate"
+            | "truncateEllipsis"
+            | "stripHtml"
+            | "escapeHtml"
+            | "urlEncode"
+            | "urlDecode"
     )
 }
 

@@ -59,21 +59,25 @@ Indexing, slicing and `length` count scalar values, not clusters: that is the un
 
 `length` is read from the value, not counted: a `string` carries its character count alongside its text, so asking for it costs the same whether the string holds three characters or three million. U+0000 is an ordinary character in a `string`, the text is delimited by its recorded length, not by a terminator, so `"a\u{0}b".length` is `3` and the whole of it survives comparison, interpolation and printing.
 
-`length` counts characters, Unicode scalar values, never the underlying UTF-8 bytes, so it agrees with `@chars()` on any text. Every position in the string API is measured in that same unit: `@charAt()`, `@charCodeAt()`, `@slice()`, `@substring()`, `@indexOf()`, `@lastIndexOf()`, `@padStart()` and `@padEnd()` all count characters, which is what makes `text.charAt(text.length - 1)` the last character of any string, accented or not.
+`length` counts characters, Unicode scalar values, never the underlying UTF-8 bytes, so it agrees with `chars()` on any text. Every position in the string API is measured in that same unit: `charAt()`, `charCodeAt()`, `slice()`, `substring()`, `indexOf()`, `lastIndexOf()`, `padStart()` and `padEnd()` all count characters, which is what makes `text.charAt(text.length - 1)` the last character of any string, accented or not.
 
 ## Methods
 
 | Category | Methods |
 | --- | --- |
 | Case conversion | [`toUpperCase()`](#touppercase), [`toLowerCase()`](#tolowercase) |
+| Case transformation | [`toSlugCase()`](#toslugcase), [`toDashCase()`](#todashcase), [`toKebabCase()`](#tokebabcase), [`toPascalCase()`](#topascalcase), [`toCamelCase()`](#tocamelcase), [`toSnakeCase()`](#tosnakecase) |
 | Trimming | [`trim()`](#trim), [`trimStart()`](#trimstart), [`trimEnd()`](#trimend) |
 | Searching | [`includes()`](#includes), [`startsWith()`](#startswith), [`endsWith()`](#endswith), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof), [`search()`](#search) |
-| Slicing & extracting | [`slice()`](#slice), [`substring()`](#substring), [`charAt()`](#charat), [`charCodeAt()`](#charcodeat) |
+| Slicing & extracting | [`slice()`](#slice), [`substring()`](#substring), [`charAt()`](#charat), [`charCodeAt()`](#charcodeat), [`truncate()`](#truncate), [`truncateEllipsis()`](#truncateellipsis) |
 | Transforming | [`replace()`](#replace), [`repeat()`](#repeat), [`padStart()`](#padstart), [`padEnd()`](#padend), [`concat()`](#concat), [`split()`](#split) |
+| HTML & encoding | [`stripHtml()`](#striphtml), [`escapeHtml()`](#escapehtml), [`urlEncode()`](#urlencode), [`urlDecode()`](#urldecode) |
 | Pattern matching | [`match()`](#match), [`matchAll()`](#matchall) |
 | Iteration | [`chars()`](#chars), [`graphemes()`](#graphemes) |
 
 ### Case conversion
+
+---
 
 #### `toUpperCase()`
 
@@ -83,6 +87,8 @@ Returns the string with all uppercase characters.
 
 <!-- @include: ../.fragments/language/strings/methods/toUpperCase.md -->
 
+---
+
 #### `toLowerCase()`
 
 Returns the string with all lowercase characters.
@@ -91,7 +97,71 @@ Returns the string with all lowercase characters.
 
 <!-- @include: ../.fragments/language/strings/methods/toLowerCase.md -->
 
+### Case transformation
+
+---
+
+#### `toSlugCase()`
+
+Normalizes the string into a URL-friendly slug. Strips accents via NFKD decomposition, removes non-alphanumeric characters, and joins words with hyphens.
+
+<SignatureBlock>toSlugCase(): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/toSlugCase.md -->
+
+---
+
+#### `toDashCase()`
+
+Converts the string to dash-case (lowercase words joined by hyphens). Tokenizes on whitespace, underscores, hyphens and camelCase boundaries. Unlike `toSlugCase()`, accents are preserved.
+
+<SignatureBlock>toDashCase(): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/toDashCase.md -->
+
+---
+
+#### `toKebabCase()`
+
+Alias for `toDashCase()`.
+
+<SignatureBlock>toKebabCase(): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/toKebabCase.md -->
+
+---
+
+#### `toPascalCase()`
+
+Converts the string to PascalCase. Each word is capitalized and joined without separators.
+
+<SignatureBlock>toPascalCase(): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/toPascalCase.md -->
+
+---
+
+#### `toCamelCase()`
+
+Converts the string to camelCase. The first word is lowercase, subsequent words are capitalized.
+
+<SignatureBlock>toCamelCase(): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/toCamelCase.md -->
+
+---
+
+#### `toSnakeCase()`
+
+Converts the string to snake_case (lowercase words joined by underscores).
+
+<SignatureBlock>toSnakeCase(): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/toSnakeCase.md -->
+
 ### Trimming
+
+---
 
 #### `trim()`
 
@@ -101,6 +171,8 @@ Removes whitespace from both ends of the string.
 
 <!-- @include: ../.fragments/language/strings/methods/trim.md -->
 
+---
+
 #### `trimStart()`
 
 Removes whitespace from the start of the string.
@@ -108,6 +180,8 @@ Removes whitespace from the start of the string.
 <SignatureBlock>trimStart(): string</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/trimStart.md -->
+
+---
 
 #### `trimEnd()`
 
@@ -119,6 +193,8 @@ Removes whitespace from the end of the string.
 
 ### Searching
 
+---
+
 #### `includes()`
 
 Checks if the string contains a substring.
@@ -126,6 +202,8 @@ Checks if the string contains a substring.
 <SignatureBlock>includes(search: string): boolean</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/includes.md -->
+
+---
 
 #### `startsWith()`
 
@@ -135,6 +213,8 @@ Checks if the string starts with a substring.
 
 <!-- @include: ../.fragments/language/strings/methods/startsWith.md -->
 
+---
+
 #### `endsWith()`
 
 Checks if the string ends with a substring.
@@ -142,6 +222,8 @@ Checks if the string ends with a substring.
 <SignatureBlock>endsWith(search: string): boolean</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/endsWith.md -->
+
+---
 
 #### `indexOf()`
 
@@ -151,6 +233,8 @@ Returns the index of the first occurrence of a substring, or `-1`.
 
 <!-- @include: ../.fragments/language/strings/methods/indexOf.md -->
 
+---
+
 #### `lastIndexOf()`
 
 Returns the index of the last occurrence of a substring, or `-1`.
@@ -158,6 +242,8 @@ Returns the index of the last occurrence of a substring, or `-1`.
 <SignatureBlock>lastIndexOf(search: string, start?: i64): i64</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/lastIndexOf.md -->
+
+---
 
 #### `search()`
 
@@ -169,6 +255,8 @@ Searches for a pattern using a regular expression and returns the index of the m
 
 ### Slicing and extracting
 
+---
+
 #### `slice()`
 
 Extracts a section of the string and returns it as a new string.
@@ -176,6 +264,8 @@ Extracts a section of the string and returns it as a new string.
 <SignatureBlock>slice(start?: i64, end?: i64): string</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/slice.md -->
+
+---
 
 #### `substring()`
 
@@ -185,6 +275,8 @@ Returns a substring starting at a given index.
 
 <!-- @include: ../.fragments/language/strings/methods/substring.md -->
 
+---
+
 #### `charAt()`
 
 Returns the character at a specified index.
@@ -192,6 +284,8 @@ Returns the character at a specified index.
 <SignatureBlock>charAt(index: i64): string</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/charAt.md -->
+
+---
 
 #### `charCodeAt()`
 
@@ -201,7 +295,29 @@ Returns the Unicode code point of the character at a specified index.
 
 <!-- @include: ../.fragments/language/strings/methods/charCodeAt.md -->
 
+---
+
+#### `truncate()`
+
+Truncates the string to a maximum number of code points.
+
+<SignatureBlock>truncate(maxLength: i64): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/truncate.md -->
+
+---
+
+#### `truncateEllipsis()`
+
+Truncates the string to a maximum number of code points and appends `...` when the text overflows.
+
+<SignatureBlock>truncateEllipsis(maxLength: i64): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/truncateEllipsis.md -->
+
 ### Transforming
+
+---
 
 #### `replace()`
 
@@ -211,6 +327,8 @@ Replaces a substring or pattern with a replacement string.
 
 <!-- @include: ../.fragments/language/strings/methods/replace.md -->
 
+---
+
 #### `repeat()`
 
 Returns a new string with the original repeated a given number of times.
@@ -218,6 +336,8 @@ Returns a new string with the original repeated a given number of times.
 <SignatureBlock>repeat(count: i64): string</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/repeat.md -->
+
+---
 
 #### `padStart()`
 
@@ -227,6 +347,8 @@ Pads the start of the string with a filler string to reach a target length.
 
 <!-- @include: ../.fragments/language/strings/methods/padStart.md -->
 
+---
+
 #### `padEnd()`
 
 Pads the end of the string with a filler string to reach a target length.
@@ -234,6 +356,8 @@ Pads the end of the string with a filler string to reach a target length.
 <SignatureBlock>padEnd(targetLength: i64, fill?: string): string</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/padEnd.md -->
+
+---
 
 #### `concat()`
 
@@ -243,9 +367,11 @@ Keeping a `string` beyond the value it was read from, pushing it into an array, 
 
 A chain of `+` costs one allocation, not one per operator: `a + b + c + d` measures every operand first, each `string` carries its own length, so measuring reads nothing, and then fills a single buffer.
 
-<SignatureBlock>@concat(...strings: string[]): string</SignatureBlock>
+<SignatureBlock>concat(...strings: string[]): string</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/concat.md -->
+
+---
 
 #### `split()`
 
@@ -255,7 +381,51 @@ Splits the string into an array of substrings using a separator.
 
 <!-- @include: ../.fragments/language/strings/methods/split.md -->
 
+### HTML and encoding
+
+---
+
+#### `stripHtml()`
+
+Removes all HTML tags from the string, leaving only the text content. Decodes common HTML entities (`&lt;`, `&gt;`, `&amp;`, `&quot;`, `&#39;`).
+
+<SignatureBlock>stripHtml(): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/stripHtml.md -->
+
+---
+
+#### `escapeHtml()`
+
+Escapes special characters into HTML entities (`&` `<` `>` `"` `'`), preventing XSS injection.
+
+<SignatureBlock>escapeHtml(): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/escapeHtml.md -->
+
+---
+
+#### `urlEncode()`
+
+Percent-encodes the string for use as a URL query parameter. Encodes all characters except unreserved characters (letters, digits, `-`, `_`, `.`, `~`).
+
+<SignatureBlock>urlEncode(): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/urlEncode.md -->
+
+---
+
+#### `urlDecode()`
+
+Decodes a percent-encoded string back to its original form.
+
+<SignatureBlock>urlDecode(): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/urlDecode.md -->
+
 ### Pattern matching
+
+---
 
 #### `match()`
 
@@ -264,6 +434,8 @@ Matches the string against a regular expression and returns captured groups.
 <SignatureBlock>match(pattern: Regex): string[]?</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/match.md -->
+
+---
 
 #### `matchAll()`
 
@@ -275,6 +447,8 @@ Finds all matches of a regular expression in the string.
 
 ### Iteration
 
+---
+
 #### `chars()`
 
 Iterates over the characters of the string.
@@ -282,6 +456,8 @@ Iterates over the characters of the string.
 <SignatureBlock>chars(): char[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/chars.md -->
+
+---
 
 #### `graphemes()`
 

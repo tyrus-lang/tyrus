@@ -4,6 +4,7 @@ const lang: string = code.slice(6); // "lang"
 const sub: string = code.slice(0, 5); // "tyrus"
 ```
 
+::: danger error
 ```tyrus
 const code: string = "tyrus-lang";
 const result: string = code.slice("6"); // [!code error]
@@ -18,3 +19,4 @@ error[E0308]: mismatched types
    |
 help: pass a numeric index
 ```
+:::

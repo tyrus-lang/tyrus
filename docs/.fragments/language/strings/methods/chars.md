@@ -5,6 +5,7 @@ for (const letter of emoji.chars()) {
 }
 ```
 
+::: danger error
 ```tyrus
 const value: i32 = 42;
 for (const letter of value.chars()) { // [!code error]
@@ -20,3 +21,4 @@ error[E0308]: mismatched types
    |
 help: call `.toString()` first to convert `i32` to `string`
 ```
+:::

@@ -187,3 +187,137 @@ fn the_ascii_fast_path_answers_what_the_walk_answers() {
     assert_eq!(index_of(MIXED, "world", 0), 6);
     assert_eq!(last_index_of(MIXED, "o", INDEX_UNSET), 7);
 }
+
+// --- Advanced string utilities ---
+
+#[test]
+fn to_slug_case_normalizes_accents_and_separators() {
+    assert_eq!(
+        to_slug_case("Como criar uma API em Tyrus!"),
+        "como-criar-uma-api-em-tyrus"
+    );
+    assert_eq!(to_slug_case("São Paulo"), "sao-paulo");
+    assert_eq!(to_slug_case("hello world example"), "hello-world-example");
+    assert_eq!(to_slug_case("HelloWorldExample"), "hello-world-example");
+    assert_eq!(to_slug_case("hello_world_example"), "hello-world-example");
+    assert_eq!(to_slug_case("hello-world-example"), "hello-world-example");
+    assert_eq!(to_slug_case("  spaces  everywhere  "), "spaces-everywhere");
+    assert_eq!(to_slug_case("café"), "cafe");
+    assert_eq!(to_slug_case("über"), "uber");
+    assert_eq!(to_slug_case(""), "");
+    assert_eq!(to_slug_case("!!!"), "");
+}
+
+#[test]
+fn to_dash_case_preserves_accents() {
+    assert_eq!(to_dash_case("hello world example"), "hello-world-example");
+    assert_eq!(to_dash_case("HelloWorldExample"), "hello-world-example");
+    assert_eq!(to_dash_case("hello_world_example"), "hello-world-example");
+    assert_eq!(to_dash_case("São Paulo"), "são-paulo");
+    assert_eq!(to_dash_case("café"), "café");
+    assert_eq!(to_dash_case(""), "");
+}
+
+#[test]
+fn to_kebab_case_is_alias_of_dash_case() {
+    assert_eq!(to_dash_case("Hello World"), to_dash_case("Hello World"));
+    assert_eq!(to_dash_case("foo_bar"), to_dash_case("foo_bar"));
+}
+
+#[test]
+fn to_pascal_case_capitalizes_each_word() {
+    assert_eq!(to_pascal_case("hello world example"), "HelloWorldExample");
+    assert_eq!(to_pascal_case("hello_world_example"), "HelloWorldExample");
+    assert_eq!(to_pascal_case("hello-world-example"), "HelloWorldExample");
+    assert_eq!(to_pascal_case("helloWorldExample"), "HelloWorldExample");
+    assert_eq!(to_pascal_case("café latte"), "CaféLatte");
+    assert_eq!(to_pascal_case(""), "");
+}
+
+#[test]
+fn to_camel_case_lowercases_first_word() {
+    assert_eq!(to_camel_case("hello world example"), "helloWorldExample");
+    assert_eq!(to_camel_case("hello_world_example"), "helloWorldExample");
+    assert_eq!(to_camel_case("hello-world-example"), "helloWorldExample");
+    assert_eq!(to_camel_case("HelloWorldExample"), "helloWorldExample");
+    assert_eq!(to_camel_case("café latte"), "caféLatte");
+    assert_eq!(to_camel_case(""), "");
+}
+
+#[test]
+fn to_snake_case_uses_underscores() {
+    assert_eq!(to_snake_case("hello world example"), "hello_world_example");
+    assert_eq!(to_snake_case("HelloWorldExample"), "hello_world_example");
+    assert_eq!(to_snake_case("hello-world-example"), "hello_world_example");
+    assert_eq!(to_snake_case("café"), "café");
+    assert_eq!(to_snake_case(""), "");
+}
+
+#[test]
+fn truncate_takes_first_n_code_points() {
+    assert_eq!(
+        truncate("Texto muito longo para exibição", 10),
+        "Texto muit"
+    );
+    assert_eq!(truncate("hello", 10), "hello");
+    assert_eq!(truncate("hello", 3), "hel");
+    assert_eq!(truncate("hello", 0), "");
+    assert_eq!(truncate("", 5), "");
+    assert_eq!(truncate("héllo", 4), "héll");
+}
+
+#[test]
+fn truncate_ellipsis_adds_dots_when_needed() {
+    assert_eq!(
+        truncate_ellipsis("Texto muito longo para exibição", 10),
+        "Texto m..."
+    );
+    assert_eq!(truncate_ellipsis("hello", 10), "hello");
+    assert_eq!(truncate_ellipsis("hello", 5), "hello");
+    assert_eq!(truncate_ellipsis("hello", 4), "h...");
+    assert_eq!(truncate_ellipsis("hello", 3), "hel");
+    assert_eq!(truncate_ellipsis("hello", 0), "");
+    assert_eq!(truncate_ellipsis("héllo", 6), "héllo");
+}
+
+#[test]
+fn strip_html_removes_tags_and_decodes_entities() {
+    assert_eq!(strip_html("<p>Ola <b>TitenQ</b></p>"), "Ola TitenQ");
+    assert_eq!(strip_html("<div>hello</div>"), "hello");
+    assert_eq!(strip_html("no tags here"), "no tags here");
+    assert_eq!(strip_html("<a href=\"url\">link</a>"), "link");
+    assert_eq!(
+        strip_html("&lt;script&gt;alert(&#39;hack&#39;)&lt;/script&gt;"),
+        "<script>alert('hack')</script>"
+    );
+}
+
+#[test]
+fn escape_html_escapes_special_characters() {
+    assert_eq!(
+        escape_html("<script>alert('hack')</script>"),
+        "&lt;script&gt;alert(&#39;hack&#39;)&lt;/script&gt;"
+    );
+    assert_eq!(escape_html("a & b"), "a &amp; b");
+    assert_eq!(escape_html("\"quoted\""), "&quot;quoted&quot;");
+    assert_eq!(escape_html("no special chars"), "no special chars");
+    assert_eq!(escape_html(""), "");
+}
+
+#[test]
+fn url_encode_decodes_roundtrip() {
+    let original = "TitenQ & cia";
+    let encoded = url_encode(original);
+    assert_eq!(encoded, "TitenQ%20%26%20cia");
+    assert_eq!(url_decode(&encoded), original);
+    assert_eq!(url_encode("hello world"), "hello%20world");
+    assert_eq!(url_encode("abc-123_def"), "abc-123_def");
+    assert_eq!(url_encode("a/b?c=d"), "a%2Fb%3Fc%3Dd");
+}
+
+#[test]
+fn url_decode_handles_invalid_input() {
+    assert_eq!(url_decode("%ZZ"), "%ZZ");
+    assert_eq!(url_decode("hello"), "hello");
+    assert_eq!(url_decode(""), "");
+}

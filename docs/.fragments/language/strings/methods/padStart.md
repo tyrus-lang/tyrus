@@ -3,6 +3,7 @@ const id: string = "42";
 const padded: string = id.padStart(5, "0"); // "00042"
 ```
 
+::: danger error
 ```tyrus
 const id: string = "42";
 const padded: string = id.padStart("5"); // [!code error]
@@ -17,3 +18,4 @@ error[E0308]: mismatched types
    |
 help: pass a numeric target length
 ```
+:::

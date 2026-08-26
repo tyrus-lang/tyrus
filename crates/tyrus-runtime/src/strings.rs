@@ -978,6 +978,99 @@ pub unsafe extern "C" fn tyrus_string_split(
     }
 }
 
+// --- Advanced string utilities ---
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_to_slug_case(s: TyrusString) -> TyrusString {
+    let Ok(text) = text(&s) else {
+        return TyrusString::null();
+    };
+    alloc_string(&core::to_slug_case(text))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_to_dash_case(s: TyrusString) -> TyrusString {
+    let Ok(text) = text(&s) else {
+        return TyrusString::null();
+    };
+    alloc_string(&core::to_dash_case(text))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_to_pascal_case(s: TyrusString) -> TyrusString {
+    let Ok(text) = text(&s) else {
+        return TyrusString::null();
+    };
+    alloc_string(&core::to_pascal_case(text))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_to_camel_case(s: TyrusString) -> TyrusString {
+    let Ok(text) = text(&s) else {
+        return TyrusString::null();
+    };
+    alloc_string(&core::to_camel_case(text))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_to_snake_case(s: TyrusString) -> TyrusString {
+    let Ok(text) = text(&s) else {
+        return TyrusString::null();
+    };
+    alloc_string(&core::to_snake_case(text))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_truncate(s: TyrusString, max_length: i64) -> TyrusString {
+    let Ok(text) = text(&s) else {
+        return TyrusString::null();
+    };
+    alloc_string(&core::truncate(text, max_length))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_truncate_ellipsis(
+    s: TyrusString,
+    max_length: i64,
+) -> TyrusString {
+    let Ok(text) = text(&s) else {
+        return TyrusString::null();
+    };
+    alloc_string(&core::truncate_ellipsis(text, max_length))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_strip_html(s: TyrusString) -> TyrusString {
+    let Ok(text) = text(&s) else {
+        return TyrusString::null();
+    };
+    alloc_string(&core::strip_html(text))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_escape_html(s: TyrusString) -> TyrusString {
+    let Ok(text) = text(&s) else {
+        return TyrusString::null();
+    };
+    alloc_string(&core::escape_html(text))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_url_encode(s: TyrusString) -> TyrusString {
+    let Ok(text) = text(&s) else {
+        return TyrusString::null();
+    };
+    alloc_string(&core::url_encode(text))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_url_decode(s: TyrusString) -> TyrusString {
+    let Ok(text) = text(&s) else {
+        return TyrusString::null();
+    };
+    alloc_string(&core::url_decode(text))
+}
+
 /// The `char` methods. Each takes a code point and answers with Rust's Unicode
 /// tables, so `'ç'.toUpperCase()` and `'٣'.isDigit()` behave for every script,
 /// not just ASCII. An invalid code point cannot reach these: the compiler checks

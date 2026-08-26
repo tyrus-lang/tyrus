@@ -3,6 +3,7 @@ const email: string = "user@example.com";
 const atSign: i64 = email.search(/@/); // 4
 ```
 
+::: danger error
 ```tyrus
 const email: string = "user@example.com";
 const atSign: i64 = email.search("@"); // [!code error]
@@ -17,3 +18,4 @@ error[E0308]: mismatched types
    |
 help: use a `RegExp` literal (`/pattern/`) instead of a string
 ```
+:::

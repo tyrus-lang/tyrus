@@ -4,6 +4,7 @@ const position: i64 = text.indexOf("world"); // 6
 const missing: i64 = text.indexOf("rust"); // -1
 ```
 
+::: danger error
 ```tyrus
 const text: string = "hello world";
 const position: i64 = text.indexOf(["hello"]); // [!code error]
@@ -18,3 +19,4 @@ error[E0308]: mismatched types
    |
 help: pass a single string, not an array
 ```
+:::

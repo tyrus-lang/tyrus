@@ -10053,6 +10053,12 @@ impl TypeChecker {
                 // with one, the number of non-overlapping occurrences of
                 // `sub`.
                 "count" => (0, 1, Type::Usize),
+                // Advanced string utilities.
+                "toSlugCase" | "toDashCase" | "toKebabCase" | "toPascalCase" | "toCamelCase"
+                | "toSnakeCase" | "stripHtml" | "escapeHtml" | "urlEncode" | "urlDecode" => {
+                    (0, 0, Type::Str)
+                }
+                "truncate" | "truncateEllipsis" => (1, 1, Type::Str),
                 _ => {
                     self.error(
                         "E0599",
@@ -10083,6 +10089,8 @@ impl TypeChecker {
                     | "repeat"
                     | "padStart"
                     | "padEnd"
+                    | "truncate"
+                    | "truncateEllipsis"
             ) {
                 for (index, arg) in args.iter().enumerate() {
                     let actual = self.check_expr(arg);
@@ -10099,7 +10107,7 @@ impl TypeChecker {
                         "includes" | "startsWith" | "endsWith" => Some(Type::Str),
                         "split" => Some(Type::Str),
                         "replace" => Some(Type::Str),
-                        "repeat" => Some(Type::Usize),
+                        "repeat" | "truncate" | "truncateEllipsis" => Some(Type::Usize),
                         "padStart" | "padEnd" => {
                             if index == 0 {
                                 Some(Type::Usize)

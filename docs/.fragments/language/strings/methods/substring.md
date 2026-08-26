@@ -3,6 +3,7 @@ const version: string = "v0.1.0";
 const numeric: string = version.substring(1); // "0.1.0"
 ```
 
+::: danger error
 ```tyrus
 const version: string = "v0.1.0";
 const numeric: string = version.substring("1"); // [!code error]
@@ -17,3 +18,4 @@ error[E0308]: mismatched types
    |
 help: pass a numeric index
 ```
+:::

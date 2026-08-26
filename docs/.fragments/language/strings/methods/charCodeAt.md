@@ -3,6 +3,7 @@ const letter: string = "A";
 const code: u32 = letter.charCodeAt(0); // 65
 ```
 
+::: danger error
 ```tyrus
 const letter: string = "A";
 const code: u32 = letter.charCodeAt("0"); // [!code error]
@@ -17,3 +18,4 @@ error[E0308]: mismatched types
    |
 help: pass a numeric index
 ```
+:::
