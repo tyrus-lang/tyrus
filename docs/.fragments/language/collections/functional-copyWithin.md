@@ -5,6 +5,7 @@ data.copyWithin(0, 3);
 // [4, 5, 3, 4, 5]
 ```
 
+::: danger error
 ```tyrus
 let data: i32[] = [1, 2, 3, 4, 5];
 data.copyWithin("x", 3); // [!code error]
@@ -19,3 +20,4 @@ error[E0308]: mismatched types
    |
 help: pass an integer index to copyWithin
 ```
+:::

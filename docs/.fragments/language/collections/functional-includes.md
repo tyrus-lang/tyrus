@@ -4,6 +4,7 @@ const hasBanana: boolean = fruits.includes("banana");
 // true
 ```
 
+::: danger error
 ```tyrus
 const fruits: string[] = ["apple", "banana", "cherry"];
 const hasBanana: boolean = fruits.includes(42); // [!code error]
@@ -18,3 +19,4 @@ error[E0308]: mismatched types
    |
 help: pass a `string` value to includes
 ```
+:::

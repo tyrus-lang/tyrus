@@ -41,9 +41,6 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 ::: danger error
 <!-- @include: ../.fragments/language/collections/const-mutate-error.md -->
 :::
-::: danger error
-<!-- @include: ../.fragments/language/collections/error-code-frame.md -->
-:::
 
 ## Functional Methods
 
@@ -86,27 +83,41 @@ Splits the elements into two stable arrays according to a predicate. The first a
 
 <SignatureBlock>partition(predicate: (element: T) =&gt; boolean): [T[], T[]]</SignatureBlock>
 
+<SignatureBlock>partition(field: string): [T[], T[]]</SignatureBlock>
+
+<SignatureBlock>partition(field: string, ...values: string[]): [T[], T[]]</SignatureBlock>
+
 ```tyrus
 const values: i32[] = [1, 2, 3, 4];
-const partitioned: [i32[], i32[]] = values.partition(value % 2 === 0);
-console.log(partitioned[0]); // [2, 4]
-console.log(partitioned[1]); // [1, 3]
+const [evenValues, oddValues] = values.partition(value % 2 === 0);
+console.log(evenValues); // [2, 4]
+console.log(oddValues); // [1, 3]
 console.log(values); // [1, 2, 3, 4]
 ```
+
+Object arrays can use a boolean field name directly, or a string field followed by one or more matching values. Field names are checked against the element type at compile time.
+
+<!-- @include: ../.fragments/language/collections/functional-partition-properties.md -->
+
+An unknown field is rejected at compile time.
+
+::: danger error
+<!-- @include: ../.fragments/language/collections/functional-partition-error.md -->
+:::
 
 For more complex predicates, use an explicit arrow function. It can receive the element, its index, and the original array:
 
 ```tyrus
 const readings: i32[] = [1, 2, 3, 4, 5, 6, 7, 8];
-const selected: [i32[], i32[]] = readings.partition((reading, index) => {
+const [selected, remaining] = readings.partition((reading, index) => {
     return reading > 1 && index < 3;
 });
-console.log(selected[0]); // [2, 3]
-console.log(selected[1]); // [1, 4, 5, 6, 7, 8]
+console.log(selected); // [2, 3]
+console.log(remaining); // [1, 4, 5, 6, 7, 8]
 console.log(readings); // [1, 2, 3, 4, 5, 6, 7, 8]
 ```
 
-`partition()` evaluates the predicate once per element and preserves the original order inside both output arrays. As with `count()`, a plain expression with exactly one free identifier is treated as an implicit per-element predicate; an explicit arrow function remains available for more complex cases. For memory safety, `T` must be `Copy` or `string`; arbitrary owned structures are rejected until a general deep-clone operation is available.
+`partition()` evaluates the predicate once per element and preserves the original order inside both output arrays. As with `count()`, a plain expression with exactly one free identifier is treated as an implicit per-element predicate; an explicit arrow function remains available for more complex cases. For memory safety, `T` must be `Copy`, `string`, or an object whose fields are `Copy` or `string`.
 
 #### `reduce()`
 

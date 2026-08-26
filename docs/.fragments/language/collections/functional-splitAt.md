@@ -4,6 +4,7 @@ const parts: [string[], string[]] = letters.splitAt(2);
 // [["a", "b"], ["c", "d", "e"]]
 ```
 
+::: danger error
 ```tyrus
 const letters: string[] = ["a", "b"];
 const parts: [string[], string[]] = letters.splitAt(10); // [!code error]
@@ -18,3 +19,4 @@ error[E0401]: index out of bounds
    |
 help: use an index between 0 and the array length
 ```
+:::

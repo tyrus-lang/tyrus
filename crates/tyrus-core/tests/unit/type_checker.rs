@@ -43,6 +43,45 @@ fn accepts_well_typed_program() {
 }
 
 #[test]
+fn accepts_partition_by_boolean_and_string_object_fields() {
+    let source = r#"
+        interface Ticket { title: string; completed: boolean; category: string; }
+        const tickets: Ticket[] = [
+            { title: "Plan", completed: true, category: "work" },
+            { title: "Read", completed: false, category: "learning" }
+        ];
+        const [completed, pending] = tickets.partition("completed");
+        const [focused, deferred] = tickets.partition("category", "work", "learning");
+        console.log(completed[0].title, pending[0].title, focused.length, deferred.length);
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_partition_property_that_is_not_a_field() {
+    assert_error(
+        r#"
+            interface Ticket { completed: boolean; }
+            const tickets: Ticket[] = [{ completed: true }];
+            const result = tickets.partition("archived");
+        "#,
+        "E0609",
+    );
+}
+
+#[test]
+fn rejects_partition_boolean_form_for_non_boolean_field() {
+    assert_error(
+        r#"
+            interface Ticket { category: string; }
+            const tickets: Ticket[] = [{ category: "work" }];
+            const result = tickets.partition("category");
+        "#,
+        "E0277",
+    );
+}
+
+#[test]
 fn infers_generic_arguments_nested_inside_promise() {
     let source = r#"
         function cancel<T>(promise: Promise<T>, reason: string): boolean {

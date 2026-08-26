@@ -6,6 +6,7 @@ console.log(numbers.count(value % 2 === 0)); // 3
 console.log(numbers.count(value > 3));       // 3
 ```
 
+::: danger error
 ```tyrus
 const numbers: i32[] = [1, 2, 3, 4, 5, 6];
 const total: i64 = numbers.count(value => value.toString()); // [!code error]
@@ -20,3 +21,4 @@ error[E0308]: mismatched types
    |
 help: the count predicate must return a `boolean`
 ```
+:::

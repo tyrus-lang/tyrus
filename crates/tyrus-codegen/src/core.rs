@@ -744,6 +744,42 @@ impl<'ctx> Codegen<'ctx> {
             }
             return;
         }
+        if let Type::Array(element) = transparent_codegen_type(ty) {
+            if !element.is_copy() {
+                let slot = self
+                    .entry_alloca(self.llvm_type(ty), "native.cleanup.owned.array")
+                    .expect("owned arrays are released inside a function");
+                self.builder.build_store(slot, value).unwrap();
+                let drop_element = self
+                    .emit_async_array_element_drop(element)
+                    .expect("supported owned array elements have drop glue");
+                let element_size = self
+                    .llvm_type(element)
+                    .size_of()
+                    .expect("owned array elements are sized");
+                let drop_contents = self.declare_libc_fn(
+                    "tyrus_array_drop_owned_contents",
+                    &[
+                        pointer.into(),
+                        self.context.i64_type().into(),
+                        pointer.into(),
+                    ],
+                    None,
+                );
+                self.builder
+                    .build_call(
+                        drop_contents,
+                        &[
+                            slot.into(),
+                            element_size.into(),
+                            drop_element.as_global_value().as_pointer_value().into(),
+                        ],
+                        "native.cleanup.owned.array",
+                    )
+                    .unwrap();
+                return;
+            }
+        }
         let allocation = match transparent_codegen_type(ty) {
             // `Type::Regex` is represented identically to `Type::Str` — its
             // own formatted `/pattern/flags` string — so a `Regex` binding

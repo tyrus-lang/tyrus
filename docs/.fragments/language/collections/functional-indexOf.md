@@ -4,6 +4,7 @@ const first: i64 = digits.indexOf(2);
 // 1
 ```
 
+::: danger error
 ```tyrus
 const digits: i32[] = [1, 2, 3, 2, 1];
 const first: i64 = digits.indexOf("2"); // [!code error]
@@ -18,3 +19,4 @@ error[E0308]: mismatched types
    |
 help: pass an `i32` value to indexOf
 ```
+:::

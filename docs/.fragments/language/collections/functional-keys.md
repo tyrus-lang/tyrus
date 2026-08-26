@@ -5,6 +5,7 @@ for (const index of items.keys()) {
 }
 ```
 
+::: danger error
 ```tyrus
 const items: string[] = ["x", "y", "z"];
 const keys: i64[] = items.keys(); // [!code error]
@@ -19,3 +20,4 @@ error[E0308]: mismatched types
    |
 help: use `for...of` to iterate over keys
 ```
+:::

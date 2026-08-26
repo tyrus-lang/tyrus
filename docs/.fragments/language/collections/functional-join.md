@@ -4,6 +4,7 @@ const sentence: string = parts.join(" ");
 // "tyrus is native"
 ```
 
+::: danger error
 ```tyrus
 const numbers: i32[] = [1, 2, 3];
 const text: string = numbers.join(", "); // [!code error]
@@ -18,3 +19,4 @@ error[E0308]: mismatched types
    |
 help: use `.map(n => n.toString()).join(...)` to convert each element to string first
 ```
+:::

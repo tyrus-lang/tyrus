@@ -4,6 +4,7 @@ const middle: string[] = letters.slice(1, 4);
 // ["b", "c", "d"]
 ```
 
+::: danger error
 ```tyrus
 const letters: string[] = ["a", "b", "c", "d", "e"];
 const middle: i32[] = letters.slice(1, 4); // [!code error]
@@ -18,3 +19,4 @@ error[E0308]: mismatched types
    |
 help: change the annotation to `string[]`
 ```
+:::

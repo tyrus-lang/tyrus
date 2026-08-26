@@ -408,6 +408,35 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             return Ok(());
         }
+        let value = if !self.resolve_type(element_type).is_copy() {
+            let source = self.entry_alloca(
+                self.llvm_type(element_type),
+                "functional_array_owned_source",
+            )?;
+            let cloned =
+                self.entry_alloca(self.llvm_type(element_type), "functional_array_owned_clone")?;
+            self.builder.build_store(source, value).unwrap();
+            self.builder
+                .build_store(cloned, self.llvm_type(element_type).const_zero())
+                .unwrap();
+            let clone_element = self.emit_array_element_clone(element_type)?;
+            self.builder
+                .build_call(
+                    clone_element,
+                    &[cloned.into(), source.into()],
+                    "functional_array_clone_element",
+                )
+                .unwrap();
+            self.builder
+                .build_load(
+                    self.llvm_type(element_type),
+                    cloned,
+                    "functional_array_cloned_element",
+                )
+                .map_err(|error| error.to_string())?
+        } else {
+            value
+        };
         // Every functional method calls this from inside its own loop, and an
         // `alloca` there runs once per element: the stack grew with the input
         // and a long enough array overflowed it. The scratch slot is only alive
@@ -632,28 +661,80 @@ impl<'ctx> Codegen<'ctx> {
         view: &ArrayView<'ctx>,
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        let field = matches!(
+            args.first().map(|argument| argument.kind()),
+            Some(ExprKind::StrLit(_))
+        )
+        .then(|| self.array_hash_field(view, args, "partition"))
+        .transpose()?;
+        let match_values = field
+            .as_ref()
+            .filter(|_| args.len() > 1)
+            .map(|(_, field_type)| {
+                args[1..]
+                    .iter()
+                    .map(|value| self.emit_expr_as(value, field_type))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()?
+            .unwrap_or_default();
         let available = [
             view.element_type.clone(),
             Type::Usize,
             view.array_type.clone(),
         ];
-        let predicate = self
-            .count_free_variable(&args[0])
-            .map(|name| implicit_count_condition(&name, args[0].clone()))
-            .unwrap_or_else(|| args[0].clone());
-        let (callback, callback_params) =
-            self.emit_callback(&predicate, &available, &Type::Bool)?;
+        let callback = field
+            .is_none()
+            .then(|| {
+                let predicate = self
+                    .count_free_variable(&args[0])
+                    .map(|name| implicit_count_condition(&name, args[0].clone()))
+                    .unwrap_or_else(|| args[0].clone());
+                self.emit_callback(&predicate, &available, &Type::Bool)
+            })
+            .transpose()?;
         let (accepted, accepted_type) = self.empty_array_slot(&view.element_type, "partition_true");
         let (rejected, rejected_type) =
             self.empty_array_slot(&view.element_type, "partition_false");
         self.emit_forward_loop(view.length, "array.partition", |this, index| {
             let element = this.load_array_element(view, index);
-            let arguments =
-                this.callback_arguments(callback_params.len(), element, index, view.value);
-            let keep = this
-                .emit_closure_call(callback, &callback_params, &Type::Bool, &arguments)?
-                .unwrap()
-                .into_int_value();
+            let keep = if let Some((field_index, _)) = &field {
+                let field_value = this
+                    .builder
+                    .build_extract_value(
+                        element.into_struct_value(),
+                        *field_index as u32,
+                        "partition_field",
+                    )
+                    .map_err(|error| error.to_string())?;
+                if match_values.is_empty() {
+                    field_value.into_int_value()
+                } else {
+                    let mut matches = this.context.bool_type().const_zero();
+                    for (offset, expected) in match_values.iter().enumerate() {
+                        let equal = this
+                            .emit_value_equality(
+                                field_value,
+                                *expected,
+                                &args[0],
+                                &args[offset + 1],
+                            )?
+                            .into_int_value();
+                        matches = this
+                            .builder
+                            .build_or(matches, equal, "partition_match")
+                            .unwrap();
+                    }
+                    matches
+                }
+            } else {
+                let (callback, callback_params) = callback.as_ref().unwrap();
+                let arguments =
+                    this.callback_arguments(callback_params.len(), element, index, view.value);
+                this.emit_closure_call(*callback, callback_params, &Type::Bool, &arguments)?
+                    .unwrap()
+                    .into_int_value()
+            };
             let function = this
                 .builder
                 .get_insert_block()
@@ -681,7 +762,9 @@ impl<'ctx> Codegen<'ctx> {
             this.builder.position_at_end(resume);
             Ok(())
         })?;
-        self.release_synchronous_closure(callback, false)?;
+        if let Some((callback, _)) = callback {
+            self.release_synchronous_closure(callback, false)?;
+        }
         let accepted_value = self
             .builder
             .build_load(accepted_type, accepted, "partition_true_result")

@@ -5,6 +5,7 @@ buffer.fill(7);
 // [7, 7, 7, 7, 7]
 ```
 
+::: danger error
 ```tyrus
 let buffer: i32[] = [0, 0, 0, 0, 0];
 buffer.fill("x"); // [!code error]
@@ -19,3 +20,4 @@ error[E0308]: mismatched types
    |
 help: pass an `i32` value to fill
 ```
+:::

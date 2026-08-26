@@ -41,9 +41,6 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 ::: danger error
 <!-- @include: ../../.fragments/language/collections/const-mutate-error.md -->
 :::
-::: danger error
-<!-- @include: ../../.fragments/language/collections/error-code-frame.md -->
-:::
 
 ## Métodos Funcionales
 
@@ -86,27 +83,41 @@ Separa los elementos en dos arrays estables según un predicado. El primer array
 
 <SignatureBlock>partition(predicate: (element: T) =&gt; boolean): [T[], T[]]</SignatureBlock>
 
+<SignatureBlock>partition(field: string): [T[], T[]]</SignatureBlock>
+
+<SignatureBlock>partition(field: string, ...values: string[]): [T[], T[]]</SignatureBlock>
+
 ```tyrus
 const values: i32[] = [1, 2, 3, 4];
-const partitioned: [i32[], i32[]] = values.partition(value % 2 === 0);
-console.log(partitioned[0]); // [2, 4]
-console.log(partitioned[1]); // [1, 3]
+const [evenValues, oddValues] = values.partition(value % 2 === 0);
+console.log(evenValues); // [2, 4]
+console.log(oddValues); // [1, 3]
 console.log(values); // [1, 2, 3, 4]
 ```
+
+Los arrays de objetos pueden usar directamente el nombre de un campo booleano, o un campo string seguido de uno o más valores coincidentes. Los nombres de los campos se verifican contra el tipo del elemento en tiempo de compilación.
+
+<!-- @include: ../../.fragments/language/collections/functional-partition-properties.md -->
+
+Un campo desconocido se rechaza en tiempo de compilación.
+
+::: danger error
+<!-- @include: ../../.fragments/language/collections/functional-partition-error.md -->
+:::
 
 Para predicados más complejos, usa una arrow function explícita. Puede recibir el elemento, su índice y el array original:
 
 ```tyrus
 const readings: i32[] = [1, 2, 3, 4, 5, 6, 7, 8];
-const selected: [i32[], i32[]] = readings.partition((reading, index) => {
+const [selected, remaining] = readings.partition((reading, index) => {
     return reading > 1 && index < 3;
 });
-console.log(selected[0]); // [2, 3]
-console.log(selected[1]); // [1, 4, 5, 6, 7, 8]
+console.log(selected); // [2, 3]
+console.log(remaining); // [1, 4, 5, 6, 7, 8]
 console.log(readings); // [1, 2, 3, 4, 5, 6, 7, 8]
 ```
 
-`partition()` evalúa el predicado una vez por elemento y conserva el orden original dentro de los dos arrays de salida. Al igual que `count()`, una expresión común con exactamente un identificador libre se trata como predicado implícito por elemento; una arrow function explícita sigue disponible para casos más complejos. Por seguridad de memoria, `T` debe ser `Copy` o `string`; las estructuras propietarias arbitrarias se rechazan hasta que exista una operación general de clonación profunda.
+`partition()` evalúa el predicado una vez por elemento y conserva el orden original dentro de los dos arrays de salida. Al igual que `count()`, una expresión común con exactamente un identificador libre se trata como predicado implícito por elemento; una arrow function explícita sigue disponible para casos más complejos. Por seguridad de memoria, `T` debe ser `Copy`, `string` o un objeto cuyos campos son `Copy` o `string`.
 
 #### `reduce()`
 

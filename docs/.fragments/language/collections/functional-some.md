@@ -4,6 +4,7 @@ const hasMinor: boolean = ages.some(age => age < 18);
 // true
 ```
 
+::: danger error
 ```tyrus
 const ages: i32[] = [15, 22, 17, 30];
 const hasMinor: boolean = ages.some(age => age * 2); // [!code error]
@@ -18,3 +19,4 @@ error[E0308]: mismatched types
    |
 help: the some predicate must return a `boolean`
 ```
+:::

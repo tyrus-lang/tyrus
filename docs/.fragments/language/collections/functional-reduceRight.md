@@ -6,6 +6,7 @@ const reversed: string = letters.reduceRight(
 // "dcba"
 ```
 
+::: danger error
 ```tyrus
 const letters: string[] = ["a", "b", "c", "d"];
 const reversed: i64 = letters.reduceRight((acc, letter) => acc + letter, ""); // [!code error]
@@ -20,3 +21,4 @@ error[E0308]: mismatched types
    |
 help: the accumulator type matches the initial value type; change the annotation to `string`
 ```
+:::

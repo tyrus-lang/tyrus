@@ -4,6 +4,7 @@ stack.reverse();
 // [3, 2, 1]
 ```
 
+::: danger error
 ```tyrus
 const stack: i32[] = [1, 2, 3];
 stack.reverse(); // [!code error]
@@ -18,3 +19,4 @@ error[E0502]: cannot mutate const array
    |
 help: declare with `let` to allow in-place mutation
 ```
+:::

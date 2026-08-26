@@ -12573,7 +12573,7 @@ impl<'ctx> Codegen<'ctx> {
     /// a string comparison and a `null` check apart from a plain pointer
     /// compare -- the same distinction `emit_binop`'s own `Eq` arm always
     /// made before this was factored out.
-    fn emit_value_equality(
+    pub(super) fn emit_value_equality(
         &mut self,
         lv: BasicValueEnum<'ctx>,
         rv: BasicValueEnum<'ctx>,

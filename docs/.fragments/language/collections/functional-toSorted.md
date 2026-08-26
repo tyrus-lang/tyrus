@@ -5,6 +5,7 @@ const sorted: i32[] = original.toSorted((left, right) => left - right);
 // original is unchanged
 ```
 
+::: danger error
 ```tyrus
 const original: i32[] = [42, 8, 15, 23, 4];
 const sorted: i32[] = original.toSorted((left, right) => left > right); // [!code error]
@@ -19,3 +20,4 @@ error[E0308]: mismatched types
    |
 help: the comparison function must return an `i32` (negative, zero, or positive)
 ```
+:::

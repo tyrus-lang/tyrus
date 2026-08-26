@@ -5,6 +5,7 @@ const updated: string[] = colors.with(1, "yellow");
 // colors is unchanged
 ```
 
+::: danger error
 ```tyrus
 const colors: string[] = ["red", "green", "blue"];
 const updated: string[] = colors.with(10, "yellow"); // [!code error]
@@ -19,3 +20,4 @@ error[E0401]: index out of bounds
    |
 help: use a valid index within the array range
 ```
+:::

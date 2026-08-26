@@ -6,6 +6,7 @@ colors.forEach(color => console.log(color));
 // blue
 ```
 
+::: danger error
 ```tyrus
 const colors: string[] = ["red", "green", "blue"];
 colors.forEach((color: i32) => console.log(color)); // [!code error]
@@ -22,3 +23,4 @@ error[E0308]: mismatched types
    |
 help: match the callback parameter type to the array element type
 ```
+:::

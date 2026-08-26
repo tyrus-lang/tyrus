@@ -5,6 +5,7 @@ for (const value of items.values()) {
 }
 ```
 
+::: danger error
 ```tyrus
 const items: i32[] = [10, 20, 30];
 const vals: i32[] = items.values(); // [!code error]
@@ -19,3 +20,4 @@ error[E0308]: mismatched types
    |
 help: use `for...of` to iterate over values
 ```
+:::

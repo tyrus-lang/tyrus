@@ -5,6 +5,7 @@ const reversed: string[] = days.toReversed();
 // days is unchanged
 ```
 
+::: danger error
 ```tyrus
 const days: string[] = ["Mon", "Tue", "Wed"];
 const reversed: i32[] = days.toReversed(); // [!code error]
@@ -19,3 +20,4 @@ error[E0308]: mismatched types
    |
 help: change the annotation to `string[]`
 ```
+:::

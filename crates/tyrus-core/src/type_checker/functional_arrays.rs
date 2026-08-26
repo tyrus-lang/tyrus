@@ -193,25 +193,53 @@ impl TypeChecker {
                 ValueType::Known(array)
             }
             "partition" => {
-                self.require_method_arity(method, args, 1, 1);
-                if let Some(callback) = args.first() {
-                    let implicit_callback = self
-                        .implicit_array_predicate(callback)
-                        .unwrap_or_else(|| callback.clone());
-                    self.check_array_callback(
-                        &implicit_callback,
-                        &callback_parameters,
-                        &Type::Bool,
-                        method,
-                    );
+                if matches!(
+                    args.first().map(|argument| argument.kind()),
+                    Some(ExprKind::StrLit(_))
+                ) {
+                    self.require_method_arity(method, args, 1, usize::MAX);
+                    let Some(field_type) = self.check_array_partition_field(element, method, args)
+                    else {
+                        return ValueType::Known(Type::Tuple(vec![array.clone(), array]));
+                    };
+                    if args.len() == 1 {
+                        if !matches!(transparent_type(&field_type), Type::Bool) {
+                            self.error(
+                                "E0277",
+                                format!("`partition` field must be `boolean` when no match values are provided, found `{field_type}`"),
+                                Some(method),
+                            );
+                        }
+                    } else {
+                        if !matches!(transparent_type(&field_type), Type::Str) {
+                            self.error(
+                                "E0277",
+                                format!("`partition` field `{}` must be `string` when match values are provided, found `{field_type}`", match args[0].kind() { ExprKind::StrLit(key) => key, _ => unreachable!() }),
+                                Some(method),
+                            );
+                        }
+                        for value in &args[1..] {
+                            self.check_expr_as(value, &field_type);
+                        }
+                    }
+                } else {
+                    self.require_method_arity(method, args, 1, 1);
+                    if let Some(callback) = args.first() {
+                        let implicit_callback = self
+                            .implicit_array_predicate(callback)
+                            .unwrap_or_else(|| callback.clone());
+                        self.check_array_callback(
+                            &implicit_callback,
+                            &callback_parameters,
+                            &Type::Bool,
+                            method,
+                        );
+                    }
                 }
-                let resolved_element = self.resolve_type_annotation(element);
-                if !resolved_element.is_copy()
-                    && !matches!(transparent_type(&resolved_element), Type::Str)
-                {
+                if !self.partition_element_is_cloneable(element) {
                     self.error(
                         "E0277",
-                        "`partition` currently requires Copy elements or `string` so both output arrays can own their values safely".to_string(),
+                        "`partition` requires Copy elements, `string`, or object elements whose fields are Copy or `string` so both output arrays can own their values safely".to_string(),
                         Some(method),
                     );
                 }
@@ -519,6 +547,57 @@ impl TypeChecker {
 }
 
 impl TypeChecker {
+    fn partition_element_is_cloneable(&mut self, element: &Type) -> bool {
+        let resolved = self.resolve_type_annotation(element);
+        if resolved.is_copy() || matches!(transparent_type(&resolved), Type::Str) {
+            return true;
+        }
+        let fields = match transparent_type(&resolved) {
+            Type::Named(name) => self.interfaces.get(name).cloned(),
+            Type::Object(fields) => Some(fields.clone()),
+            _ => None,
+        };
+        fields.is_some_and(|fields| {
+            fields.iter().all(|field| {
+                let field_type = self.resolve_type_annotation(&field_value_type(field));
+                field_type.is_copy() || matches!(transparent_type(&field_type), Type::Str)
+            })
+        })
+    }
+
+    fn check_array_partition_field(
+        &mut self,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Type> {
+        let ExprKind::StrLit(key) = args.first()?.kind() else {
+            unreachable!()
+        };
+        let fields = match transparent_type(element) {
+            Type::Named(name) => self.interfaces.get(name).cloned(),
+            Type::Object(fields) => Some(fields.clone()),
+            _ => None,
+        };
+        let Some(fields) = fields else {
+            self.error(
+                "E0277",
+                format!("`{method}` requires object elements, found `{element}`"),
+                Some(method),
+            );
+            return None;
+        };
+        let Some(field) = fields.iter().find(|field| field.name == *key) else {
+            self.error(
+                "E0609",
+                format!("`{method}` key `{key}` is not a field of `{element}`"),
+                Some(method),
+            );
+            return None;
+        };
+        Some(self.resolve_type_annotation(&field_value_type(field)))
+    }
+
     fn check_array_hash_key(
         &mut self,
         element: &Type,

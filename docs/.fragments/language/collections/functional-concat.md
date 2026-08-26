@@ -5,6 +5,7 @@ const merged: i32[] = front.concat(back);
 // [1, 2, 3, 4]
 ```
 
+::: danger error
 ```tyrus
 const front: string[] = ["a", "b"];
 const merged: string[] = front.concat(42); // [!code error]
@@ -19,3 +20,4 @@ error[E0308]: mismatched types
    |
 help: pass a `string` or `string[]` to concat
 ```
+:::

@@ -7457,6 +7457,7 @@ fn emits_native_typescript_array_methods() {
 fn emits_contextual_synchronous_functional_array_methods() {
     let source = r#"
         interface Item { group: i32; value: i32; }
+        interface WorkItem { title: string; completed: boolean; category: string; }
         const main = (): void => {
             const values: i32[] = [1, 2, 3, 4];
             const partitioned: [i32[], i32[]] = values.partition(value % 2 === 0);
@@ -7466,6 +7467,13 @@ fn emits_contextual_synchronous_functional_array_methods() {
             const matrix: i32[][] = [[1, 2], [3, 4]];
             const transposed: i32[][] = matrix.transpose();
             const items: Item[] = [{ group: 1, value: 10 }, { group: 2, value: 20 }, { group: 1, value: 30 }];
+            const tasks: WorkItem[] = [
+                { title: "Plan", completed: true, category: "work" },
+                { title: "Read", completed: false, category: "learning" },
+                { title: "Review", completed: true, category: "work" }
+            ];
+            const [completed, pending] = tasks.partition("completed");
+            const [focused, deferred] = tasks.partition("category", "work", "learning");
             const uniqueByGroup: Item[] = items.uniqueBy("group");
             const grouped: Map<i32, Item[]> = items.groupBy("group");
             const uniqueByParityCallback: i32[] = values.uniqueBy(value => value % 2);
@@ -7503,6 +7511,10 @@ fn emits_contextual_synchronous_functional_array_methods() {
             console.log(products[0][1]);
             console.log(transposed[0][1]);
             console.log(uniqueByGroup[1].value);
+            console.log(completed[0].title);
+            console.log(pending[0].title);
+            console.log(focused[1].title);
+            console.log(deferred.length);
         };
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();

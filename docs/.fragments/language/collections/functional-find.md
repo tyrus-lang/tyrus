@@ -4,6 +4,7 @@ const match: string? = users.find(name => name.startsWith("G"));
 // "Grace"
 ```
 
+::: danger error
 ```tyrus
 const users: string[] = ["Ada", "Grace", "Linus", "Gordon", "Margaret"];
 const match: string = users.find(name => name.startsWith("G")); // [!code error]
@@ -18,3 +19,4 @@ error[E0308]: mismatched types
    |
 help: use `??` to provide a default or check for `undefined` before assignment
 ```
+:::

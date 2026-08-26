@@ -3,6 +3,7 @@ const colors: string[] = ["red", "green", "blue"];
 const last: string = colors.at(-1); // "blue"
 ```
 
+::: danger error
 ```tyrus
 const colors: string[] = ["red", "green", "blue"];
 const last: string = colors.at("x"); // [!code error]
@@ -17,3 +18,4 @@ error[E0308]: mismatched types
    |
 help: pass an integer index to at
 ```
+:::

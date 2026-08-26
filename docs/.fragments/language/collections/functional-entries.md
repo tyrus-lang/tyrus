@@ -9,6 +9,7 @@ for (const [index, fruit] of fruits.entries()) {
 }
 ```
 
+::: danger error
 ```tyrus
 const fruits: string[] = ["apple", "banana", "cherry"];
 const entries: [i64, string][] = fruits.entries(); // [!code error]
@@ -23,3 +24,4 @@ error[E0308]: mismatched types
    |
 help: use `for...of` to destructure entries
 ```
+:::

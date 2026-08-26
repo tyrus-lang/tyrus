@@ -4,6 +4,7 @@ const passing: i32[] = scores.filter(score => score >= 60);
 // [85, 91, 76]
 ```
 
+::: danger error
 ```tyrus
 const scores: i32[] = [85, 42, 91, 38, 76, 55];
 const result: i32[] = scores.filter(score => score * 2); // [!code error]
@@ -18,3 +19,4 @@ error[E0308]: mismatched types
    |
 help: the filter predicate must return a `boolean`
 ```
+:::

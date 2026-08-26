@@ -4,6 +4,7 @@ const last: string? = users.findLast(name => name.startsWith("G"));
 // "Gordon"
 ```
 
+::: danger error
 ```tyrus
 const users: string[] = ["Ada", "Grace", "Linus", "Gordon", "Margaret"];
 const last: string = users.findLast(name => name.startsWith("G")); // [!code error]
@@ -18,3 +19,4 @@ error[E0308]: mismatched types
    |
 help: use `??` to provide a default or check for `undefined` before assignment
 ```
+:::

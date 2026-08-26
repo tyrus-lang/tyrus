@@ -4,6 +4,7 @@ const words: string[] = sentences.flatMap(sentence => sentence.split(" "));
 // ["hello", "world", "goodbye", "moon"]
 ```
 
+::: danger error
 ```tyrus
 const sentences: string[] = ["hello world", "goodbye moon"];
 const words: string[] = sentences.flatMap(sentence => sentence); // [!code error]
@@ -18,3 +19,4 @@ error[E0308]: mismatched types
    |
 help: the flatMap callback must return an array
 ```
+:::
