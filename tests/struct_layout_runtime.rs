@@ -314,12 +314,12 @@ function main(): void {{
 
     let mut server = Command::new(root.join("target").join("struct-layout-http"))
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
     let body = request_body(port);
     let _ = server.kill();
-    let _ = server.wait();
+    let server_output = server.wait_with_output().unwrap();
     fs::remove_dir_all(root).unwrap();
 
     // The body carries each field's own value. The keys come out in
@@ -331,7 +331,8 @@ function main(): void {{
         Some(
             r#"{"amount":2.5,"count":77,"flag":true,"id":900000000001,"label":"edge","ok":false,"small":251}"#
         ),
-        "unexpected response body"
+        "unexpected response body\nstderr:\n{}",
+        String::from_utf8_lossy(&server_output.stderr)
     );
 }
 

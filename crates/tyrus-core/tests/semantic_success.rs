@@ -2790,6 +2790,18 @@ fn binds_algebraic_enum_tuple_and_struct_payloads() {
 }
 
 #[test]
+fn accepts_at_least_one_when_a_selected_field_is_present() {
+    assert_well_typed(
+        r#"
+            interface Form { name: string; email?: string; phone?: string; }
+            type ValidForm = AtLeastOne<Form, "email" | "phone">;
+            const byEmail: ValidForm = { name: "Ada", email: "ada@example.com" };
+            const byPhone: ValidForm = { name: "Grace", phone: "555-0100" };
+        "#,
+    );
+}
+
+#[test]
 fn rejects_algebraic_enum_with_explicit_repr() {
     assert_has_error(
         r#"

@@ -570,6 +570,14 @@ fn rejects_duplicate_enum_variant_with_a_precise_diagnostic() {
     assert_eq!(error.help, vec!["rename the duplicate variant `Ready`"]);
 }
 
+#[test]
+fn at_least_one_rejects_an_object_without_a_selected_field() {
+    let codes = error_codes(
+        "interface Form { name: string; email?: string; phone?: string; } type ValidForm = AtLeastOne<Form, \"email\" | \"phone\">; const invalid: ValidForm = { name: \"Ada\" };",
+    );
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}
+
 fn error_codes_with_env(env_source: &str, source: &str) -> Vec<&'static str> {
     let (vars, diagnostics) = tyrus_core::env::parse_env_source(env_source);
     assert!(

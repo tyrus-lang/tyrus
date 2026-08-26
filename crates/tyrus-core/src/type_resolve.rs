@@ -729,14 +729,14 @@ impl GenericDefs {
             .into_iter()
             .map(|field| Field {
                 optional: true,
-                ty: Self::deep_partial_type(field.ty, 5),
+                ty: self.deep_partial_type(field.ty, 5),
                 ..field
             })
             .collect();
         Type::Object(fields)
     }
 
-    fn deep_partial_type(ty: Type, depth: usize) -> Type {
+    fn deep_partial_type(&self, ty: Type, depth: usize) -> Type {
         if depth == 0 {
             return ty;
         }
@@ -746,13 +746,29 @@ impl GenericDefs {
                     .into_iter()
                     .map(|field| Field {
                         optional: true,
-                        ty: Self::deep_partial_type(field.ty, depth - 1),
+                        ty: self.deep_partial_type(field.ty, depth - 1),
                         ..field
                     })
                     .collect();
                 Type::Object(fields)
             }
-            Type::Named(_) => ty,
+            Type::Named(name) => {
+                let mut ignored = Vec::new();
+                self.interface_fields(&name, &mut ignored)
+                    .map(|fields| {
+                        Type::Object(
+                            fields
+                                .into_iter()
+                                .map(|field| Field {
+                                    optional: true,
+                                    ty: self.deep_partial_type(field.ty, depth - 1),
+                                    ..field
+                                })
+                                .collect(),
+                        )
+                    })
+                    .unwrap_or(Type::Named(name))
+            }
             other => other,
         }
     }
@@ -807,20 +823,42 @@ impl GenericDefs {
             });
             return Type::Unknown;
         };
-        let fields = fields
-            .into_iter()
-            .map(|field| {
-                if keys.contains(&field.name) {
-                    Field {
-                        optional: true,
-                        ..field
-                    }
-                } else {
-                    field
-                }
-            })
-            .collect();
-        Type::Object(fields)
+        let selected = fields
+            .iter()
+            .filter(|field| keys.contains(&field.name))
+            .map(|field| field.name.clone())
+            .collect::<Vec<_>>();
+        if selected.is_empty() {
+            diags.push(ResolveDiag {
+                code: "utility-unknown-key",
+                message: "`AtLeastOne` requires at least one key from the source type".to_string(),
+                subject: None,
+            });
+            return Type::Unknown;
+        }
+        Type::Union(
+            selected
+                .iter()
+                .map(|required| {
+                    Type::Object(
+                        fields
+                            .iter()
+                            .cloned()
+                            .map(|field| {
+                                if keys.contains(&field.name) {
+                                    Field {
+                                        optional: field.name != *required,
+                                        ..field
+                                    }
+                                } else {
+                                    field
+                                }
+                            })
+                            .collect(),
+                    )
+                })
+                .collect(),
+        )
     }
 
     /// `Record<K, T>` with literal keys becomes an object with those keys, each
@@ -2307,17 +2345,6 @@ mod tests {
         };
         let user = || Type::Named("User".into());
 
-        // Debug: check field types.
-        let fields = d.interface_fields("User", &mut Vec::new()).unwrap();
-        for f in &fields {
-            eprintln!(
-                "FIELD {} type={:?} ==Bool? {}",
-                f.name,
-                f.ty,
-                f.ty == Type::Bool
-            );
-        }
-
         // PickByType<User, string> -> only string fields.
         let Type::Object(fields) = resolve_ok(&d, &apply("PickByType", vec![user(), Type::Str]))
         else {
@@ -2425,6 +2452,30 @@ mod tests {
     }
 
     #[test]
+    fn deep_partial_expands_named_interface_fields() {
+        let (defs, _) = defs(
+            "interface Credentials { user: string; password: string; } interface Config { credentials: Credentials; }",
+        );
+        let Type::Object(fields) = resolve_ok(
+            &defs,
+            &Type::Apply {
+                name: "DeepPartial".into(),
+                args: vec![Type::Named("Config".into())],
+            },
+        ) else {
+            panic!()
+        };
+        let credentials = fields
+            .iter()
+            .find(|field| field.name == "credentials")
+            .unwrap();
+        let Type::Object(nested) = &credentials.ty else {
+            panic!("expected named interface to expand into a partial object")
+        };
+        assert!(nested.iter().all(|field| field.optional));
+    }
+
+    #[test]
     fn resolves_require() {
         let (defs, _) =
             defs("interface Client { id: i32; name: string; email?: string; phone?: string; }");
@@ -2458,18 +2509,33 @@ mod tests {
         let form = || Type::Named("Form".into());
         let lit = |s: &str| Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(s.into()))));
 
-        // AtLeastOne<Form, "email" | "phone"> -> email and phone become optional.
+        // AtLeastOne is a union: each member requires one selected field.
         let keys = Type::Union(vec![lit("email"), lit("phone")]);
-        let Type::Object(fields) = resolve_ok(&defs, &apply("AtLeastOne", vec![form(), keys]))
+        let Type::Union(variants) = resolve_ok(&defs, &apply("AtLeastOne", vec![form(), keys]))
         else {
             panic!()
         };
-        let email_field = fields.iter().find(|f| f.name == "email").unwrap();
-        assert!(email_field.optional);
-        let phone_field = fields.iter().find(|f| f.name == "phone").unwrap();
-        assert!(phone_field.optional);
-        // name remains non-optional.
-        let name_field = fields.iter().find(|f| f.name == "name").unwrap();
-        assert!(!name_field.optional);
+        assert_eq!(variants.len(), 2);
+        for variant in variants {
+            let Type::Object(fields) = variant else {
+                panic!()
+            };
+            assert!(
+                !fields
+                    .iter()
+                    .find(|field| field.name == "name")
+                    .unwrap()
+                    .optional
+            );
+            assert_eq!(
+                fields
+                    .iter()
+                    .filter(
+                        |field| matches!(field.name.as_str(), "email" | "phone") && !field.optional
+                    )
+                    .count(),
+                1
+            );
+        }
     }
 }
