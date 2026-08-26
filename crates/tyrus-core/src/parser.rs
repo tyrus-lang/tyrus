@@ -1741,8 +1741,22 @@ impl Parser {
             };
             self.expect(&Token::LBrace)?;
             let mut members = Vec::new();
+            let mut member_names = HashSet::new();
             while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                let member_span = self.failure_span();
                 let member_name = self.expect_binding_ident(BindingKind::Enum)?;
+                if !member_names.insert(member_name.clone()) {
+                    let message =
+                        format!("enum variant `{member_name}` is declared more than once");
+                    self.pending_error = Some(ParseError {
+                        message: message.clone(),
+                        code: Some("E0428"),
+                        span: member_span,
+                        help: vec![format!("rename the duplicate variant `{member_name}`")],
+                        at_end_of_input: false,
+                    });
+                    return Err(message);
+                }
                 let (payload, value) = if matches!(self.peek(), Some(Token::LParen)) {
                     // Tuple variant: Member(Type, Type, ...)
                     self.advance();

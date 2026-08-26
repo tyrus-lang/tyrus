@@ -558,6 +558,18 @@ fn rejects_semantically_invalid_programs() {
     }
 }
 
+#[test]
+fn rejects_duplicate_enum_variant_with_a_precise_diagnostic() {
+    let error = Parser::from_source("enum State { Ready, Ready }")
+        .unwrap()
+        .parse_program()
+        .unwrap_err();
+    assert_eq!(error.code, Some("E0428"));
+    assert!(error.message.contains("variant `Ready`"), "{error}");
+    assert_eq!(error.span, Some(20..25));
+    assert_eq!(error.help, vec!["rename the duplicate variant `Ready`"]);
+}
+
 fn error_codes_with_env(env_source: &str, source: &str) -> Vec<&'static str> {
     let (vars, diagnostics) = tyrus_core::env::parse_env_source(env_source);
     assert!(
