@@ -160,7 +160,7 @@ Use angle brackets to supply type arguments to named type constructors. `Array<T
 | `Record<K, V>` | two | An object with keys `K` and values `V`; `Record<string, V>` is a dynamic map. |
 | `Promise<T>` | one | The result of asynchronous work that resolves to `T`. |
 
-The object type utilities are also generic: `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, K>`, `Omit<T, K>`, `Exclude<T, U>`, `Extract<T, U>`, `ReturnType<T>`, and `Parameters<T>`. See [Collections](./collections), [Objects and Interfaces](./objects), and [Async and Await](./async-await) for their operations and constraints.
+The object type utilities are also generic: `Partial<T>`, `Required<T>`, `Readonly<T>`, `DeepPartial<T>`, `Pick<T, K>`, `Omit<T, K>`, `PickByType<T, Type>`, `OmitByType<T, Type>`, `CamelCaseKeys<T>`, `SnakeCaseKeys<T>`, `Require<T, K>`, `AtLeastOne<T, K>`, `DataOnly<T>`, `Exclude<T, U>`, `Extract<T, U>`, `ReturnType<T>`, and `Parameters<T>`. See [Collections](./collections), [Objects and Interfaces](./objects), and [Async and Await](./async-await) for their operations and constraints.
 
 ## Function Types
 

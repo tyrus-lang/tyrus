@@ -160,7 +160,7 @@ Use brackets angulares para fornecer argumentos de tipo a construtores de tipo n
 | `Record<K, V>` | dois | Um objeto com chaves `K` e valores `V`; `Record<string, V>` é um map dinâmico. |
 | `Promise<T>` | um | O resultado de trabalho assíncrono que resolve para `T`. |
 
-Os utilitários de tipo de objetos também são genéricos: `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, K>`, `Omit<T, K>`, `Exclude<T, U>`, `Extract<T, U>`, `ReturnType<T>` e `Parameters<T>`. Consulte [Coleções](./collections), [Objetos e interfaces](./objects) e [Async e Await](./async-await) para operações e restrições.
+Os utilitários de tipo de objetos também são genéricos: `Partial<T>`, `Required<T>`, `Readonly<T>`, `DeepPartial<T>`, `Pick<T, K>`, `Omit<T, K>`, `PickByType<T, Type>`, `OmitByType<T, Type>`, `CamelCaseKeys<T>`, `SnakeCaseKeys<T>`, `Require<T, K>`, `AtLeastOne<T, K>`, `DataOnly<T>`, `Exclude<T, U>`, `Extract<T, U>`, `ReturnType<T>` e `Parameters<T>`. Consulte [Coleções](./collections), [Objetos e interfaces](./objects) e [Async e Await](./async-await) para operações e restrições.
 
 ## Tipos de função
 

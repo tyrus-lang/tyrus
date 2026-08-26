@@ -73,8 +73,12 @@ Para formatos de objeto, `type` e `interface` são equivalentes no layout nativo
 
 | Categoria | Utilities |
 | --- | --- |
-| Transformação de objeto | [`Partial<T>`](#partial-t), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t) |
+| Transformação de objeto | [`Partial<T>`](#partial-t), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t), [`DeepPartial<T>`](#deeppartial-t) |
 | Seleção de chaves | [`Pick<T, K>`](#pick-t-k), [`Omit<T, K>`](#omit-t-k) |
+| Seleção por tipo | [`PickByType<T, Type>`](#pickbytype-t-type), [`OmitByType<T, Type>`](#omitbytype-t-type) |
+| Renomeação de chaves | [`CamelCaseKeys<T>`](#camelcasekeys-t), [`SnakeCaseKeys<T>`](#snakecasekeys-t) |
+| Controle de campos | [`Require<T, K>`](#require-t-k), [`AtLeastOne<T, K>`](#atleastone-t-k) |
+| Extração de dados | [`DataOnly<T>`](#dataonly-t) |
 | Mapeamento chave/valor | [`keyof`](#keyof), [`Record<K, T>`](#record-k-t) |
 | Tipos de função | [`ReturnType<T>`](#returntype-t), [`Parameters<T>`](#parameters-t) |
 | Manipulação de union | [`Exclude<T, U>`](#exclude-t-u), [`Extract<T, U>`](#extract-t-u) |
@@ -110,6 +114,18 @@ Impede a reatribuição de campos, o objeto inteiro se torna profundamente imut�
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/readonly.md -->
 
+#### `DeepPartial<T>`
+
+Torna todo campo opcional recursivamente, até 5 níveis de profundidade. Ideal para payloads de atualização parcial (PATCH).
+
+<SignatureBlock>DeepPartial&lt;T&gt; = { [K in keyof T]?: DeepPartial&lt;T[K]&gt; }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/deep-partial.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/deep-partial-error.md -->
+:::
+
 ### Seleção de chaves
 
 #### `Pick<T, K>`
@@ -127,6 +143,32 @@ Remove um subconjunto de campos por chave, o resultado tem tudo exceto as chaves
 <SignatureBlock>Omit&lt;T, K extends keyof T&gt; = { [P in Exclude&lt;keyof T, K&gt;]: T[P] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/omit.md -->
+
+### Seleção por tipo
+
+#### `PickByType<T, Type>`
+
+Seleciona campos pelo tipo do valor, mantém apenas os campos cujo tipo corresponde a `Type`.
+
+<SignatureBlock>PickByType&lt;T, Type&gt; = { [K in keyof T as T[K] extends Type ? K : never]: T[K] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/pick-by-type.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/pick-by-type-error.md -->
+:::
+
+#### `OmitByType<T, Type>`
+
+Remove campos pelo tipo do valor, exclui todos os campos cujo tipo corresponde a `Type`.
+
+<SignatureBlock>OmitByType&lt;T, Type&gt; = { [K in keyof T as T[K] extends Type ? never : K]: T[K] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/omit-by-type.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/omit-by-type-error.md -->
+:::
 
 ### Mapeamento chave/valor
 
@@ -146,6 +188,32 @@ Cria um tipo objeto com chave `K` e valor `T`, toda chave deve estar presente.
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/record.md -->
 
+### Renomeação de chaves
+
+#### `CamelCaseKeys<T>`
+
+Transforma todos os nomes de campo de `snake_case` para `camelCase`. Essencial para integrações com APIs externas.
+
+<SignatureBlock>CamelCaseKeys&lt;T&gt; = { [K in camelCase&lt;keyof T&gt;]: T[snake_case&lt;K&gt;] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/camel-case-keys.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/camel-case-keys-error.md -->
+:::
+
+#### `SnakeCaseKeys<T>`
+
+Transforma todos os nomes de campo de `camelCase` para `snake_case`. Útil para payloads de APIs legadas e bancos de dados.
+
+<SignatureBlock>SnakeCaseKeys&lt;T&gt; = { [K in snake_case&lt;keyof T&gt;]: T[camelCase&lt;K&gt;] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/snake-case-keys.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/snake-case-keys-error.md -->
+:::
+
 ### Tipos de função
 
 #### `ReturnType<T>`
@@ -163,6 +231,46 @@ Infere os tipos dos parâmetros de um tipo função como tupla, extrai o que a f
 <SignatureBlock>Parameters&lt;T extends (...args: any) =&gt; any&gt; = T's parameter tuple</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/parameters.md -->
+
+### Controle de campos
+
+#### `Require<T, K>`
+
+Torna campos específicos obrigatórios. É um noop se o campo já for obrigatório.
+
+<SignatureBlock>Require&lt;T, K extends keyof T&gt; = T & { [P in K]-?: T[P] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/require.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/require-error.md -->
+:::
+
+#### `AtLeastOne<T, K>`
+
+Torna todos os campos especificados opcionais mas exige que pelo menos um deles esteja presente.
+
+<SignatureBlock>AtLeastOne&lt;T, K extends keyof T&gt; = { [P in keyof T]: P extends K ? T[P]? : T[P] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/at-least-one.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/at-least-one-error.md -->
+:::
+
+### Extração de dados
+
+#### `DataOnly<T>`
+
+Remove todos os campos com tipo função, mantém apenas propriedades de dados puros. Ideal para payloads de API.
+
+<SignatureBlock>DataOnly&lt;T&gt; = { [K in keyof T as T[K] extends Function ? never : K]: T[K] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/data-only.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/data-only-error.md -->
+:::
 
 ### Manipulação de união
 

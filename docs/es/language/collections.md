@@ -55,7 +55,7 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 | Búsqueda & Test | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
 | Flatten & Reordenación | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`sortBy()`](#sortby), [`sortedBy()`](#sortedby), [`reverse()`](#reverse), [`rotate()`](#rotate), [`toReversed()`](#toreversed) |
 | Corte | [`slice()`](#slice), [`splitAt()`](#splitat) |
-| Agregación | [`sum()`](#sum), [`product()`](#product), [`avg()`](#avg), [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
+| Agregación | [`sum()`](#sum), [`product()`](#product), [`avg()`](#avg), [`sumBy()`](#sumby), [`avgBy()`](#avgby), [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
 | Mutación | [`splice()`](#splice), [`fill()`](#fill), [`copyWithin()`](#copywithin) |
 | Acceso & Iteración | [`first()`](#first), [`last()`](#last), [`at()`](#at), [`keys()`](#keys), [`values()`](#values), [`entries()`](#entries) |
 | Copia Inmutable | [`with()`](#with) |
@@ -475,6 +475,43 @@ console.log(empty.avg() ?? 0.0); // 0.0
 ```
 
 El resultado opcional debe tratarse con `??`, narrowing u otra operación válida de opcionales antes del uso numérico directo.
+
+#### `sumBy()`
+
+Retorna la suma de un campo numérico en todos los elementos. La clave debe ser un literal de string que nombre un campo numérico.
+
+<SignatureBlock>sumBy(key: string): T[K]</SignatureBlock>
+
+```tyrus
+interface Item {
+    name: string;
+    quantity: i32;
+    price: f64;
+}
+
+const items: Item[] = [
+    { name: "Widget", quantity: 3, price: 25.0 },
+    { name: "Gadget", quantity: 1, price: 99.99 }
+];
+
+const totalQuantity = items.sumBy("quantity"); // 4 (i32)
+const totalPrice = items.sumBy("price");       // 124.99 (f64)
+```
+
+#### `avgBy()`
+
+Retorna el promedio aritmético de un campo numérico en todos los elementos. La clave debe ser un literal de string que nombre un campo numérico. Siempre retorna `f64?` (o `f128?` para campos `f128`).
+
+<SignatureBlock>avgBy(key: string): f64? | f128?</SignatureBlock>
+
+```tyrus
+const items: Item[] = [
+    { name: "Widget", quantity: 3, price: 25.0 },
+    { name: "Gadget", quantity: 1, price: 99.99 }
+];
+
+const avgPrice = items.avgBy("price"); // 62.495 (f64?)
+```
 
 #### `concat()`
 

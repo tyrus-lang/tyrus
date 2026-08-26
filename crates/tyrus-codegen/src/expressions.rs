@@ -14259,6 +14259,8 @@ impl<'ctx> Codegen<'ctx> {
                         },
                     ))),
                     "rotate" => Some(Type::Array(element)),
+                    "sumBy" => None,
+                    "avgBy" => Some(Type::Optional(Box::new(Type::F64))),
                     _ => None,
                 };
                 result.map(|ty| {
