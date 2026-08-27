@@ -435,6 +435,9 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
                 || fields.iter().any(|(_, value)| contains_outer_topic(value))
         }
         ExprKind::ArrayLit(values) => values.iter().any(contains_outer_topic),
+        ExprKind::ArrayRepeat { value, count } => {
+            contains_outer_topic(value) || contains_outer_topic(count)
+        }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             contains_outer_topic(object)
         }
@@ -935,6 +938,13 @@ pub enum ExprKind {
         fields: Vec<(String, Expr)>,
     },
     ArrayLit(Vec<Expr>),
+    /// Array repeat expression: `[value; count]` creates an array of `count`
+    /// copies of `value`. Both `value` and `count` must be evaluable at
+    /// compile time.
+    ArrayRepeat {
+        value: Box<Expr>,
+        count: Box<Expr>,
+    },
 
     // Variable reference
     Ident(String),
@@ -1969,6 +1979,10 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<S
             for value in values {
                 collect_expr_identifiers(value, names);
             }
+        }
+        ExprKind::ArrayRepeat { value, count } => {
+            collect_expr_identifiers(value, names);
+            collect_expr_identifiers(count, names);
         }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             collect_expr_identifiers(object, names)

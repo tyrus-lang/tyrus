@@ -710,6 +710,10 @@ impl Walker<'_> {
                     self.expr(element);
                 }
             }
+            ExprKind::ArrayRepeat { value, count } => {
+                self.expr(value);
+                self.expr(count);
+            }
             ExprKind::BinOp { left, right, .. } | ExprKind::Pipeline { left, right } => {
                 self.expr(left);
                 self.expr(right);
@@ -1003,6 +1007,10 @@ pub(crate) fn child_expressions(expr: &Expr) -> Vec<&Expr> {
             children.extend(fields.iter().map(|(_, value)| value));
         }
         ExprKind::ArrayLit(elements) => children.extend(elements.iter()),
+        ExprKind::ArrayRepeat { value, count } => {
+            children.push(value);
+            children.push(count);
+        }
         ExprKind::BinOp { left, right, .. } | ExprKind::Pipeline { left, right } => {
             children.push(left);
             children.push(right);

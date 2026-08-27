@@ -3603,3 +3603,158 @@ function birthday(): void {
         "E0384",
     );
 }
+
+// Array repeat: [value; count]
+
+#[test]
+fn accepts_array_repeat_with_literal_count() {
+    let source = r#"
+        const main = (): void => {
+            const zeros: i32[] = [0; 5];
+            console.log(zeros.length);
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_array_repeat_with_expression_value() {
+    let source = r#"
+        const main = (): void => {
+            const xs: i32[] = [1 + 2; 3];
+            console.log(xs[0]);
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_array_repeat_with_negative_literal_count() {
+    let source = r#"
+        const main = (): void => {
+            const xs: i32[] = [0; -1];
+            console.log(xs.length);
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_array_repeat_with_non_integer_count() {
+    assert_error(
+        r#"
+            const main = (): void => {
+                const xs: i32[] = [0; 3.14];
+            };
+        "#,
+        "E0308",
+    );
+}
+
+#[test]
+fn rejects_array_repeat_with_variable_count() {
+    assert_error(
+        r#"
+            const main = (): void => {
+                const n: i32 = 5;
+                const xs: i32[] = [0; n];
+            };
+        "#,
+        "E0308",
+    );
+}
+
+#[test]
+fn rejects_array_repeat_with_string_value_and_int_array_type() {
+    assert_error(
+        r#"
+            const main = (): void => {
+                const xs: i32[] = ["hello"; 3];
+            };
+        "#,
+        "E0308",
+    );
+}
+
+// Array repeat + comptime integration
+
+#[test]
+fn accepts_comptime_array_repeat_with_literal() {
+    let source = r#"
+        const TABLE = comptime([0; 10]);
+        const main = (): void => {
+            console.log(TABLE.length);
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_comptime_array_repeat_with_expression() {
+    let source = r#"
+        const TABLE = comptime([1 + 2; 5]);
+        const main = (): void => {
+            console.log(TABLE[0]);
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_comptime_array_repeat_nested() {
+    let source = r#"
+        const MATRIX: i32[][] = comptime([[0; 3]; 3]);
+        const main = (): void => {
+            console.log(MATRIX.length);
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+// Array.withCapacity integration
+
+#[test]
+fn accepts_array_with_capacity_with_annotation() {
+    let source = r#"
+        const main = (): void => {
+            const xs: i32[] = Array.withCapacity(10);
+            console.log(xs.length);
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_array_with_capacity_with_string_element() {
+    let source = r#"
+        const main = (): void => {
+            const xs: string[] = Array.withCapacity(5);
+            console.log(xs.length);
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_array_with_capacity_with_non_usize_arg() {
+    assert_error(
+        r#"
+            const main = (): void => {
+                const xs: i32[] = Array.withCapacity("ten");
+            };
+        "#,
+        "E0308",
+    );
+}
+
+#[test]
+fn rejects_array_with_capacity_with_wrong_arg_count() {
+    assert_error(
+        r#"
+            const main = (): void => {
+                const xs: i32[] = Array.withCapacity();
+            };
+        "#,
+        "E0061",
+    );
+}

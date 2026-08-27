@@ -263,6 +263,9 @@ impl<'ctx> Codegen<'ctx> {
                 self.contextual_expr_type_hint(value, bindings)
                     .map(|element| Type::Array(Box::new(element)))
             }),
+            ExprKind::ArrayRepeat { value, .. } => self
+                .contextual_expr_type_hint(value, bindings)
+                .map(|element| Type::Array(Box::new(element))),
             ExprKind::BinOp { op, left, right } => {
                 if matches!(
                     op,

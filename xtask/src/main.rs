@@ -324,9 +324,7 @@ fn render_intellij_grammar() -> Result<String, String> {
 /// compiler lexicon; the rest of the XML (contexts, number formats, comments,
 /// strings) is static.
 fn render_kate_syntax() -> String {
-    use tyrus_core::keywords::{
-        ACTIVE_KEYWORDS, PRIMITIVE_TYPES, RESERVED_FUTURE,
-    };
+    use tyrus_core::keywords::{ACTIVE_KEYWORDS, PRIMITIVE_TYPES, RESERVED_FUTURE};
     let mut all_keywords: Vec<&str> = ACTIVE_KEYWORDS
         .iter()
         .chain(RESERVED_FUTURE.iter())
@@ -486,10 +484,7 @@ fn artifacts() -> Result<Vec<(PathBuf, String)>, String> {
             editors_dir().join("intellij/tyrus.tmLanguage"),
             render_intellij_grammar()?,
         ),
-        (
-            editors_dir().join("kate/tyrus.xml"),
-            render_kate_syntax(),
-        ),
+        (editors_dir().join("kate/tyrus.xml"), render_kate_syntax()),
     ])
 }
 

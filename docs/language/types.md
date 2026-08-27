@@ -145,6 +145,10 @@ Object literals are checked structurally against interface declarations. Optiona
 
 Arrays hold a repeated element type. Tuples hold a fixed shape with a known type per position.
 
+Use `[value; count]` to create an array where every element is the same value. The count must be a constant integer known at compile time. Both Copy types (integers, booleans) and non-Copy types (strings, nested arrays) are supported; non-Copy elements are deep-cloned for each position.
+
+Use `Array.withCapacity(n)` to create an empty array with pre-allocated buffer space. The element type is inferred from the variable annotation. This avoids repeated reallocations when you know the approximate number of elements you will insert.
+
 ## Generic Type Constructors
 
 Use angle brackets to supply type arguments to named type constructors. `Array<T>` is equivalent to `T[]`, and `Tuple<T, ...>` is equivalent to `[T, ...]`; choose the spelling that makes the surrounding type easier to read.

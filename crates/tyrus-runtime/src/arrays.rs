@@ -256,6 +256,67 @@ pub unsafe extern "C" fn tyrus_array_reserve(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_array_with_capacity(
+    capacity: i64,
+    element_size: i64,
+    output: *mut TyrusArray,
+) -> i32 {
+    let Some(output) = output.as_mut() else {
+        return -1;
+    };
+    let Ok(capacity) = usize::try_from(capacity) else {
+        *output = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        return -1;
+    };
+    let Ok(element_size) = usize::try_from(element_size) else {
+        *output = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        return -1;
+    };
+    if element_size == 0 || capacity == 0 {
+        *output = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        return 0;
+    }
+    let bytes = match capacity.checked_mul(element_size) {
+        Some(b) => b,
+        None => {
+            *output = TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            return -1;
+        }
+    };
+    let data = malloc(bytes).cast::<u8>();
+    if data.is_null() {
+        *output = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        return -1;
+    }
+    *output = TyrusArray {
+        data,
+        length: 0,
+        capacity,
+    };
+    0
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_array_push(
     array: *mut TyrusArray,
     value: *const u8,

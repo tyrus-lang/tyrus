@@ -145,6 +145,10 @@ Los literales de objeto se comprueban estructuralmente contra declaraciones de i
 
 Los arrays guardan un tipo de elemento repetido. Las tuplas guardan una forma fija con un tipo conocido por posición.
 
+Usa `[valor; tamaño]` para crear un array donde todos los elementos son iguales al valor dado. El tamaño debe ser un entero constante conocido en tiempo de compilación. Se soportan tanto tipos Copy (enteros, booleanos) como tipos no-Copy (strings, arrays anidados); los elementos no-Copy se clonan profundamente para cada posición.
+
+Usa `Array.withCapacity(n)` para crear un array vacío con búfer preasignado. El tipo del elemento se infiere de la anotación de la variable. Esto evita realocaciones repetidas cuando se sabe aproximadamente cuántos elementos se van a insertar.
+
 ## Constructores de tipos genéricos
 
 Usa paréntesis angulares para proporcionar argumentos de tipo a constructores de tipo con nombre. `Array<T>` equivale a `T[]`, y `Tuple<T, ...>` equivale a `[T, ...]`; elige la forma que haga más fácil leer el tipo circundante.

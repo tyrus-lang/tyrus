@@ -552,6 +552,9 @@ impl<'a> Evaluator<'a> {
             },
             ExprKind::TemplateLit(parts) => self.eval_template(parts, expr.span)?,
             ExprKind::ArrayLit(values) => self.eval_array(values, expr.span)?,
+            ExprKind::ArrayRepeat { value, count } => {
+                self.eval_array_repeat(value, count, expr.span)?
+            }
             ExprKind::ObjectLit(fields) => self.eval_record(fields, expr.span)?,
             ExprKind::ObjectUpdate { base, fields } => {
                 self.eval_object_update(base, fields, expr.span)?
@@ -673,6 +676,35 @@ impl<'a> Evaluator<'a> {
                 result.push(self.eval_expr(value)?);
             }
         }
+        let value = ConstValue::Array(result);
+        self.ensure_materializable(&value, span)?;
+        Ok(value)
+    }
+
+    fn eval_array_repeat(
+        &mut self,
+        value: &Expr,
+        count: &Expr,
+        span: Span,
+    ) -> Result<ConstValue, EvalError> {
+        // Evaluate the count to get the number of repetitions
+        let count_val = self.eval_expr(count)?;
+        let count_num = match &count_val {
+            ConstValue::Int { value, .. } => *value as usize,
+            ConstValue::UInt { value, .. } => *value as usize,
+            _ => {
+                return Err(self.error(
+                    UNSUPPORTED_VALUE,
+                    "array repeat count must be an integer",
+                    count.span,
+                    "use an integer literal for the count",
+                ));
+            }
+        };
+        // Evaluate the value once
+        let element = self.eval_expr(value)?;
+        // Create array with repeated elements
+        let result = vec![element; count_num];
         let value = ConstValue::Array(result);
         self.ensure_materializable(&value, span)?;
         Ok(value)
@@ -2716,6 +2748,10 @@ fn visit_expr_children<'a>(expr: &'a Expr, visitor: &mut impl FnMut(&'a Expr)) {
                 visitor(value);
             }
         }
+        ExprKind::ArrayRepeat { value, count } => {
+            visitor(value);
+            visitor(count);
+        }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             visitor(object)
         }
@@ -2831,6 +2867,10 @@ fn visit_expr_children_mut(expr: &mut Expr, visitor: &mut impl FnMut(&mut Expr))
             for value in values {
                 visitor(value);
             }
+        }
+        ExprKind::ArrayRepeat { value, count } => {
+            visitor(value);
+            visitor(count);
         }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             visitor(object)

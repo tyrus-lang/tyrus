@@ -1596,6 +1596,7 @@ impl ConstantExpression<'_> {
             }
             ExprKind::ObjectLit(fields) => fields.iter().all(|(_, value)| self.check(value)),
             ExprKind::ArrayLit(values) => values.iter().all(|value| self.check(value)),
+            ExprKind::ArrayRepeat { value, count } => self.check(value) && self.check(count),
             ExprKind::TemplateLit(parts) => parts.iter().all(|part| {
                 matches!(part, TemplatePart::Text(_))
                     || matches!(part, TemplatePart::Expr(value, _) if self.check(value))
@@ -2076,6 +2077,10 @@ fn visit_expr_children(expr: &Expr, visitor: &mut impl FnMut(&Expr)) {
             for value in values {
                 visitor(value);
             }
+        }
+        ExprKind::ArrayRepeat { value, count } => {
+            visitor(value);
+            visitor(count);
         }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             visitor(object)

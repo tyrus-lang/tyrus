@@ -3666,11 +3666,59 @@ impl Parser {
 
             Some(Token::LBracket) => {
                 self.advance();
-                let mut values = Vec::new();
+                // Check for empty array first
+                if matches!(self.peek(), Some(Token::RBracket)) {
+                    self.advance();
+                    return Ok(ExprKind::ArrayLit(Vec::new()).spanned(self.finish_span(__start)));
+                }
+                // Check for array spread at the beginning: [...a, ...]
+                if matches!(self.peek(), Some(Token::Ellipsis)) {
+                    // This is a spread at the beginning, parse as regular array literal
+                    let mut values = Vec::new();
+                    while !matches!(self.peek(), Some(Token::RBracket) | None) {
+                        if matches!(self.peek(), Some(Token::Comma)) {
+                            self.advance();
+                        }
+                        if matches!(self.peek(), Some(Token::RBracket)) {
+                            break;
+                        }
+                        if matches!(self.peek(), Some(Token::Ellipsis)) {
+                            let spread_start = self.start_span();
+                            self.advance();
+                            let spread_expr = self.parse_expr()?;
+                            values.push(
+                                self.spanned(ExprKind::Spread(Box::new(spread_expr)), spread_start),
+                            );
+                        } else {
+                            values.push(self.parse_expr()?);
+                        }
+                    }
+                    self.expect(&Token::RBracket)?;
+                    return Ok(ExprKind::ArrayLit(values).spanned(self.finish_span(__start)));
+                }
+                // Parse the first element
+                let first_element = self.parse_expr()?;
+                // Check for array repeat syntax: [value; count]
+                if matches!(self.peek(), Some(Token::Semicolon)) {
+                    self.advance(); // consume ;
+                    let count = self.parse_expr()?;
+                    self.expect(&Token::RBracket)?;
+                    return Ok(ExprKind::ArrayRepeat {
+                        value: Box::new(first_element),
+                        count: Box::new(count),
+                    }
+                    .spanned(self.finish_span(__start)));
+                }
+                // Regular array literal
+                let mut values = vec![first_element];
                 while !matches!(self.peek(), Some(Token::RBracket) | None) {
+                    if matches!(self.peek(), Some(Token::Comma)) {
+                        self.advance();
+                    }
+                    if matches!(self.peek(), Some(Token::RBracket)) {
+                        break;
+                    }
                     if matches!(self.peek(), Some(Token::Ellipsis)) {
-                        // The spread covers `...expr`, so its span opens on the
-                        // `...` rather than on the array literal.
                         let spread_start = self.start_span();
                         self.advance();
                         let spread_expr = self.parse_expr()?;
@@ -3679,11 +3727,6 @@ impl Parser {
                         );
                     } else {
                         values.push(self.parse_expr()?);
-                    }
-                    if matches!(self.peek(), Some(Token::Comma)) {
-                        self.advance();
-                    } else {
-                        break;
                     }
                 }
                 self.expect(&Token::RBracket)?;

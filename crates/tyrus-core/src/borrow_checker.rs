@@ -396,6 +396,10 @@ impl BorrowChecker {
                     self.collect_reference_origins(value, origins);
                 }
             }
+            ExprKind::ArrayRepeat { value, count } => {
+                self.collect_reference_origins(value, origins);
+                self.collect_reference_origins(count, origins);
+            }
             ExprKind::ObjectUpdate { base, fields } => {
                 self.collect_reference_origins(base, origins);
                 for (_, value) in fields {
@@ -1237,6 +1241,10 @@ impl BorrowChecker {
                     self.check_expr_read(value);
                 }
             }
+            ExprKind::ArrayRepeat { value, count } => {
+                self.check_expr_read(value);
+                self.check_expr_read(count);
+            }
             ExprKind::FieldAccess { object, field } => {
                 if matches!(
                     object.as_ref(),
@@ -1447,7 +1455,7 @@ impl BorrowChecker {
                 // Built-in namespaces are resolved by codegen and are not
                 // variables in the user's lexical scope.
                 let builtin_namespace = matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "console")
-                    || (matches!(method.as_str(), "isArray" | "of" | "from")
+                    || (matches!(method.as_str(), "isArray" | "of" | "from" | "withCapacity")
                         && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "Array")
                         && self.lookup("Array").is_none())
                     || (matches!(
@@ -2021,6 +2029,10 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
                 for value in values {
                     expr_refs(value, names);
                 }
+            }
+            ExprKind::ArrayRepeat { value, count } => {
+                expr_refs(value, names);
+                expr_refs(count, names);
             }
             ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
                 expr_refs(object, names)

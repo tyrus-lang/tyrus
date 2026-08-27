@@ -375,6 +375,10 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
                 collect_expr_names(value, used);
             }
         }
+        ExprKind::ArrayRepeat { value, count } => {
+            collect_expr_names(value, used);
+            collect_expr_names(count, used);
+        }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             collect_expr_names(object, used)
         }

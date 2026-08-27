@@ -563,3 +563,75 @@ fn string_equality_agrees_whether_or_not_the_buffers_are_shared() {
         "true\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\nfalse\n"
     );
 }
+
+#[test]
+fn array_repeat_creates_correct_length_and_values() {
+    let stdout = run_program(
+        "array-repeat-basic",
+        r#"const main = (): void => {
+    const zeros: i32[] = [0; 5];
+    console.log(zeros.length);
+    console.log(zeros[0]);
+    console.log(zeros[4]);
+
+    const xs: i32[] = [1 + 2; 3];
+    console.log(xs.length);
+    console.log(xs[0]);
+    console.log(xs[2]);
+};
+"#,
+    );
+    assert_eq!(stdout, "5\n0\n0\n3\n3\n3\n");
+}
+
+#[test]
+fn array_repeat_with_string_elements() {
+    let stdout = run_program(
+        "array-repeat-strings",
+        r#"const main = (): void => {
+    const xs: string[] = ["hi"; 3];
+    console.log(xs.length);
+    console.log(xs[0]);
+    console.log(xs[1]);
+    console.log(xs[2]);
+};
+"#,
+    );
+    assert_eq!(stdout, "3\nhi\nhi\nhi\n");
+}
+
+#[test]
+fn array_repeat_with_const_count() {
+    let stdout = run_program(
+        "array-repeat-const-count",
+        r#"const main = (): void => {
+    const xs: i32[] = [7; 4];
+    console.log(xs.length);
+    for (let i: usize = 0; i < xs.length; i += 1) {
+        console.log(xs[i]);
+    }
+};
+"#,
+    );
+    assert_eq!(stdout, "4\n7\n7\n7\n7\n");
+}
+
+#[test]
+fn array_with_capacity_basic() {
+    let stdout = run_program(
+        "array-with-capacity-basic",
+        r#"const main = (): void => {
+    let xs: i32[] = Array.withCapacity(10);
+    console.log(xs.length);
+    console.log(xs.capacity);
+    xs.push(42);
+    xs.push(99);
+    console.log(xs.length);
+    console.log(xs.capacity);
+    console.log(xs[0]);
+    console.log(xs[1]);
+};
+"#,
+    );
+    assert_eq!(stdout, "0\n10\n2\n10\n42\n99\n");
+}

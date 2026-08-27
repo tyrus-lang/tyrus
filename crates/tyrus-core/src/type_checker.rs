@@ -5125,6 +5125,29 @@ impl TypeChecker {
                 }
                 ValueType::Array(element_types)
             }
+            ExprKind::ArrayRepeat { value, count } => {
+                // Check that count is an integer constant expression
+                match integer_constant_value(count) {
+                    None => {
+                        self.error(
+                            "E0308",
+                            "Array repeat count must be a constant integer".to_string(),
+                            expression_subject(count),
+                        );
+                    }
+                    Some(Err(())) => {
+                        self.error(
+                            "E0308",
+                            "Array repeat count overflows".to_string(),
+                            expression_subject(count),
+                        );
+                    }
+                    Some(Ok(_)) => {}
+                }
+                let element_type = self.check_expr(value);
+                // Return array with single element type (inference will fill the rest)
+                ValueType::Array(vec![element_type])
+            }
             ExprKind::Ident(name) => self.read_symbol(name),
             ExprKind::FieldAccess { object, field } => {
                 // `process` is the compiler-provided environment namespace
@@ -5531,6 +5554,35 @@ impl TypeChecker {
                 type_args,
                 args,
             } => {
+                // `Array.withCapacity(n)` infers its element type from the
+                // surrounding type annotation. Intercept before the general
+                // method-call path, which discards the expected type.
+                if matches!(object.kind(), ExprKind::Ident(name) if name == "Array")
+                    && !self.has_symbol("Array")
+                    && method == "withCapacity"
+                {
+                    if let Some(expected) = expected {
+                        if let Type::Array(_element) = transparent_type(expected) {
+                            if args.len() != 1 {
+                                self.error(
+                                    "E0061",
+                                    format!(
+                                        "`Array.withCapacity` expects 1 argument, but {} were provided",
+                                        args.len()
+                                    ),
+                                    Some(method),
+                                );
+                            } else {
+                                let actual =
+                                    self.check_expr_as(args.first().unwrap(), &Type::Usize);
+                                self.require_assignable(&Type::Usize, &actual, "capacity", "E0308");
+                            }
+                            return ValueType::Known(expected.clone());
+                        }
+                    }
+                    // Without an annotation, fall through to the general
+                    // path which will report the error.
+                }
                 let result = self.check_method_call(
                     object,
                     method,
@@ -11468,6 +11520,25 @@ impl TypeChecker {
                 _ => ValueType::Error,
             };
         }
+        if method == "withCapacity" {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`Array.withCapacity` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+            let actual = self.check_expr_as(args.first().unwrap(), &Type::Usize);
+            self.require_assignable(&Type::Usize, &actual, "capacity", "E0308");
+            return ValueType::Known(Type::Array(Box::new(Type::Unknown)));
+        }
         if method != "isArray" {
             self.error(
                 "E0599",
@@ -16099,6 +16170,9 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
                 .find_map(|(_, value)| first_await_in_expr(value))
         }),
         ExprKind::ArrayLit(values) => values.iter().find_map(first_await_in_expr),
+        ExprKind::ArrayRepeat { value, count } => {
+            first_await_in_expr(value).or_else(|| first_await_in_expr(count))
+        }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             first_await_in_expr(object)
         }
@@ -16191,6 +16265,9 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
             })
         }
         ExprKind::ArrayLit(values) => values.iter().find_map(first_await_dependency_in_expr),
+        ExprKind::ArrayRepeat { value, count } => {
+            first_await_dependency_in_expr(value).or_else(|| first_await_dependency_in_expr(count))
+        }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             first_await_dependency_in_expr(object)
         }
@@ -19380,6 +19457,10 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         ExprKind::ArrayLit(values) => values
             .iter()
             .for_each(|value| walk_expr_mutations(value, names)),
+        ExprKind::ArrayRepeat { value, count } => {
+            walk_expr_mutations(value, names);
+            walk_expr_mutations(count, names);
+        }
         ExprKind::ObjectLit(fields) => fields
             .iter()
             .for_each(|(_, value)| walk_expr_mutations(value, names)),
@@ -20055,7 +20136,7 @@ fn stmt_always_returns(statement: &Stmt, exhaustive: &HashSet<Span>) -> bool {
                 });
             // Or the arms already cover every variant the subject's type has,
             // which the type checker worked out and recorded — a `match` over a
-            // closed type needs no `_` to be total.
+            // closed enum with all variants listed may be total.
             (catches_everything || exhaustive.contains(&statement.span))
                 && default
                     .as_deref()

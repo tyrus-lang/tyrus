@@ -2618,3 +2618,90 @@ fn parentheses_group_a_type() {
         );
     }
 }
+
+#[test]
+fn parses_array_repeat_syntax() {
+    let program = parse(r#"const zeros: i32[] = [0; 5];"#);
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { ty, value, .. },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected var decl");
+    };
+    assert_eq!(ty, &Type::Array(Box::new(Type::I32)));
+    let value = value.as_ref().expect("expected initializer");
+    let Expr {
+        kind: ExprKind::ArrayRepeat { value: elem, count },
+        ..
+    } = value
+    else {
+        panic!("expected ArrayRepeat, got {:?}", value.kind);
+    };
+    assert!(
+        matches!(elem.kind, ExprKind::IntLit(0)),
+        "expected literal 0, got {:?}",
+        elem.kind
+    );
+    assert!(
+        matches!(count.kind, ExprKind::IntLit(5)),
+        "expected literal 5, got {:?}",
+        count.kind
+    );
+}
+
+#[test]
+fn parses_array_repeat_with_expression_value() {
+    let program = parse(r#"const xs: i32[] = [1 + 2; 3];"#);
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected var decl");
+    };
+    let value = value.as_ref().expect("expected initializer");
+    let Expr {
+        kind: ExprKind::ArrayRepeat { value: elem, count },
+        ..
+    } = value
+    else {
+        panic!("expected ArrayRepeat, got {:?}", value.kind);
+    };
+    assert!(
+        matches!(elem.kind, ExprKind::BinOp { .. }),
+        "expected binary op"
+    );
+    assert!(matches!(count.kind, ExprKind::IntLit(3)));
+}
+
+#[test]
+fn parses_array_repeat_with_const_count() {
+    let program = parse(
+        r#"
+        const N: i32 = 4;
+        const xs: i32[] = [0; N];
+    "#,
+    );
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    }) = &program.items[1]
+    else {
+        panic!("expected var decl");
+    };
+    let value = value.as_ref().expect("expected initializer");
+    let Expr {
+        kind: ExprKind::ArrayRepeat { value: elem, count },
+        ..
+    } = value
+    else {
+        panic!("expected ArrayRepeat, got {:?}", value.kind);
+    };
+    assert!(matches!(elem.kind, ExprKind::IntLit(0)));
+    assert!(
+        matches!(count.kind, ExprKind::Ident(ref s) if s == "N"),
+        "expected identifier N, got {:?}",
+        count.kind
+    );
+}

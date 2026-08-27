@@ -42,6 +42,10 @@ pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a 
                 collect_await_expressions(value, awaits);
             }
         }
+        ExprKind::ArrayRepeat { value, count } => {
+            collect_await_expressions(value, awaits);
+            collect_await_expressions(count, awaits);
+        }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             collect_await_expressions(object, awaits);
         }
@@ -146,6 +150,7 @@ pub fn async_expression_children(expression: &Expr) -> Vec<&Expr> {
             .chain(fields.iter().map(|(_, value)| value))
             .collect(),
         ExprKind::ArrayLit(values) => values.iter().collect(),
+        ExprKind::ArrayRepeat { value, count } => vec![value, count],
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             vec![object]
         }
@@ -281,6 +286,9 @@ pub fn first_await_expression(expression: &Expr) -> Option<&Expr> {
                 .find_map(|(_, value)| first_await_expression(value))
         }),
         ExprKind::ArrayLit(values) => values.iter().find_map(first_await_expression),
+        ExprKind::ArrayRepeat { value, count } => {
+            first_await_expression(value).or_else(|| first_await_expression(count))
+        }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             first_await_expression(object)
         }

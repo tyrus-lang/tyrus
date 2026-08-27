@@ -530,6 +530,14 @@ impl<'ctx> Codegen<'ctx> {
                 self.record_owned_native_result(value, Type::Array(Box::new(element)));
             }));
         }
+        if method == "withCapacity" {
+            // The element type must come from the expected type context
+            // (variable annotation). Without it, we cannot determine the
+            // element size for allocation.
+            return Some(Err(
+                "error: `Array.withCapacity` requires a type annotation (e.g. `const arr: i32[] = Array.withCapacity(10)`)".to_string()
+            ));
+        }
         if method != "isArray" {
             return Some(Err(format!("error: unknown Array method `{method}`")));
         }
@@ -553,6 +561,70 @@ impl<'ctx> Codegen<'ctx> {
                 .const_int(is_array as u64, false)
                 .into()
         }))
+    }
+
+    fn emit_array_with_capacity(
+        &mut self,
+        args: &[Expr],
+        element: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let Some(capacity_expr) = args.first() else {
+            return Err("error: Array.withCapacity expects 1 argument".to_string());
+        };
+        let capacity = self.emit_expr_as(capacity_expr, &Type::Usize)?;
+        let i64_type = self.context.i64_type();
+        let capacity_i64 = self
+            .builder
+            .build_int_cast(capacity.into_int_value(), i64_type, "capacity_i64")
+            .map_err(|e| format!("error: failed to cast capacity: {e}"))?;
+        let llvm_element = self.llvm_type(element);
+        let element_size = llvm_element
+            .size_of()
+            .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
+        let element_size_i64 = self
+            .builder
+            .build_int_cast(element_size, i64_type, "element_size_i64")
+            .map_err(|e| format!("error: failed to cast element size: {e}"))?;
+        let array_type = self.context.struct_type(
+            &[
+                self.context
+                    .ptr_type(inkwell::AddressSpace::default())
+                    .into(),
+                self.usize_type().into(),
+                self.usize_type().into(),
+            ],
+            false,
+        );
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let output_alloca = self.entry_alloca(array_type, "with_capacity.output")?;
+        let function = self.declare_libc_fn(
+            "tyrus_array_with_capacity",
+            &[i64_type.into(), i64_type.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let status = self
+            .builder
+            .build_call(
+                function,
+                &[
+                    capacity_i64.into(),
+                    element_size_i64.into(),
+                    output_alloca.into(),
+                ],
+                "with_capacity_status",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .ok_or("error: tyrus_array_with_capacity did not return a status")?
+            .into_int_value();
+        self.emit_abort_if_negative(status, "withCapacity", "array.constructor")?;
+        let result = self
+            .builder
+            .build_load(array_type, output_alloca, "with_capacity.array")
+            .unwrap();
+        self.record_owned_native_result(result, Type::Array(Box::new(element.clone())));
+        Ok(result)
     }
 
     fn emit_promise_all_array_drop(
@@ -2338,6 +2410,15 @@ impl<'ctx> Codegen<'ctx> {
                     "error: empty array requires an explicit element type".to_string()
                 })?;
                 self.emit_array_literal(values, &element)
+            }
+            Expr {
+                kind: ExprKind::ArrayRepeat { value, count },
+                ..
+            } => {
+                let element = self.expr_type_hint(value).ok_or_else(|| {
+                    "error: cannot infer element type for array repeat".to_string()
+                })?;
+                self.emit_array_repeat_literal(value, count, &element)
             }
             Expr {
                 kind: ExprKind::FieldAccess { object, field },
@@ -8954,6 +9035,20 @@ impl<'ctx> Codegen<'ctx> {
                 self.record_owned_native_result(map, Type::Map(Box::new(key), Box::new(value)));
                 return Ok(map);
             }
+            (
+                Type::Array(element),
+                ExprKind::MethodCall {
+                    object,
+                    method,
+                    args,
+                    ..
+                },
+            ) if matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "Array")
+                && method == "withCapacity" =>
+            {
+                let element = element.as_ref().clone();
+                return self.emit_array_with_capacity(args, &element);
+            }
             _ => {}
         }
         // A tuple filling an array is copied into storage the array owns: the
@@ -9204,6 +9299,13 @@ impl<'ctx> Codegen<'ctx> {
             ) => self.emit_array_literal(values, element),
             (
                 Expr {
+                    kind: ExprKind::ArrayRepeat { value, count },
+                    ..
+                },
+                Type::Array(element),
+            ) => self.emit_array_repeat_literal(value, count, element),
+            (
+                Expr {
                     kind: ExprKind::ArrayLit(values),
                     ..
                 },
@@ -9218,6 +9320,16 @@ impl<'ctx> Codegen<'ctx> {
             ) => match inner.as_ref() {
                 Type::Array(element) => self.emit_array_literal(values, element),
                 Type::Tuple(elements) => self.emit_tuple_literal(values, elements),
+                _ => self.emit_expr_as(expr, inner),
+            },
+            (
+                Expr {
+                    kind: ExprKind::ArrayRepeat { value, count },
+                    ..
+                },
+                Type::Readonly(inner),
+            ) => match inner.as_ref() {
+                Type::Array(element) => self.emit_array_repeat_literal(value, count, element),
                 _ => self.emit_expr_as(expr, inner),
             },
             // Propagate the expected numeric type into a negated literal so a
@@ -12967,6 +13079,10 @@ impl<'ctx> Codegen<'ctx> {
                                 _ => None,
                             })
                     }
+                    "withCapacity" => {
+                        // Element type comes from the annotation context, not here.
+                        return None;
+                    }
                     _ => {}
                 }
             }
@@ -13112,6 +13228,9 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::ObjectUpdate { base, .. } => self.expr_type_hint(base),
             ExprKind::ArrayLit(values) => self
                 .infer_array_literal_type(values)
+                .map(|element| Type::Array(Box::new(element))),
+            ExprKind::ArrayRepeat { value, .. } => self
+                .expr_type_hint(value)
                 .map(|element| Type::Array(Box::new(element))),
             ExprKind::FieldAccess { object, field } => {
                 if self.is_process_env(object) {

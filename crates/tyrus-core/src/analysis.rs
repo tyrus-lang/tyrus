@@ -1613,6 +1613,14 @@ impl<'a> NodeSpanCollector<'a> {
                 }
                 self.seek(|token| matches!(token, Token::RBracket));
             }
+            ExprKind::ArrayRepeat { value, count } => {
+                self.seek(|token| matches!(token, Token::LBracket));
+                start = self.last_start();
+                self.expression(value);
+                self.seek(|token| matches!(token, Token::Semicolon));
+                self.expression(count);
+                self.seek(|token| matches!(token, Token::RBracket));
+            }
             ExprKind::Ident(name) => {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
                 start = self.last_start();
@@ -1837,6 +1845,10 @@ impl<'a> NodeSpanCollector<'a> {
                 for value in values {
                     self.synthetic_expression(value, range);
                 }
+            }
+            ExprKind::ArrayRepeat { value, count } => {
+                self.synthetic_expression(value, range);
+                self.synthetic_expression(count, range);
             }
             ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
                 self.synthetic_expression(object, range)
@@ -4334,6 +4346,10 @@ fn collect_expr(
             for value in values {
                 collect_expr(value, prototypes, interfaces);
             }
+        }
+        ExprKind::ArrayRepeat { value, count } => {
+            collect_expr(value, prototypes, interfaces);
+            collect_expr(count, prototypes, interfaces);
         }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             collect_expr(object, prototypes, interfaces)

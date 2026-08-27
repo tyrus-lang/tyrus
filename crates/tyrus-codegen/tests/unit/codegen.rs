@@ -12882,3 +12882,65 @@ fn a_native_interface_keeps_the_field_order_the_runtime_agrees_on() {
         .collect();
     assert_eq!(declared, ["level", "charging", "timeToFull", "timeToEmpty"]);
 }
+
+#[test]
+fn emits_array_repeat_literal_with_direct_stores() {
+    let ir = compile_to_ir(
+        r#"
+        function main(): void {
+            const xs: i32[] = [0; 5];
+            console.log(xs.length);
+        }
+        "#,
+        "array_repeat_loop",
+    );
+    assert!(
+        ir.contains("array_allocation_size"),
+        "array repeat should emit a malloc allocation:\n{ir}"
+    );
+    assert!(
+        ir.contains("store i32 0"),
+        "array repeat should store each element:\n{ir}"
+    );
+    assert!(
+        ir.contains("i64 5"),
+        "array repeat should set length and capacity to 5:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_array_repeat_string_value_with_clone() {
+    let ir = compile_to_ir(
+        r#"
+        function main(): void {
+            const xs: string[] = ["a"; 3];
+            console.log(xs.length);
+        }
+        "#,
+        "array_repeat_string",
+    );
+    // String literals are static references (mode bit set) — no deep clone needed.
+    // The IR stores the same literal pointer into all slots.
+    assert!(
+        ir.contains("getelementptr") && ir.contains("store { ptr, i64 }"),
+        "array repeat of string literals should store the same literal pointer:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_array_repeat_nested_with_deep_clone() {
+    let ir = compile_to_ir(
+        r#"
+        function main(): void {
+            const inner: i32[] = [0; 3];
+            const matrix: i32[][] = [inner; 2];
+            console.log(matrix.length);
+        }
+        "#,
+        "array_repeat_nested",
+    );
+    assert!(
+        ir.contains("tyrus_array_clone_owned"),
+        "array repeat of arrays should use deep clone:\n{ir}"
+    );
+}

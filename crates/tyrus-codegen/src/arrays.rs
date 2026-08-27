@@ -629,6 +629,137 @@ impl<'ctx> Codegen<'ctx> {
         Ok(array.into())
     }
 
+    pub(super) fn emit_array_repeat_literal(
+        &mut self,
+        value: &Expr,
+        count: &Expr,
+        element: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        // Evaluate the count at compile time (must be a constant integer)
+        let count_val = match count.kind() {
+            ExprKind::IntLit(n) => *n as u64,
+            ExprKind::UIntLit(n) => *n as u64,
+            _ => {
+                return Err("error: array repeat count must be a constant integer".to_string());
+            }
+        };
+
+        // Evaluate the value once
+        let element_type = self.llvm_type(element);
+        let emitted_value = self.emit_expr_as(value, element)?;
+
+        let usize_type = self.usize_type();
+        let element_size = element_type
+            .size_of()
+            .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
+
+        // Allocate buffer for the repeated array
+        let length = usize_type.const_int(count_val, false);
+        let data = self.emit_array_buffer(element_size, length)?;
+
+        // Fill the buffer: byte-copy the same element value to all positions.
+        // For Copy types this is the final representation. For non-Copy types
+        // (strings, arrays, optionals, etc.) the byte copies share the original
+        // element's internal allocations; tyru_array_own_elements breaks the
+        // sharing below by deep-cloning each element in-place.
+        let mut offset = usize_type.const_zero();
+        for i in 0..count_val {
+            let slot = unsafe {
+                self.builder
+                    .build_gep(element_type, data, &[offset], "array_element")
+                    .unwrap()
+            };
+            self.builder.build_store(slot, emitted_value).unwrap();
+            if i < count_val - 1 {
+                offset = self
+                    .builder
+                    .build_int_add(offset, usize_type.const_int(1, false), "array_offset")
+                    .unwrap();
+            }
+        }
+
+        // Build the TyrusArray struct: { data, length, capacity }
+        let array_type = self.llvm_type(&Type::Array(Box::new(element.clone())));
+        let mut array = array_type.into_struct_type().get_undef();
+        array = self
+            .builder
+            .build_insert_value(array, data, 0, "array_data_field")
+            .unwrap()
+            .into_struct_value();
+        array = self
+            .builder
+            .build_insert_value(array, length, 1, "array_length_field")
+            .unwrap()
+            .into_struct_value();
+        array = self
+            .builder
+            .build_insert_value(array, length, 2, "array_capacity_field")
+            .unwrap()
+            .into_struct_value();
+
+        // For non-Copy, non-string types the byte copies share inner
+        // allocations. Call tyru_array_own_elements to deep-clone each
+        // element in-place, giving every slot its own independent copy.
+        if !element.is_copy() && !matches!(transparent_codegen_type(element), Type::Str) {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let clone_element = self.emit_array_element_clone(element)?;
+            let array_struct_type = array_type.into_struct_type();
+            let array_alloca = self
+                .builder
+                .build_alloca(array_struct_type, "array.repeat.own")
+                .unwrap();
+            self.builder.build_store(array_alloca, array).unwrap();
+            let own_elements = self.declare_libc_fn(
+                "tyrus_array_own_elements",
+                &[
+                    pointer.into(),
+                    self.context.i64_type().into(),
+                    pointer.into(),
+                ],
+                Some(self.context.i32_type().into()),
+            );
+            let status = self
+                .builder
+                .build_call(
+                    own_elements,
+                    &[
+                        array_alloca.into(),
+                        element_size.into(),
+                        clone_element.as_global_value().as_pointer_value().into(),
+                    ],
+                    "array.repeat.own_elements",
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_int_value();
+            self.emit_abort_if_negative(status, "array repeat", "array.repeat.own")?;
+            array = self
+                .builder
+                .build_load(array_struct_type, array_alloca, "array.repeat.owned")
+                .unwrap()
+                .into_struct_value();
+        }
+
+        // Record release plan for owned elements
+        if !element.is_copy() {
+            self.record_owned_native_result_with(
+                array.into(),
+                Type::Array(Box::new(element.clone())),
+                crate::ReleasePlan::Deep,
+            );
+        } else {
+            self.record_owned_native_result_with(
+                array.into(),
+                Type::Array(Box::new(element.clone())),
+                crate::ReleasePlan::Buffer,
+            );
+        }
+
+        Ok(array.into())
+    }
+
     pub(super) fn emit_tuple_literal(
         &mut self,
         values: &[Expr],

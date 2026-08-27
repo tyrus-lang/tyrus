@@ -502,6 +502,10 @@ impl Analyzer {
             ExprKind::ArrayLit(values) => values
                 .iter()
                 .for_each(|value| self.reads(value, assigned, out)),
+            ExprKind::ArrayRepeat { value, count } => {
+                self.reads(value, assigned, out);
+                self.reads(count, assigned, out);
+            }
             ExprKind::ObjectLit(fields) => fields
                 .iter()
                 .for_each(|(_, value)| self.reads(value, assigned, out)),
@@ -748,6 +752,10 @@ fn for_each_closure_body(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
                 in_expr(else_expr, visit);
             }
             ExprKind::ArrayLit(values) => values.iter().for_each(|value| in_expr(value, visit)),
+            ExprKind::ArrayRepeat { value, count } => {
+                in_expr(value, visit);
+                in_expr(count, visit);
+            }
             ExprKind::ObjectLit(fields) | ExprKind::ObjectUpdate { fields, .. } => {
                 fields.iter().for_each(|(_, value)| in_expr(value, visit))
             }

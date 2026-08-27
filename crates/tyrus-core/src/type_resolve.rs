@@ -1776,6 +1776,10 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
                 normalize_expr(value, defs, diags);
             }
         }
+        ExprKind::ArrayRepeat { value, count } => {
+            normalize_expr(value, defs, diags);
+            normalize_expr(count, defs, diags);
+        }
         ExprKind::TemplateLit(parts) => {
             for part in parts {
                 if let TemplatePart::Expr(expr, _) = part {

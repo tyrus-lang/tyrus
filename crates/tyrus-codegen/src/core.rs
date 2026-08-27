@@ -2512,6 +2512,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn async_owned_copy_array_expression(&self, expression: &Expr) -> bool {
         self.owned_user_function_call(expression)
             || matches!(expression.kind(), ExprKind::ArrayLit(_))
+            || matches!(expression.kind(), ExprKind::ArrayRepeat { .. })
             || matches!(
                 expression.kind(),
                 ExprKind::MethodCall { method, .. } if owned_copy_array_frame_method(method)
@@ -2554,7 +2555,9 @@ impl<'ctx> Codegen<'ctx> {
             || self.owned_string_array_literal_expression(expression)
         {
             Some(2)
-        } else if matches!(expression.kind(), ExprKind::ArrayLit(_)) {
+        } else if matches!(expression.kind(), ExprKind::ArrayLit(_))
+            || matches!(expression.kind(), ExprKind::ArrayRepeat { .. })
+        {
             // An array literal whose elements are neither all-static nor all
             // provably fresh allocations — `[value]` wrapping a bare
             // parameter reference, most commonly, whose own provenance is a
@@ -16681,6 +16684,7 @@ impl<'ctx> Codegen<'ctx> {
             (Type::Array(element), ExprKind::ArrayLit(values)) if !element.is_copy() => values
                 .iter()
                 .all(|value| !matches!(value.kind(), ExprKind::Spread(_))),
+            (Type::Array(_), ExprKind::ArrayRepeat { .. }) => true,
             (Type::Optional(_), _) => true,
             (Type::Named(_) | Type::Object(_), ExprKind::ObjectLit(_)) => true,
             _ => false,
@@ -19786,6 +19790,10 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
                 validate_codegen_expr(value)?;
             }
         }
+        ExprKind::ArrayRepeat { value, count } => {
+            validate_codegen_expr(value)?;
+            validate_codegen_expr(count)?;
+        }
         ExprKind::ObjectUpdate { base, fields } => {
             validate_codegen_expr(base)?;
             for (_, value) in fields {
@@ -20147,6 +20155,10 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
             for value in values {
                 assign_async_expression_ids(value, outer_index, next);
             }
+        }
+        ExprKind::ArrayRepeat { value, count } => {
+            assign_async_expression_ids(value, outer_index, next);
+            assign_async_expression_ids(count, outer_index, next);
         }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
             assign_async_expression_ids(object, outer_index, next);

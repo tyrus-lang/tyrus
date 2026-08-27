@@ -3426,6 +3426,10 @@ impl Renamer {
                     self.rename_expr(value);
                 }
             }
+            ExprKind::ArrayRepeat { value, count } => {
+                self.rename_expr(value);
+                self.rename_expr(count);
+            }
             ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
                 self.rename_expr(object)
             }

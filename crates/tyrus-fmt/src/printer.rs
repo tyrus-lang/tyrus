@@ -1582,6 +1582,9 @@ impl Printer {
             } | Expr {
                 kind: ExprKind::ArrayLit(_),
                 ..
+            } | Expr {
+                kind: ExprKind::ArrayRepeat { .. },
+                ..
             }
         )
     }
@@ -1731,6 +1734,13 @@ impl Printer {
             }
             ExprKind::ArrayLit(elements) => {
                 self.print_array_lit(elements);
+            }
+            ExprKind::ArrayRepeat { value, count } => {
+                self.push("[");
+                self.print_expr(value);
+                self.push("; ");
+                self.print_expr(count);
+                self.push("]");
             }
             ExprKind::Ident(name) => self.push(name),
             ExprKind::FieldAccess { object, field } => {
@@ -2522,6 +2532,9 @@ impl Printer {
                 kind: ExprKind::ArrayLit(..),
                 ..
             } | Expr {
+                kind: ExprKind::ArrayRepeat { .. },
+                ..
+            } | Expr {
                 kind: ExprKind::TemplateLit(..),
                 ..
             } | Expr {
@@ -2740,6 +2753,10 @@ fn expr_inline_len(expr: &Expr) -> usize {
             let inner: usize = elements.iter().map(expr_inline_len).sum();
             let commas = 2 * (elements.len().saturating_sub(1));
             2 + inner + commas + 2
+        }
+        ExprKind::ArrayRepeat { value, count } => {
+            // [value; count] = 1 + value_len + 2 + count_len + 1
+            1 + expr_inline_len(value) + 2 + expr_inline_len(count) + 1
         }
         ExprKind::Ident(s) => s.len(),
         ExprKind::FieldAccess { object, field } => expr_inline_len(object) + 1 + field.len(),
