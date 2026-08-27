@@ -5126,7 +5126,10 @@ impl TypeChecker {
                 ValueType::Array(element_types)
             }
             ExprKind::ArrayRepeat { value, count } => {
-                // Check that count is an integer constant expression
+                // A repeated literal has a statically materialized backing
+                // store. Bound its cardinality before code generation so a
+                // malformed source cannot make the compiler construct an
+                // impractically large IR module or allocation.
                 match integer_constant_value(count) {
                     None => {
                         self.error(
@@ -5139,6 +5142,15 @@ impl TypeChecker {
                         self.error(
                             "E0308",
                             "Array repeat count overflows".to_string(),
+                            expression_subject(count),
+                        );
+                    }
+                    Some(Ok(value)) if !(1..=MAX_ARRAY_REPEAT_COUNT as i128).contains(&value) => {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "Array repeat count must be between 1 and {MAX_ARRAY_REPEAT_COUNT}"
+                            ),
                             expression_subject(count),
                         );
                     }
@@ -17658,7 +17670,11 @@ fn const_int_value(expr: &Expr) -> Option<i128> {
 /// represented by the signed evaluator (such as a valid `u128` literal);
 /// `Err` means an operation on representable values overflowed `i128` before
 /// it could be checked against its contextual integer type.
-fn integer_constant_value(expr: &Expr) -> Option<Result<i128, ()>> {
+pub const MAX_ARRAY_REPEAT_COUNT: usize = 65_536;
+
+/// Evaluate the restricted integer-constant grammar shared by semantic
+/// validation and native code generation.
+pub fn integer_constant_value(expr: &Expr) -> Option<Result<i128, ()>> {
     match expr.kind() {
         ExprKind::IntLit(value) => Some(Ok(*value)),
         ExprKind::UIntLit(value) => i128::try_from(*value).ok().map(Ok),

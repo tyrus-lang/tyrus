@@ -578,10 +578,14 @@ fn array_repeat_creates_correct_length_and_values() {
     console.log(xs.length);
     console.log(xs[0]);
     console.log(xs[2]);
+
+    const folded: i32[] = [9; 1 + 2];
+    console.log(folded.length);
+    console.log(folded[2]);
 };
 "#,
     );
-    assert_eq!(stdout, "5\n0\n0\n3\n3\n3\n");
+    assert_eq!(stdout, "5\n0\n0\n3\n3\n3\n3\n9\n");
 }
 
 #[test]
@@ -634,4 +638,22 @@ fn array_with_capacity_basic() {
 "#,
     );
     assert_eq!(stdout, "0\n10\n2\n10\n42\n99\n");
+}
+
+#[test]
+fn array_with_capacity_grows_after_its_initial_capacity_is_exhausted() {
+    let stdout = run_program(
+        "array-with-capacity-growth",
+        r#"const main = (): void => {
+    let xs: i32[] = Array.withCapacity(2);
+    xs.push(10);
+    xs.push(20);
+    xs.push(30);
+    console.log(xs.length);
+    console.log(xs.capacity);
+    console.log(xs[2]);
+};
+"#,
+    );
+    assert_eq!(stdout, "3\n8\n30\n");
 }

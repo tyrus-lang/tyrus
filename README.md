@@ -2750,7 +2750,7 @@ console.log(words.join(" "));
 
 #### Array repeat: `[value; count]`
 
-Create an array where every element is the same value. The count must be a constant integer expression:
+Create an array where every element is the same value. The count must be a positive constant integer expression from 1 through 65,536:
 
 ```typescript
 const zeros: i32[] = [0; 5];           // [0, 0, 0, 0, 0]

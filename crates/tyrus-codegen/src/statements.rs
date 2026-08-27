@@ -395,8 +395,10 @@ impl<'ctx> Codegen<'ctx> {
                     // at the contained-array optimization: the literal declined
                     // to register a plan, and this line claimed the binding
                     // anyway, by syntax and type.
-                    if matches!(value.kind(), ExprKind::ArrayLit(_))
-                        && matches!(transparent_codegen_type(&ty), Type::Array(element) if element.is_copy())
+                    if matches!(
+                        value.kind(),
+                        ExprKind::ArrayLit(_) | ExprKind::ArrayRepeat { .. }
+                    ) && matches!(transparent_codegen_type(&ty), Type::Array(element) if element.is_copy())
                         && !self.array_literal_on_stack
                     {
                         self.mark_owned_synchronous_value(name);

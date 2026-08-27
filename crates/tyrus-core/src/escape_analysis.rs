@@ -547,6 +547,11 @@ fn is_fixed_size_array_literal(ty: &Type, value: Option<&Expr>) -> bool {
         Some(ExprKind::ArrayLit(elements)) => !elements
             .iter()
             .any(|element| matches!(element.kind(), ExprKind::Spread(_))),
+        // The checker already restricts the count to a positive constant. The
+        // repeated value itself is emitted once and the storage size is known
+        // before entering the function, so it has the same stack-safety shape
+        // as an ordinary literal without a spread.
+        Some(ExprKind::ArrayRepeat { .. }) => true,
         _ => false,
     }
 }

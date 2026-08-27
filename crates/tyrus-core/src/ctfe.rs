@@ -690,17 +690,19 @@ impl<'a> Evaluator<'a> {
         // Evaluate the count to get the number of repetitions
         let count_val = self.eval_expr(count)?;
         let count_num = match &count_val {
-            ConstValue::Int { value, .. } => *value as usize,
-            ConstValue::UInt { value, .. } => *value as usize,
-            _ => {
-                return Err(self.error(
-                    UNSUPPORTED_VALUE,
-                    "array repeat count must be an integer",
-                    count.span,
-                    "use an integer literal for the count",
-                ));
-            }
-        };
+            ConstValue::Int { value, .. } => usize::try_from(*value).ok(),
+            ConstValue::UInt { value, .. } => usize::try_from(*value).ok(),
+            _ => None,
+        }
+        .filter(|count| (1..=DEFAULT_VALUE_ELEMENT_LIMIT).contains(count))
+        .ok_or_else(|| {
+            self.error(
+                VALUE_LIMIT,
+                format!("array repeat count must be between 1 and {DEFAULT_VALUE_ELEMENT_LIMIT}"),
+                count.span,
+                "use a positive count within the compile-time value limit",
+            )
+        })?;
         // Evaluate the value once
         let element = self.eval_expr(value)?;
         // Create array with repeated elements

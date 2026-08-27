@@ -12884,7 +12884,7 @@ fn a_native_interface_keeps_the_field_order_the_runtime_agrees_on() {
 }
 
 #[test]
-fn emits_array_repeat_literal_with_direct_stores() {
+fn emits_contained_array_repeat_in_stack_storage() {
     let ir = compile_to_ir(
         r#"
         function main(): void {
@@ -12895,8 +12895,12 @@ fn emits_array_repeat_literal_with_direct_stores() {
         "array_repeat_loop",
     );
     assert!(
-        ir.contains("array_allocation_size"),
-        "array repeat should emit a malloc allocation:\n{ir}"
+        ir.contains("array_repeat_data_stack"),
+        "contained array repeat should use stack storage:\n{ir}"
+    );
+    assert!(
+        !ir.contains("array_allocation_size"),
+        "contained array repeat must not emit a heap allocation:\n{ir}"
     );
     assert!(
         ir.contains("store i32 0"),
@@ -12905,6 +12909,23 @@ fn emits_array_repeat_literal_with_direct_stores() {
     assert!(
         ir.contains("i64 5"),
         "array repeat should set length and capacity to 5:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_array_repeat_with_constant_count_expression() {
+    let ir = compile_to_ir(
+        r#"
+        function main(): void {
+            const xs: i32[] = [0; 1 + 2];
+            console.log(xs.length);
+        }
+        "#,
+        "array_repeat_constant_count",
+    );
+    assert!(
+        ir.contains("i64 3"),
+        "array repeat should evaluate its constant count before codegen:\n{ir}"
     );
 }
 

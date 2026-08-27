@@ -6,16 +6,14 @@ const pair: Tuple<string, i32> = ["one", 1];
 
 ### Array repeat: `[value; count]`
 
-Create an array where every element is the same value. The count must be a constant integer expression:
+Create an array where every element is the same value. The count must be a positive constant integer expression from 1 through 65,536:
 
 ```tyrus
-const zeros: i32[] = [0; 5];           // [0, 0, 0, 0, 0]
-const flags: boolean[] = [false; 8];   // [false, false, ..., false]
-const xs: i32[] = [1 + 2; 3];         // [3, 3, 3]
+const zeros: i32[] = [0; 5]; // [0, 0, 0, 0, 0]
+const flags: boolean[] = [false; 4]; // [false, false, false, false]
+const xs: i32[] = [1 + 2; 3]; // [3, 3, 3]
 const greetings: string[] = ["hi"; 4]; // ["hi", "hi", "hi", "hi"]
-
-// Nested arrays:
-const matrix: i32[][] = [[0; 3]; 3];   // 3x3 grid of zeros
+const matrix: i32[][] = [[0; 3]; 3]; // [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
 ```
 
 ### Array.withCapacity: pre-allocated arrays

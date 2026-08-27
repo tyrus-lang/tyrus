@@ -3629,10 +3629,32 @@ fn accepts_array_repeat_with_expression_value() {
 }
 
 #[test]
-fn accepts_array_repeat_with_negative_literal_count() {
+fn rejects_array_repeat_with_negative_literal_count() {
+    assert_error(
+        r#"
+            const main = (): void => {
+                const xs: i32[] = [0; -1];
+            };
+        "#,
+        "E0308",
+    );
+}
+
+#[test]
+fn rejects_array_repeat_with_zero_or_excessive_count() {
+    for count in ["0", "65537"] {
+        assert_error(
+            &format!("const main = (): void => {{ const xs: i32[] = [0; {count}]; }};"),
+            "E0308",
+        );
+    }
+}
+
+#[test]
+fn accepts_array_repeat_with_constant_count_expression() {
     let source = r#"
         const main = (): void => {
-            const xs: i32[] = [0; -1];
+            const xs: i32[] = [0; 1 + 2];
             console.log(xs.length);
         };
     "#;

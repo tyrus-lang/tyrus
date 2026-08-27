@@ -635,16 +635,25 @@ impl<'ctx> Codegen<'ctx> {
         count: &Expr,
         element: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        // Evaluate the count at compile time (must be a constant integer)
-        let count_val = match count.kind() {
-            ExprKind::IntLit(n) => *n as u64,
-            ExprKind::UIntLit(n) => *n as u64,
-            _ => {
-                return Err("error: array repeat count must be a constant integer".to_string());
-            }
-        };
+        let count_val = tyrus_core::type_checker::integer_constant_value(count)
+            .and_then(Result::ok)
+            .and_then(|value| usize::try_from(value).ok())
+            .filter(|count| (1..=tyrus_core::type_checker::MAX_ARRAY_REPEAT_COUNT).contains(count))
+            .ok_or_else(|| {
+                format!(
+                    "error: array repeat count must be a constant integer between 1 and {}",
+                    tyrus_core::type_checker::MAX_ARRAY_REPEAT_COUNT
+                )
+            })?;
+        let count_val = u64::try_from(count_val)
+            .map_err(|_| "error: array repeat count does not fit the target size".to_string())?;
 
-        // Evaluate the value once
+        // Consume the escape-analysis result before recursively emitting the
+        // repeated value. A nested literal must not inherit the outer array's
+        // stack slot permission.
+        let contained = std::mem::take(&mut self.stack_array_pending);
+
+        // Evaluate the value once.
         let element_type = self.llvm_type(element);
         let emitted_value = self.emit_expr_as(value, element)?;
 
@@ -653,9 +662,22 @@ impl<'ctx> Codegen<'ctx> {
             .size_of()
             .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
 
-        // Allocate buffer for the repeated array
+        // A contained fixed-size array of Copy elements has no element drop
+        // work and cannot outlive this frame, so use a fixed stack slot. Any
+        // array that may escape, or whose elements own memory, stays on the
+        // heap where the ordinary release plan remains valid.
         let length = usize_type.const_int(count_val, false);
-        let data = self.emit_array_buffer(element_size, length)?;
+        let on_stack = contained && element.is_copy();
+        let data = if on_stack {
+            self.entry_alloca(
+                element_type.array_type(u32::try_from(count_val).map_err(|_| {
+                    "error: array repeat count does not fit LLVM array storage".to_string()
+                })?),
+                "array_repeat_data_stack",
+            )?
+        } else {
+            self.emit_array_buffer(element_size, length)?
+        };
 
         // Fill the buffer: byte-copy the same element value to all positions.
         // For Copy types this is the final representation. For non-Copy types
@@ -742,8 +764,11 @@ impl<'ctx> Codegen<'ctx> {
                 .into_struct_value();
         }
 
-        // Record release plan for owned elements
-        if !element.is_copy() {
+        // Record release plan for heap-backed arrays only. Stack-backed Copy
+        // arrays have no buffer or element ownership to release.
+        if on_stack {
+            self.array_literal_on_stack = true;
+        } else if !element.is_copy() {
             self.record_owned_native_result_with(
                 array.into(),
                 Type::Array(Box::new(element.clone())),
