@@ -1075,12 +1075,16 @@ fn skips_static_validator_diagnostics_for_dynamic_values() {
             };
             "#,
     );
-    assert!(diagnostics
-        .iter()
-        .all(|diagnostic| diagnostic.code != "validator-decorations-failed"));
-    assert!(diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.code == "unhandled-throw"));
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "validator-decorations-failed")
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "unhandled-throw")
+    );
 }
 
 #[test]
@@ -1773,9 +1777,11 @@ fn accepts_recursive_owned_async_parameter_frames() {
             .any(|diagnostic| diagnostic.code == "async-parameter-frame-unsupported"),
         "{diagnostics:#?}"
     );
-    assert!(!diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.code == "async-owned-parameter-unsupported"));
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-owned-parameter-unsupported")
+    );
 }
 
 #[test]
@@ -2037,7 +2043,9 @@ fn rejects_a_discarded_async_function_promise() {
 #[test]
 fn accepts_async_try_with_rejection_propagation() {
     assert_eq!(
-        diagnostics("async function load(): Promise<void> { try { return; } catch (error: Error) { console.log(error.message); } }"),
+        diagnostics(
+            "async function load(): Promise<void> { try { return; } catch (error: Error) { console.log(error.message); } }"
+        ),
         Vec::<CheckDiagnostic>::new()
     );
 }
@@ -2046,7 +2054,9 @@ fn accepts_async_try_with_rejection_propagation() {
 fn promise_reject_requires_a_native_error_reason() {
     assert_error("const rejected = Promise.reject(42);", "E0308");
     assert_eq!(
-        diagnostics("const failure: Error = { message: \"boom\" }; const rejected = Promise.reject(failure);"),
+        diagnostics(
+            "const failure: Error = { message: \"boom\" }; const rejected = Promise.reject(failure);"
+        ),
         Vec::<CheckDiagnostic>::new()
     );
 }

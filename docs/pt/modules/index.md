@@ -18,6 +18,7 @@ Módulos nativos expõem funcionalidades de runtime por caminhos de import está
 | [`tyrus:cli`](./cli/) | Helpers interativos de prompt de terminal. |
 | [`tyrus:utils`](./utils/) | Helpers nativos de texto como estilo ANSI e banners FIGlet. |
 | [`tyrus:crypto`](./crypto/) | Primitivas criptográficas: digest, HMAC, AES-256-GCM, Argon2, JWT e aleatório seguro. |
+| [`tyrus:encoding`](./encoding/) | Conversão explícita de UTF-8 e UTF-16. |
 | [`tyrus:tasks`](./tasks/) | Gerenciamento cooperativo de async tasks: cancelamento e suspensão temporizada. |
 | [`tyrus:math`](./math/) | Constantes e funções matemáticas. |
 | [`tyrus:temporal`](./temporal/) | Instantes nativos, valores de calendário, durações e fusos horários IANA. |

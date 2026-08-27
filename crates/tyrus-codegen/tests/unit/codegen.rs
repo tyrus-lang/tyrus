@@ -1023,7 +1023,8 @@ fn releases_every_owned_temporal_string_result() {
 #[test]
 fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     let source = r#"
-        import { argon2, cipher, decodeUtf8, digest, encodeUtf8, hmac, rand, timingSafeEqual } from "tyrus:crypto";
+        import { argon2, cipher, digest, hmac, rand, timingSafeEqual } from "tyrus:crypto";
+        import { utf8 } from "tyrus:encoding";
         function main(): void {
             try {
                 const bytes: u8[] = [0, 1, 2, 0, 255];
@@ -1033,8 +1034,8 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
                     16, 17, 18, 19, 20, 21, 22, 23,
                     24, 25, 26, 27, 28, 29, 30, 31
                 ];
-                const encoded: u8[] = encodeUtf8("abc");
-                const decoded: string = decodeUtf8(encoded);
+                const encoded: u8[] = utf8.encode("abc");
+                const decoded: string = utf8.decode(encoded);
                 const textHash: u8[] = digest.sha256("abc");
                 const binaryHash: u8[] = digest.sha256(bytes);
                 const hash384: u8[] = digest.sha384(bytes);
@@ -1092,8 +1093,8 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
         "recoverable crypto failures must release values owned by the abandoned try scope:\n{ir}"
     );
     for symbol in [
-        "tyrus_crypto_encode_utf8",
-        "tyrus_crypto_decode_utf8",
+        "tyrus_encoding_utf8_encode",
+        "tyrus_encoding_utf8_decode",
         "tyrus_crypto_digest_sha256",
         "tyrus_crypto_digest_sha384",
         "tyrus_crypto_digest_sha512",
@@ -1135,6 +1136,46 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn emits_utf16_encoding_abi_for_aliased_namespaces() {
+    let source = r#"
+        import { utf16 as windowsText } from "tyrus:encoding";
+        function main(): void {
+            const units: u16[] = windowsText.encode("A😀");
+            const littleEndian: u8[] = windowsText.encodeLE("A😀");
+            const bigEndian: u8[] = windowsText.encodeBE("A😀");
+            console.log(windowsText.decode(units));
+            console.log(windowsText.decodeLE(littleEndian));
+            console.log(windowsText.decodeBE(bigEndian));
+        }
+    "#;
+    let root = std::env::temp_dir().join(format!("tyrus-encoding-source-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-encoding-abi-{}", std::process::id()));
+    compile(&program, "encoding_abi", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    for symbol in [
+        "tyrus_encoding_utf16_encode",
+        "tyrus_encoding_utf16_encode_le",
+        "tyrus_encoding_utf16_encode_be",
+        "tyrus_encoding_utf16_decode",
+        "tyrus_encoding_utf16_decode_le",
+        "tyrus_encoding_utf16_decode_be",
+        "tyrus_encoding_clear_error",
+        "tyrus_encoding_take_error",
+    ] {
+        assert!(
+            ir.contains(symbol),
+            "missing `{symbol}` in generated IR:\n{ir}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_file(output.with_extension("ll"));
 }
 
 #[test]
@@ -2318,8 +2359,8 @@ fn object_update_registers_a_boxed_optional_field_as_owned() {
 }
 
 #[test]
-fn object_update_with_an_already_allocating_optional_override_leaves_the_general_fallback_to_claim_it(
-) {
+fn object_update_with_an_already_allocating_optional_override_leaves_the_general_fallback_to_claim_it()
+ {
     // `{ ...base, label: "value".toUpperCase() }`: the override's own value
     // is already a pending owned result (the raw string `.toUpperCase()`
     // registered) *before* it gets boxed into `label`'s `string?` storage.
@@ -4669,8 +4710,11 @@ fn emits_reassoc_only_for_explicit_algebraic_float_methods() {
                 const product: f32 = c.algebraicMul(d);
                 const quotient: f64 = a.algebraicDiv(b);
                 const remainder: f64 = a.algebraicRem(b);
+                const nan: f64 = (0.0 / 0.0).algebraicAdd(a);
+                const infinity: f64 = (1.0 / 0.0).algebraicSub(b);
+                const signedZero: f64 = (-0.0).algebraicRem(1.0);
                 const strict: f64 = a + b;
-                console.log(sum, difference, product, quotient, remainder, strict);
+                console.log(sum, difference, product, quotient, remainder, nan, infinity, signedZero, strict);
             };
         "#,
         "algebraic_float_methods",
@@ -11756,10 +11800,12 @@ fn a_string_is_two_fields_wide_as_the_c_abi_requires() {
 
     let string_type = codegen.string_type();
     assert_eq!(string_type.count_fields(), 2);
-    assert!(string_type
-        .get_field_type_at_index(0)
-        .unwrap()
-        .is_pointer_type());
+    assert!(
+        string_type
+            .get_field_type_at_index(0)
+            .unwrap()
+            .is_pointer_type()
+    );
     assert_eq!(
         string_type
             .get_field_type_at_index(1)

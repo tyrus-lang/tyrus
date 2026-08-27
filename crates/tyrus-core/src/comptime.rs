@@ -5,8 +5,8 @@
 //! then validates every explicitly compile-time entity and expression.
 
 use crate::ast::{
-    place_root_ident, Expr, ExprKind, Item, MatchArm, MatchPattern, Program, Stmt, StmtKind,
-    TemplatePart,
+    Expr, ExprKind, Item, MatchArm, MatchPattern, Program, Stmt, StmtKind, TemplatePart,
+    place_root_ident,
 };
 use crate::span::Span;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1884,10 +1884,18 @@ fn strongly_connected_components(
 
 fn violation_help(code: &str, entity: &str) -> Vec<String> {
     match code {
-        INVALID_TARGET => vec![format!("call only another eligible `comptime` entity from `{entity}`")],
-        NON_CONSTANT => vec![format!("pass the value as a parameter to `{entity}` or replace it with an immutable compile-time constant")],
-        FORBIDDEN_EFFECT => vec![format!("remove the effect from `{entity}` or remove its `comptime` qualifier")],
-        UNSUPPORTED_VALUE => vec![format!("return only values supported by the comptime value model from `{entity}`")],
+        INVALID_TARGET => vec![format!(
+            "call only another eligible `comptime` entity from `{entity}`"
+        )],
+        NON_CONSTANT => vec![format!(
+            "pass the value as a parameter to `{entity}` or replace it with an immutable compile-time constant"
+        )],
+        FORBIDDEN_EFFECT => vec![format!(
+            "remove the effect from `{entity}` or remove its `comptime` qualifier"
+        )],
+        UNSUPPORTED_VALUE => vec![format!(
+            "return only values supported by the comptime value model from `{entity}`"
+        )],
         _ => Vec::new(),
     }
 }
@@ -2359,21 +2367,27 @@ mod tests {
     fn rejects_transitive_effects_dynamic_values_and_arrow_cycles() {
         let source = "function runtime(): i32 { return 1; } comptime function helper(): i32 { return runtime(); } comptime function entry(): i32 { return helper(); } comptime const infinite = (): i32 => infinite(); let dynamic: i32 = 1; const a = comptime(entry()); const b = comptime(dynamic);";
         let facts = facts(source);
-        assert!(facts
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == INVALID_TARGET
-                && diagnostic.message.contains("runtime")));
-        assert!(facts
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == CYCLE));
-        assert!(facts
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == NON_CONSTANT
-                && diagnostic.message.contains("dynamic")
-                && diagnostic.remove_wrapper));
+        assert!(
+            facts
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == INVALID_TARGET
+                    && diagnostic.message.contains("runtime"))
+        );
+        assert!(
+            facts
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == CYCLE)
+        );
+        assert!(
+            facts
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == NON_CONSTANT
+                    && diagnostic.message.contains("dynamic")
+                    && diagnostic.remove_wrapper)
+        );
         assert!(
             !facts
                 .entities
@@ -2394,14 +2408,18 @@ mod tests {
             .find(|diagnostic| diagnostic.code == CYCLE)
             .unwrap_or_else(|| panic!("diagnostics: {:#?}", facts.diagnostics));
         assert!(diagnostic.message.contains("`first`"));
-        assert!(diagnostic
-            .related
-            .iter()
-            .any(|related| related.message.contains("`first`")));
-        assert!(diagnostic
-            .related
-            .iter()
-            .any(|related| related.message.contains("`second`")));
+        assert!(
+            diagnostic
+                .related
+                .iter()
+                .any(|related| related.message.contains("`first`"))
+        );
+        assert!(
+            diagnostic
+                .related
+                .iter()
+                .any(|related| related.message.contains("`second`"))
+        );
         assert!(!diagnostic.remove_wrapper);
     }
 }

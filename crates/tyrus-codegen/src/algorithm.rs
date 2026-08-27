@@ -3082,7 +3082,7 @@ impl<'ctx> Codegen<'ctx> {
                     _ => {
                         return Err(
                             "error: graph traversal requires an adjacency array or Graph".into(),
-                        )
+                        );
                     }
                 };
                 self.record_owned_native_result(result, output_ty);

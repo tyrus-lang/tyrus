@@ -7,12 +7,12 @@
 //! literals.
 
 use crate::ast::{
-    place_root_ident, resolve_enum, AssignOp, BinOp, DecimalLiteral, DestructureBinding, Expr,
-    ExprKind, Field, FloatLiteral, FormatSpec, Item, Param, ParamPattern, Program, ResolvedEnum,
-    Stmt, StmtKind, TemplatePart, Type,
+    AssignOp, BinOp, DecimalLiteral, DestructureBinding, Expr, ExprKind, Field, FloatLiteral,
+    FormatSpec, Item, Param, ParamPattern, Program, ResolvedEnum, Stmt, StmtKind, TemplatePart,
+    Type, place_root_ident, resolve_enum,
 };
 use crate::comptime::{
-    ComptimeDiagnostic, ComptimeFacts, ComptimeRelatedInformation, CYCLE, DEPTH_LIMIT,
+    CYCLE, ComptimeDiagnostic, ComptimeFacts, ComptimeRelatedInformation, DEPTH_LIMIT,
     FORBIDDEN_EFFECT, INVALID_TARGET, NON_CONSTANT, STEP_LIMIT, UNSUPPORTED_VALUE, VALUE_LIMIT,
 };
 use crate::span::Span;
@@ -3251,10 +3251,12 @@ mod tests {
             .find(|diagnostic| diagnostic.code == DEPTH_LIMIT)
             .unwrap_or_else(|| panic!("{:#?}", result.diagnostics));
         assert!(diagnostic.message.contains("4"));
-        assert!(diagnostic
-            .related
-            .iter()
-            .any(|related| related.message.contains("recurse")));
+        assert!(
+            diagnostic
+                .related
+                .iter()
+                .any(|related| related.message.contains("recurse"))
+        );
 
         let mut budget = EvaluationBudget::new(EvaluationLimits {
             steps: 1,
@@ -3435,13 +3437,15 @@ mod tests {
                 value_bytes: 1024,
             },
         );
-        assert!(structural
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == VALUE_LIMIT
-                && diagnostic.message.contains("structural elements")
-                && !diagnostic.help.is_empty()
-                && !diagnostic.related.is_empty()));
+        assert!(
+            structural
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == VALUE_LIMIT
+                    && diagnostic.message.contains("structural elements")
+                    && !diagnostic.help.is_empty()
+                    && !diagnostic.related.is_empty())
+        );
 
         let cumulative = evaluate_with_limits(
             &program,
@@ -3453,21 +3457,25 @@ mod tests {
                 value_bytes: 80,
             },
         );
-        assert!(cumulative
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == VALUE_LIMIT
-                && diagnostic.message.contains("temporary values")));
+        assert!(
+            cumulative
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == VALUE_LIMIT
+                    && diagnostic.message.contains("temporary values"))
+        );
     }
 
     #[test]
     fn rejects_values_without_a_materializable_literal_form() {
         let source = "comptime function bounds(): Range<i32> { return 0..4; } const result = comptime(bounds());";
         let result = evaluated(source);
-        assert!(result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == UNSUPPORTED_VALUE
-                && diagnostic.message.contains("range")));
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == UNSUPPORTED_VALUE
+                    && diagnostic.message.contains("range"))
+        );
     }
 }

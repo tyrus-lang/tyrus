@@ -279,9 +279,11 @@ fn reports_contradictory_validator_set() {
     let source = "@type(u32)\n@min(2000)\n@max(1000)\nPORT=1500\n";
     let (vars, _) = parse_env_source(source);
     let diagnostics = check_env_schema(&vars);
-    assert!(diagnostics
-        .iter()
-        .any(|d| d.code == "validator-decorations-contradictory"));
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "validator-decorations-contradictory")
+    );
 }
 
 #[test]
@@ -442,9 +444,11 @@ fn export_flags_every_raw_decorator_in_the_file() {
     let source = "@type(string)\nHOST=localhost\n\n@type(u32)\n@port()\nexport PORT=3000\n";
     let diagnostics = parse_errors(source);
     assert_eq!(diagnostics.len(), 3);
-    assert!(diagnostics
-        .iter()
-        .all(|diagnostic| diagnostic.code == "env-export-raw-decorator"));
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code == "env-export-raw-decorator")
+    );
     // Each diagnostic anchors on its own decorator.
     assert_eq!(&source[diagnostics[0].range.clone()], "@type(string)");
     assert_eq!(&source[diagnostics[1].range.clone()], "@type(u32)");

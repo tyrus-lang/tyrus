@@ -89,14 +89,12 @@ struct Mark {
 
 /// A `readonly const` binding is deeply immutable *and* never rebound, so the
 /// `readonly` half is meaningless on a `let`.
-const READONLY_LET_MESSAGE: &str =
-    "`readonly` qualifies `const`, not `let`: write `readonly const <name>` (a `let` can be rebound, so it cannot be readonly)";
+const READONLY_LET_MESSAGE: &str = "`readonly` qualifies `const`, not `let`: write `readonly const <name>` (a `let` can be rebound, so it cannot be readonly)";
 
 const READONLY_ORDER_MESSAGE: &str =
     "`readonly` goes before `const`: write `readonly const <name>`, not `const readonly <name>`";
 
-const READONLY_DESTRUCTURE_MESSAGE: &str =
-    "`readonly const` cannot destructure: name the binding (`readonly const <name> = ...`) and read its parts through it";
+const READONLY_DESTRUCTURE_MESSAGE: &str = "`readonly const` cannot destructure: name the binding (`readonly const <name> = ...`) and read its parts through it";
 
 const READONLY_FUNCTION_MESSAGE: &str =
     "`readonly const` declares a value, not a function: drop `readonly` from this declaration";
@@ -193,10 +191,10 @@ fn slice_end(end: Expr, inclusive: bool) -> Expr {
     }
     match end.kind() {
         ExprKind::IntLit(value) => {
-            return Expr::synthetic(ExprKind::IntLit(value.saturating_add(1)))
+            return Expr::synthetic(ExprKind::IntLit(value.saturating_add(1)));
         }
         ExprKind::UIntLit(value) => {
-            return Expr::synthetic(ExprKind::UIntLit(value.saturating_add(1)))
+            return Expr::synthetic(ExprKind::UIntLit(value.saturating_add(1)));
         }
         _ => {}
     }
@@ -767,7 +765,7 @@ impl Parser {
                     return Err(format!(
                         "expected an inference variable name after `infer`, found {}",
                         found(&other)
-                    ))
+                    ));
                 }
             };
             return Ok(Type::InferVar(name));
@@ -1042,7 +1040,7 @@ impl Parser {
                     return Err(format!(
                         "Expected validator name after `@`, found {}",
                         found(&other)
-                    ))
+                    ));
                 }
             };
             let (args, argument_ranges) = if matches!(self.peek(), Some(Token::LParen)) {
@@ -1294,7 +1292,7 @@ impl Parser {
                         return Err(format!(
                             "Expected `@test` before a top-level declaration, found {}",
                             found(&other)
-                        ))
+                        ));
                     }
                 }
             } else {
@@ -1332,7 +1330,7 @@ impl Parser {
                     let local = match self.advance() {
                         Some(Token::Ident(name)) => name.clone(),
                         other => {
-                            return Err(format!("Expected exported name, found {}", found(&other)))
+                            return Err(format!("Expected exported name, found {}", found(&other)));
                         }
                     };
                     self.skip_semicolon();
@@ -1423,7 +1421,9 @@ impl Parser {
                         tests.push(name.clone());
                     }
                     _ => {
-                        return Err("`@test` must be followed by a function declaration".to_string())
+                        return Err(
+                            "`@test` must be followed by a function declaration".to_string()
+                        );
                     }
                 }
             }
@@ -1441,7 +1441,7 @@ impl Parser {
                     _ => {
                         return Err(
                             "`export` must be followed by a top-level declaration".to_string()
-                        )
+                        );
                     }
                 };
                 exports.push(ExportDecl::Named {
@@ -1522,7 +1522,7 @@ impl Parser {
                         Some(Token::Ident(name)) => name.clone(),
                         Some(Token::Default) => DEFAULT_EXPORT.to_string(),
                         other => {
-                            return Err(format!("Expected imported name, found {}", found(&other)))
+                            return Err(format!("Expected imported name, found {}", found(&other)));
                         }
                     };
                     let local = if matches!(self.peek(), Some(Token::As)) {
@@ -1561,7 +1561,7 @@ impl Parser {
                 return Err(format!(
                     "Expected `{{`, an identifier or `*` after `import`, found {}",
                     found(&other)
-                ))
+                ));
             }
         }
 
@@ -1595,7 +1595,7 @@ impl Parser {
                 let source = match self.advance() {
                     Some(Token::StringLit(source)) => source.clone(),
                     other => {
-                        return Err(format!("Expected module string, found {}", found(&other)))
+                        return Err(format!("Expected module string, found {}", found(&other)));
                     }
                 };
                 self.skip_semicolon();
@@ -1614,7 +1614,7 @@ impl Parser {
                         // Only meaningful as `export { default as x } from "./m"`.
                         Some(Token::Default) => DEFAULT_EXPORT.to_string(),
                         other => {
-                            return Err(format!("Expected exported name, found {}", found(&other)))
+                            return Err(format!("Expected exported name, found {}", found(&other)));
                         }
                     };
                     let exported = if matches!(self.peek(), Some(Token::As)) {
@@ -1626,7 +1626,7 @@ impl Parser {
                                 return Err(format!(
                                     "Expected export alias, found {}",
                                     found(&other)
-                                ))
+                                ));
                             }
                         }
                     } else {
@@ -1646,7 +1646,7 @@ impl Parser {
                     match self.advance() {
                         Some(Token::StringLit(source)) => Some(source.clone()),
                         other => {
-                            return Err(format!("Expected module string, found {}", found(&other)))
+                            return Err(format!("Expected module string, found {}", found(&other)));
                         }
                     }
                 } else {
@@ -2062,7 +2062,7 @@ impl Parser {
                 }
                 if matches!(self.peek(), Some(Token::Function)) {
                     self.advance(); // consume function
-                                    // consume optional function name
+                    // consume optional function name
                     if matches!(self.peek(), Some(Token::Ident(_))) {
                         self.advance();
                     }
@@ -3064,7 +3064,7 @@ impl Parser {
                     return Err(format!(
                         "Expected identifier after &, found {}",
                         found(&other)
-                    ))
+                    ));
                 }
             };
             return Ok(ExprKind::Borrow { mutable, name }.spanned(self.finish_span(__start)));
@@ -3198,7 +3198,7 @@ impl Parser {
                             keyword_as_name(token).unwrap().to_string()
                         }
                         other => {
-                            return Err(format!("Expected method name, found {}", found(&other)))
+                            return Err(format!("Expected method name, found {}", found(&other)));
                         }
                     };
                     let method_span = self.finish_span(method_start);
@@ -3259,7 +3259,7 @@ impl Parser {
                             return Err(format!(
                                 "Expected member name after ?., found {}",
                                 found(&other)
-                            ))
+                            ));
                         }
                     };
                     let type_args = if matches!(self.peek(), Some(Token::Lt)) {
@@ -3298,11 +3298,11 @@ impl Parser {
                     self.advance();
                     if let Some((start, end, inclusive)) = self.try_parse_slice_spec() {
                         self.advance(); // consume `]`
-                                        // `arr[a..b]` desugars to `arr.slice(a, b)` (and its
-                                        // open-ended/inclusive variants) — the exact same AST
-                                        // `.slice()` written by hand already produces, so type
-                                        // checking, ownership and codegen need no changes at
-                                        // all for slicing.
+                        // `arr[a..b]` desugars to `arr.slice(a, b)` (and its
+                        // open-ended/inclusive variants) — the exact same AST
+                        // `.slice()` written by hand already produces, so type
+                        // checking, ownership and codegen need no changes at
+                        // all for slicing.
                         let args = match (start, end) {
                             (None, None) => Vec::new(),
                             (Some(start), None) => vec![start],
@@ -3594,7 +3594,7 @@ impl Parser {
                                 return Err(format!(
                                     "Expected object field, found {}",
                                     found(&other)
-                                ))
+                                ));
                             }
                         };
                         // Shorthand (`{ name }`, sugar for `{ name: name }`): a
@@ -3637,7 +3637,7 @@ impl Parser {
                             keyword_as_name(token).unwrap().to_string()
                         }
                         other => {
-                            return Err(format!("Expected object field, found {}", found(&other)))
+                            return Err(format!("Expected object field, found {}", found(&other)));
                         }
                     };
                     // Shorthand (`{ name }`, sugar for `{ name: name }`): only
@@ -4593,7 +4593,7 @@ impl Parser {
                             return Err(format!(
                                 "Expected variant name after `.` in enum pattern, found {}",
                                 found(&other)
-                            ))
+                            ));
                         }
                     };
                     // Check for payload binding
@@ -4627,7 +4627,7 @@ impl Parser {
                                     return Err(format!(
                                         "Expected field name in struct pattern, found {}",
                                         found(&other)
-                                    ))
+                                    ));
                                 }
                             };
                             let field_binding =
@@ -4675,7 +4675,7 @@ impl Parser {
                             return Err(format!(
                                 "Expected identifier in object pattern, found {}",
                                 found(&other)
-                            ))
+                            ));
                         }
                     };
                     if matches!(self.peek(), Some(Token::Colon)) {
@@ -4707,13 +4707,13 @@ impl Parser {
                             Some(other) => {
                                 return Err(format!(
                                     "Expected literal or identifier after `:` in object pattern, found {other:?}"
-                                ))
+                                ));
                             }
                             None => {
                                 return Err(
                                     "Expected literal or identifier after `:` in object pattern"
                                         .to_string(),
-                                )
+                                );
                             }
                         }
                     } else {

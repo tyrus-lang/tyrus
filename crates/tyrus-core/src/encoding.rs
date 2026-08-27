@@ -149,8 +149,27 @@ pub fn encoding_method_target(namespace: &str, method: &str) -> Option<&'static 
     }
 }
 
+pub fn encoding_namespace_interface_fields() -> Vec<(String, Vec<Field>)> {
+    vec![
+        ("Utf8Namespace".to_string(), utf8_namespace_fields()),
+        ("Utf16Namespace".to_string(), utf16_namespace_fields()),
+    ]
+}
+
 pub(crate) fn encoding_builtins() -> HashMap<String, ExportInfo> {
     HashMap::from([
+        (
+            "EncodingError".to_string(),
+            ExportInfo {
+                target: "EncodingError".to_string(),
+                ty: Type::Named("EncodingError".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::encoding_error_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
         (
             "utf8".to_string(),
             ExportInfo {

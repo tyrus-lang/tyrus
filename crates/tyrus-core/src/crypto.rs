@@ -199,36 +199,6 @@ pub(crate) fn crypto_root_builtins() -> Vec<(String, ExportInfo)> {
                 throws: vec![],
             },
         ),
-        (
-            "encodeUtf8".to_string(),
-            ExportInfo {
-                target: ENCODE_UTF8_TARGET.to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Str],
-                    ret: Box::new(u8_array_type()),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![],
-            },
-        ),
-        (
-            "decodeUtf8".to_string(),
-            ExportInfo {
-                target: DECODE_UTF8_TARGET.to_string(),
-                ty: Type::Function {
-                    params: vec![u8_array_type()],
-                    ret: Box::new(Type::Str),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("Error".to_string())],
-            },
-        ),
     ]
 }
 

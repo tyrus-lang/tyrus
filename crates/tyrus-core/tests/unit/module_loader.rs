@@ -292,8 +292,6 @@ fn exposes_tasks_semaphore_as_a_native_function() {
 fn exposes_only_the_final_crypto_surface() {
     for export in [
         "timingSafeEqual",
-        "encodeUtf8",
-        "decodeUtf8",
         "digest",
         "hmac",
         "cipher",
@@ -880,6 +878,8 @@ fn collect_nested_arrow_return_types(body: &[Stmt], out: &mut Vec<Type>) {
             out.push(ret_type.clone());
         }
     }
+    assert!(native_export_info("tyrus:encoding", "utf8").is_some());
+    assert!(native_export_info("tyrus:encoding", "utf16").is_some());
 }
 
 /// Each module test needs its own directory: they run in parallel in the same

@@ -1063,7 +1063,7 @@ impl<'ctx> Codegen<'ctx> {
             _ => {
                 return Err(format!(
                     "error: `{method}` requires a string literal field name"
-                ))
+                ));
             }
         };
         let fields = match transparent_codegen_type(&view.element_type) {
@@ -3078,7 +3078,7 @@ impl<'ctx> Codegen<'ctx> {
             _ => {
                 return Err(
                     "error: keyed array sorting requires a string literal field name".to_string(),
-                )
+                );
             }
         };
         let fields = match transparent_codegen_type(&view.element_type) {
@@ -3122,7 +3122,7 @@ impl<'ctx> Codegen<'ctx> {
                 return Err(
                     "error: keyed array aggregation requires a string literal field name"
                         .to_string(),
-                )
+                );
             }
         };
         let fields = match transparent_codegen_type(&view.element_type) {

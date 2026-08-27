@@ -1095,7 +1095,7 @@ impl<'ctx> Codegen<'ctx> {
                         _ => {
                             return Err(format!(
                                 "error: `Promise.withResolvers` payload `{payload}` is not supported by native code generation"
-                            ))
+                            ));
                         }
                     };
                     let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
@@ -1252,7 +1252,7 @@ impl<'ctx> Codegen<'ctx> {
                 _ => {
                     return Err(format!(
                         "error: Promise.{method} codegen is not implemented"
-                    ))
+                    ));
                 }
             };
             Ok(result)
@@ -1432,7 +1432,7 @@ impl<'ctx> Codegen<'ctx> {
                     _ => {
                         return Err(format!(
                             "error: Promise callback return `{callback_return}` is not supported by native code generation"
-                        ))
+                        ));
                     }
                 };
                 let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
@@ -1690,7 +1690,7 @@ impl<'ctx> Codegen<'ctx> {
                 _ => {
                     return Err(format!(
                         "error: channel payload `{payload_ty}` is not supported by native code generation"
-                    ))
+                    ));
                 }
             };
             let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
@@ -3270,7 +3270,7 @@ impl<'ctx> Codegen<'ctx> {
                             _ => {
                                 return Err(format!(
                                     "error: `Mutex<{payload_ty}>` payload is not supported by native code generation"
-                                ))
+                                ));
                             }
                         };
                         let drop_payload =
@@ -3331,7 +3331,7 @@ impl<'ctx> Codegen<'ctx> {
                             _ => {
                                 return Err(format!(
                                     "error: `RwLock<{payload_ty}>` payload is not supported by native code generation"
-                                ))
+                                ));
                             }
                         };
                         let drop_payload =
@@ -7756,22 +7756,22 @@ impl<'ctx> Codegen<'ctx> {
                         return self.emit_string_search_call(callee, args);
                     }
                     tyrus_core::algorithm::KMP_SEARCH_INFO_TARGET => {
-                        return self.emit_kmp_search_info_call(args)
+                        return self.emit_kmp_search_info_call(args);
                     }
                     tyrus_core::algorithm::Z_ALGORITHM_INFO_TARGET => {
-                        return self.emit_z_algorithm_info_call(args)
+                        return self.emit_z_algorithm_info_call(args);
                     }
                     tyrus_core::algorithm::RABIN_KARP_INFO_TARGET => {
-                        return self.emit_rabin_karp_info_call(args)
+                        return self.emit_rabin_karp_info_call(args);
                     }
                     tyrus_core::algorithm::BOYER_MOORE_INFO_TARGET => {
-                        return self.emit_boyer_moore_info_call(args)
+                        return self.emit_boyer_moore_info_call(args);
                     }
                     tyrus_core::algorithm::AHO_CORASICK_INFO_TARGET => {
-                        return self.emit_aho_corasick_info_call(args)
+                        return self.emit_aho_corasick_info_call(args);
                     }
                     tyrus_core::algorithm::LEVENSHTEIN_INFO_TARGET => {
-                        return self.emit_levenshtein_info_call(args)
+                        return self.emit_levenshtein_info_call(args);
                     }
                     _ => {}
                 }
@@ -7863,8 +7863,8 @@ impl<'ctx> Codegen<'ctx> {
                                             }
                                         };
                                         return Err(format!(
-                                                "error: missing required argument for `{callee}` param `{pattern_display}`"
-                                            ));
+                                            "error: missing required argument for `{callee}` param `{pattern_display}`"
+                                        ));
                                     }
                                 } else {
                                     // No metadata for this param — unexpected
@@ -12954,7 +12954,7 @@ impl<'ctx> Codegen<'ctx> {
                     "of" => {
                         return self
                             .infer_array_literal_type(args)
-                            .map(|element| Type::Array(Box::new(element)))
+                            .map(|element| Type::Array(Box::new(element)));
                     }
                     "from" => {
                         return args
@@ -12965,7 +12965,7 @@ impl<'ctx> Codegen<'ctx> {
                                     Some(Type::Array(Box::new(element.as_ref().clone())))
                                 }
                                 _ => None,
-                            })
+                            });
                     }
                     _ => {}
                 }
@@ -12978,7 +12978,7 @@ impl<'ctx> Codegen<'ctx> {
                         return Some(Type::Apply {
                             name: "Promise".to_string(),
                             args: vec![type_args.first().cloned().unwrap_or(Type::Unknown)],
-                        })
+                        });
                     }
                     "resolve" => {
                         let payload = type_args.first().cloned().unwrap_or_else(|| {
@@ -13021,12 +13021,14 @@ impl<'ctx> Codegen<'ctx> {
                     "race" | "any" => {
                         return Some(Type::Apply {
                             name: "Promise".to_string(),
-                            args: vec![type_args
-                                .first()
-                                .cloned()
-                                .or_else(|| self.promise_combinator_payload(args))
-                                .unwrap_or(Type::Unknown)],
-                        })
+                            args: vec![
+                                type_args
+                                    .first()
+                                    .cloned()
+                                    .or_else(|| self.promise_combinator_payload(args))
+                                    .unwrap_or(Type::Unknown),
+                            ],
+                        });
                     }
                     "withResolvers" => {
                         let payload = type_args.first().cloned().unwrap_or(Type::Unknown);
@@ -14933,11 +14935,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         };
         self.builder.build_store(ptr, result).unwrap();
-        if is_post {
-            Ok(val)
-        } else {
-            Ok(result)
-        }
+        if is_post { Ok(val) } else { Ok(result) }
     }
 
     /// Whether a ternary arm can be evaluated unconditionally, which is what

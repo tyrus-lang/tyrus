@@ -1,6 +1,6 @@
 use super::*;
 use crate::backend::{
-    is_entry_point_uri, is_lint_owned_analysis_diagnostic, InitializationOptions,
+    InitializationOptions, is_entry_point_uri, is_lint_owned_analysis_diagnostic,
 };
 use crate::server::{
     inferred_type_inlay_hint, is_valid_inlay_argument_range, quick_fix_code_lenses,
@@ -417,9 +417,10 @@ fn auto_import_merges_into_existing_statement() {
     let edit = auto_import_edit(source, "./interfaces/examples", "Role")
         .expect("a new name from the same module produces an edit");
     // The single merged statement holds both names — not a second import line.
-    assert!(edit
-        .new_text
-        .contains("import { Account, Role } from \"./interfaces/examples\";"));
+    assert!(
+        edit.new_text
+            .contains("import { Account, Role } from \"./interfaces/examples\";")
+    );
     assert_eq!(edit.new_text.matches("import {").count(), 1);
 }
 
@@ -759,10 +760,12 @@ fn the_new_invalid_target_diagnostics_can_be_fixed_by_removing_the_decorator() {
         applied.replace_range(start..end, &edit.new_text);
         assert_eq!(applied, fixed);
         // The fix has to actually fix it, not just delete text.
-        assert!(tyrus_core::analysis::analyze(&applied)
-            .diagnostics
-            .iter()
-            .all(|diagnostic| diagnostic.code != "validator-decorations-invalid-target"));
+        assert!(
+            tyrus_core::analysis::analyze(&applied)
+                .diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code != "validator-decorations-invalid-target")
+        );
     }
 }
 
@@ -887,9 +890,11 @@ fn inferred_type_hints_only_for_omitted_annotations() {
     }));
     // Each hint is anchored just after the binding name.
     let count_offset = source.find("count").unwrap() + "count".len();
-    assert!(hints
-        .iter()
-        .any(|(offset, ty)| *offset == count_offset && ty == "i32"));
+    assert!(
+        hints
+            .iter()
+            .any(|(offset, ty)| *offset == count_offset && ty == "i32")
+    );
 }
 
 #[test]
@@ -914,9 +919,11 @@ fn fn_return_type_hints_show_the_inferred_return_type_including_void() {
     assert_eq!(types, vec!["void", "i32"]);
     // Each hint is anchored just after the parameter list's closing `)`.
     let hello_paren = source.find("hello()").unwrap() + "hello(".len() + 1;
-    assert!(hints
-        .iter()
-        .any(|(offset, ty)| *offset == hello_paren && ty == "void"));
+    assert!(
+        hints
+            .iter()
+            .any(|(offset, ty)| *offset == hello_paren && ty == "void")
+    );
     // A function with an explicit return type gets no hint.
     assert!(!hints.iter().any(|(offset, _)| {
         let prefix = &source[..*offset];
@@ -1227,10 +1234,12 @@ fn validator_completion_offers_decorators_after_at_sign() {
         .expect("email completion");
     assert_eq!(email.kind, Some(CompletionItemKind::FUNCTION));
     assert_eq!(email.insert_text.as_deref(), Some("email($0)"));
-    assert!(email
-        .detail
-        .as_deref()
-        .is_some_and(|detail| detail.starts_with("@email(")));
+    assert!(
+        email
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.starts_with("@email("))
+    );
 }
 
 #[test]
@@ -1791,10 +1800,12 @@ fn comptime_dynamic_value_publishes_range_related_help_and_wrapper_fix() {
         lsp_diagnostic.range,
         byte_range_to_lsp(source, diagnostic.range.clone())
     );
-    assert!(lsp_diagnostic
-        .related_information
-        .as_ref()
-        .is_some_and(|related| !related.is_empty()));
+    assert!(
+        lsp_diagnostic
+            .related_information
+            .as_ref()
+            .is_some_and(|related| !related.is_empty())
+    );
     let mut actions = Vec::new();
     crate::server::push_remove_comptime_wrapper_code_action(
         &mut actions,
@@ -1841,10 +1852,12 @@ fn comptime_evaluation_failure_publishes_the_cause_range_related_info_and_help()
     let zero = source.rfind('0').unwrap();
     assert_eq!(diagnostic.range, zero..zero + 1);
     assert!(diagnostic.message.contains("division by zero"));
-    assert!(diagnostic
-        .related
-        .iter()
-        .any(|related| related.message.contains("wrapper")));
+    assert!(
+        diagnostic
+            .related
+            .iter()
+            .any(|related| related.message.contains("wrapper"))
+    );
     assert!(diagnostic.help.iter().any(|help| help.contains("non-zero")));
 
     let uri = Url::parse("file:///test.tyr").unwrap();
@@ -1853,10 +1866,12 @@ fn comptime_evaluation_failure_publishes_the_cause_range_related_info_and_help()
         lsp_diagnostic.range,
         byte_range_to_lsp(source, zero..zero + 1)
     );
-    assert!(lsp_diagnostic
-        .related_information
-        .as_ref()
-        .is_some_and(|related| !related.is_empty()));
+    assert!(
+        lsp_diagnostic
+            .related_information
+            .as_ref()
+            .is_some_and(|related| !related.is_empty())
+    );
 }
 
 #[test]
@@ -2033,10 +2048,12 @@ fn prefer_const_quick_fix_rewrites_let_to_const() {
     assert_eq!(action.title, "replace `let` with `const`");
     assert_eq!(action.kind, Some(CodeActionKind::QUICKFIX));
     assert_eq!(action.is_preferred, Some(true));
-    assert!(action
-        .diagnostics
-        .as_ref()
-        .is_some_and(|diagnostics| diagnostics.iter().any(|d| d == &lsp)));
+    assert!(
+        action
+            .diagnostics
+            .as_ref()
+            .is_some_and(|diagnostics| diagnostics.iter().any(|d| d == &lsp))
+    );
     let edit = action
         .edit
         .as_ref()
@@ -2166,9 +2183,10 @@ fn reference_type_mismatch_diagnostics_include_related_information() {
     );
     assert!(!lsp.message.contains("change the annotation to `&string`"));
     assert!(!lsp.message.contains("line "));
-    assert!(!lsp
-        .message
-        .contains("const copyBorrowedNewName: string = &copyNewName;"));
+    assert!(
+        !lsp.message
+            .contains("const copyBorrowedNewName: string = &copyNewName;")
+    );
     assert!(!lsp.message.contains("^^^^"));
     assert!(!lsp.message.contains(" --> "));
     assert!(!lsp.message.contains(" | "));
@@ -2430,17 +2448,21 @@ fn completes_http_error_static_members() {
     let items = member_completion_items(source, source.len(), &analysis).unwrap();
     let not_found = items.iter().find(|item| item.label == "NotFound").unwrap();
     assert_eq!(not_found.kind, Some(CompletionItemKind::METHOD));
-    assert!(not_found
-        .detail
-        .as_deref()
-        .unwrap()
-        .contains("(message: string) => HttpError"));
+    assert!(
+        not_found
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("(message: string) => HttpError")
+    );
     let custom = items.iter().find(|item| item.label == "custom").unwrap();
-    assert!(custom
-        .detail
-        .as_deref()
-        .unwrap()
-        .contains("errorCode: string"));
+    assert!(
+        custom
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("errorCode: string")
+    );
 }
 
 #[test]
@@ -2578,10 +2600,12 @@ fn completes_keywords_literals_and_types() {
     );
     let ifelse = keywords.iter().find(|item| item.label == "ifelse").unwrap();
     assert_eq!(ifelse.kind, Some(CompletionItemKind::SNIPPET));
-    assert!(ifelse
-        .insert_text
-        .as_deref()
-        .is_some_and(|text| text.contains("} else {")));
+    assert!(
+        ifelse
+            .insert_text
+            .as_deref()
+            .is_some_and(|text| text.contains("} else {"))
+    );
     let forin = keywords.iter().find(|item| item.label == "forin").unwrap();
     assert_eq!(
         forin.insert_text.as_deref(),
@@ -2699,11 +2723,13 @@ fn promise_static_completion_lists_native_methods() {
             "missing Promise static completion `{expected}`"
         );
     }
-    assert!(items
-        .iter()
-        .find(|item| item.label == "all")
-        .and_then(|item| item.documentation.as_ref())
-        .is_some());
+    assert!(
+        items
+            .iter()
+            .find(|item| item.label == "all")
+            .and_then(|item| item.documentation.as_ref())
+            .is_some()
+    );
 }
 
 #[test]
@@ -2718,10 +2744,11 @@ fn promise_instance_completion_lists_native_methods() {
         );
     }
     let then = items.iter().find(|item| item.label == "then").unwrap();
-    assert!(then
-        .detail
-        .as_deref()
-        .is_some_and(|detail| detail.contains("value: i32")));
+    assert!(
+        then.detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("value: i32"))
+    );
 }
 
 #[test]
@@ -2888,9 +2915,11 @@ fn exposes_native_module_signatures() {
             .to_string(),
         "HttpError"
     );
-    assert!(native_import_detail("tyrus:http", "HttpError")
-        .unwrap()
-        .contains("HttpError.custom"));
+    assert!(
+        native_import_detail("tyrus:http", "HttpError")
+            .unwrap()
+            .contains("HttpError.custom")
+    );
     assert!(native_import_type("tyrus:http", "serve").is_none());
     assert!(native_import_detail("tyrus:http", "serve").is_none());
     assert_eq!(
@@ -2957,10 +2986,12 @@ fn exposes_native_module_signatures() {
         native_import_detail("tyrus:temporal", "plainTimeAddNanoseconds"),
         Some("(time: PlainTime, nanoseconds: i64) => PlainTime throws TemporalError")
     );
-    assert!(native_enum_member_names("tyrus:temporal", "TimeZone")
-        .unwrap()
-        .iter()
-        .any(|name| name == "Europe_Paris"));
+    assert!(
+        native_enum_member_names("tyrus:temporal", "TimeZone")
+            .unwrap()
+            .iter()
+            .any(|name| name == "Europe_Paris")
+    );
     // tyrus:cli prompts resolve to their options-object function signatures.
     assert_eq!(
         native_import_type("tyrus:cli", "multiselect")
@@ -2990,7 +3021,9 @@ fn exposes_native_module_signatures() {
     );
     assert_eq!(
         native_import_detail("tyrus:algorithm", "suffixArray"),
-        Some("(text: string) => usize[] — starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)")
+        Some(
+            "(text: string) => usize[] — starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)"
+        )
     );
     assert_eq!(
         native_import_example("tyrus:algorithm", "suffixArray", "suffixArray").as_deref(),
@@ -3004,7 +3037,9 @@ fn exposes_native_module_signatures() {
     );
     assert_eq!(
         native_import_detail("tyrus:algorithm", "suffixTreeUkkonen"),
-        Some("(text: string) => SuffixTree — suffix tree over a string built with Ukkonen's linear-time algorithm (getSuffixArray)")
+        Some(
+            "(text: string) => SuffixTree — suffix tree over a string built with Ukkonen's linear-time algorithm (getSuffixArray)"
+        )
     );
     assert_eq!(
         native_import_type("tyrus:algorithm", "SuffixTree")
@@ -3025,7 +3060,9 @@ fn exposes_native_module_signatures() {
     );
     assert_eq!(
         native_import_detail("tyrus:algorithm", "lcaBinaryLifting"),
-        Some("(adj: usize[][], root: usize) => Lca — lowest common ancestor tables built with binary lifting (query)")
+        Some(
+            "(adj: usize[][], root: usize) => Lca — lowest common ancestor tables built with binary lifting (query)"
+        )
     );
     assert_eq!(
         native_import_type("tyrus:algorithm", "Lca")
@@ -3045,7 +3082,9 @@ fn exposes_native_module_signatures() {
     );
     assert_eq!(
         native_import_detail("tyrus:algorithm", "heavyLightDecomposition"),
-        Some("(adj: usize[][], root: usize) => Hld — heavy-light decomposition over a tree (queryPath, position, head)")
+        Some(
+            "(adj: usize[][], root: usize) => Hld — heavy-light decomposition over a tree (queryPath, position, head)"
+        )
     );
     assert_eq!(
         native_import_type("tyrus:algorithm", "Hld")
@@ -3102,43 +3141,63 @@ fn exposes_native_module_signatures() {
         "(usize) => UnionFind"
     );
     assert!(native_import_type("tyrus:cli", "missing").is_none());
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "select"));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "suffixArray" && export.kind == SymbolKind::Function));
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "select")
+    );
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "suffixArray" && export.kind == SymbolKind::Function)
+    );
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "suffixTreeUkkonen" && export.kind == SymbolKind::Function));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "lcaBinaryLifting" && export.kind == SymbolKind::Function));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "Lca" && export.kind == SymbolKind::TypeAlias));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "heavyLightDecomposition"
-            && export.kind == SymbolKind::Function));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "Hld" && export.kind == SymbolKind::TypeAlias));
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "lcaBinaryLifting" && export.kind == SymbolKind::Function)
+    );
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "Lca" && export.kind == SymbolKind::TypeAlias)
+    );
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "heavyLightDecomposition"
+                && export.kind == SymbolKind::Function)
+    );
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "Hld" && export.kind == SymbolKind::TypeAlias)
+    );
     assert!(native_exports().iter().any(
         |export| export.name == "centroidDecomposition" && export.kind == SymbolKind::Function
     ));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "Centroid" && export.kind == SymbolKind::TypeAlias));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "HttpStatus" && export.kind == SymbolKind::Enum));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "HttpReply" && export.kind == SymbolKind::TypeAlias));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "HttpError" && export.kind == SymbolKind::TypeAlias));
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "Centroid" && export.kind == SymbolKind::TypeAlias)
+    );
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "HttpStatus" && export.kind == SymbolKind::Enum)
+    );
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "HttpReply" && export.kind == SymbolKind::TypeAlias)
+    );
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "HttpError" && export.kind == SymbolKind::TypeAlias)
+    );
 }
 
 // `add_import_diagnostics` treats a `tyrus:` import's object type as a usable
@@ -3260,14 +3319,20 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
     );
     assert_eq!(
         native_import_detail("tyrus:algorithm", "bubbleSortInfo"),
-        Some("(values: i32[]) => BubbleSortInfo — sorted and original snapshots with deterministic Bubble Sort metrics")
+        Some(
+            "(values: i32[]) => BubbleSortInfo — sorted and original snapshots with deterministic Bubble Sort metrics"
+        )
     );
-    assert!(native_exports()
-        .iter()
-        .any(|export| { export.name == "BubbleSortInfo" && export.kind == SymbolKind::Interface }));
-    assert!(!native_exports()
-        .iter()
-        .any(|export| export.name == "SortInfoMethods" || export.name == "BubbleSortInfoMethods"));
+    assert!(
+        native_exports().iter().any(|export| {
+            export.name == "BubbleSortInfo" && export.kind == SymbolKind::Interface
+        })
+    );
+    assert!(
+        !native_exports().iter().any(
+            |export| export.name == "SortInfoMethods" || export.name == "BubbleSortInfoMethods"
+        )
+    );
     for (function, interface, detail, parameters) in [
         (
             "kmpSearchInfo",
@@ -3297,12 +3362,16 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
             Some(parameters)
         );
         assert!(native_import_example("tyrus:algorithm", function, function).is_some());
-        assert!(native_exports()
-            .iter()
-            .any(|export| { export.name == function && export.kind == SymbolKind::Function }));
-        assert!(native_exports()
-            .iter()
-            .any(|export| { export.name == interface && export.kind == SymbolKind::Interface }));
+        assert!(
+            native_exports()
+                .iter()
+                .any(|export| { export.name == function && export.kind == SymbolKind::Function })
+        );
+        assert!(
+            native_exports()
+                .iter()
+                .any(|export| { export.name == interface && export.kind == SymbolKind::Interface })
+        );
     }
     assert!(native_exports().iter().any(|export| {
         export.name == "StringSearchInfo" && export.kind == SymbolKind::Interface
@@ -3311,19 +3380,25 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
         native_import_detail("tyrus:algorithm", "boyerMooreInfo"),
         Some("(text: string, pattern: string) => BoyerMooreInfo — bad-character search metrics")
     );
-    assert!(native_exports()
-        .iter()
-        .any(|export| { export.name == "BoyerMooreInfo" && export.kind == SymbolKind::Interface }));
+    assert!(
+        native_exports().iter().any(|export| {
+            export.name == "BoyerMooreInfo" && export.kind == SymbolKind::Interface
+        })
+    );
     assert_eq!(
         native_import_detail("tyrus:algorithm", "ahoCorasickInfo"),
-        Some("(text: string, patterns: string[]) => AhoCorasickInfo — multi-pattern automaton metrics")
+        Some(
+            "(text: string, patterns: string[]) => AhoCorasickInfo — multi-pattern automaton metrics"
+        )
     );
     assert!(native_exports().iter().any(|export| {
         export.name == "AhoCorasickInfo" && export.kind == SymbolKind::Interface
     }));
     assert_eq!(
         native_import_detail("tyrus:algorithm", "suffixArrayInfo"),
-        Some("(text: string) => SuffixArrayInfo — deterministic suffix sorting rounds and comparison metrics")
+        Some(
+            "(text: string) => SuffixArrayInfo — deterministic suffix sorting rounds and comparison metrics"
+        )
     );
     assert!(native_exports().iter().any(|export| {
         export.name == "SuffixArrayInfo" && export.kind == SymbolKind::Interface
@@ -3544,10 +3619,11 @@ fn env_undeclared_variable_publishes_precise_range() {
         "const HOST = process.env.".len() as u32
     );
     assert_eq!(lsp.range.start.character as usize, start);
-    assert!(lsp
-        .data
-        .and_then(|data| data.get("help").cloned())
-        .is_some());
+    assert!(
+        lsp.data
+            .and_then(|data| data.get("help").cloned())
+            .is_some()
+    );
 }
 
 #[test]
@@ -3774,7 +3850,7 @@ fn style_text_completion_offers_all_styles() {
     assert!(labels.contains(&"green") && labels.contains(&"bold") && labels.contains(&"bgRed"));
     assert_eq!(inserts("const a = styleText."), ["green"]); // bare
     assert_eq!(inserts("const a = styleText.green."), ["green"]); // deeper chain, bare
-                                                                  // Right after `(`, no quote yet: insert quoted.
+    // Right after `(`, no quote yet: insert quoted.
     assert_eq!(inserts("const a = styleText("), ["\"green\""]);
     // Inside a string/array quote: bare.
     assert_eq!(inserts("const a = styleText(\""), ["green"]);
@@ -4056,8 +4132,7 @@ fn out_of_range_integer_literal_quick_fix_widens_the_annotation() {
 
 #[test]
 fn constant_integer_overflow_publishes_the_operation_range_and_widens_the_annotation() {
-    let source =
-        "const main = (): void => {\n    const numberOverflow: i32 = i32.MAX + 1;\n    console.log(numberOverflow);\n};\n";
+    let source = "const main = (): void => {\n    const numberOverflow: i32 = i32.MAX + 1;\n    console.log(numberOverflow);\n};\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -4114,11 +4189,32 @@ fn crypto_member_hover_exposes_security_contract_for_aliased_imports() {
 const claims: string = tokens.decodeUnverified(token);
 "#;
     let offset = source.find("decodeUnverified").unwrap() + 3;
-    let (range, markdown) = native_crypto_member_hover_at(source, offset).unwrap();
+    let (range, markdown) = native_namespace_member_hover_at(source, offset).unwrap();
     let start = source.find("decodeUnverified").unwrap();
     assert_eq!(range, start..start + "decodeUnverified".len());
     assert!(markdown.contains("does not authenticate"));
     assert!(markdown.contains("must never be used for authorization"));
+}
+
+#[test]
+fn encoding_member_hover_and_completion_support_aliased_imports() {
+    let source = r#"import { utf16 as windowsText } from "tyrus:encoding";
+const bytes: u8[] = windowsText.encodeLE("A😀");
+windowsText.
+"#;
+    let offset = source.find("encodeLE").unwrap() + 3;
+    let (range, markdown) = native_namespace_member_hover_at(source, offset).unwrap();
+    let start = source.find("encodeLE").unwrap();
+    assert_eq!(range, start..start + "encodeLE".len());
+    assert!(markdown.contains("explicitly selected byte order"));
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+    let decode_le = items.iter().find(|item| item.label == "decodeLE").unwrap();
+    assert!(decode_le.detail.as_deref().unwrap().contains("u8[]"));
+    let Some(Documentation::String(documentation)) = &decode_le.documentation else {
+        panic!("expected UTF-16 completion documentation");
+    };
+    assert!(documentation.contains("EncodingError"));
 }
 
 #[test]
@@ -4190,6 +4286,23 @@ const token: string = tokens.sign(claims, key);
     assert!(fetch.detail.unwrap().contains("Promise<string>"));
 }
 
+#[test]
+fn encoding_method_signature_help_preserves_aliases_and_parameter_names() {
+    let source = r#"import { utf16 as windowsText } from "tyrus:encoding";
+const bytes: u8[] = windowsText.encodeLE("A😀");
+const text: string = windowsText.decodeLE(bytes);
+"#;
+    let analysis = analyze(source);
+    let encode =
+        crate::backend::native_crypto_call_signature(&analysis, "windowsText.encodeLE").unwrap();
+    assert_eq!(encode.parameters, ["text"]);
+    assert!(encode.detail.unwrap().contains("u8[]"));
+    let decode =
+        crate::backend::native_crypto_call_signature(&analysis, "windowsText.decodeLE").unwrap();
+    assert_eq!(decode.parameters, ["bytes"]);
+    assert!(decode.detail.unwrap().contains("string"));
+}
+
 /// The diagnostic is built by hand rather than produced by `analyze`: a
 /// single-file analysis does not resolve `tyrus:tasks`, and what is under test
 /// here is the edit the Quick Fix derives from a range and a message.
@@ -4249,8 +4362,7 @@ fn awaiting_spawn_of_a_named_task_offers_calling_it_directly() {
 
 #[test]
 fn awaiting_spawn_of_a_literal_task_parenthesises_it_before_calling() {
-    let source =
-        "async function main(): Promise<void> { const value = await spawn(async (): Promise<i32> => { return 1; }); }\n";
+    let source = "async function main(): Promise<void> { const value = await spawn(async (): Promise<i32> => { return 1; }); }\n";
     let (new_text, _) = spawn_quick_fix_edit(
         source,
         "spawn(async (): Promise<i32> => { return 1; })",
@@ -4469,10 +4581,12 @@ fn borrow_annotation_help_is_only_read_from_its_own_message() {
         .as_deref(),
         Some("&string")
     );
-    assert!(crate::server::diagnostic_change_annotation_to_borrow_help(
-        "change the return type to `Promise<i32>`"
-    )
-    .is_none());
+    assert!(
+        crate::server::diagnostic_change_annotation_to_borrow_help(
+            "change the return type to `Promise<i32>`"
+        )
+        .is_none()
+    );
 }
 
 #[test]

@@ -2687,7 +2687,7 @@ impl<'ctx> Codegen<'ctx> {
             _ => {
                 return Err(format!(
                     "error: for...in requires an object type, found `{obj_ty}`"
-                ))
+                ));
             }
         };
 
@@ -4146,10 +4146,15 @@ impl<'ctx> Codegen<'ctx> {
                                             let byte_ptr_ty = self
                                                 .context
                                                 .ptr_type(inkwell::AddressSpace::default());
-                                            let payload_alloca = self.builder.build_alloca(
-                                                self.llvm_type(&Type::Named(type_name.clone())),
-                                                &format!("match.{enum_name}.{variant}.payload.alloca"),
-                                            ).unwrap();
+                                            let payload_alloca = self
+                                                .builder
+                                                .build_alloca(
+                                                    self.llvm_type(&Type::Named(type_name.clone())),
+                                                    &format!(
+                                                        "match.{enum_name}.{variant}.payload.alloca"
+                                                    ),
+                                                )
+                                                .unwrap();
                                             self.builder
                                                 .build_store(payload_alloca, subject)
                                                 .unwrap();
@@ -4342,7 +4347,7 @@ impl<'ctx> Codegen<'ctx> {
                             return Err(
                                 "error: match object pattern requires an object or interface type"
                                     .to_string(),
-                            )
+                            );
                         }
                     };
 

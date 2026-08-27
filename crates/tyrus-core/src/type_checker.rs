@@ -1,9 +1,9 @@
 use crate::ast::ExprKind;
 use crate::ast::StmtKind;
 use crate::ast::{
-    contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BehaviorInterfaceInfo, BinOp,
-    EnumPayload, Expr, Field, FloatLiteral, FormatSpec, Item, MatchPattern, Param, ParamPattern,
-    Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
+    AssignOp, BehaviorInterfaceInfo, BinOp, EnumPayload, Expr, Field, FloatLiteral, FormatSpec,
+    Item, MatchPattern, Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type,
+    ValidatorDecorator, contains_outer_topic, desugar_pipeline, resolve_enum,
 };
 use crate::async_types::{
     owned_copy_array_frame_method, owned_string_array_frame_method, owned_string_frame_method,
@@ -12,8 +12,8 @@ use crate::async_types::{
 use crate::borrow_checker::closure_capture_names;
 use crate::span::Span;
 use crate::validators::{
-    regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
-    validate_literal_value, validator_display, ValidatorDiagnosticSeverity,
+    ValidatorDiagnosticSeverity, regex_runtime_pattern_with_context, validate_decorator,
+    validate_decorator_set, validate_literal_value, validator_display,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -650,6 +650,9 @@ impl TypeChecker {
             crate::crypto::digest_stream_methods(),
         );
         for (ns_name, fields) in crate::crypto::crypto_namespace_interface_fields() {
+            self.interfaces.entry(ns_name).or_insert(fields);
+        }
+        for (ns_name, fields) in crate::encoding::encoding_namespace_interface_fields() {
             self.interfaces.entry(ns_name).or_insert(fields);
         }
         for interface in crate::cli::option_interfaces() {
@@ -6359,7 +6362,7 @@ impl TypeChecker {
                             "the task passed to `spawn` must be an `async` function".to_string(),
                             task.span,
                             vec![
-                                "mark the function `async`, e.g. `async () => { ... }`".to_string()
+                                "mark the function `async`, e.g. `async () => { ... }`".to_string(),
                             ],
                         );
                         return ValueType::Error;
@@ -12525,9 +12528,13 @@ impl TypeChecker {
         let target_display = target.to_string();
         let source_display = source.display();
         let reason = if numeric_source || numeric_target {
-            format!("`as` converts between numbers, and `{source_display}` and `{target_display}` are not both numeric")
+            format!(
+                "`as` converts between numbers, and `{source_display}` and `{target_display}` are not both numeric"
+            )
         } else {
-            format!("`as` converts, it does not reinterpret: a `{source_display}` value is not a `{target_display}`")
+            format!(
+                "`as` converts, it does not reinterpret: a `{source_display}` value is not a `{target_display}`"
+            )
         };
         self.error_at(
             "E0605",
@@ -16607,16 +16614,20 @@ fn is_rwlock_guard_typed(ty: &Type) -> bool {
 /// "this call is spawning a task" for the `tasks-spawn-non-async` and
 /// `tasks-await-spawn-immediately` diagnostics below.
 fn is_spawn_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
-    let [Type::Function {
-        params: task_params,
-        ret: task_ret,
-    }] = params
+    let [
+        Type::Function {
+            params: task_params,
+            ret: task_ret,
+        },
+    ] = params
     else {
         return false;
     };
@@ -16646,9 +16657,11 @@ fn is_spawn_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: 
 /// specific native export it came from, so recognizing `channel` for the
 /// unsupported-payload check below is a structural match.
 fn is_channel_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
@@ -16683,9 +16696,11 @@ fn is_channel_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret
 /// it came from, so recognizing `Mutex<T>(...)` for the unsupported-payload
 /// check below is a structural match.
 fn is_mutex_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
@@ -16714,9 +16729,11 @@ fn is_supported_mutex_payload(ty: &Type) -> bool {
 /// Whether `(type_params, params, ret)` has exactly `RwLock`'s constructor
 /// shape: `<T>(value: T): RwLock<T>`. Same rationale as `is_mutex_shaped`.
 fn is_rwlock_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
@@ -16750,9 +16767,11 @@ fn is_join_handle_array_consuming_shaped(
     type_params: &[crate::ast::TypeParam],
     params: &[Type],
 ) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };

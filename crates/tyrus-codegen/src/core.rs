@@ -9146,7 +9146,7 @@ impl<'ctx> Codegen<'ctx> {
                     return Err(format!(
                         "internal: async continuation for `{}` reached the nested-action path",
                         async_await_kind_name(kind)
-                    ))
+                    ));
                 }
             }
         } else if returns_awaited {
@@ -13115,11 +13115,7 @@ impl<'ctx> Codegen<'ctx> {
             0
         } else {
             let previous = await_sites[segment_index - 1].outer_index;
-            if previous == end {
-                end
-            } else {
-                previous + 1
-            }
+            if previous == end { end } else { previous + 1 }
         };
         for (offset, stmt) in body[start..end].iter().enumerate() {
             let outer_index = start + offset;

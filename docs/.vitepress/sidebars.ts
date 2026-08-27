@@ -804,7 +804,6 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/crypto/') },
-            { text: t.encodeUtf8, link: withLocale('/modules/crypto/encode-utf8') },
             { text: t.timingSafeEqual, link: withLocale('/modules/crypto/timing-safe-equal') },
             { text: t.digest, link: withLocale('/modules/crypto/digest') },
             { text: t.hmac, link: withLocale('/modules/crypto/hmac') },
@@ -812,6 +811,13 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.rand, link: withLocale('/modules/crypto/rand') },
             { text: t.argon2, link: withLocale('/modules/crypto/argon2') },
             { text: t.jwt, link: withLocale('/modules/crypto/jwt') }
+          ]
+        },
+        {
+          text: 'tyrus:encoding',
+          collapsed: true,
+          items: [
+            { text: 'UTF-8 and UTF-16', link: withLocale('/modules/encoding/') }
           ]
         },
         {
