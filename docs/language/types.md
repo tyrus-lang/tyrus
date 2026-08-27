@@ -50,7 +50,7 @@ Use signed integers (`i*`) when values can be negative. Use unsigned integers (`
 
 ## Algebraic floating-point methods
 
-`f32` and `f64` provide `algebraicAdd`, `algebraicSub`, `algebraicMul`, `algebraicDiv`, and `algebraicRem`. These methods explicitly allow the compiler to reassociate floating-point work for optimization. Results can vary between builds and targets, including for `NaN`, infinities, and signed zero. The ordinary arithmetic operators remain strict.
+`f32` and `f64` provide `algebraicAdd`, `algebraicSub`, `algebraicMul`, `algebraicDiv`, and `algebraicRem`. They correspond respectively to addition, subtraction, multiplication, division, and remainder, while explicitly allowing the compiler to reassociate the selected floating-point work for optimization. Results can vary between builds and targets, including for `NaN`, infinities, and signed zero. The ordinary arithmetic operators remain strict.
 
 <!-- @include: ../.fragments/language/types/algebraic-float-methods.md -->
 

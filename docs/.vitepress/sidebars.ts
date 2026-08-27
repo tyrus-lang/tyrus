@@ -817,7 +817,10 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           text: 'tyrus:encoding',
           collapsed: true,
           items: [
-            { text: 'UTF-8 and UTF-16', link: withLocale('/modules/encoding/') }
+            { text: t.guideOverview, link: withLocale('/modules/encoding/') },
+            { text: 'UTF-8', link: withLocale('/modules/encoding/utf8') },
+            { text: 'UTF-16', link: withLocale('/modules/encoding/utf16') },
+            { text: 'EncodingError', link: withLocale('/modules/encoding/errors') }
           ]
         },
         {

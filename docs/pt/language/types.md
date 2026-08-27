@@ -50,7 +50,7 @@ Use inteiros assinados (`i*`) quando valores podem ser negativos. Use inteiros u
 
 ## Métodos algébricos de ponto flutuante
 
-`f32` e `f64` fornecem `algebraicAdd`, `algebraicSub`, `algebraicMul`, `algebraicDiv` e `algebraicRem`. Esses métodos permitem explicitamente que o compilador reassocie cálculos de ponto flutuante para otimização. Os resultados podem variar entre builds e targets, inclusive para `NaN`, infinito e zero com sinal. Os operadores aritméticos normais permanecem estritos.
+`f32` e `f64` fornecem `algebraicAdd`, `algebraicSub`, `algebraicMul`, `algebraicDiv` e `algebraicRem`. Eles correspondem, respectivamente, à adição, subtração, multiplicação, divisão e resto, permitindo explicitamente que o compilador reassocie o cálculo de ponto flutuante selecionado para otimização. Os resultados podem variar entre builds e targets, inclusive para `NaN`, infinito e zero com sinal. Os operadores aritméticos normais permanecem estritos.
 
 <!-- @include: ../../.fragments/language/types/algebraic-float-methods.md -->
 
