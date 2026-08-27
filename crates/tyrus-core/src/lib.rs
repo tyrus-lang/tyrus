@@ -36,6 +36,7 @@ pub mod crypto;
 pub mod ctfe;
 pub mod definite_assignment;
 pub mod doc_comments;
+pub mod encoding;
 pub mod env;
 pub mod escape_analysis;
 pub mod figlet;

@@ -9,6 +9,8 @@
 //! scan is gone: the length arrives with the pointer.
 
 use super::*;
+extern crate core as rust_core;
+use rust_core::fmt::NumBuffer;
 
 use crate::strings_core as core;
 use tyrus_string::TyrusString;
@@ -99,7 +101,8 @@ pub extern "C" fn tyrus_format_f128(low: u64, high: u64) -> TyrusString {
 /// Returns a heap C string owned by the caller.
 #[no_mangle]
 pub extern "C" fn tyrus_format_i128(value: i128) -> TyrusString {
-    alloc_string(&value.to_string())
+    let mut buffer = NumBuffer::<i128>::new();
+    alloc_string(value.format_into(&mut buffer))
 }
 
 /// Format a float with an exact decimal-place count (the template literal
@@ -149,7 +152,8 @@ pub extern "C" fn tyrus_char_is_valid(value: u32) -> bool {
 /// zero-extended to `u128` first. Returns a heap C string owned by the caller.
 #[no_mangle]
 pub extern "C" fn tyrus_format_u128(value: u128) -> TyrusString {
-    alloc_string(&value.to_string())
+    let mut buffer = NumBuffer::<u128>::new();
+    alloc_string(value.format_into(&mut buffer))
 }
 
 extern "C" {
@@ -1533,6 +1537,13 @@ mod tests {
         let text = unsafe { value.as_str() }.to_string();
         unsafe { value.release() };
         text
+    }
+
+    #[test]
+    fn formats_full_width_integers_without_an_intermediate_string() {
+        assert_eq!(owned(tyrus_format_i128(i128::MIN)), i128::MIN.to_string());
+        assert_eq!(owned(tyrus_format_i128(i128::MAX)), i128::MAX.to_string());
+        assert_eq!(owned(tyrus_format_u128(u128::MAX)), u128::MAX.to_string());
     }
 
     #[test]

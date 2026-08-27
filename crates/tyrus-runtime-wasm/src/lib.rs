@@ -59,6 +59,8 @@ pub mod binary128;
 pub mod closure;
 #[path = "../../tyrus-runtime/src/decimal.rs"]
 pub mod decimal;
+#[path = "../../tyrus-runtime/src/encoding.rs"]
+pub mod encoding;
 /// The 26 JSON functions had no wasm counterpart at all — not even a stub — so
 /// any playground program touching JSON failed to link.
 #[path = "../../tyrus-runtime/src/json.rs"]
@@ -89,6 +91,7 @@ pub mod validation;
 pub use abi::*;
 pub use closure::*;
 pub use decimal::*;
+pub use encoding::*;
 pub use handles::*;
 pub use json::*;
 pub use map::*;

@@ -9744,13 +9744,18 @@ impl TypeChecker {
             }
             return optional_value_type(ValueType::Known(Type::Str), optional_receiver);
         }
-        if matches!(method, "algebraicAdd" | "algebraicSub" | "algebraicMul" | "algebraicDiv" | "algebraicRem")
-            && matches!(&object_ty, ValueType::Known(Type::F32 | Type::F64))
+        if matches!(
+            method,
+            "algebraicAdd" | "algebraicSub" | "algebraicMul" | "algebraicDiv" | "algebraicRem"
+        ) && matches!(&object_ty, ValueType::Known(Type::F32 | Type::F64))
         {
             if args.len() != 1 {
                 self.error(
                     "E0061",
-                    format!("`{method}` expects 1 argument, but {} were provided", args.len()),
+                    format!(
+                        "`{method}` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
                     Some(method),
                 );
             }

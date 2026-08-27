@@ -681,8 +681,12 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        if matches!(method, "algebraicAdd" | "algebraicSub" | "algebraicMul" | "algebraicDiv" | "algebraicRem")
-            && self.expr_type_hint(object).is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::F32 | Type::F64))
+        if matches!(
+            method,
+            "algebraicAdd" | "algebraicSub" | "algebraicMul" | "algebraicDiv" | "algebraicRem"
+        ) && self
+            .expr_type_hint(object)
+            .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::F32 | Type::F64))
         {
             let ty = self.expr_type_hint(object).unwrap();
             let left = self.emit_expr_as(object, &ty)?.into_float_value();

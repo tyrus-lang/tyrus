@@ -4665,15 +4665,21 @@ fn emits_reassoc_only_for_explicit_algebraic_float_methods() {
         r#"
             const calculate = (a: f64, b: f64, c: f32, d: f32): void => {
                 const sum: f64 = a.algebraicAdd(b);
+                const difference: f64 = a.algebraicSub(b);
                 const product: f32 = c.algebraicMul(d);
+                const quotient: f64 = a.algebraicDiv(b);
+                const remainder: f64 = a.algebraicRem(b);
                 const strict: f64 = a + b;
-                console.log(sum, product, strict);
+                console.log(sum, difference, product, quotient, remainder, strict);
             };
         "#,
         "algebraic_float_methods",
     );
     assert!(ir.contains("fadd reassoc double"), "{ir}");
+    assert!(ir.contains("fsub reassoc double"), "{ir}");
     assert!(ir.contains("fmul reassoc float"), "{ir}");
+    assert!(ir.contains("fdiv reassoc double"), "{ir}");
+    assert!(ir.contains("frem reassoc double"), "{ir}");
     assert!(ir.contains("fadd double"), "{ir}");
     assert!(!ir.contains("fast fadd"), "{ir}");
 }

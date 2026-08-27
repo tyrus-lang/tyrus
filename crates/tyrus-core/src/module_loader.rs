@@ -2032,6 +2032,7 @@ pub fn math_constant_value(name: &str) -> Option<f64> {
 pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
     "tyrus:cli",
     "tyrus:crypto",
+    "tyrus:encoding",
     "tyrus:fs",
     "tyrus:http",
     "tyrus:net",
@@ -2169,6 +2170,7 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
             ),
         ])),
         "tyrus:crypto" => Some(crate::crypto::crypto_builtins()),
+        "tyrus:encoding" => Some(crate::encoding::encoding_builtins()),
         "tyrus:math" => Some(math_builtins()),
         "tyrus:net" => Some(crate::net::net_builtins()),
         "tyrus:os" => Some(crate::os::os_builtins()),

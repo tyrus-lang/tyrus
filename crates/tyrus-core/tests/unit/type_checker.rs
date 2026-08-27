@@ -43,6 +43,28 @@ fn accepts_well_typed_program() {
 }
 
 #[test]
+fn types_algebraic_float_methods_only_for_matching_binary_floats() {
+    let source = r#"
+        const add = (left: f64, right: f64): f64 => left.algebraicAdd(right);
+        const remainder = (left: f32, right: f32): f32 => left.algebraicRem(right);
+        console.log(add(1.0, 2.0), remainder(5.5, 2.0));
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+    assert_error(
+        "const value: i32 = 1; const result = value.algebraicAdd(2);",
+        "E0599",
+    );
+    assert_error(
+        "const value: f64 = 1.0; const result = value.algebraicMul(2);",
+        "E0308",
+    );
+    assert_error(
+        "const value: f64 = 1.0; const result = value.algebraicDiv();",
+        "E0061",
+    );
+}
+
+#[test]
 fn accepts_partition_by_boolean_and_string_object_fields() {
     let source = r#"
         interface Ticket { title: string; completed: boolean; category: string; }
