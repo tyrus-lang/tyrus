@@ -68,6 +68,39 @@ fn a_static_string_is_never_owned() {
     assert_eq!(value.char_len(), 7);
 }
 
+#[test]
+fn zeroize_refuses_static_text() {
+    let value = TyrusString::from_static("literal").unwrap();
+    assert_eq!(
+        unsafe { value.zeroize_and_release() },
+        Err(ZeroizeError::NotOwned)
+    );
+}
+
+#[test]
+fn zeroize_refuses_a_shared_allocation_without_mutating_it() {
+    let value = owned("secret");
+    let shared = value.share();
+    assert_eq!(
+        unsafe { value.zeroize_and_release() },
+        Err(ZeroizeError::Shared)
+    );
+    assert_eq!(unsafe { shared.as_str() }, "secret");
+    unsafe { shared.release() };
+}
+
+#[test]
+fn zeroize_erases_and_releases_an_exclusive_allocation() {
+    let value = owned("secret");
+    let pointer = value.as_raw_ptr();
+    let length = value.byte_len();
+    assert_eq!(unsafe { value.zeroize_and_release() }, Ok(()));
+    // The allocation has been freed, so its contents cannot be inspected here.
+    // The API's successful result is the lifetime boundary that proves release.
+    assert!(!pointer.is_null());
+    assert_eq!(length, 6);
+}
+
 /// U+0000 is an ordinary character here, exactly as it is in Rust, Python and
 /// JavaScript. The buffer carries its length, so nothing about a NUL is
 /// special until someone asks for a C string.

@@ -43,6 +43,7 @@ pub mod figlet;
 pub mod http_config;
 pub mod keywords;
 pub mod lexer;
+pub mod memory;
 pub mod module_loader;
 pub mod net;
 pub mod os;

@@ -6,7 +6,7 @@
 
 use super::abi::{ColorFfi, NotifyOptionsFfi, OsErrorTaken, TyrusArray, UserInfo};
 use std::ffi::CString;
-use std::ffi::{c_char, CStr};
+use std::ffi::{CStr, c_char};
 use tyrus_string::TyrusString;
 
 /// Returns the `OsPlatform` ordinal for the target this binary was compiled for.
@@ -1207,11 +1207,7 @@ fn passwd_shell() -> Option<String> {
     let shell = unsafe { CStr::from_ptr(passwd.pw_shell) }
         .to_string_lossy()
         .into_owned();
-    if shell.is_empty() {
-        None
-    } else {
-        Some(shell)
-    }
+    if shell.is_empty() { None } else { Some(shell) }
 }
 
 /// Spawns `command --version` purely to test whether `command` exists on

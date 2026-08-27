@@ -1139,6 +1139,21 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
 }
 
 #[test]
+fn emits_memory_zeroize_for_owned_strings_and_u8_arrays() {
+    let source = r#"
+        function main(): void {
+            let secret: string = "token".slice(0);
+            let bytes: u8[] = [1, 2, 3];
+            __tyrus_memory_zeroize(secret);
+            __tyrus_memory_zeroize(bytes);
+        }
+    "#;
+    let ir = compile_to_ir(source, "memory-zeroize");
+    assert!(ir.contains("tyrus_memory_zeroize_string"), "{ir}");
+    assert!(ir.contains("tyrus_memory_zeroize_u8_array"), "{ir}");
+}
+
+#[test]
 fn emits_utf16_encoding_abi_for_aliased_namespaces() {
     let source = r#"
         import { utf16 as windowsText } from "tyrus:encoding";

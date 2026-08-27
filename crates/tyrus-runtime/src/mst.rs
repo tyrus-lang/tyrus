@@ -5,7 +5,7 @@ use std::collections::BinaryHeap;
 use std::ffi::c_void;
 use std::ptr;
 
-use crate::{tyrus_panic, TyrusArray, TyrusGraph};
+use crate::{TyrusArray, TyrusGraph, tyrus_panic};
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;

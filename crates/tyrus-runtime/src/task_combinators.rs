@@ -8,16 +8,16 @@
 //! itself emits.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::executor::schedule_runtime_callback;
-use crate::promise::{tyrus_promise_take_payload, TyrusPromise};
+use crate::promise::{TyrusPromise, tyrus_promise_take_payload};
 use crate::promise_combinators::tyrus_promise_race;
 use crate::{
-    tyrus_promise_cancel_pending, tyrus_promise_fulfill, tyrus_promise_on_settle,
-    tyrus_promise_pending, tyrus_promise_propagate_failure, tyrus_promise_reject_pending,
-    tyrus_promise_retain, tyrus_promise_state, tyrus_tasks_sleep, TYRUS_PROMISE_FULFILLED,
+    TYRUS_PROMISE_FULFILLED, tyrus_promise_cancel_pending, tyrus_promise_fulfill,
+    tyrus_promise_on_settle, tyrus_promise_pending, tyrus_promise_propagate_failure,
+    tyrus_promise_reject_pending, tyrus_promise_retain, tyrus_promise_state, tyrus_tasks_sleep,
 };
 use tyrus_string::TyrusString;
 

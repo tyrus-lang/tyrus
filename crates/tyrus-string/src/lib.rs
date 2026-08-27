@@ -77,7 +77,7 @@
 //! `bytes` and the high half is `chars`. Both targets this language builds for
 //! are little-endian; a big-endian one would swap the halves.
 
-use std::ffi::{c_char, CString};
+use std::ffi::{CString, c_char};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 #[cfg(kani)]
@@ -100,6 +100,15 @@ pub const MAX_BYTE_LEN: usize = (OWNED - 1) as usize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InteriorNul {
     position: usize,
+}
+
+/// Why a string could not be securely erased.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZeroizeError {
+    /// The value points at static storage or is a non-owning borrow.
+    NotOwned,
+    /// Another live value still references the same allocation.
+    Shared,
 }
 
 impl InteriorNul {
@@ -229,6 +238,39 @@ impl TyrusString {
         // SAFETY: the count reached zero, so this is the last reference, and
         // the allocation began `HEADER` bytes before the text.
         unsafe { free(self.ptr.sub(Self::HEADER) as *mut core::ffi::c_void) };
+    }
+
+    /// Overwrites an exclusively owned heap buffer with zeroes and releases it.
+    ///
+    /// The writes are volatile and followed by a compiler fence so an optimizer
+    /// cannot remove them as dead stores before the allocation is freed. A
+    /// shared buffer is refused: erasing it would mutate text still observable
+    /// through another value.
+    ///
+    /// # Safety
+    ///
+    /// The value must be live and must not have been released already.
+    pub unsafe fn zeroize_and_release(self) -> Result<(), ZeroizeError> {
+        if self.byte_len() == 0 {
+            return Ok(());
+        }
+        if !self.is_owned() {
+            return Err(ZeroizeError::NotOwned);
+        }
+        // SAFETY: ownership was checked, so the buffer carries a count.
+        let count = unsafe { self.reference_count() };
+        if count.load(Ordering::Acquire) != 1 {
+            return Err(ZeroizeError::Shared);
+        }
+        // SAFETY: a count of one means this value is the only live owner, and
+        // its allocation contains exactly `byte_len` writable bytes.
+        for index in 0..self.byte_len() {
+            unsafe { std::ptr::write_volatile(self.ptr.cast_mut().add(index), 0) };
+        }
+        std::sync::atomic::compiler_fence(Ordering::SeqCst);
+        // SAFETY: this remains the only reference after the erase.
+        unsafe { self.release() };
+        Ok(())
     }
 
     // `buffer_layout` went away with the last caller. The layout is stated

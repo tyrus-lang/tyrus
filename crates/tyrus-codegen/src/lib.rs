@@ -57,6 +57,7 @@ mod functional_arrays;
 mod helpers;
 mod http;
 mod maps;
+mod memory;
 mod methods;
 mod process;
 mod repl_session;

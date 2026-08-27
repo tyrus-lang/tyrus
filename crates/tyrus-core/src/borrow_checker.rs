@@ -56,6 +56,8 @@ pub struct BorrowChecker {
     external_names: HashSet<String>,
     /// Prefixes whose names are all externally provided (namespace imports).
     external_prefixes: Vec<String>,
+    /// Local names imported for native operations that consume their argument.
+    consuming_imports: HashSet<String>,
     /// Nesting of the current async function context. Nested non-async
     /// functions reset this to zero while their body is checked.
     async_depth: usize,
@@ -79,6 +81,7 @@ impl BorrowChecker {
             warnings: vec![],
             external_names: HashSet::new(),
             external_prefixes: Vec::new(),
+            consuming_imports: HashSet::new(),
             async_depth: 0,
             in_non_escaping_callback: false,
         }
@@ -606,6 +609,15 @@ impl BorrowChecker {
     // ── Public API ────────────────────────────────────────────────────────────
 
     pub fn check_program(&mut self, program: &Program) -> Vec<String> {
+        self.consuming_imports.extend(
+            program
+                .imports
+                .iter()
+                .filter(|import| import.source == "tyrus:memory")
+                .flat_map(|import| import.specifiers.iter())
+                .filter(|specifier| specifier.imported == "zeroize")
+                .map(|specifier| specifier.local.clone()),
+        );
         self.external_names.extend(
             program
                 .imports
@@ -1415,6 +1427,17 @@ impl BorrowChecker {
                 }
                 for arg in args {
                     self.check_expr_read(arg);
+                }
+                if callee == crate::memory::ZEROIZE_TARGET
+                    || self.consuming_imports.contains(callee)
+                {
+                    for arg in args {
+                        if let ExprKind::Ident(name) = arg.kind() {
+                            if let Some(var) = self.lookup_mut(name) {
+                                var.owns = false;
+                            }
+                        }
+                    }
                 }
             }
             // The callee is an expression, so callability is the type

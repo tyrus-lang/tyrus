@@ -5,8 +5,8 @@
 //! All pointers must be non-null and point to valid `TyrusBinaryHeap` allocations.
 //! Element indices must be within `[0, len)`.
 
-use crate::tyrus_panic;
 use crate::TyrusArray;
+use crate::tyrus_panic;
 use std::ffi::c_void;
 use std::ptr;
 

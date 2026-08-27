@@ -5,8 +5,8 @@
 //! All pointers must be non-null and point to valid `TyrusCounter` allocations.
 //! Element sizes must match the counter's element_size.
 
-use crate::tyrus_panic;
 use crate::TyrusArray;
+use crate::tyrus_panic;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr;

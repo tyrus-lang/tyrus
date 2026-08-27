@@ -5,9 +5,9 @@
 
 use super::strings::alloc_string;
 use jiff::{
+    RoundMode, Span, SpanRound, Timestamp, Unit, Zoned,
     civil::{Date, DateDifference, DateTime, DateTimeDifference, Time, TimeDifference},
     tz::TimeZone,
-    RoundMode, Span, SpanRound, Timestamp, Unit, Zoned,
 };
 use std::ffi::CStr;
 use tyrus_string::TyrusString;
@@ -2372,7 +2372,7 @@ pub extern "C" fn tyrus_temporal_plain_time_add_duration(
 #[cfg(test)]
 mod tests {
     use super::{
-        tyrus_temporal_duration_from_fields, tyrus_temporal_duration_total,
+        Duration, tyrus_temporal_duration_from_fields, tyrus_temporal_duration_total,
         tyrus_temporal_instant_from_epoch_milliseconds,
         tyrus_temporal_instant_to_epoch_milliseconds, tyrus_temporal_instant_to_string,
         tyrus_temporal_instant_to_zoned_date_time, tyrus_temporal_plain_date_add_days,
@@ -2393,7 +2393,7 @@ mod tests {
         tyrus_temporal_zoned_date_time_add_duration, tyrus_temporal_zoned_date_time_equals,
         tyrus_temporal_zoned_date_time_format, tyrus_temporal_zoned_date_time_from,
         tyrus_temporal_zoned_date_time_to_instant, tyrus_temporal_zoned_date_time_to_string,
-        tyrus_temporal_zoned_date_time_until, Duration,
+        tyrus_temporal_zoned_date_time_until,
     };
     use tyrus_string::TyrusString;
 

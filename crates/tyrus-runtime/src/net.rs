@@ -154,9 +154,11 @@ mod tests {
                 libc::free(result.cast());
             }
         }
-        assert!(unsafe {
-            super::tyrus_net_parse_socket_address(TyrusString::literal("2001:db8::1:443"))
-        }
-        .is_null());
+        assert!(
+            unsafe {
+                super::tyrus_net_parse_socket_address(TyrusString::literal("2001:db8::1:443"))
+            }
+            .is_null()
+        );
     }
 }

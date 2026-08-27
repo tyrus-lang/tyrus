@@ -1,8 +1,8 @@
 //! Callback-driven Promise combinators. They never block or poll in a loop.
 
 use crate::promise::{
-    promise_error_string, rejected_aggregate, tyrus_promise_take_payload, TyrusPromise,
-    TyrusPromiseDrop, TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING,
+    TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING, TyrusPromise, TyrusPromiseDrop,
+    promise_error_string, rejected_aggregate, tyrus_promise_take_payload,
 };
 use crate::{
     tyrus_promise_free, tyrus_promise_fulfill, tyrus_promise_on_settle,
@@ -561,8 +561,8 @@ pub unsafe extern "C" fn tyrus_promise_all_settled_typed(
 mod tests {
     use super::*;
     use crate::{
-        tyrus_promise_error_message, tyrus_promise_pending, tyrus_promise_reject_pending,
-        tyrus_promise_resolve, tyrus_promise_state, TYRUS_PROMISE_REJECTED,
+        TYRUS_PROMISE_REJECTED, tyrus_promise_error_message, tyrus_promise_pending,
+        tyrus_promise_reject_pending, tyrus_promise_resolve, tyrus_promise_state,
     };
 
     unsafe extern "C" fn drop_i32(value: *mut c_void) {

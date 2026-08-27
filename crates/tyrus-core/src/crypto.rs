@@ -182,24 +182,22 @@ pub(crate) fn crypto_builtins() -> HashMap<String, ExportInfo> {
 // ─── Root exports ───
 
 pub(crate) fn crypto_root_builtins() -> Vec<(String, ExportInfo)> {
-    vec![
-        (
-            "timingSafeEqual".to_string(),
-            ExportInfo {
-                target: TIMING_SAFE_EQUAL_TARGET.to_string(),
-                ty: Type::GenericFunction {
-                    type_params: vec![],
-                    params: vec![str_or_bytes_type(), str_or_bytes_type()],
-                    ret: Box::new(Type::Bool),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![],
+    vec![(
+        "timingSafeEqual".to_string(),
+        ExportInfo {
+            target: TIMING_SAFE_EQUAL_TARGET.to_string(),
+            ty: Type::GenericFunction {
+                type_params: vec![],
+                params: vec![str_or_bytes_type(), str_or_bytes_type()],
+                ret: Box::new(Type::Bool),
             },
-        ),
-    ]
+            interface_fields: None,
+            behavior_info: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    )]
 }
 
 // ─── hmac namespace ───

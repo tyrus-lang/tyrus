@@ -121,8 +121,8 @@ extern "C" {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// The lock primitive itself, exercised directly (not through generated
     /// LLVM IR): many threads race to append to a shared buffer between
@@ -161,7 +161,8 @@ mod tests {
             let a = result.find(&format!("[{i}-a]")).unwrap();
             let b = result.find(&format!("[{i}-b]")).unwrap();
             assert_eq!(
-                b, a + format!("[{i}-a]").len(),
+                b,
+                a + format!("[{i}-a]").len(),
                 "thread {i}'s two writes must be adjacent, not interleaved with another thread: {result}"
             );
         }

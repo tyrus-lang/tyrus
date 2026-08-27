@@ -1,0 +1,191 @@
+//! Code generation for consuming `tyrus:memory` operations.
+
+use super::*;
+
+impl<'ctx> Codegen<'ctx> {
+    pub(super) fn emit_memory_zeroize(
+        &mut self,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let [argument] = args else {
+            return Err("error: `zeroize` expects 1 argument".to_string());
+        };
+        let ExprKind::Ident(name) = argument.kind() else {
+            return Err("error: `zeroize` requires a local `string` or `u8[]` binding".to_string());
+        };
+        let Some((slot, ty)) = self.load_var(name) else {
+            return Err(format!(
+                "error: `zeroize` requires a local binding, found `{name}`"
+            ));
+        };
+        if !self.async_results.is_empty() {
+            return Err(
+                "error: `zeroize` is not supported inside an async function yet".to_string(),
+            );
+        }
+        self.clear_memory_runtime_error();
+        let status_type = self.context.i32_type();
+        let status = match transparent_codegen_type(&ty) {
+            Type::Str => {
+                let value = self
+                    .builder
+                    .build_load(self.string_abi_type(), slot, "memory.zeroize.string")
+                    .unwrap();
+                let function = self.declare_libc_fn(
+                    "tyrus_memory_zeroize_string",
+                    &[self.string_abi_type()],
+                    Some(status_type.into()),
+                );
+                self.builder
+                    .build_call(function, &[value.into()], "memory.zeroize.string.call")
+                    .map_err(|error| error.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value()
+            }
+            Type::Array(element) if matches!(element.as_ref(), Type::U8) => {
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let function = self.declare_libc_fn(
+                    "tyrus_memory_zeroize_u8_array",
+                    &[pointer.into()],
+                    Some(status_type.into()),
+                );
+                self.builder
+                    .build_call(function, &[slot.into()], "memory.zeroize.array.call")
+                    .map_err(|error| error.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value()
+            }
+            other => {
+                return Err(format!(
+                    "error: `zeroize` supports only `string` and `u8[]`, found `{other}`"
+                ));
+            }
+        };
+        self.guard_memory_runtime_error()?;
+        let succeeded = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                status,
+                status_type.const_zero(),
+                "memory.zeroize.ok",
+            )
+            .map_err(|error| error.to_string())?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "error: `zeroize` is not inside a function".to_string())?;
+        let success = self
+            .context
+            .append_basic_block(function, "memory.zeroize.success");
+        let impossible_failure = self
+            .context
+            .append_basic_block(function, "memory.zeroize.failed");
+        self.builder
+            .build_conditional_branch(succeeded, success, impossible_failure)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(impossible_failure);
+        self.emit_recoverable_runtime_error_cleanups()?;
+        self.builder
+            .build_unreachable()
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(success);
+        self.dispose_owned_native_binding(name);
+        self.builder
+            .build_store(slot, self.llvm_type(&ty).const_zero())
+            .map_err(|error| error.to_string())?;
+        Ok(self.context.i8_type().const_zero().into())
+    }
+
+    fn clear_memory_runtime_error(&self) {
+        let clear = self.declare_libc_fn("tyrus_memory_clear_error", &[], None);
+        self.builder
+            .build_call(clear, &[], "memory.error.clear")
+            .unwrap();
+    }
+
+    fn guard_memory_runtime_error(&mut self) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let taken_ty = self
+            .context
+            .struct_type(&[self.string_abi_type(), self.string_abi_type()], false);
+        let slot = self
+            .builder
+            .build_alloca(taken_ty, "memory.error.taken")
+            .unwrap();
+        self.builder
+            .build_store(slot, taken_ty.const_zero())
+            .unwrap();
+        let take = self.declare_libc_fn("tyrus_memory_take_error", &[pointer.into()], None);
+        self.builder
+            .build_call(take, &[slot.into()], "memory.error.take")
+            .unwrap();
+        let code_ptr = self
+            .builder
+            .build_struct_gep(taken_ty, slot, 0, "memory.error.code.field")
+            .unwrap();
+        let code = self
+            .builder
+            .build_load(self.string_abi_type(), code_ptr, "memory.error.code")
+            .unwrap()
+            .into_struct_value();
+        let failed = self
+            .builder
+            .build_not(self.string_is_null(code)?, "memory.error.present")
+            .map_err(|error| error.to_string())?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "error: memory call is not inside a function".to_string())?;
+        let failure = self.context.append_basic_block(function, "memory.error");
+        let success = self.context.append_basic_block(function, "memory.ok");
+        self.builder
+            .build_conditional_branch(failed, failure, success)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(failure);
+        let message_ptr = self
+            .builder
+            .build_struct_gep(taken_ty, slot, 1, "memory.error.message.field")
+            .unwrap();
+        let message = self
+            .builder
+            .build_load(self.string_abi_type(), message_ptr, "memory.error.message")
+            .unwrap();
+        let error_ty = Type::Named("MemoryError".to_string());
+        let error = self
+            .builder
+            .build_insert_value(
+                self.llvm_type(&error_ty).into_struct_type().const_zero(),
+                code,
+                0,
+                "memory.error.value.code",
+            )
+            .map_err(|error| error.to_string())?;
+        let error = self
+            .builder
+            .build_insert_value(error, message, 1, "memory.error.value.message")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let async_throw = self
+            .async_results
+            .last()
+            .copied()
+            .map(|promise| (promise, message));
+        self.emit_recoverable_runtime_error_cleanups()?;
+        self.emit_throw_value_in_async(
+            error.into(),
+            super::statements::ThrownValue::Other,
+            function,
+            async_throw,
+            self.context.bool_type().const_zero(),
+        )?;
+        self.builder.position_at_end(success);
+        Ok(())
+    }
+}

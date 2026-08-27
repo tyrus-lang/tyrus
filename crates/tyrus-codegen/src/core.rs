@@ -1779,6 +1779,9 @@ impl<'ctx> Codegen<'ctx> {
             return;
         };
         self.owned_native_vars[scope_index].remove(name);
+        self.string_array_ownership[scope_index].remove(name);
+        self.mutable_string_ownership[scope_index].remove(name);
+        self.conditionally_owned_vars[scope_index].remove(name);
         let Some((slot, ty)) = self.vars[scope_index].get(name).cloned() else {
             return;
         };

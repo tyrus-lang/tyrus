@@ -2,8 +2,8 @@
 
 pub use crate::abi::{TyrusAsyncDropFrame, TyrusAsyncPoll};
 use crate::{
-    tyrus_promise_free, tyrus_promise_retain, wait_until_settled, TyrusPromise,
-    TYRUS_PROMISE_FULFILLED,
+    TYRUS_PROMISE_FULFILLED, TyrusPromise, tyrus_promise_free, tyrus_promise_retain,
+    wait_until_settled,
 };
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};

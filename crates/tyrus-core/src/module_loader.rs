@@ -2171,6 +2171,7 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
         ])),
         "tyrus:crypto" => Some(crate::crypto::crypto_builtins()),
         "tyrus:encoding" => Some(crate::encoding::encoding_builtins()),
+        "tyrus:memory" => Some(crate::memory::memory_builtins()),
         "tyrus:math" => Some(math_builtins()),
         "tyrus:net" => Some(crate::net::net_builtins()),
         "tyrus:os" => Some(crate::os::os_builtins()),

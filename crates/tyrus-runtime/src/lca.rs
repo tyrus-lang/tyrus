@@ -12,8 +12,8 @@
 
 use std::ffi::CString;
 
-use crate::tyrus_panic;
 use crate::TyrusArray;
+use crate::tyrus_panic;
 
 fn panic_out_of_bounds(what: &str) -> ! {
     let message =

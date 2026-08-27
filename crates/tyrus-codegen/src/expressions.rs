@@ -2921,6 +2921,7 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } => {
                 match callee.as_str() {
+                    tyrus_core::memory::ZEROIZE_TARGET => return self.emit_memory_zeroize(args),
                     "__tyrus_fs_readFileSync" => {
                         let result = self.emit_read_file_sync(args)?;
                         self.record_owned_native_result(result, Type::Str);

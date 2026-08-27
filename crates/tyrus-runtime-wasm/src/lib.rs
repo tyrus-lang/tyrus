@@ -19,7 +19,7 @@
 // The shared modules are written against the native crate root, where
 // `use super::*` resolves these names. Mirroring the imports here is what lets
 // the same source compile in both crates.
-use std::ffi::{c_void, CString};
+use std::ffi::{CString, c_void};
 use std::ptr;
 
 // wasm32 only: dlmalloc backs this allocator and is meant for the WASM/no-std
@@ -71,6 +71,8 @@ pub mod map;
 /// `random_range`, `#[cfg]`-split inside the shared file.
 #[path = "../../tyrus-runtime/src/math.rs"]
 pub mod math;
+#[path = "../../tyrus-runtime/src/memory.rs"]
+pub mod memory;
 #[path = "../../tyrus-runtime/src/panic.rs"]
 pub mod panic;
 #[path = "../../tyrus-runtime/src/set.rs"]
@@ -95,6 +97,7 @@ pub use encoding::*;
 pub use handles::*;
 pub use json::*;
 pub use map::*;
+pub use memory::*;
 pub use panic::*;
 pub use set::*;
 pub use strings::*;

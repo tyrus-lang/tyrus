@@ -10,7 +10,7 @@
 //! nullable-pointer `T?` representation) or null when the set is empty; the
 //! caller owns that allocation.
 
-use super::sorted_avl::{contains, delete, insert, max_key, min_key, AvlNode};
+use super::sorted_avl::{AvlNode, contains, delete, insert, max_key, min_key};
 use super::*;
 use std::ptr;
 

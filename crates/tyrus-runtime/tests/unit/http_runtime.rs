@@ -425,9 +425,11 @@ async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
         .map(|value| value.to_str().unwrap().to_string())
         .collect::<Vec<_>>();
     assert!(cookies.iter().any(|cookie| cookie == "session=abc"));
-    assert!(cookies
-        .iter()
-        .any(|cookie| cookie == "preview=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"));
+    assert!(
+        cookies
+            .iter()
+            .any(|cookie| cookie == "preview=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }
