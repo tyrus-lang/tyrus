@@ -4660,6 +4660,25 @@ fn emits_context_typed_numeric_literals() {
 }
 
 #[test]
+fn emits_reassoc_only_for_explicit_algebraic_float_methods() {
+    let ir = compile_to_ir(
+        r#"
+            const calculate = (a: f64, b: f64, c: f32, d: f32): void => {
+                const sum: f64 = a.algebraicAdd(b);
+                const product: f32 = c.algebraicMul(d);
+                const strict: f64 = a + b;
+                console.log(sum, product, strict);
+            };
+        "#,
+        "algebraic_float_methods",
+    );
+    assert!(ir.contains("fadd reassoc double"), "{ir}");
+    assert!(ir.contains("fmul reassoc float"), "{ir}");
+    assert!(ir.contains("fadd double"), "{ir}");
+    assert!(!ir.contains("fast fadd"), "{ir}");
+}
+
+#[test]
 fn omits_absent_optional_fields_when_printing_a_struct() {
     let source = r#"
         interface Account {

@@ -9744,6 +9744,26 @@ impl TypeChecker {
             }
             return optional_value_type(ValueType::Known(Type::Str), optional_receiver);
         }
+        if matches!(method, "algebraicAdd" | "algebraicSub" | "algebraicMul" | "algebraicDiv" | "algebraicRem")
+            && matches!(&object_ty, ValueType::Known(Type::F32 | Type::F64))
+        {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!("`{method}` expects 1 argument, but {} were provided", args.len()),
+                    Some(method),
+                );
+            }
+            let receiver = match &object_ty {
+                ValueType::Known(ty) => ty.clone(),
+                _ => unreachable!(),
+            };
+            for arg in args {
+                let actual = self.check_expr(arg);
+                self.require_assignable(&receiver, &actual, method, "E0308");
+            }
+            return optional_value_type(ValueType::Known(receiver), optional_receiver);
+        }
         if let ValueType::Known(Type::Map(key, value)) = &object_ty {
             let (key, value) = (key.as_ref().clone(), value.as_ref().clone());
             let result = self.check_map_method(object, &key, &value, method, args);
