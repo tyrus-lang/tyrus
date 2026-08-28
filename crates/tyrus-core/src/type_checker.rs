@@ -6439,7 +6439,7 @@ impl TypeChecker {
                 }
             }
             if let (Some(target), Some(argument), Some(actual)) = (
-                self.import_targets.get(callee),
+                self.import_targets.get(callee).cloned(),
                 args.first(),
                 actuals.first(),
             ) {
@@ -6476,6 +6476,40 @@ impl TypeChecker {
                         argument.span,
                         vec![format!("pass {expected} to `{callee_short}`")],
                     );
+                }
+                if matches!(
+                    target.as_str(),
+                    crate::memory::SWAP_TARGET | crate::memory::REPLACE_TARGET
+                ) {
+                    let binding_arguments = if target == crate::memory::SWAP_TARGET {
+                        args
+                    } else {
+                        &args[..1]
+                    };
+                    for binding in binding_arguments {
+                        let ExprKind::Ident(name) = binding.kind() else {
+                            self.error_at_with_help(
+                                "memory-mutable-copy-binding",
+                                format!("`{callee_short}` requires a mutable local binding"),
+                                binding.span,
+                                vec![format!("pass a mutable `let` binding to `{callee_short}`")],
+                            );
+                            continue;
+                        };
+                        let supported = self.lookup(name).is_some_and(|symbol| {
+                            symbol.kind == SymbolKind::Variable
+                                && symbol.mutable
+                                && matches!(&symbol.ty, ValueType::Known(ty) if ty.is_copy())
+                        });
+                        if !supported {
+                            self.error_at_with_help(
+                                "memory-mutable-copy-binding",
+                                format!("`{callee_short}` requires `{name}` to be a mutable binding of a `Copy` type"),
+                                binding.span,
+                                vec![format!("declare `{name}` with `let` and a `Copy` type")],
+                            );
+                        }
+                    }
                 }
             }
             self.validate_decorated_call_arguments(callee, args);

@@ -3,6 +3,83 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    pub(super) fn emit_memory_swap(
+        &mut self,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let [left, right] = args else {
+            return Err("error: `swap` expects 2 arguments".to_string());
+        };
+        let ExprKind::Ident(left_name) = left.kind() else {
+            return Err("error: `swap` requires mutable local bindings".to_string());
+        };
+        let ExprKind::Ident(right_name) = right.kind() else {
+            return Err("error: `swap` requires mutable local bindings".to_string());
+        };
+        if left_name == right_name {
+            return Ok(self.context.i8_type().const_zero().into());
+        }
+        let (left_slot, left_ty) = self.load_var(left_name).ok_or_else(|| {
+            format!("error: `swap` requires a local binding, found `{left_name}`")
+        })?;
+        let (right_slot, right_ty) = self.load_var(right_name).ok_or_else(|| {
+            format!("error: `swap` requires a local binding, found `{right_name}`")
+        })?;
+        if left_ty != right_ty || !left_ty.is_copy() {
+            return Err(format!(
+                "error: `swap` requires mutable bindings of the same `Copy` type, found `{left_ty}` and `{right_ty}`"
+            ));
+        }
+        let llvm_ty = self.llvm_type(&left_ty);
+        let left_value = self
+            .builder
+            .build_load(llvm_ty, left_slot, "memory.swap.left")
+            .map_err(|error| error.to_string())?;
+        let right_value = self
+            .builder
+            .build_load(llvm_ty, right_slot, "memory.swap.right")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(left_slot, right_value)
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(right_slot, left_value)
+            .map_err(|error| error.to_string())?;
+        Ok(self.context.i8_type().const_zero().into())
+    }
+
+    pub(super) fn emit_memory_replace(
+        &mut self,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let [destination, source] = args else {
+            return Err("error: `replace` expects 2 arguments".to_string());
+        };
+        let ExprKind::Ident(name) = destination.kind() else {
+            return Err(
+                "error: `replace` requires a mutable local binding as its first argument"
+                    .to_string(),
+            );
+        };
+        let (slot, ty) = self
+            .load_var(name)
+            .ok_or_else(|| format!("error: `replace` requires a local binding, found `{name}`"))?;
+        if !ty.is_copy() {
+            return Err(format!(
+                "error: `replace` requires a mutable binding of a `Copy` type, found `{ty}`"
+            ));
+        }
+        let old = self
+            .builder
+            .build_load(self.llvm_type(&ty), slot, "memory.replace.old")
+            .map_err(|error| error.to_string())?;
+        let replacement = self.emit_expr_as(source, &ty)?;
+        self.builder
+            .build_store(slot, replacement)
+            .map_err(|error| error.to_string())?;
+        Ok(old)
+    }
+
     pub(super) fn emit_memory_layout_query(
         &self,
         type_args: &[Type],

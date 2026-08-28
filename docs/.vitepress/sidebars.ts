@@ -829,6 +829,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           items: [
             { text: t.guideOverview, link: withLocale('/modules/memory/') },
             { text: 'drop', link: withLocale('/modules/memory/drop') },
+            { text: 'swap', link: withLocale('/modules/memory/swap') },
+            { text: 'replace', link: withLocale('/modules/memory/replace') },
             { text: 'sizeOf', link: withLocale('/modules/memory/size-of') },
             { text: 'alignOf', link: withLocale('/modules/memory/align-of') },
             { text: 'zeroize', link: withLocale('/modules/memory/zeroize') },

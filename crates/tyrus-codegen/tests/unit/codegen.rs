@@ -1169,6 +1169,23 @@ fn emits_memory_drop_for_owned_strings_and_u8_arrays() {
 }
 
 #[test]
+fn emits_memory_swap_and_replace_for_copy_bindings() {
+    let source = r#"
+        function main(): void {
+            let left: i32 = 4;
+            let right: i32 = 9;
+            __tyrus_memory_swap(left, right);
+            const previous: i32 = __tyrus_memory_replace(left, 12);
+            print(left, right, previous);
+        }
+    "#;
+    let ir = compile_to_ir(source, "memory-swap-replace");
+    assert!(ir.contains("memory.swap.left"), "{ir}");
+    assert!(ir.contains("memory.swap.right"), "{ir}");
+    assert!(ir.contains("memory.replace.old"), "{ir}");
+}
+
+#[test]
 fn evaluates_memory_layout_queries_at_compile_time() {
     let source = r#"
         function main(): void {

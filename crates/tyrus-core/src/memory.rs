@@ -8,6 +8,8 @@ pub const ZEROIZE_TARGET: &str = "__tyrus_memory_zeroize";
 pub const DROP_TARGET: &str = "__tyrus_memory_drop";
 pub const SIZE_OF_TARGET: &str = "__tyrus_memory_size_of";
 pub const ALIGN_OF_TARGET: &str = "__tyrus_memory_align_of";
+pub const SWAP_TARGET: &str = "__tyrus_memory_swap";
+pub const REPLACE_TARGET: &str = "__tyrus_memory_replace";
 
 pub fn zeroize_type() -> Type {
     Type::GenericFunction {
@@ -39,6 +41,34 @@ pub fn layout_query_type() -> Type {
         }],
         params: Vec::new(),
         ret: Box::new(Type::Usize),
+    }
+}
+
+pub fn swap_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![
+            Type::Generic("T".to_string()),
+            Type::Generic("T".to_string()),
+        ],
+        ret: Box::new(Type::Void),
+    }
+}
+
+pub fn replace_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: vec![
+            Type::Generic("T".to_string()),
+            Type::Generic("T".to_string()),
+        ],
+        ret: Box::new(Type::Generic("T".to_string())),
     }
 }
 
@@ -120,6 +150,30 @@ pub(crate) fn memory_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: ALIGN_OF_TARGET.to_string(),
                 ty: layout_query_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "swap".to_string(),
+            ExportInfo {
+                target: SWAP_TARGET.to_string(),
+                ty: swap_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "replace".to_string(),
+            ExportInfo {
+                target: REPLACE_TARGET.to_string(),
+                ty: replace_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

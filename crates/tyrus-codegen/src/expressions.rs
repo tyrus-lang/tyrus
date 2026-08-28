@@ -2923,6 +2923,8 @@ impl<'ctx> Codegen<'ctx> {
                 match callee.as_str() {
                     tyrus_core::memory::ZEROIZE_TARGET => return self.emit_memory_zeroize(args),
                     tyrus_core::memory::DROP_TARGET => return self.emit_memory_drop(args),
+                    tyrus_core::memory::SWAP_TARGET => return self.emit_memory_swap(args),
+                    tyrus_core::memory::REPLACE_TARGET => return self.emit_memory_replace(args),
                     tyrus_core::memory::SIZE_OF_TARGET => {
                         return self.emit_memory_layout_query(type_args, args, false);
                     }
