@@ -1169,6 +1169,21 @@ fn emits_memory_drop_for_owned_strings_and_u8_arrays() {
 }
 
 #[test]
+fn evaluates_memory_layout_queries_at_compile_time() {
+    let source = r#"
+        function main(): void {
+            const size: usize = __tyrus_memory_size_of<i32>();
+            const alignment: usize = __tyrus_memory_align_of<i32>();
+            print(size, alignment);
+        }
+    "#;
+    let ir = compile_to_ir(source, "memory-layout-query");
+    assert!(!ir.contains("tyrus_memory_size_of"), "{ir}");
+    assert!(!ir.contains("tyrus_memory_align_of"), "{ir}");
+    assert!(ir.contains("i64 4"), "{ir}");
+}
+
+#[test]
 fn emits_utf16_encoding_abi_for_aliased_namespaces() {
     let source = r#"
         import { utf16 as windowsText } from "tyrus:encoding";

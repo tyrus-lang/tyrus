@@ -10,5 +10,7 @@ description: Explicit lifecycle operations for sensitive values.
 ## API
 
 - [drop](./drop): release an owned value before the end of its scope.
+- [sizeOf](./size-of): the compile-time size in bytes of a primitive type.
+- [alignOf](./align-of): the compile-time alignment in bytes of a primitive type.
 - [zeroize](./zeroize): erase and release an owned `string` or `u8[]`.
 - [MemoryError](./errors): the error thrown when a value is static, borrowed, shared, or invalid for secure erasure.

@@ -6,6 +6,8 @@ use std::collections::HashMap;
 
 pub const ZEROIZE_TARGET: &str = "__tyrus_memory_zeroize";
 pub const DROP_TARGET: &str = "__tyrus_memory_drop";
+pub const SIZE_OF_TARGET: &str = "__tyrus_memory_size_of";
+pub const ALIGN_OF_TARGET: &str = "__tyrus_memory_align_of";
 
 pub fn zeroize_type() -> Type {
     Type::GenericFunction {
@@ -27,6 +29,40 @@ pub fn drop_type() -> Type {
         params: vec![Type::Generic("T".to_string())],
         ret: Box::new(Type::Void),
     }
+}
+
+pub fn layout_query_type() -> Type {
+    Type::GenericFunction {
+        type_params: vec![TypeParam {
+            name: "T".to_string(),
+            constraint: None,
+        }],
+        params: Vec::new(),
+        ret: Box::new(Type::Usize),
+    }
+}
+
+pub fn has_stable_layout(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::I8
+            | Type::I16
+            | Type::I32
+            | Type::I64
+            | Type::I128
+            | Type::Isize
+            | Type::U8
+            | Type::U16
+            | Type::U32
+            | Type::U64
+            | Type::U128
+            | Type::Usize
+            | Type::F32
+            | Type::F64
+            | Type::F128
+            | Type::Bool
+            | Type::Char
+    )
 }
 
 pub(crate) fn memory_builtins() -> HashMap<String, ExportInfo> {
@@ -60,6 +96,30 @@ pub(crate) fn memory_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: DROP_TARGET.to_string(),
                 ty: drop_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "sizeOf".to_string(),
+            ExportInfo {
+                target: SIZE_OF_TARGET.to_string(),
+                ty: layout_query_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "alignOf".to_string(),
+            ExportInfo {
+                target: ALIGN_OF_TARGET.to_string(),
+                ty: layout_query_type(),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,

@@ -2923,6 +2923,12 @@ impl<'ctx> Codegen<'ctx> {
                 match callee.as_str() {
                     tyrus_core::memory::ZEROIZE_TARGET => return self.emit_memory_zeroize(args),
                     tyrus_core::memory::DROP_TARGET => return self.emit_memory_drop(args),
+                    tyrus_core::memory::SIZE_OF_TARGET => {
+                        return self.emit_memory_layout_query(type_args, args, false);
+                    }
+                    tyrus_core::memory::ALIGN_OF_TARGET => {
+                        return self.emit_memory_layout_query(type_args, args, true);
+                    }
                     "__tyrus_fs_readFileSync" => {
                         let result = self.emit_read_file_sync(args)?;
                         self.record_owned_native_result(result, Type::Str);

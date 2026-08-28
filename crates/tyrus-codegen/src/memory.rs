@@ -3,6 +3,41 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    pub(super) fn emit_memory_layout_query(
+        &self,
+        type_args: &[Type],
+        args: &[Expr],
+        alignment: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let operation = if alignment { "alignOf" } else { "sizeOf" };
+        if !args.is_empty() || type_args.len() != 1 {
+            return Err(format!(
+                "error: `{operation}` expects exactly one type argument and no value arguments"
+            ));
+        }
+        let ty = &type_args[0];
+        if !tyrus_core::memory::has_stable_layout(ty) {
+            return Err(format!(
+                "error: `{operation}` requires a primitive type with stable layout, found `{ty}`"
+            ));
+        }
+        let pointer_bytes = u64::from(self.usize_type().get_bit_width() / 8);
+        let value = match ty {
+            Type::I8 | Type::U8 | Type::Bool => 1,
+            Type::I16 | Type::U16 => 2,
+            Type::I32 | Type::U32 | Type::F32 | Type::Char => 4,
+            Type::I64 | Type::U64 | Type::F64 => 8,
+            Type::I128 | Type::U128 | Type::F128 => 16,
+            Type::Isize | Type::Usize => pointer_bytes,
+            _ => {
+                return Err(format!(
+                    "error: `{operation}` could not determine the layout of `{ty}`"
+                ));
+            }
+        };
+        Ok(self.usize_type().const_int(value, false).into())
+    }
+
     pub(super) fn emit_memory_drop(
         &mut self,
         args: &[Expr],

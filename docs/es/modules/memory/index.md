@@ -10,5 +10,7 @@ description: Operaciones explícitas de ciclo de vida para valores sensibles.
 ## API
 
 - [drop](./drop): libera un valor de propiedad antes del final de su ámbito.
+- [sizeOf](./size-of): el tamaño en bytes, en tiempo de compilación, de un tipo primitivo.
+- [alignOf](./align-of): la alineación en bytes, en tiempo de compilación, de un tipo primitivo.
 - [zeroize](./zeroize): borra y libera un `string` o `u8[]` de propiedad exclusiva.
 - [MemoryError](./errors): el error lanzado cuando un valor es estático, prestado, compartido o no válido para borrado seguro.

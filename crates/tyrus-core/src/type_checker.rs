@@ -6343,6 +6343,22 @@ impl TypeChecker {
                     Some(callee),
                 );
             }
+            if matches!(
+                self.import_targets.get(callee).map(String::as_str),
+                Some(crate::memory::SIZE_OF_TARGET | crate::memory::ALIGN_OF_TARGET)
+            ) {
+                if let Some(ty) = type_args.first() {
+                    if !crate::memory::has_stable_layout(ty) {
+                        self.error(
+                            "memory-unstable-layout",
+                            format!(
+                                "`{callee_short}` requires a primitive type with stable layout, found `{ty}`"
+                            ),
+                            Some(callee),
+                        );
+                    }
+                }
+            }
             if is_spawn_shaped(&type_params, &params, &ret) {
                 if let Some(task) = args.first() {
                     if let ExprKind::ArrowFn {
