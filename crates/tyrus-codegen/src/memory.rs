@@ -66,6 +66,75 @@ impl<'ctx> Codegen<'ctx> {
         let (slot, ty) = self
             .load_var(name)
             .ok_or_else(|| format!("error: `replace` requires a local binding, found `{name}`"))?;
+        if matches!(transparent_codegen_type(&ty), Type::Str) {
+            let ExprKind::Ident(source_name) = source.kind() else {
+                return Err("error: `replace` requires a mutable local `string` source".to_string());
+            };
+            let (source_slot, source_ty) = self.load_var(source_name).ok_or_else(|| {
+                format!("error: `replace` requires a local binding, found `{source_name}`")
+            })?;
+            if !matches!(transparent_codegen_type(&source_ty), Type::Str) {
+                return Err(format!(
+                    "error: `replace` requires matching types, found `{ty}` and `{source_ty}`"
+                ));
+            }
+            let function = self
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+                .ok_or_else(|| "error: `replace` is not inside a function".to_string())?;
+            let destination_bit = self.mutable_string_ownership_slot(name).ok_or_else(|| {
+                "error: `replace` requires a mutable local `string` destination".to_string()
+            })?;
+            let source_bit = self
+                .mutable_string_ownership_slot(source_name)
+                .ok_or_else(|| {
+                    "error: `replace` requires a mutable local `string` source".to_string()
+                })?;
+            let old = self
+                .builder
+                .build_load(self.string_abi_type(), slot, "memory.replace.old")
+                .map_err(|error| error.to_string())?;
+            let old_owned = self
+                .builder
+                .build_load(
+                    self.context.bool_type(),
+                    destination_bit,
+                    "memory.replace.old.owned",
+                )
+                .map_err(|error| error.to_string())?
+                .into_int_value();
+            let replacement = self
+                .builder
+                .build_load(self.string_abi_type(), source_slot, "memory.replace.source")
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+            let source_owned = self
+                .builder
+                .build_load(
+                    self.context.bool_type(),
+                    source_bit,
+                    "memory.replace.source.owned",
+                )
+                .map_err(|error| error.to_string())?
+                .into_int_value();
+            self.replace_mutable_string_ownership_with_bit(
+                function,
+                name,
+                slot,
+                destination_bit,
+                replacement,
+                source_owned,
+            );
+            self.builder
+                .build_store(source_slot, self.string_abi_type().const_zero())
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(source_bit, self.context.bool_type().const_zero())
+                .map_err(|error| error.to_string())?;
+            self.record_conditionally_owned_result(old, Type::Str, old_owned);
+            return Ok(old);
+        }
         if !ty.is_copy() {
             return Err(format!(
                 "error: `replace` requires a mutable binding of a `Copy` type, found `{ty}`"

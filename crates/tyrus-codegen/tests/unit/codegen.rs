@@ -1178,6 +1178,10 @@ fn emits_memory_swap_and_replace_for_copy_bindings() {
             let second: string = "second".slice(0);
             __tyrus_memory_swap(left, right);
             __tyrus_memory_swap(first, second);
+            let source: string = "source".slice(0);
+            let destination: string = "destination".slice(0);
+            const previous: string = __tyrus_memory_replace(destination, source);
+            print(previous, destination);
             const previous: i32 = __tyrus_memory_replace(left, 12);
             print(left, right, previous);
         }
@@ -1186,6 +1190,7 @@ fn emits_memory_swap_and_replace_for_copy_bindings() {
     assert!(ir.contains("memory.swap.left"), "{ir}");
     assert!(ir.contains("memory.swap.right"), "{ir}");
     assert!(ir.contains("memory.replace.old"), "{ir}");
+    assert!(ir.contains("memory.replace.source.owned"), "{ir}");
 }
 
 #[test]

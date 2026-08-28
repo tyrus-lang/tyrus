@@ -1233,6 +1233,20 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
     }
 
+    pub(super) fn replace_mutable_string_ownership_with_bit(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        name: &str,
+        slot: PointerValue<'ctx>,
+        bit_slot: PointerValue<'ctx>,
+        value: StructValue<'ctx>,
+        new_owned: IntValue<'ctx>,
+    ) {
+        self.emit_mutable_string_release_if_owned(function, name, slot, bit_slot);
+        self.builder.build_store(slot, value).unwrap();
+        self.builder.build_store(bit_slot, new_owned).unwrap();
+    }
+
     /// The `string_array_ownership` sibling of
     /// `emit_mutable_string_ownership_cleanups_in_scope`: releases a tracked
     /// `string[]` local under whatever mode its slot holds at scope exit.

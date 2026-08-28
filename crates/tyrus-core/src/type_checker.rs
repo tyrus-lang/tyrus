@@ -6506,16 +6506,12 @@ impl TypeChecker {
                                             || matches!(transparent_type(ty), Type::Str)
                                 )
                         });
-                        let supported = supported
-                            && (target == crate::memory::SWAP_TARGET
-                                || self.lookup(name).is_some_and(|symbol| {
-                                    matches!(&symbol.ty, ValueType::Known(ty) if ty.is_copy())
-                                }));
+                        let supported = supported;
                         if !supported {
                             let expected = if target == crate::memory::SWAP_TARGET {
                                 "a mutable binding of a `Copy` type or `string`"
                             } else {
-                                "a mutable binding of a `Copy` type"
+                                "a mutable binding of a `Copy` type or `string`"
                             };
                             self.error_at_with_help(
                                 "memory-mutable-copy-binding",

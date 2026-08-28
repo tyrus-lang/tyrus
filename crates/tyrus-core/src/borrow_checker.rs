@@ -58,6 +58,7 @@ pub struct BorrowChecker {
     external_prefixes: Vec<String>,
     /// Local names imported for native operations that consume their argument.
     consuming_imports: HashSet<String>,
+    replacing_imports: HashSet<String>,
     /// Nesting of the current async function context. Nested non-async
     /// functions reset this to zero while their body is checked.
     async_depth: usize,
@@ -82,6 +83,7 @@ impl BorrowChecker {
             external_names: HashSet::new(),
             external_prefixes: Vec::new(),
             consuming_imports: HashSet::new(),
+            replacing_imports: HashSet::new(),
             async_depth: 0,
             in_non_escaping_callback: false,
         }
@@ -616,6 +618,15 @@ impl BorrowChecker {
                 .filter(|import| import.source == "tyrus:memory")
                 .flat_map(|import| import.specifiers.iter())
                 .filter(|specifier| matches!(specifier.imported.as_str(), "drop" | "zeroize"))
+                .map(|specifier| specifier.local.clone()),
+        );
+        self.replacing_imports.extend(
+            program
+                .imports
+                .iter()
+                .filter(|import| import.source == "tyrus:memory")
+                .flat_map(|import| import.specifiers.iter())
+                .filter(|specifier| specifier.imported == "replace")
                 .map(|specifier| specifier.local.clone()),
         );
         self.external_names.extend(
@@ -1436,6 +1447,19 @@ impl BorrowChecker {
                     for arg in args {
                         if let ExprKind::Ident(name) = arg.kind() {
                             if let Some(var) = self.lookup_mut(name) {
+                                var.owns = false;
+                            }
+                        }
+                    }
+                }
+                if self.replacing_imports.contains(callee) {
+                    if let Some(Expr {
+                        kind: ExprKind::Ident(name),
+                        ..
+                    }) = args.get(1)
+                    {
+                        if let Some(var) = self.lookup_mut(name) {
+                            if matches!(var.ty, Type::Str) {
                                 var.owns = false;
                             }
                         }
