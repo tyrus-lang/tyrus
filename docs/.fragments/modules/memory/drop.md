@@ -24,13 +24,13 @@ function main(): void {
 ```
 
 ```text
-error[E0382]: use of moved value: `bytes`
+error[E0382]: use of dropped value: `bytes`
 at src/main.tyr:7:11
     print(bytes);
-          ^^^^^ value moved here
+          ^^^^^ value dropped here
 at src/main.tyr:6:10
     drop(bytes);
-         ^^^^^ `bytes` is consumed here
+         ^^^^^ `bytes` is dropped here
 help: remove `print(bytes)` or move it before `drop(bytes)`
 ```
 :::

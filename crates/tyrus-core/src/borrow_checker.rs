@@ -8,13 +8,19 @@ struct VarState {
     ty: Type,
     scope_level: usize,
     is_parameter: bool,
-    /// False when ownership has been moved away.
-    owns: bool,
+    availability: Availability,
     borrow: BorrowState,
     /// Source variable borrowed by this binding while it remains in scope.
     active_borrow: Option<ActiveBorrow>,
     /// True when control-flow analysis proved an optional value is not null.
     known_non_null: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Availability {
+    Available,
+    Moved,
+    Dropped,
 }
 
 #[cfg(test)]
@@ -149,7 +155,7 @@ impl BorrowChecker {
                     ty,
                     scope_level,
                     is_parameter,
-                    owns: true,
+                    availability: Availability::Available,
                     borrow: BorrowState::None,
                     active_borrow,
                     known_non_null: false,
@@ -343,12 +349,25 @@ impl BorrowChecker {
         let mut merged = base.to_vec();
         for (scope_index, scope) in merged.iter_mut().enumerate() {
             for (name, var) in scope {
-                var.owns = branches.iter().all(|branch| {
+                var.availability = if branches.iter().all(|branch| {
                     branch
                         .get(scope_index)
                         .and_then(|scope| scope.get(name))
-                        .is_some_and(|branch_var| branch_var.owns)
-                });
+                        .is_some_and(|branch_var| {
+                            branch_var.availability == Availability::Available
+                        })
+                }) {
+                    Availability::Available
+                } else if branches.iter().all(|branch| {
+                    branch
+                        .get(scope_index)
+                        .and_then(|scope| scope.get(name))
+                        .is_some_and(|branch_var| branch_var.availability == Availability::Dropped)
+                }) {
+                    Availability::Dropped
+                } else {
+                    Availability::Moved
+                };
                 var.known_non_null = branches.iter().all(|branch| {
                     branch
                         .get(scope_index)
@@ -1296,7 +1315,12 @@ impl BorrowChecker {
                 None if !self.is_external(name) => {
                     self.error(format!("error: use of undeclared variable `{name}`"))
                 }
-                Some(v) if !v.owns => self.error(format!("error: use of moved value: `{name}`")),
+                Some(v) if v.availability == Availability::Moved => {
+                    self.error(format!("error: use of moved value: `{name}`"))
+                }
+                Some(v) if v.availability == Availability::Dropped => {
+                    self.error(format!("error: use of dropped value: `{name}`"))
+                }
                 Some(v) if v.borrow == BorrowState::Mutable => self.error(format!(
                     "error: cannot use `{name}` while it is mutably borrowed"
                 )),
@@ -1305,9 +1329,13 @@ impl BorrowChecker {
 
             ExprKind::Borrow { mutable, name } => {
                 // Extract all needed data first to avoid simultaneous borrows of self
-                let state = self
-                    .lookup(name)
-                    .map(|v| (v.owns, v.mutable, v.borrow.clone()));
+                let state = self.lookup(name).map(|v| {
+                    (
+                        v.availability == Availability::Available,
+                        v.mutable,
+                        v.borrow.clone(),
+                    )
+                });
 
                 match state {
                     None if !self.is_external(name) => {
@@ -1430,7 +1458,7 @@ impl BorrowChecker {
 
             ExprKind::FnCall { callee, args, .. } => {
                 if let Some(var) = self.lookup(callee) {
-                    if !var.owns {
+                    if var.availability != Availability::Available {
                         self.error(format!("error: use of moved value `{callee}`"));
                     } else if !matches!(var.ty, Type::Function { .. }) {
                         self.error(format!("error: `{callee}` is not callable"));
@@ -1447,7 +1475,7 @@ impl BorrowChecker {
                     for arg in args {
                         if let ExprKind::Ident(name) = arg.kind() {
                             if let Some(var) = self.lookup_mut(name) {
-                                var.owns = false;
+                                var.availability = Availability::Dropped;
                             }
                         }
                     }
@@ -1460,7 +1488,7 @@ impl BorrowChecker {
                     {
                         if let Some(var) = self.lookup_mut(name) {
                             if matches!(var.ty, Type::Str) {
-                                var.owns = false;
+                                var.availability = Availability::Moved;
                             }
                         }
                     }
@@ -1678,7 +1706,7 @@ impl BorrowChecker {
                 if is_escaping {
                     for (name, ty) in &captures {
                         if let Some(v) = self.lookup(name) {
-                            if !v.owns {
+                            if v.availability != Availability::Available {
                                 self.error(format!(
                                     "error: use of moved value: `{name}` (captured by closure)"
                                 ));
@@ -1747,7 +1775,7 @@ impl BorrowChecker {
                     for (name, ty) in &captures {
                         if !ty.is_copy() {
                             if let Some(v) = self.lookup_mut(name) {
-                                v.owns = false;
+                                v.availability = Availability::Moved;
                             }
                         }
                     }
@@ -1803,7 +1831,7 @@ impl BorrowChecker {
             }
             if !v.ty.is_copy() {
                 if let Some(v) = self.lookup_mut(src) {
-                    v.owns = false;
+                    v.availability = Availability::Moved;
                 }
             }
         }
