@@ -23,6 +23,20 @@ fn set_memory_error(code: &'static CStr, message: &'static CStr) {
     LAST_MEMORY_ERROR.with(|slot| slot.set(Some((code, message))));
 }
 
+/// Overwrite exactly `length` bytes through volatile stores, then prevent the
+/// compiler from moving later memory operations before the erasure.
+///
+/// # Safety
+///
+/// `pointer` must be valid and writable for `length` bytes. The caller keeps
+/// the allocation alive until this function returns.
+unsafe fn volatile_zero_bytes(pointer: *mut u8, length: usize) {
+    for index in 0..length {
+        unsafe { std::ptr::write_volatile(pointer.add(index), 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
 #[no_mangle]
 pub extern "C" fn tyrus_memory_clear_error() {
     LAST_MEMORY_ERROR.with(|slot| slot.set(None));
@@ -85,10 +99,7 @@ pub unsafe extern "C" fn tyrus_memory_zeroize_u8_array(array: *mut TyrusArray) -
         );
         return -1;
     }
-    for index in 0..array.length {
-        unsafe { std::ptr::write_volatile(array.data.add(index), 0) };
-    }
-    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    unsafe { volatile_zero_bytes(array.data, array.length) };
     if !array.data.is_null() {
         unsafe { free(array.data.cast()) };
     }
@@ -120,5 +131,32 @@ mod tests {
         assert!(array.data.is_null());
         assert_eq!(array.length, 0);
         assert_eq!(array.capacity, 0);
+    }
+
+    #[test]
+    fn volatile_zero_bytes_erases_only_the_requested_range() {
+        let allocation = unsafe { malloc(4) }.cast::<u8>();
+        assert!(!allocation.is_null());
+        unsafe { allocation.copy_from_nonoverlapping([1, 2, 3, 0xaa].as_ptr(), 4) };
+
+        unsafe { volatile_zero_bytes(allocation, 3) };
+
+        let contents = unsafe { std::slice::from_raw_parts(allocation, 4) };
+        assert_eq!(contents, &[0, 0, 0, 0xaa]);
+        unsafe { free(allocation.cast()) };
+    }
+
+    #[test]
+    fn zeroize_u8_array_rejects_an_invalid_handle_without_freeing_it() {
+        tyrus_memory_clear_error();
+        let mut array = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 1,
+            capacity: 1,
+        };
+        assert_eq!(unsafe { tyrus_memory_zeroize_u8_array(&mut array) }, -1);
+        assert!(array.data.is_null());
+        assert_eq!(array.length, 1);
+        assert_eq!(array.capacity, 1);
     }
 }
