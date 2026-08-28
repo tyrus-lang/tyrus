@@ -1838,7 +1838,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("async-unsupported-capture") || stderr.contains("async-unsupported-capture"),
+        stdout.contains("async-unsupported-capture")
+            || stderr.contains("async-unsupported-capture"),
         "expected `async-unsupported-capture` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
@@ -5341,4 +5342,54 @@ fn an_async_loop_rebinding_an_owned_array_frees_it_exactly_once() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "28\n");
+}
+
+#[test]
+fn zeroize_in_an_async_function_erases_before_a_later_await_and_throws_memory_error() {
+    let project = AsyncProject::new(
+        r#"import { MemoryError, zeroize } from "tyrus:memory";
+
+export async function main(): Promise<void> {
+    let token: string = "async-token".slice(0);
+    let bytes: u8[] = [1, 2, 3];
+    try {
+        zeroize(token);
+        zeroize(bytes);
+        console.log("erased");
+    } catch (error: MemoryError) {
+        console.log(error.code);
+    }
+
+    await Promise.resolve<void>();
+
+    const literal = "static-token";
+    try {
+        zeroize(literal);
+    } catch (error: MemoryError) {
+        console.log(error.code);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "erased\nERR_MEMORY_NOT_OWNED\n"
+    );
+    let ir = project.emitted_ir();
+    assert!(ir.contains("tyrus_memory_zeroize_string"), "{ir}");
+    assert!(ir.contains("tyrus_memory_zeroize_u8_array"), "{ir}");
 }

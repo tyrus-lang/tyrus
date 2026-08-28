@@ -258,11 +258,6 @@ impl<'ctx> Codegen<'ctx> {
                 "error: `zeroize` requires a local binding, found `{name}`"
             ));
         };
-        if !self.async_results.is_empty() {
-            return Err(
-                "error: `zeroize` is not supported inside an async function yet".to_string(),
-            );
-        }
         self.clear_memory_runtime_error();
         let status_type = self.context.i32_type();
         let status = match transparent_codegen_type(&ty) {
