@@ -10,8 +10,8 @@ description: Explicit lifecycle operations for sensitive values.
 ## API
 
 - [drop](./drop): release an owned value before the end of its scope.
-- [swap](./swap): exchange two mutable bindings of the same `Copy` type.
-- [replace](./replace): store a new `Copy` value and return the previous value.
+- [swap](./swap): exchange two distinct mutable bindings of the same `Copy` type or `string`.
+- [replace](./replace): store a new `Copy` value or move a `string` from its source binding, then return the previous value.
 - [sizeOf](./size-of): the compile-time size in bytes of a primitive type.
 - [alignOf](./align-of): the compile-time alignment in bytes of a primitive type.
 - [zeroize](./zeroize): erase and release an owned `string` or `u8[]`.

@@ -2177,7 +2177,9 @@ fn push_checker_diagnostic(
                             .map(|reference| reference.range.clone())
                     });
             }
-            let reference = if message.contains("use of moved value") {
+            let reference = if message.contains("use of moved value")
+                || message.contains("use of dropped value")
+            {
                 references
                     .iter()
                     .rev()
@@ -2224,7 +2226,7 @@ fn normalize_checker_message(message: String) -> String {
 }
 
 fn checker_diagnostic_code(fallback: &str, message: &str) -> String {
-    if message.contains("use of moved value") {
+    if message.contains("use of moved value") || message.contains("use of dropped value") {
         "E0382".to_string()
     } else if message.contains("cannot move") && message.contains("while it is borrowed") {
         "E0505".to_string()
@@ -2246,7 +2248,9 @@ fn checker_related_information(
     message: &str,
     references: &[Reference],
 ) -> Vec<AnalysisRelatedInformation> {
-    if !message.contains("use of moved value") {
+    let moved = message.contains("use of moved value");
+    let dropped = message.contains("use of dropped value");
+    if !moved && !dropped {
         return Vec::new();
     }
     let Some(name) = message.split('`').nth(1) else {
@@ -2267,9 +2271,11 @@ fn checker_related_information(
         .map(|reference| {
             vec![AnalysisRelatedInformation {
                 range: reference.range.clone(),
-                message: format!(
-                    "value moved here; borrow `{name}` instead if it must remain usable"
-                ),
+                message: if moved {
+                    format!("value moved here; borrow `{name}` instead if it must remain usable")
+                } else {
+                    format!("value dropped here; `{name}` cannot be used afterward")
+                },
             }]
         })
         .unwrap_or_default()
@@ -2322,6 +2328,14 @@ fn checker_help(
             help.push(format!("for example: `&{name}`"));
         }
         return help;
+    }
+    if code == "E0382" && message.contains("use of dropped value") {
+        let Some(name) = name else {
+            return Vec::new();
+        };
+        return vec![format!(
+            "remove the later use of `{name}`, or move it before `drop({name})`"
+        )];
     }
     // Immutable bindings and mutable-borrow conflicts.
     if let Some(name) = name {

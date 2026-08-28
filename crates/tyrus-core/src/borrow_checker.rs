@@ -1237,18 +1237,29 @@ impl BorrowChecker {
                 catch_body,
                 finally_body,
             } => {
+                // `try` and `catch` are alternative paths. Check each from the
+                // same incoming ownership state, then merge their outcomes before
+                // applying `finally`, which runs after either path.
+                let scopes_before_branches = self.scopes.clone();
+
                 self.push_scope();
                 for stmt in try_body {
                     self.check_stmt(stmt);
                 }
                 self.pop_scope();
+                let try_scopes = self.scopes.clone();
 
+                self.scopes = scopes_before_branches.clone();
                 self.push_scope();
                 self.declare(catch_binding, false, catch_type.clone());
                 for stmt in catch_body {
                     self.check_stmt(stmt);
                 }
                 self.pop_scope();
+                let catch_scopes = self.scopes.clone();
+
+                self.scopes =
+                    Self::merge_branch_scopes(&scopes_before_branches, &[try_scopes, catch_scopes]);
 
                 if let Some(finally_stmts) = finally_body {
                     self.push_scope();
@@ -1458,8 +1469,10 @@ impl BorrowChecker {
 
             ExprKind::FnCall { callee, args, .. } => {
                 if let Some(var) = self.lookup(callee) {
-                    if var.availability != Availability::Available {
-                        self.error(format!("error: use of moved value `{callee}`"));
+                    if var.availability == Availability::Moved {
+                        self.error(format!("error: use of moved value: `{callee}`"));
+                    } else if var.availability == Availability::Dropped {
+                        self.error(format!("error: use of dropped value: `{callee}`"));
                     } else if !matches!(var.ty, Type::Function { .. }) {
                         self.error(format!("error: `{callee}` is not callable"));
                     }

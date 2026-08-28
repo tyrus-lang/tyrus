@@ -1783,7 +1783,7 @@ OpenAPI, Swagger UI, Redis, and cache integrations are not part of this HTTP pha
 
 ### Memory (`tyrus:memory`)
 
-`drop` releases a local `string` or array before scope exit. `swap` exchanges two mutable bindings of the same `Copy` type, while `replace` stores a new `Copy` value and returns the previous one. `sizeOf<T>()` and `alignOf<T>()` provide compile-time layout information for primitive types. `zeroize` consumes an exclusively owned dynamic `string` or `u8[]`, overwrites its allocation with non-elidable zero writes, and releases it. It throws `MemoryError` for static, borrowed, shared, or invalid values, and the consumed binding cannot be used afterwards.
+`drop` releases a local `string` or array before scope exit. `swap` exchanges two distinct mutable bindings of the same `Copy` type or `string`. `replace` stores a new `Copy` value or moves a `string` from a mutable source binding, then returns the previous value. `sizeOf<T>()` and `alignOf<T>()` provide compile-time layout information for primitive types. `zeroize` consumes an exclusively owned dynamic `string` or `u8[]`, overwrites its allocation with non-elidable zero writes, and releases it. It throws `MemoryError` for static, borrowed, shared, or invalid values, and the consumed binding cannot be used afterwards.
 
 AES encryption uses 32-byte keys, a fresh CSPRNG nonce, authenticated optional AAD, and a versioned native envelope. Use `decryptText` only for UTF-8 plaintext and `decryptBytes` for arbitrary binary data. Authentication is completed before plaintext is returned. Inputs are limited to 64 MiB and `randomBytes` is limited to 16 MiB.
 

@@ -867,6 +867,40 @@ fn positions_moved_value_errors_at_the_invalid_use() {
 }
 
 #[test]
+fn positions_dropped_value_errors_at_the_invalid_use_and_relates_drop_site() {
+    let source = r#"
+        import { drop } from "tyrus:memory";
+        const main = (): void => {
+            const token: string = "secret";
+            drop(token);
+            console.log(token);
+        };
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.message.contains("use of dropped value: `token`"))
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let invalid_use = source.rfind("token").unwrap();
+    let drop_site = source.find("drop(token)").unwrap() + "drop(".len();
+    assert_eq!(diagnostic.code, "E0382");
+    assert_eq!(diagnostic.range, invalid_use..invalid_use + "token".len());
+    assert_eq!(diagnostic.related.len(), 1);
+    assert_eq!(
+        diagnostic.related[0].range,
+        drop_site..drop_site + "token".len()
+    );
+    assert!(diagnostic.related[0].message.contains("value dropped here"));
+    assert!(
+        diagnostic
+            .help
+            .iter()
+            .any(|help| help.contains("drop(token)"))
+    );
+}
+
+#[test]
 fn async_borrow_across_await_diagnostic_uses_borrow_binding_range() {
     let source = r#"
         async function main(ready: Promise<void>): Promise<void> {

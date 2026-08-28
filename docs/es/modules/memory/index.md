@@ -10,8 +10,8 @@ description: Operaciones explícitas de ciclo de vida para valores sensibles.
 ## API
 
 - [drop](./drop): libera un valor de propiedad antes del final de su ámbito.
-- [swap](./swap): intercambia dos bindings mutables del mismo tipo `Copy`.
-- [replace](./replace): almacena un nuevo valor `Copy` y devuelve el valor anterior.
+- [swap](./swap): intercambia dos bindings mutables distintos del mismo tipo `Copy` o `string`.
+- [replace](./replace): almacena un nuevo valor `Copy` o mueve un `string` desde el binding de origen y luego devuelve el valor anterior.
 - [sizeOf](./size-of): el tamaño en bytes, en tiempo de compilación, de un tipo primitivo.
 - [alignOf](./align-of): la alineación en bytes, en tiempo de compilación, de un tipo primitivo.
 - [zeroize](./zeroize): borra y libera un `string` o `u8[]` de propiedad exclusiva.

@@ -2136,6 +2136,32 @@ fn moved_value_diagnostics_remain_compiler_owned_in_lsp() {
 }
 
 #[test]
+fn dropped_value_diagnostic_uses_the_invalid_use_range_in_lsp() {
+    let source = r#"
+        import { drop } from "tyrus:memory";
+        const main = (): void => {
+            const token: string = "secret";
+            drop(token);
+            console.log(token);
+        };
+    "#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.message.contains("use of dropped value: `token`"))
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let invalid_use = source.rfind("token").unwrap();
+    assert_eq!(
+        lsp.range,
+        byte_range_to_lsp(source, invalid_use..invalid_use + "token".len())
+    );
+    assert_eq!(lsp.related_information.as_ref().map(Vec::len), Some(1));
+}
+
+#[test]
 fn diagnostic_hover_uses_markdown_with_tyrus_fix_example() {
     let source = r#"
         const main = (): void => {

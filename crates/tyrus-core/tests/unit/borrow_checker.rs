@@ -121,6 +121,45 @@ fn preserves_dropped_state_only_when_every_branch_drops_the_binding() {
 }
 
 #[test]
+fn merges_try_and_catch_ownership_states_before_running_finally() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                const alwaysDropped: string = "always";
+                try {
+                    __tyrus_memory_drop(alwaysDropped);
+                } catch (error: string) {
+                    __tyrus_memory_drop(alwaysDropped);
+                }
+                console.log(alwaysDropped);
+
+                const conditionallyDropped: string = "sometimes";
+                try {
+                    __tyrus_memory_drop(conditionallyDropped);
+                } catch (error: string) {
+                    console.log(error);
+                } finally {
+                    console.log("complete");
+                }
+                console.log(conditionallyDropped);
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("use of dropped value: `alwaysDropped`")),
+        "{errors:?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("use of moved value: `conditionallyDropped`")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn rejects_mismatched_arrow_function_type() {
     let errors = errors_for(
         "const main = (): void => { const convert: (i32) => boolean = (value: i32): i32 => value; };",
