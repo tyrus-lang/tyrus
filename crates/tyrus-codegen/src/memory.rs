@@ -25,9 +25,11 @@ impl<'ctx> Codegen<'ctx> {
         let (right_slot, right_ty) = self.load_var(right_name).ok_or_else(|| {
             format!("error: `swap` requires a local binding, found `{right_name}`")
         })?;
-        if left_ty != right_ty || !left_ty.is_copy() {
+        let supported =
+            left_ty.is_copy() || matches!(transparent_codegen_type(&left_ty), Type::Str);
+        if left_ty != right_ty || !supported {
             return Err(format!(
-                "error: `swap` requires mutable bindings of the same `Copy` type, found `{left_ty}` and `{right_ty}`"
+                "error: `swap` requires mutable bindings of the same `Copy` type or `string`, found `{left_ty}` and `{right_ty}`"
             ));
         }
         let llvm_ty = self.llvm_type(&left_ty);

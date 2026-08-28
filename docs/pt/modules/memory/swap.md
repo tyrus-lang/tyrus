@@ -7,6 +7,6 @@ description: Troca dois bindings mutáveis do mesmo tipo Copy.
 
 <SignatureBlock>swap&lt;T&gt;(left: T, right: T): void</SignatureBlock>
 
-`swap` troca os valores de dois bindings locais mutáveis do mesmo tipo `Copy`. A primeira versão aceita valores sem alocação de posse, como valores numéricos, `boolean` e `char`.
+`swap` troca os valores de dois bindings locais mutáveis do mesmo tipo. Aceita valores `Copy` e `string`; trocar strings transfere suas alocações de posse entre os dois bindings sem copiar seu conteúdo.
 
 <!-- @include: ../../../.fragments/modules/memory/swap.md -->

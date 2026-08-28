@@ -6499,14 +6499,29 @@ impl TypeChecker {
                         let supported = self.lookup(name).is_some_and(|symbol| {
                             symbol.kind == SymbolKind::Variable
                                 && symbol.mutable
-                                && matches!(&symbol.ty, ValueType::Known(ty) if ty.is_copy())
+                                && matches!(
+                                    &symbol.ty,
+                                    ValueType::Known(ty)
+                                        if ty.is_copy()
+                                            || matches!(transparent_type(ty), Type::Str)
+                                )
                         });
+                        let supported = supported
+                            && (target == crate::memory::SWAP_TARGET
+                                || self.lookup(name).is_some_and(|symbol| {
+                                    matches!(&symbol.ty, ValueType::Known(ty) if ty.is_copy())
+                                }));
                         if !supported {
+                            let expected = if target == crate::memory::SWAP_TARGET {
+                                "a mutable binding of a `Copy` type or `string`"
+                            } else {
+                                "a mutable binding of a `Copy` type"
+                            };
                             self.error_at_with_help(
                                 "memory-mutable-copy-binding",
-                                format!("`{callee_short}` requires `{name}` to be a mutable binding of a `Copy` type"),
+                                format!("`{callee_short}` requires `{name}` to be {expected}"),
                                 binding.span,
-                                vec![format!("declare `{name}` with `let` and a `Copy` type")],
+                                vec![format!("declare `{name}` with `let` and {expected}")],
                             );
                         }
                     }

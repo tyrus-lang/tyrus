@@ -9,5 +9,11 @@ function main(): void {
     swap(left, right);
     print(left); // 9
     print(right); // 4
+
+    let first: string = "first";
+    let second: string = "second";
+    swap(first, second);
+    print(first); // second
+    print(second); // first
 }
 ```

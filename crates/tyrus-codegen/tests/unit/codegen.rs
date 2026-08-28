@@ -1174,7 +1174,10 @@ fn emits_memory_swap_and_replace_for_copy_bindings() {
         function main(): void {
             let left: i32 = 4;
             let right: i32 = 9;
+            let first: string = "first".slice(0);
+            let second: string = "second".slice(0);
             __tyrus_memory_swap(left, right);
+            __tyrus_memory_swap(first, second);
             const previous: i32 = __tyrus_memory_replace(left, 12);
             print(left, right, previous);
         }
