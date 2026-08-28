@@ -50,6 +50,77 @@ fn accepts_reading_inferred_copy_bindings_of_every_literal_kind_after_aliasing_t
 }
 
 #[test]
+fn distinguishes_dropped_bindings_from_moved_bindings() {
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                const moved: string = "moved";
+                const alias: string = moved;
+                console.log(moved);
+
+                const dropped: string = "dropped";
+                __tyrus_memory_drop(dropped);
+                console.log(dropped);
+
+                const erased: string = "erased";
+                __tyrus_memory_zeroize(erased);
+                console.log(erased);
+                console.log(alias);
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("use of moved value: `moved`")),
+        "{errors:?}"
+    );
+    assert_eq!(
+        errors
+            .iter()
+            .filter(|error| error.contains("use of dropped value:"))
+            .count(),
+        2,
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn preserves_dropped_state_only_when_every_branch_drops_the_binding() {
+    let errors = errors_for(
+        r#"
+            const main = (flag: boolean): void => {
+                const alwaysDropped: string = "always";
+                if (flag) {
+                    __tyrus_memory_drop(alwaysDropped);
+                } else {
+                    __tyrus_memory_drop(alwaysDropped);
+                }
+                console.log(alwaysDropped);
+
+                const conditionallyDropped: string = "sometimes";
+                if (flag) {
+                    __tyrus_memory_drop(conditionallyDropped);
+                }
+                console.log(conditionallyDropped);
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("use of dropped value: `alwaysDropped`")),
+        "{errors:?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("use of moved value: `conditionallyDropped`")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn rejects_mismatched_arrow_function_type() {
     let errors = errors_for(
         "const main = (): void => { const convert: (i32) => boolean = (value: i32): i32 => value; };",
