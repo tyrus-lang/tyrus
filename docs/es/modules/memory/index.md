@@ -1,0 +1,14 @@
+---
+title: Memory
+description: Operaciones explícitas de ciclo de vida para valores sensibles.
+---
+
+# Memory
+
+`tyrus:memory` proporciona operaciones explícitas de ciclo de vida para valores que contienen datos sensibles. La API inicial es `zeroize`, que consume un `string` dinámico o `u8[]` de propiedad exclusiva, sobrescribe su asignación con ceros mediante escrituras no eliminables y la libera.
+
+## API
+
+- [drop](./drop): libera un valor de propiedad antes del final de su ámbito.
+- [zeroize](./zeroize): borra y libera un `string` o `u8[]` de propiedad exclusiva.
+- [MemoryError](./errors): el error lanzado cuando un valor es estático, prestado, compartido o no válido para borrado seguro.

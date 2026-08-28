@@ -615,7 +615,7 @@ impl BorrowChecker {
                 .iter()
                 .filter(|import| import.source == "tyrus:memory")
                 .flat_map(|import| import.specifiers.iter())
-                .filter(|specifier| specifier.imported == "zeroize")
+                .filter(|specifier| matches!(specifier.imported.as_str(), "drop" | "zeroize"))
                 .map(|specifier| specifier.local.clone()),
         );
         self.external_names.extend(
@@ -1428,8 +1428,10 @@ impl BorrowChecker {
                 for arg in args {
                     self.check_expr_read(arg);
                 }
-                if callee == crate::memory::ZEROIZE_TARGET
-                    || self.consuming_imports.contains(callee)
+                if matches!(
+                    callee.as_str(),
+                    crate::memory::ZEROIZE_TARGET | crate::memory::DROP_TARGET
+                ) || self.consuming_imports.contains(callee)
                 {
                     for arg in args {
                         if let ExprKind::Ident(name) = arg.kind() {

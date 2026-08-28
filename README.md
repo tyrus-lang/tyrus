@@ -1781,6 +1781,10 @@ OpenAPI, Swagger UI, Redis, and cache integrations are not part of this HTTP pha
 
 `string` remains UTF-8. Import `utf8` to encode or decode UTF-8 bytes, and `utf16` to convert Unicode text to UTF-16 code units or explicitly little-endian and big-endian byte sequences. Strict decoders throw `EncodingError`; lossy variants replace malformed input with U+FFFD.
 
+### Memory (`tyrus:memory`)
+
+`drop` releases a local `string` or array before scope exit. `zeroize` consumes an exclusively owned dynamic `string` or `u8[]`, overwrites its allocation with non-elidable zero writes, and releases it. It throws `MemoryError` for static, borrowed, shared, or invalid values, and the consumed binding cannot be used afterwards.
+
 AES encryption uses 32-byte keys, a fresh CSPRNG nonce, authenticated optional AAD, and a versioned native envelope. Use `decryptText` only for UTF-8 plaintext and `decryptBytes` for arbitrary binary data. Authentication is completed before plaintext is returned. Inputs are limited to 64 MiB and `randomBytes` is limited to 16 MiB.
 
 Argon2id runs asynchronously on a bounded blocking pool with default parameters (`m=65536`, `t=3`, `p=4`, 16-byte salt, 32-byte output), accepts text or binary passwords up to 1,024 bytes, limits PHC strings to 4 KiB, rejects excessive concurrency, and provides `argon2.needsRehash(hash)` for profile migration. `argon2.hash(password, options?)` accepts bounded `memoryCost`, `timeCost`, `parallelism`, `type: argon2.argon2id`, and a non-empty binary `secret` up to 1,024 bytes; `argon2.verify(hash, password, { secret })` uses the same pepper. Peppered hashes carry a non-secret authenticated marker, so omitting `secret` during verification rejects the Promise with `ERR_CRYPTO_ARGON2_PEPPER_REQUIRED` instead of silently returning `false`. Applications must store and rotate pepper separately from password hashes.

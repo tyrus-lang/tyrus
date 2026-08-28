@@ -5,6 +5,8 @@ description: Erros dos decoders estritos de texto.
 
 # EncodingError
 
+<SignatureBlock>interface EncodingError { readonly code: string; readonly message: string; }</SignatureBlock>
+
 Os decoders estritos de `tyrus:encoding` lançam `EncodingError` quando a entrada não está bem-formada. Seu `code` é estável para tratamento programático e sua `message` descreve a falha.
 
 ```tyrus

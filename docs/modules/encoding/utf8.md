@@ -5,6 +5,12 @@ description: UTF-8 byte conversion.
 
 # UTF-8
 
+<SignatureBlock>utf8.encode(text: string): u8[]</SignatureBlock>
+
+<SignatureBlock>utf8.decode(bytes: u8[]): string throws EncodingError</SignatureBlock>
+
+<SignatureBlock>utf8.decodeLossy(bytes: u8[]): string</SignatureBlock>
+
 Import `utf8` from `tyrus:encoding`. `encode(text)` returns the UTF-8 bytes of a string. `decode(bytes)` accepts only well-formed UTF-8 and throws `EncodingError` otherwise. `decodeLossy(bytes)` instead replaces each malformed sequence with U+FFFD.
 
 ```tyrus

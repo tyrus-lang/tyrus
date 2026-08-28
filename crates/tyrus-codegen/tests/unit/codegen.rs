@@ -1154,6 +1154,21 @@ fn emits_memory_zeroize_for_owned_strings_and_u8_arrays() {
 }
 
 #[test]
+fn emits_memory_drop_for_owned_strings_and_u8_arrays() {
+    let source = r#"
+        function main(): void {
+            let secret: string = "token".slice(0);
+            let bytes: u8[] = [1, 2, 3];
+            __tyrus_memory_drop(secret);
+            __tyrus_memory_drop(bytes);
+        }
+    "#;
+    let ir = compile_to_ir(source, "memory-drop");
+    assert!(ir.contains("tyrus_string_release_buffer"), "{ir}");
+    assert!(ir.contains("call void @free"), "{ir}");
+}
+
+#[test]
 fn emits_utf16_encoding_abi_for_aliased_namespaces() {
     let source = r#"
         import { utf16 as windowsText } from "tyrus:encoding";

@@ -824,6 +824,16 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
+          text: 'tyrus:memory',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/memory/') },
+            { text: 'drop', link: withLocale('/modules/memory/drop') },
+            { text: 'zeroize', link: withLocale('/modules/memory/zeroize') },
+            { text: 'MemoryError', link: withLocale('/modules/memory/errors') }
+          ]
+        },
+        {
           text: 'tyrus:math',
           collapsed: true,
           items: [

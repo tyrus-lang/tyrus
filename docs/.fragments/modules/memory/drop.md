@@ -1,0 +1,36 @@
+```tyrus
+import { drop } from "tyrus:memory";
+
+function discard<T>(value: T[]): void {
+    drop(value);
+}
+
+function main(): void {
+    let bytes: u8[] = [1, 2, 3];
+    print(bytes); // [1, 2, 3]
+    discard(bytes);
+}
+```
+
+::: danger error
+```tyrus
+import { drop } from "tyrus:memory";
+
+function main(): void {
+    let bytes: u8[] = [1, 2, 3];
+    drop(bytes);
+    print(bytes); // [!code error]
+}
+```
+
+```text
+error[E0382]: use of moved value: `bytes`
+at src/main.tyr:7:11
+    print(bytes);
+          ^^^^^ value moved here
+at src/main.tyr:6:10
+    drop(bytes);
+         ^^^^^ `bytes` is consumed here
+help: remove `print(bytes)` or move it before `drop(bytes)`
+```
+:::

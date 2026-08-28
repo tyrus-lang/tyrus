@@ -5,6 +5,8 @@ description: Errors from strict text decoders.
 
 # EncodingError
 
+<SignatureBlock>interface EncodingError { readonly code: string; readonly message: string; }</SignatureBlock>
+
 Strict decoders in `tyrus:encoding` throw `EncodingError` when their input is not well-formed. Its `code` is stable for programmatic handling and its `message` describes the failure.
 
 ```tyrus
