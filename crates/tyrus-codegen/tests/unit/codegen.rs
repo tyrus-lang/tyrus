@@ -2398,7 +2398,7 @@ fn emits_parameterless_named_async_void_function() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("__tyrus_async_poll_load"));
     assert!(ir.contains("define ptr @load()"));
-    assert!(ir.contains("tyrus_promise_on_settle"));
+    assert!(ir.contains("tyrus_async_task_await"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -3950,7 +3950,7 @@ fn emits_nonblocking_tasks_sleep_as_an_awaitable_promise() {
     compile(&program, "tasks_sleep", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("call ptr @tyrus_tasks_sleep(i64 1)"));
-    assert!(ir.contains("tyrus_promise_on_settle"));
+    assert!(ir.contains("tyrus_async_task_await"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -7566,6 +7566,92 @@ fn emits_contextual_synchronous_functional_array_methods() {
 }
 
 #[test]
+fn releases_each_temporary_window_after_cloning_it_into_the_result() {
+    let ir = compile_to_ir(
+        r#"
+            const main = (): void => {
+                const values: i32[] = [1, 2, 3, 4];
+                console.log(values.windows(3));
+            };
+        "#,
+        "temporary_windows_release",
+    );
+
+    let window_append = ir
+        .split("array.windows.ok:")
+        .nth(1)
+        .and_then(|block| block.split("br label %array.windows.condition").next())
+        .expect("windows code generation must emit its successful append block");
+    let push = window_append
+        .find("call i64 @tyrus_array_push")
+        .expect("windows code generation must append every inner window");
+    assert!(
+        window_append[push..].contains("call void @free("),
+        "the temporary window must be released after its deep clone is appended\n{window_append}"
+    );
+}
+
+#[test]
+fn releases_each_temporary_transpose_column_after_cloning_it_into_the_result() {
+    let ir = compile_to_ir(
+        r#"
+            const main = (): void => {
+                const matrix: i32[][] = [[1, 2], [3, 4]];
+                console.log(matrix.transpose());
+            };
+        "#,
+        "temporary_transpose_column_release",
+    );
+
+    let column_append = ir
+        .split("array.transpose.rows.done:")
+        .nth(1)
+        .and_then(|block| {
+            block
+                .split("br label %array.transpose.columns.condition")
+                .next()
+        })
+        .expect("transpose code generation must emit its completed column block");
+    let push = column_append
+        .find("call i64 @tyrus_array_push")
+        .expect("transpose code generation must append every completed column");
+    assert!(
+        column_append[push..].contains("call void @free("),
+        "the temporary column must be released after its deep clone is appended\n{column_append}"
+    );
+}
+
+#[test]
+fn releases_each_owned_map_callback_result_after_cloning_it_into_the_output() {
+    let ir = compile_to_ir(
+        r#"
+            interface Entry {
+                label: string;
+            }
+
+            const main = (): void => {
+                const entries: Entry[] = [{ label: "value" }];
+                console.log(entries.map((entry): string => entry.label));
+            };
+        "#,
+        "temporary_map_callback_result_release",
+    );
+
+    let map_body = ir
+        .split("array.map.body:")
+        .nth(1)
+        .and_then(|block| block.split("br label %array.map.condition").next())
+        .expect("map code generation must emit its callback body");
+    let push = map_body
+        .find("call i64 @tyrus_array_push_owned_string")
+        .expect("map code generation must append the cloned callback result");
+    assert!(
+        map_body[push..].contains("call void @tyrus_string_release_buffer("),
+        "the owned callback result must be released after its clone is appended\n{map_body}"
+    );
+}
+
+#[test]
 fn emits_native_string_methods() {
     let source = r#"
         const main = (): void => {
@@ -10116,7 +10202,7 @@ fn lowers_await_of_a_promise_held_in_a_local() {
     compile(&program, "async_deferred", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     // The await became a real suspension: the frame parks the promise and resumes.
-    assert!(ir.contains("tyrus_promise_on_settle"));
+    assert!(ir.contains("tyrus_async_task_await"));
     assert!(ir.contains("async.await.binding.payload"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -10332,7 +10418,7 @@ fn lowers_an_await_binding_inside_a_try_block() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     // Both suspensions park the frame and resume into the try body.
-    assert_eq!(ir.matches("call i32 @tyrus_promise_on_settle").count(), 2);
+    assert_eq!(ir.matches("call void @tyrus_async_task_await").count(), 2);
     assert!(ir.contains("async.try.recovered"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -10650,7 +10736,7 @@ fn lowers_await_in_both_branches_of_an_if() {
     assert!(ir.contains("async.if.selected"));
     assert!(ir.contains("async.if.alternative"));
     assert!(ir.contains("async.if.after"));
-    assert!(ir.matches("call i32 @tyrus_promise_on_settle").count() >= 4);
+    assert!(ir.matches("call void @tyrus_async_task_await").count() >= 4);
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }

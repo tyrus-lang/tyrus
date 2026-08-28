@@ -4595,6 +4595,39 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn semaphore_try_acquire_returns_a_real_present_optional() {
+    let project = AsyncProject::new(
+        r#"import { Semaphore } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const limit = Semaphore(1);
+    const maybePermit = limit.tryAcquire();
+    if (maybePermit) {
+        console.log("acquired");
+    } else {
+        console.log("missing");
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "acquired\n");
+}
+
+#[test]
 fn semaphore_allows_up_to_its_own_permit_count_at_once() {
     let project = AsyncProject::new(
         r#"import { Semaphore } from "tyrus:tasks";

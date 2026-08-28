@@ -536,15 +536,35 @@ mod tests {
     fn program_output(captured: &str) -> String {
         captured
             .lines()
-            .filter(|line| {
-                let line = line.trim_start();
-                !(line.starts_with("test ")
-                    || line.starts_with("running ")
+            .filter_map(|line| {
+                let mut line = line.trim_start();
+                if line.starts_with("test ") {
+                    let (_, suffix) = line.rsplit_once(" ... ")?;
+                    line = suffix.trim();
+                    if matches!(line, "ok" | "FAILED" | "ignored") || line.starts_with("ignored, ")
+                    {
+                        return None;
+                    }
+                }
+                if line.starts_with("running ")
                     || line.starts_with("test result:")
-                    || line.is_empty())
+                    || line.is_empty()
+                {
+                    None
+                } else {
+                    Some(line)
+                }
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn program_output_preserves_a_value_appended_to_a_test_harness_prefix() {
+        let captured =
+            "test repl::tests::completer_suggests_console_members_with_optional_chain ... 42\n";
+        assert_eq!(program_output(captured), "42");
+        assert_eq!(program_output("test compile::tests::example ... ok\n"), "");
     }
 
     #[test]

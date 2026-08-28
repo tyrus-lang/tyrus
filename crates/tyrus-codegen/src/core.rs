@@ -6357,26 +6357,15 @@ impl<'ctx> Codegen<'ctx> {
             )
             .unwrap();
         let task = poll.get_nth_param(2).unwrap().into_pointer_value();
-        let retain = self.declare_libc_fn(
-            "tyrus_async_task_retain",
-            &[pointer.into()],
-            Some(pointer.into()),
-        );
-        self.builder.build_call(retain, &[task.into()], "").unwrap();
-        let wake = self.declare_libc_fn("tyrus_async_task_wake", &[pointer.into()], None);
-        let on_settle = self.declare_libc_fn(
-            "tyrus_promise_on_settle",
-            &[pointer.into(), pointer.into(), pointer.into()],
-            Some(self.context.i32_type().into()),
+        let await_dependency = self.declare_libc_fn(
+            "tyrus_async_task_await",
+            &[pointer.into(), pointer.into()],
+            None,
         );
         self.builder
             .build_call(
-                on_settle,
-                &[
-                    dependency.into(),
-                    wake.as_global_value().as_pointer_value().into(),
-                    task.into(),
-                ],
+                await_dependency,
+                &[task.into(), dependency.into()],
                 "async.await.register",
             )
             .unwrap();
@@ -18223,6 +18212,75 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let transfers_native_handle = match transparent_codegen_type(&ty) {
+            Type::Apply { name, args }
+                if args.len() == 1
+                    && matches!(
+                        name.as_str(),
+                        "Sender"
+                            | "Receiver"
+                            | "Mutex"
+                            | "MutexGuard"
+                            | "RwLock"
+                            | "RwReadGuard"
+                            | "RwWriteGuard"
+                    ) =>
+            {
+                true
+            }
+            Type::Named(name)
+                if matches!(
+                    name.as_str(),
+                    "DigestStream"
+                        | "TcpStream"
+                        | "TcpListener"
+                        | "UdpSocket"
+                        | "Semaphore"
+                        | "SemaphorePermit"
+                ) =>
+            {
+                true
+            }
+            _ => false,
+        };
+        if transfers_native_handle {
+            if let ExprKind::Ident(name) = expression.kind() {
+                if self.async_frame_owns_value(name) {
+                    // The async callee stored this exact handle in its own
+                    // frame. The checker has already made the source binding
+                    // unusable after the move, so its frame slot must stop
+                    // claiming the same reference before either frame drops.
+                    self.mark_async_frame_value_initialized(name, false);
+                } else if !self.async_results.is_empty() {
+                    // A captured parameter is borrowed from the closure
+                    // environment, whose destructor remains its owner. The
+                    // callee stored the same handle, so give that frame an
+                    // independent reference instead of trying to transfer a
+                    // capture slot the environment itself owns.
+                    let retain = match transparent_codegen_type(&ty) {
+                        Type::Apply { name, args } if args.len() == 1 => match name.as_str() {
+                            "Sender" => Some("tyrus_channel_sender_retain"),
+                            "Receiver" => Some("tyrus_channel_receiver_retain"),
+                            "Mutex" => Some("tyrus_mutex_retain"),
+                            "RwLock" => Some("tyrus_rwlock_retain"),
+                            _ => None,
+                        },
+                        Type::Named(name) if name == "Semaphore" => Some("tyrus_semaphore_retain"),
+                        _ => None,
+                    };
+                    if let Some(retain) = retain {
+                        let retain =
+                            self.declare_libc_fn(retain, &[pointer.into()], Some(pointer.into()));
+                        self.builder
+                            .build_call(retain, &[value.into_pointer_value().into()], "")
+                            .unwrap();
+                    }
+                } else {
+                    self.dispose_owned_native_binding(name);
+                }
+                return Ok(());
+            }
+        }
         match transparent_codegen_type(&ty) {
             Type::Apply { name, args }
                 if (name == "Promise" || name == "JoinHandle")
@@ -18325,6 +18383,18 @@ impl<'ctx> Codegen<'ctx> {
             // decides it everywhere else.
             Type::Optional(_) if self.owned_channel_receive_expression(expression) => {
                 self.emit_owned_native_value_free(value, &ty);
+            }
+            // `tryLock`/`tryRead`/`tryWrite`/`tryAcquire` return a fresh
+            // optional box around a unique guard. The frame clone allocates a
+            // new box and plain-stores that unique pointer into it. Free only
+            // the now-empty source container: deep-dropping it would release
+            // the guard that the destination frame has just taken ownership
+            // of, while leaving it allocated leaks one box per acquisition.
+            Type::Optional(_) if self.owned_optional_sync_guard_expression(expression) => {
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into_pointer_value().into()], "")
+                    .unwrap();
             }
             Type::Optional(inner)
                 if !matches!(

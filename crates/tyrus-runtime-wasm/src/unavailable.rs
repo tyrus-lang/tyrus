@@ -22,7 +22,7 @@ use crate::sandbox::{unavailable, FS_ERROR, OS_ERROR};
 use crate::stubs::BoxedPayload;
 use std::ffi::{c_char, c_void};
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox; see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32 {
     // SAFETY: the message is a static C string literal.
@@ -63,13 +63,16 @@ pub unsafe extern "C" fn tyrus_async_task_new(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox; see the module docs.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_async_task_retain(task: *mut TyrusAsyncTask) -> *mut TyrusAsyncTask {
+pub unsafe extern "C" fn tyrus_async_task_await(
+    task: *mut TyrusAsyncTask,
+    dependency: *mut TyrusPromise,
+) {
     // SAFETY: the message is a static C string literal.
     unsafe {
         tyrus_panic(
-            c"tyrus runtime error: `taskRetain` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+            c"tyrus runtime error: `taskAwait` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
                 .as_ptr(),
         )
     }

@@ -2,12 +2,13 @@
 
 pub use crate::abi::{TyrusAsyncDropFrame, TyrusAsyncPoll};
 use crate::{
-    tyrus_promise_free, tyrus_promise_retain, wait_until_settled, TyrusPromise,
-    TYRUS_PROMISE_FULFILLED,
+    tyrus_promise_cancel_pending, tyrus_promise_free, tyrus_promise_on_settle,
+    tyrus_promise_retain, tyrus_promise_state, wait_until_settled, TyrusPromise,
+    TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING,
 };
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicPtr, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock, Weak};
 use tokio::runtime::{Builder, Runtime};
 use tyrus_string::TyrusString;
 
@@ -160,12 +161,23 @@ pub(crate) fn schedule_runtime_callback(
     });
 }
 
+struct PromiseTaskOwner {
+    promise: usize,
+}
+
+impl Drop for PromiseTaskOwner {
+    fn drop(&mut self) {
+        unsafe { tyrus_promise_free(self.promise as *mut TyrusPromise) };
+    }
+}
+
 #[repr(C)]
 pub struct TyrusAsyncTask {
     poll: TyrusAsyncPoll,
     drop_frame: TyrusAsyncDropFrame,
     frame: *mut c_void,
     result: *mut TyrusPromise,
+    dependency: AtomicPtr<TyrusPromise>,
     state: AtomicU8,
 }
 
@@ -181,6 +193,13 @@ impl Drop for TyrusAsyncTask {
             LIVE_TASKS.fetch_sub(1, Ordering::AcqRel);
         }
         unsafe {
+            let dependency = self.dependency.swap(std::ptr::null_mut(), Ordering::AcqRel);
+            if !dependency.is_null() {
+                tyrus_promise_cancel_pending(
+                    dependency,
+                    TyrusString::literal("async task was cancelled"),
+                );
+            }
             if let Some(drop_frame) = self.drop_frame {
                 drop_frame(self.frame);
             }
@@ -203,6 +222,13 @@ fn enqueue(task: *mut TyrusAsyncTask) {
         let task_ptr = address as *mut TyrusAsyncTask;
         let task = unsafe { task_ref(task_ptr) };
         task.state.store(TASK_POLLING, Ordering::Release);
+        if unsafe { tyrus_promise_state(task.result) } != TYRUS_PROMISE_PENDING {
+            if task.state.swap(TASK_COMPLETE, Ordering::AcqRel) != TASK_COMPLETE {
+                LIVE_TASKS.fetch_sub(1, Ordering::AcqRel);
+            }
+            unsafe { Arc::decrement_strong_count(task_ptr) };
+            return;
+        }
         let status = unsafe { (task.poll)(task.frame, task.result, task_ptr) };
         if status == TYRUS_ASYNC_READY {
             if task.state.swap(TASK_COMPLETE, Ordering::AcqRel) != TASK_COMPLETE {
@@ -268,22 +294,62 @@ pub unsafe extern "C" fn tyrus_async_task_new(
 ) -> *mut TyrusAsyncTask {
     tyrus_promise_retain(result);
     LIVE_TASKS.fetch_add(1, Ordering::AcqRel);
-    Arc::into_raw(Arc::new(TyrusAsyncTask {
+    let task = Arc::new(TyrusAsyncTask {
         poll,
         drop_frame,
         frame,
         result,
+        dependency: AtomicPtr::new(std::ptr::null_mut()),
         state: AtomicU8::new(TASK_IDLE),
-    }))
-    .cast_mut()
+    });
+    // The result Promise owns one task reference for exactly as long as the
+    // task can still make progress. Settlement schedules a final pass (needed
+    // for external cancellation) and releases that owner.
+    let result_context = Arc::into_raw(task.clone()).cast_mut().cast();
+    tyrus_promise_on_settle(
+        result,
+        Some(tyrus_async_task_result_settled),
+        result_context,
+    );
+    Arc::into_raw(task).cast_mut()
 }
 
-/// Retain a task while an awaited Promise owns its wake context.
+unsafe extern "C" fn tyrus_async_task_result_settled(context: *mut c_void) {
+    let task = Arc::from_raw(context.cast::<TyrusAsyncTask>());
+    schedule(Arc::as_ptr(&task).cast_mut());
+}
+
+struct TaskDependencyWake {
+    task: Weak<TyrusAsyncTask>,
+}
+
+/// Register the Promise currently suspending a task.
+///
+/// The callback keeps only a weak task reference. The task's result Promise is
+/// its liveness owner, so cancelling that result can destroy the frame without
+/// waiting for a slow dependency to settle.
+///
+/// # Safety
+///
+/// `task` and `dependency` must be valid runtime handles.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_async_task_retain(task: *mut TyrusAsyncTask) -> *mut TyrusAsyncTask {
-    let _ = task_ref(task);
+pub unsafe extern "C" fn tyrus_async_task_await(
+    task: *mut TyrusAsyncTask,
+    dependency: *mut TyrusPromise,
+) {
+    let task_ref = task_ref(task);
+    task_ref.dependency.store(dependency, Ordering::Release);
     Arc::increment_strong_count(task);
-    task
+    let task_owner = Arc::from_raw(task);
+    let context = Box::new(TaskDependencyWake {
+        task: Arc::downgrade(&task_owner),
+    });
+    drop(task_owner);
+    tyrus_promise_on_settle(
+        dependency,
+        Some(tyrus_async_task_wake),
+        Box::into_raw(context).cast(),
+    );
 }
 
 /// Schedule a task for polling. Duplicate schedules are coalesced.
@@ -297,9 +363,13 @@ pub unsafe extern "C" fn tyrus_async_task_schedule(task: *mut TyrusAsyncTask) {
 /// This consumes the waiter-owned task reference.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_async_task_wake(context: *mut c_void) {
-    let task = context.cast::<TyrusAsyncTask>();
-    schedule(task);
-    Arc::decrement_strong_count(task);
+    let context = Box::from_raw(context.cast::<TaskDependencyWake>());
+    let Some(task) = context.task.upgrade() else {
+        return;
+    };
+    task.dependency
+        .store(std::ptr::null_mut(), Ordering::Release);
+    schedule(Arc::as_ptr(&task).cast_mut());
 }
 
 /// Release one task owner.
@@ -334,13 +404,17 @@ pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32
 pub extern "C" fn tyrus_tasks_sleep(milliseconds: u64) -> *mut TyrusPromise {
     let promise = crate::tyrus_promise_pending();
     unsafe { crate::tyrus_promise_retain(promise) };
-    let promise_address = promise as usize;
+    // The executor-owned reference lives in an RAII guard. Tokio drops the
+    // future when runtime shutdown cancels a pending timer, so this reference
+    // is released even when the sleep never reaches its normal completion.
+    let owner = PromiseTaskOwner {
+        promise: promise as usize,
+    };
     executor().spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(milliseconds)).await;
-        let promise = promise_address as *mut TyrusPromise;
+        let promise = owner.promise as *mut TyrusPromise;
         unsafe {
             crate::tyrus_promise_fulfill(promise, std::ptr::null_mut(), None);
-            crate::tyrus_promise_free(promise);
         }
     });
     promise
@@ -364,9 +438,7 @@ pub unsafe extern "C" fn tyrus_tasks_cancel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        tyrus_promise_fulfill, tyrus_promise_on_settle, tyrus_promise_pending, tyrus_promise_state,
-    };
+    use crate::{tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_state};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct Frame {
@@ -375,6 +447,12 @@ mod tests {
 
     struct AwaitFrame {
         polls: AtomicUsize,
+        dependency: *mut TyrusPromise,
+    }
+
+    struct CancelFrame {
+        polls: Arc<AtomicUsize>,
+        drops: Arc<AtomicUsize>,
         dependency: *mut TyrusPromise,
     }
 
@@ -400,8 +478,7 @@ mod tests {
     ) -> i32 {
         let frame = &*frame.cast::<AwaitFrame>();
         if frame.polls.fetch_add(1, Ordering::SeqCst) == 0 {
-            tyrus_async_task_retain(task);
-            tyrus_promise_on_settle(frame.dependency, Some(tyrus_async_task_wake), task.cast());
+            tyrus_async_task_await(task, frame.dependency);
             return TYRUS_ASYNC_PENDING;
         }
         tyrus_promise_fulfill(result, std::ptr::null_mut(), None);
@@ -410,6 +487,22 @@ mod tests {
 
     unsafe extern "C" fn drop_await_frame(frame: *mut c_void) {
         drop(Box::from_raw(frame.cast::<AwaitFrame>()));
+    }
+
+    unsafe extern "C" fn poll_cancelled(
+        frame: *mut c_void,
+        _result: *mut TyrusPromise,
+        task: *mut TyrusAsyncTask,
+    ) -> i32 {
+        let frame = &*frame.cast::<CancelFrame>();
+        frame.polls.fetch_add(1, Ordering::SeqCst);
+        tyrus_async_task_await(task, frame.dependency);
+        TYRUS_ASYNC_PENDING
+    }
+
+    unsafe extern "C" fn drop_cancel_frame(frame: *mut c_void) {
+        let frame = Box::from_raw(frame.cast::<CancelFrame>());
+        frame.drops.fetch_add(1, Ordering::SeqCst);
     }
 
     #[test]
@@ -453,6 +546,47 @@ mod tests {
             assert_eq!((*frame).polls.load(Ordering::SeqCst), 2);
 
             tyrus_async_task_free(task);
+            tyrus_promise_free(result);
+            tyrus_promise_free(dependency);
+        }
+    }
+
+    #[test]
+    fn cancelling_a_pending_result_drops_its_frame_without_waiting_for_the_dependency() {
+        let dependency = tyrus_promise_pending();
+        let result = tyrus_promise_pending();
+        let polls = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(AtomicUsize::new(0));
+        let frame = Box::into_raw(Box::new(CancelFrame {
+            polls: polls.clone(),
+            drops: drops.clone(),
+            dependency,
+        }));
+        unsafe {
+            let task = tyrus_async_task_new(
+                poll_cancelled,
+                Some(drop_cancel_frame),
+                frame.cast(),
+                result,
+            );
+            tyrus_async_task_schedule(task);
+            tyrus_async_task_free(task);
+            while polls.load(Ordering::Acquire) == 0 {
+                std::thread::yield_now();
+            }
+            assert_eq!(
+                tyrus_promise_cancel_pending(result, TyrusString::literal("test cancellation")),
+                1
+            );
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+            while drops.load(Ordering::Acquire) == 0 && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            assert_eq!(drops.load(Ordering::SeqCst), 1);
+            assert_eq!(
+                tyrus_promise_state(dependency),
+                crate::TYRUS_PROMISE_CANCELLED
+            );
             tyrus_promise_free(result);
             tyrus_promise_free(dependency);
         }

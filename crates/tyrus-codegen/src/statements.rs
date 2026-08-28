@@ -921,6 +921,16 @@ impl<'ctx> Codegen<'ctx> {
                         )
                         .unwrap();
                     self.builder.build_store(field_ptr, replacement).unwrap();
+                    // The replacement clone is now owned by the place that
+                    // contains this field. A synchronous aggregate that began
+                    // with only borrowed/static fields may not have needed a
+                    // cleanup plan at declaration time; after this mutation it
+                    // does. Register its root binding for deep scope cleanup.
+                    // Existing plans are simply replaced with the same deep
+                    // plan, while async frames keep using their own drop glue.
+                    if let Some(root) = place_root_binding(object) {
+                        self.mark_owned_synchronous_value(root);
+                    }
                     return Ok(());
                 }
                 let stored = match op {
@@ -5489,6 +5499,16 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         Ok(())
+    }
+}
+
+fn place_root_binding(expression: &Expr) -> Option<&str> {
+    match expression.kind() {
+        ExprKind::Ident(name) => Some(name),
+        ExprKind::FieldAccess { object, .. } | ExprKind::IndexAccess { object, .. } => {
+            place_root_binding(object)
+        }
+        _ => None,
     }
 }
 

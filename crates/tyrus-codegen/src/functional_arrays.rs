@@ -606,7 +606,14 @@ impl<'ctx> Codegen<'ctx> {
             let mapped = this
                 .emit_closure_call(callback, &callback_params, output_element, &arguments)?
                 .ok_or("internal: map callback returned void")?;
-            this.push_array_value(output, output_element, mapped)
+            this.push_array_value(output, output_element, mapped)?;
+            if !output_element.is_copy() {
+                // A callback return is an owned result. The output array takes
+                // its own clone, so release the temporary reference returned
+                // by this invocation before the next iteration overwrites it.
+                this.emit_owned_native_release(mapped, output_element, &crate::ReleasePlan::Deep);
+            }
+            Ok(())
         })?;
         self.release_synchronous_closure(callback, false)?;
         self.builder
@@ -946,7 +953,14 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_load(window_type, window, "windows_value")
                 .unwrap();
-            this.push_array_value(output, &output_element, value)
+            // `push_array_value` clones non-Copy elements into `output`.
+            // Each slice stored in `window` is therefore still an independent
+            // allocation after the push and must be released before the next
+            // iteration overwrites this reusable slot. Without this cleanup,
+            // `windows()` leaked one backing buffer per produced window.
+            this.push_array_value(output, &output_element, value)?;
+            this.emit_owned_native_release(value, &output_element, &crate::ReleasePlan::Deep);
+            Ok(())
         })?;
         self.builder.build_unconditional_branch(done).unwrap();
         self.builder.position_at_end(done);
@@ -1529,7 +1543,13 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_load(column_type, column_output, "transpose_column_value")
                 .map_err(|error| error.to_string())?;
-            this.push_array_value(output, &output_element, column_value)
+            this.push_array_value(output, &output_element, column_value)?;
+            this.emit_owned_native_release(
+                column_value,
+                &output_element,
+                &crate::ReleasePlan::Deep,
+            );
+            Ok(())
         })?;
         self.builder.build_unconditional_branch(done).unwrap();
         self.builder.position_at_end(done);

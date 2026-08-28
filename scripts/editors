@@ -47,7 +47,8 @@ else
 fi
 
 cat <<'EOF'
-==> Neovim, Zed and WebStorm load their files directly from this repo, so just reload:
+==> Kate, Neovim, Zed and WebStorm integration:
+    Kate    : run "bash editors/kate/install.sh" to copy the regenerated XML, then restart Kate.
     Neovim  : reopen a .tyr buffer (:e) to pick up the regenerated syntax/tyrus.vim.
     Zed     : run "zed: reload extensions" (the dev extension reads editors/zed).
     WebStorm: restart the tyrus server in LSP4IJ, or reopen the .tyr file.

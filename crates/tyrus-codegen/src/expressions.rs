@@ -1717,6 +1717,36 @@ impl<'ctx> Codegen<'ctx> {
             })
     }
 
+    /// Whether `expression` constructs a fresh optional box around a unique
+    /// synchronization guard. Async frame cloning allocates a replacement box
+    /// and moves the unique handle into it, so the source box itself must be
+    /// freed without running its inner drop glue.
+    pub(super) fn owned_optional_sync_guard_expression(&self, expression: &Expr) -> bool {
+        let ExprKind::MethodCall { method, .. } = expression.kind() else {
+            return false;
+        };
+        if !matches!(
+            method.as_str(),
+            "tryLock" | "tryRead" | "tryWrite" | "tryAcquire"
+        ) {
+            return false;
+        }
+        self.expr_type_hint(expression).is_some_and(|ty| {
+            let Type::Optional(inner) = self.resolve_type(&ty) else {
+                return false;
+            };
+            matches!(
+                transparent_codegen_type(&inner),
+                Type::Apply { name, args }
+                    if args.len() == 1
+                        && matches!(name.as_str(), "MutexGuard" | "RwReadGuard" | "RwWriteGuard")
+            ) || matches!(
+                transparent_codegen_type(&inner),
+                Type::Named(name) if name == "SemaphorePermit"
+            )
+        })
+    }
+
     pub(super) fn emit_sender_instance_method(
         &mut self,
         object: &Expr,
@@ -2133,22 +2163,26 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap())
                 }
                 _ => {
-                    // Never waits: hands back `null` or the acquired permit's
-                    // own pointer — the `Optional<SemaphorePermit>`
-                    // representation directly, the same way `Mutex.tryLock`
-                    // reuses `T?`'s shape.
+                    // Never waits: the runtime hands back `null` or the
+                    // acquired permit's own pointer. A present `T?` is a box
+                    // containing that pointer, so wrap the result just like
+                    // `Mutex.tryLock` and the `RwLock` try methods do.
                     let try_acquire = self.declare_libc_fn(
                         "tyrus_semaphore_try_acquire",
                         &[pointer.into()],
                         Some(pointer.into()),
                     );
-                    Ok(self
+                    let acquired = self
                         .builder
                         .build_call(try_acquire, &[semaphore.into()], "semaphore.try_acquire")
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap())
+                        .unwrap();
+                    self.emit_optional_pointer_box(
+                        acquired,
+                        &Type::Named("SemaphorePermit".to_string()),
+                    )
                 }
             }
         })())

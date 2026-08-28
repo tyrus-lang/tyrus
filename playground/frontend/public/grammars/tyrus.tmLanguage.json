@@ -336,8 +336,8 @@
         { "name": "storage.modifier.tyr", "match": "\\b(?:extends|readonly)\\b" },
         { "name": "storage.modifier.borrow.tyr", "match": "(?<=&)\\bmut\\b" },
         { "name": "keyword.operator.expression.tyr", "match": "\\b(?:new|typeof)\\b" },
-        { "comment": "GENERATED from RESERVED_FUTURE in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — do not edit the `match` by hand. Words reserved for future language features; not usable as identifiers but valid as member/property names, so the `(?<!\\.)` skips member access after `.`.", "name": "keyword.other.reserved.tyr", "match": "(?<!\\.)\\b(?:abstract|asserts|class|constructor|debugger|declare|delete|get|implements|infer|instanceof|intrinsic|is|keyof|module|namespace|new|out|override|package|private|protected|public|require|satisfies|set|static|super|this|unique|var|when|with|yield)\\b" },
-        { "comment": "GENERATED from ACTIVE_KEYWORDS in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — catches any active keyword not already given a specific scope above, so a newly active keyword is never left unstyled.", "name": "keyword.other.tyr", "match": "\\b(?:at|comptime)\\b" }
+        { "comment": "GENERATED from RESERVED_FUTURE in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — do not edit the `match` by hand. Words reserved for future language features; not usable as identifiers but valid as member/property names, so the `(?<!\\.)` skips member access after `.`.", "name": "keyword.other.reserved.tyr", "match": "(?<!\\.)\\b(?:abstract|asserts|class|constructor|debugger|declare|delete|get|implements|infer|instanceof|intrinsic|keyof|module|namespace|new|out|override|package|private|protected|public|require|satisfies|set|static|super|this|unique|var|when|with|yield)\\b" },
+        { "comment": "GENERATED from ACTIVE_KEYWORDS in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — catches any active keyword not already given a specific scope above, so a newly active keyword is never left unstyled.", "name": "keyword.other.tyr", "match": "\\b(?:at|comptime|is)\\b" }
       ]
     },
     "constants": {
