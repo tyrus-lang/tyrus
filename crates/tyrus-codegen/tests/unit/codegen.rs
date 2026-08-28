@@ -1194,6 +1194,22 @@ fn emits_memory_swap_and_replace_for_copy_bindings() {
 }
 
 #[test]
+fn rejects_memory_swap_of_the_same_binding() {
+    let error = compile_error(
+        r#"
+            function main(): void {
+                let value: i32 = 4;
+                __tyrus_memory_swap(value, value);
+            }
+        "#,
+    );
+    assert!(
+        error.contains("two distinct mutable local bindings"),
+        "{error}"
+    );
+}
+
+#[test]
 fn evaluates_memory_layout_queries_at_compile_time() {
     let source = r#"
         function main(): void {

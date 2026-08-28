@@ -6481,6 +6481,20 @@ impl TypeChecker {
                     target.as_str(),
                     crate::memory::SWAP_TARGET | crate::memory::REPLACE_TARGET
                 ) {
+                    if target == crate::memory::SWAP_TARGET
+                        && matches!(
+                            args,
+                            [left, right]
+                                if matches!((left.kind(), right.kind()), (ExprKind::Ident(left), ExprKind::Ident(right)) if left == right)
+                        )
+                    {
+                        self.error_at_with_help(
+                            "memory-overlapping-bindings",
+                            format!("`{callee_short}` requires two distinct mutable bindings"),
+                            args[1].span,
+                            vec![format!("pass a different mutable binding as the second argument to `{callee_short}`")],
+                        );
+                    }
                     let binding_arguments = if target == crate::memory::SWAP_TARGET {
                         args
                     } else {
@@ -6518,6 +6532,31 @@ impl TypeChecker {
                                 format!("`{callee_short}` requires `{name}` to be {expected}"),
                                 binding.span,
                                 vec![format!("declare `{name}` with `let` and {expected}")],
+                            );
+                        }
+                    }
+                    if target == crate::memory::REPLACE_TARGET
+                        && matches!(
+                            actuals.first(),
+                            Some(ValueType::Known(ty)) if matches!(transparent_type(ty), Type::Str)
+                        )
+                    {
+                        let source = args.get(1);
+                        let supported_source = source.is_some_and(|source| match source.kind() {
+                            ExprKind::Ident(name) => self.lookup(name).is_some_and(|symbol| {
+                                symbol.kind == SymbolKind::Variable
+                                    && symbol.mutable
+                                    && matches!(&symbol.ty, ValueType::Known(ty) if matches!(transparent_type(ty), Type::Str))
+                            }),
+                            _ => false,
+                        });
+                        if !supported_source {
+                            let span = source.map(|source| source.span).unwrap_or(span);
+                            self.error_at_with_help(
+                                "memory-mutable-string-source",
+                                format!("`{callee_short}` requires its `string` source to be a mutable local binding"),
+                                span,
+                                vec![format!("pass a mutable `string` binding as the source to `{callee_short}`")],
                             );
                         }
                     }

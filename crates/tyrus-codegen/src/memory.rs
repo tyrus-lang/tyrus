@@ -17,7 +17,7 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `swap` requires mutable local bindings".to_string());
         };
         if left_name == right_name {
-            return Ok(self.context.i8_type().const_zero().into());
+            return Err("error: `swap` requires two distinct mutable local bindings".to_string());
         }
         let (left_slot, left_ty) = self.load_var(left_name).ok_or_else(|| {
             format!("error: `swap` requires a local binding, found `{left_name}`")
