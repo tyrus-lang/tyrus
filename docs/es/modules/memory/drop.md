@@ -9,7 +9,7 @@ description: Libera un valor con propiedad antes de salir del ámbito.
 
 <SignatureBlock>drop&lt;T&gt;(value: T[]): void</SignatureBlock>
 
-`drop(value)` consume un `string` o array local y libera su asignación inmediatamente cuando existe. Los valores estáticos no necesitan liberación. El binding no puede usarse después.
+`drop(value)` consume un `string`, array, colección o handle nativo local y libera sus recursos inmediatamente. Los valores estáticos no necesitan liberación. El binding no puede usarse después.
 
 Cuando el flujo de control tiene más de una ruta posible, el binding solo se considera descartado después de la bifurcación cuando todas las rutas que continúan lo descartan. Una ruta que termina con `return` o `throw` no afecta la disponibilidad de una ruta hermana que continúa.
 

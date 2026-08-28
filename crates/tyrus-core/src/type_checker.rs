@@ -6444,12 +6444,10 @@ impl TypeChecker {
                 actuals.first(),
             ) {
                 let accepted = match target.as_str() {
-                    crate::memory::DROP_TARGET => matches!(
-                        actual,
-                        ValueType::Known(Type::Str | Type::Array(_))
-                            | ValueType::Unknown
-                            | ValueType::Error
-                    ),
+                    crate::memory::DROP_TARGET => {
+                        matches!(actual, ValueType::Known(ty) if crate::memory::supports_drop(transparent_type(ty)))
+                            || matches!(actual, ValueType::Unknown | ValueType::Error)
+                    }
                     crate::memory::ZEROIZE_TARGET => {
                         matches!(actual, ValueType::Known(Type::Str))
                             || matches!(
@@ -6463,7 +6461,7 @@ impl TypeChecker {
                 };
                 if !accepted {
                     let expected = if target == crate::memory::DROP_TARGET {
-                        "`string` or an array"
+                        "an owned string, array, collection, or native handle"
                     } else {
                         "`string` or `u8[]`"
                     };

@@ -9,6 +9,10 @@ function main(): void {
     let bytes: u8[] = [1, 2, 3];
     print(bytes); // [1, 2, 3]
     discard(bytes);
+
+    let entries: Map<string, i32> = Map<string, i32>();
+    entries.set("sessions", 1);
+    drop(entries);
 }
 ```
 

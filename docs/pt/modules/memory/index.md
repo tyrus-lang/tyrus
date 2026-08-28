@@ -9,7 +9,7 @@ description: Operações explícitas de ciclo de vida para valores sensíveis.
 
 ## API
 
-- [drop](./drop): libera um valor de posse antes do fim do seu escopo.
+- [drop](./drop): libera uma string, array, coleção ou handle nativo antes do fim do seu escopo.
 - [swap](./swap): troca dois bindings mutáveis distintos do mesmo tipo `Copy` ou `string`.
 - [replace](./replace): armazena um novo valor `Copy` ou move uma `string` do binding de origem e então retorna o valor anterior.
 - [sizeOf](./size-of): o tamanho em bytes, em tempo de compilação, de um tipo primitivo.

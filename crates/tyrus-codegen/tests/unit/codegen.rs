@@ -1169,6 +1169,19 @@ fn emits_memory_drop_for_owned_strings_and_u8_arrays() {
 }
 
 #[test]
+fn emits_memory_drop_for_native_collections() {
+    let source = r#"
+        function main(): void {
+            let entries: Map<string, i32> = Map<string, i32>();
+            entries.set("key", 1);
+            __tyrus_memory_drop(entries);
+        }
+    "#;
+    let ir = compile_to_ir(source, "memory-drop-native-collection");
+    assert!(ir.contains("tyrus_map_free"), "{ir}");
+}
+
+#[test]
 fn emits_memory_swap_and_replace_for_copy_bindings() {
     let source = r#"
         function main(): void {

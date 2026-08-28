@@ -9,7 +9,7 @@ description: Explicit lifecycle operations for sensitive values.
 
 ## API
 
-- [drop](./drop): release an owned value before the end of its scope.
+- [drop](./drop): release an owned string, array, collection, or native handle before the end of its scope.
 - [swap](./swap): exchange two distinct mutable bindings of the same `Copy` type or `string`.
 - [replace](./replace): store a new `Copy` value or move a `string` from its source binding, then return the previous value.
 - [sizeOf](./size-of): the compile-time size in bytes of a primitive type.

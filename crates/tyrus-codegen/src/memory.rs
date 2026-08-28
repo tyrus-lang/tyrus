@@ -204,28 +204,37 @@ impl<'ctx> Codegen<'ctx> {
         if !self.async_results.is_empty() {
             return Err("error: `drop` is not supported inside an async function yet".to_string());
         }
-        if matches!(transparent_codegen_type(&ty), Type::Str) {
+        if !tyrus_core::memory::supports_drop(transparent_codegen_type(&ty)) {
+            return Err(format!(
+                "error: `drop` does not support `{ty}`; expected an owned string, array, collection, or native handle"
+            ));
+        }
+        if matches!(transparent_codegen_type(&ty), Type::Str | Type::Regex) {
             let value = self
                 .builder
                 .build_load(self.string_abi_type(), slot, "memory.drop.string")
                 .unwrap()
                 .into_struct_value();
             self.emit_string_release(value)?;
-        } else if !matches!(transparent_codegen_type(&ty), Type::Array(_)) {
-            return Err(format!(
-                "error: `drop` currently supports only `string` and array bindings, found `{ty}`"
-            ));
-        } else if let Some(scope_index) = (0..self.vars.len())
-            .rev()
-            .find(|index| self.vars[*index].contains_key(name))
-        {
-            if let Some(plan) = self.owned_native_vars[scope_index].get(name).cloned() {
-                let value = self
-                    .builder
-                    .build_load(self.llvm_type(&ty), slot, "memory.drop.value")
-                    .unwrap();
-                self.emit_owned_native_release(value, &ty, &plan);
+        } else if matches!(transparent_codegen_type(&ty), Type::Array(_)) {
+            if let Some(scope_index) = (0..self.vars.len())
+                .rev()
+                .find(|index| self.vars[*index].contains_key(name))
+            {
+                if let Some(plan) = self.owned_native_vars[scope_index].get(name).cloned() {
+                    let value = self
+                        .builder
+                        .build_load(self.llvm_type(&ty), slot, "memory.drop.value")
+                        .unwrap();
+                    self.emit_owned_native_release(value, &ty, &plan);
+                }
             }
+        } else {
+            let value = self
+                .builder
+                .build_load(self.llvm_type(&ty), slot, "memory.drop.native")
+                .map_err(|error| error.to_string())?;
+            self.emit_owned_native_release(value, &ty, &ReleasePlan::Deep);
         }
         self.dispose_owned_native_binding(name);
         self.builder

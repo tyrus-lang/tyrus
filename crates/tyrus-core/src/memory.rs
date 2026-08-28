@@ -95,6 +95,49 @@ pub fn has_stable_layout(ty: &Type) -> bool {
     )
 }
 
+/// Types whose ownership can be deterministically released by `drop`.
+///
+/// This deliberately excludes `Copy` values and arbitrary objects: consuming
+/// either would add no useful cleanup contract. Every accepted native handle
+/// has matching drop glue in `tyrus-codegen`.
+pub fn supports_drop(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Str
+            | Type::Regex
+            | Type::Array(_)
+            | Type::Map(_, _)
+            | Type::Set(_)
+            | Type::BinaryHeap(_)
+            | Type::BinomialHeap(_)
+            | Type::UnionFind(_)
+            | Type::Counter(_)
+            | Type::Deque(_)
+            | Type::FenwickTree
+            | Type::BubbleSort
+            | Type::SegmentTree
+            | Type::SegmentTreeLazy
+            | Type::SparseTable
+            | Type::BitSet
+            | Type::Trie
+            | Type::BloomFilter
+            | Type::SuffixTree
+            | Type::Lca
+            | Type::Hld
+            | Type::Centroid
+            | Type::LinkedList(_)
+            | Type::DoubleLinkedList(_)
+            | Type::AvlTree(_)
+            | Type::RedBlackTree(_)
+            | Type::SplayTree(_)
+            | Type::Treap(_)
+            | Type::SortedSet(_)
+            | Type::SkipList(_)
+            | Type::SortedMap(_, _)
+            | Type::Graph(_, _)
+    ) || matches!(ty, Type::Named(name) if name == "DigestStream")
+}
+
 pub(crate) fn memory_builtins() -> HashMap<String, ExportInfo> {
     HashMap::from([
         (

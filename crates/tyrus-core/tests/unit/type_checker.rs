@@ -43,6 +43,22 @@ fn accepts_well_typed_program() {
 }
 
 #[test]
+fn accepts_drop_for_native_collections() {
+    let source = r#"
+        import { drop } from "tyrus:memory";
+        const main = (): void => {
+            let entries = Map<string, i32>();
+            drop(entries);
+        };
+    "#;
+    let collection_diagnostics = diagnostics(source);
+    assert!(
+        collection_diagnostics.is_empty(),
+        "unexpected diagnostics: {collection_diagnostics:#?}"
+    );
+}
+
+#[test]
 fn types_algebraic_float_methods_only_for_matching_binary_floats() {
     let source = r#"
         const add = (left: f64, right: f64): f64 => left.algebraicAdd(right);
