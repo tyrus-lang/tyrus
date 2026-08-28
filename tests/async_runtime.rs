@@ -5393,3 +5393,38 @@ export async function main(): Promise<void> {
     assert!(ir.contains("tyrus_memory_zeroize_string"), "{ir}");
     assert!(ir.contains("tyrus_memory_zeroize_u8_array"), "{ir}");
 }
+
+#[test]
+fn drop_in_an_async_function_releases_owned_values_before_a_later_await() {
+    let project = AsyncProject::new(
+        r#"import { drop } from "tyrus:memory";
+
+export async function main(): Promise<void> {
+    let text: string = "async drop".slice(0);
+    let values: i32[] = [1, 2, 3];
+    drop(text);
+    drop(values);
+    await Promise.resolve<void>();
+    console.log("dropped");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "dropped\n");
+    let ir = project.emitted_ir();
+    assert!(ir.contains("tyrus_string_release_buffer"), "{ir}");
+    assert!(ir.contains("call void @free"), "{ir}");
+}

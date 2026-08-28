@@ -201,9 +201,6 @@ impl<'ctx> Codegen<'ctx> {
                 "error: `drop` requires a local binding, found `{name}`"
             ));
         };
-        if !self.async_results.is_empty() {
-            return Err("error: `drop` is not supported inside an async function yet".to_string());
-        }
         if !tyrus_core::memory::supports_drop(transparent_codegen_type(&ty)) {
             return Err(format!(
                 "error: `drop` does not support `{ty}`; expected an owned string, array, collection, or native handle"
