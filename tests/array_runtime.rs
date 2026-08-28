@@ -563,3 +563,33 @@ fn string_equality_agrees_whether_or_not_the_buffers_are_shared() {
         "true\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\nfalse\n"
     );
 }
+
+#[test]
+fn zeroize_releases_dynamic_values_and_reports_static_strings() {
+    let stdout = run_program(
+        "memory-zeroize-runtime",
+        r#"import { MemoryError, zeroize } from "tyrus:memory";
+
+const main = (): void => {
+    let token: string = "runtime-token".slice(0);
+    let bytes: u8[] = [7, 8, 9];
+    try {
+        zeroize(token);
+        zeroize(bytes);
+        console.log("erased");
+    } catch (error: MemoryError) {
+        console.log(error.code);
+    }
+
+    const literal = "static-token";
+    try {
+        zeroize(literal);
+    } catch (error: MemoryError) {
+        console.log(error.code);
+    }
+
+};
+"#,
+    );
+    assert_eq!(stdout, "erased\nERR_MEMORY_NOT_OWNED\n");
+}
