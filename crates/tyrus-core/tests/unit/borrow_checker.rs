@@ -160,6 +160,36 @@ fn merges_try_and_catch_ownership_states_before_running_finally() {
 }
 
 #[test]
+fn ignores_dropped_states_on_paths_that_return_or_throw() {
+    let errors = errors_for(
+        r#"
+            const fromReturn = (flag: boolean): void => {
+                const token: string = "token";
+                if (flag) {
+                    __tyrus_memory_drop(token);
+                    return;
+                }
+                console.log(token);
+            };
+
+            const fromThrow = (flag: boolean): void => {
+                const token: string = "token";
+                try {
+                    if (flag) {
+                        __tyrus_memory_drop(token);
+                        throw "failed";
+                    }
+                } catch (error: string) {
+                    return;
+                }
+                console.log(token);
+            };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
 fn rejects_mismatched_arrow_function_type() {
     let errors = errors_for(
         "const main = (): void => { const convert: (i32) => boolean = (value: i32): i32 => value; };",

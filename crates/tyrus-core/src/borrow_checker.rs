@@ -379,6 +379,63 @@ impl BorrowChecker {
         merged
     }
 
+    /// Merge only paths that can reach the statement after the branch. A value
+    /// consumed just before `return` or `throw` cannot make a value unavailable
+    /// on a sibling path which remains in the current function.
+    fn merge_reachable_branch_scopes(
+        base: &[Scope],
+        branches: &[(Vec<Scope>, bool)],
+    ) -> Vec<Scope> {
+        let reachable = branches
+            .iter()
+            .filter(|(_, reaches_next_statement)| *reaches_next_statement)
+            .map(|(scopes, _)| scopes.clone())
+            .collect::<Vec<_>>();
+        if reachable.is_empty() {
+            base.to_vec()
+        } else {
+            Self::merge_branch_scopes(base, &reachable)
+        }
+    }
+
+    /// Whether at least one path through this block reaches the following
+    /// statement in the enclosing function. `break` and `continue` are kept
+    /// reachable here because they leave a loop, not the function itself.
+    fn block_reaches_next_statement(stmts: &[Stmt]) -> bool {
+        stmts.iter().all(Self::stmt_reaches_next_statement)
+    }
+
+    fn stmt_reaches_next_statement(stmt: &Stmt) -> bool {
+        match stmt.kind() {
+            StmtKind::Return(_) | StmtKind::Throw(_) => false,
+            StmtKind::Expr(Expr {
+                kind:
+                    ExprKind::If {
+                        then_block,
+                        else_block: Some(else_block),
+                        ..
+                    },
+                ..
+            }) => {
+                Self::block_reaches_next_statement(then_block)
+                    || Self::block_reaches_next_statement(else_block)
+            }
+            StmtKind::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                finally_body
+                    .as_ref()
+                    .is_none_or(|body| Self::block_reaches_next_statement(body))
+                    && (Self::block_reaches_next_statement(try_body)
+                        || Self::block_reaches_next_statement(catch_body))
+            }
+            _ => true,
+        }
+    }
+
     fn collect_reference_origins(&self, expr: &Expr, origins: &mut Vec<ReferenceOrigin>) {
         match expr.kind() {
             ExprKind::Borrow { name, .. } => {
@@ -1164,22 +1221,25 @@ impl BorrowChecker {
                 }
                 for entry in 0..bodies.len() {
                     self.scopes = scopes_before_branches.clone();
+                    let mut reaches_next_statement = true;
                     for body in &bodies[entry..] {
                         self.push_scope();
                         for stmt in *body {
                             self.check_stmt(stmt);
                         }
                         self.pop_scope();
+                        reaches_next_statement &= Self::block_reaches_next_statement(body);
                         if !switch_clause_falls_through(body) {
                             break;
                         }
                     }
-                    branch_scopes.push(self.scopes.clone());
+                    branch_scopes.push((self.scopes.clone(), reaches_next_statement));
                 }
                 if default.is_none() {
-                    branch_scopes.push(scopes_before_branches.clone());
+                    branch_scopes.push((scopes_before_branches.clone(), true));
                 }
-                self.scopes = Self::merge_branch_scopes(&scopes_before_branches, &branch_scopes);
+                self.scopes =
+                    Self::merge_reachable_branch_scopes(&scopes_before_branches, &branch_scopes);
             }
             StmtKind::Match {
                 expr,
@@ -1200,7 +1260,10 @@ impl BorrowChecker {
                         self.check_stmt(stmt);
                     }
                     self.pop_scope();
-                    branch_scopes.push(self.scopes.clone());
+                    branch_scopes.push((
+                        self.scopes.clone(),
+                        Self::block_reaches_next_statement(&arm.body),
+                    ));
                 }
                 if let Some(default_body) = default {
                     self.scopes = scopes_before_branches.clone();
@@ -1209,11 +1272,15 @@ impl BorrowChecker {
                         self.check_stmt(stmt);
                     }
                     self.pop_scope();
-                    branch_scopes.push(self.scopes.clone());
+                    branch_scopes.push((
+                        self.scopes.clone(),
+                        Self::block_reaches_next_statement(default_body),
+                    ));
                 } else {
-                    branch_scopes.push(scopes_before_branches.clone());
+                    branch_scopes.push((scopes_before_branches.clone(), true));
                 }
-                self.scopes = Self::merge_branch_scopes(&scopes_before_branches, &branch_scopes);
+                self.scopes =
+                    Self::merge_reachable_branch_scopes(&scopes_before_branches, &branch_scopes);
                 if let ExprKind::Ident(name) = expr.kind() {
                     let is_result = self.lookup(name).is_some_and(|variable| {
                         matches!(variable.ty, Type::Result { .. })
@@ -1258,8 +1325,15 @@ impl BorrowChecker {
                 self.pop_scope();
                 let catch_scopes = self.scopes.clone();
 
-                self.scopes =
-                    Self::merge_branch_scopes(&scopes_before_branches, &[try_scopes, catch_scopes]);
+                let try_reaches_next_statement = Self::block_reaches_next_statement(try_body);
+                let catch_reaches_next_statement = Self::block_reaches_next_statement(catch_body);
+                self.scopes = Self::merge_reachable_branch_scopes(
+                    &scopes_before_branches,
+                    &[
+                        (try_scopes, try_reaches_next_statement),
+                        (catch_scopes, catch_reaches_next_statement),
+                    ],
+                );
 
                 if let Some(finally_stmts) = finally_body {
                     self.push_scope();
@@ -1682,8 +1756,17 @@ impl BorrowChecker {
                     scopes_before_branches.clone()
                 };
 
-                self.scopes =
-                    Self::merge_branch_scopes(&scopes_before_branches, &[then_scopes, else_scopes]);
+                let then_reaches_next_statement = Self::block_reaches_next_statement(then_block);
+                let else_reaches_next_statement = else_block
+                    .as_ref()
+                    .is_none_or(|stmts| Self::block_reaches_next_statement(stmts));
+                self.scopes = Self::merge_reachable_branch_scopes(
+                    &scopes_before_branches,
+                    &[
+                        (then_scopes, then_reaches_next_statement),
+                        (else_scopes, else_reaches_next_statement),
+                    ],
+                );
                 self.refresh_persistent_borrows();
             }
 

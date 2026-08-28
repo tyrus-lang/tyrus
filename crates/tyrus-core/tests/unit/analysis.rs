@@ -901,6 +901,30 @@ fn positions_dropped_value_errors_at_the_invalid_use_and_relates_drop_site() {
 }
 
 #[test]
+fn return_path_does_not_make_a_value_dropped_on_the_continuing_path() {
+    let source = r#"
+        import { drop } from "tyrus:memory";
+        const main = (discard: boolean): void => {
+            let token: string = "secret";
+            if (discard) {
+                drop(token);
+                return;
+            }
+            console.log(token);
+        };
+    "#;
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("use of dropped value: `token`")),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn async_borrow_across_await_diagnostic_uses_borrow_binding_range() {
     let source = r#"
         async function main(ready: Promise<void>): Promise<void> {

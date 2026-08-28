@@ -11,6 +11,6 @@ description: Release an owned value before scope exit.
 
 `drop(value)` consumes a local `string` or array and releases its allocation immediately when it has one. Static values need no release. The binding cannot be used afterward.
 
-When control flow has more than one possible path, the binding is considered dropped after the branch only when every path drops it. A path that keeps the value available prevents later code from treating it as safely available.
+When control flow has more than one possible path, the binding is considered dropped after the branch only when every path that continues drops it. A path that ends with `return` or `throw` does not affect the availability of a sibling path that continues.
 
 <!-- @include: ../../.fragments/modules/memory/drop.md -->
