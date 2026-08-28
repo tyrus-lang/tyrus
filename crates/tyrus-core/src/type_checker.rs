@@ -6422,6 +6422,46 @@ impl TypeChecker {
                     self.error("E0308", format!("type mismatch for argument {} of `{callee}`: expected `{expected}`, found `{}`", index + 1, actual.display()), Some(callee));
                 }
             }
+            if let (Some(target), Some(argument), Some(actual)) = (
+                self.import_targets.get(callee),
+                args.first(),
+                actuals.first(),
+            ) {
+                let accepted = match target.as_str() {
+                    crate::memory::DROP_TARGET => matches!(
+                        actual,
+                        ValueType::Known(Type::Str | Type::Array(_))
+                            | ValueType::Unknown
+                            | ValueType::Error
+                    ),
+                    crate::memory::ZEROIZE_TARGET => {
+                        matches!(actual, ValueType::Known(Type::Str))
+                            || matches!(
+                                actual,
+                                ValueType::Known(Type::Array(element))
+                                    if matches!(transparent_type(element), Type::U8)
+                            )
+                            || matches!(actual, ValueType::Unknown | ValueType::Error)
+                    }
+                    _ => true,
+                };
+                if !accepted {
+                    let expected = if target == crate::memory::DROP_TARGET {
+                        "`string` or an array"
+                    } else {
+                        "`string` or `u8[]`"
+                    };
+                    self.error_at_with_help(
+                        "memory-unsupported-type",
+                        format!(
+                            "`{callee_short}` does not support {}; expected {expected}",
+                            actual.display()
+                        ),
+                        argument.span,
+                        vec![format!("pass {expected} to `{callee_short}`")],
+                    );
+                }
+            }
             self.validate_decorated_call_arguments(callee, args);
             if is_channel_shaped(&type_params, &params, &ret) {
                 if let Some(payload) = substitutions.get(&type_params[0].name) {
