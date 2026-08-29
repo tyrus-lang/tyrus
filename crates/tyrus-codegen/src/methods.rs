@@ -681,6 +681,37 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        if matches!(
+            method,
+            "algebraicAdd" | "algebraicSub" | "algebraicMul" | "algebraicDiv" | "algebraicRem"
+        ) && self
+            .expr_type_hint(object)
+            .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::F32 | Type::F64))
+        {
+            let ty = self.expr_type_hint(object).unwrap();
+            let left = self.emit_expr_as(object, &ty)?.into_float_value();
+            let right = self.emit_expr_as(&args[0], &ty)?.into_float_value();
+            let result = match method {
+                "algebraicAdd" => self.builder.build_float_add(left, right, "algebraic.fadd"),
+                "algebraicSub" => self.builder.build_float_sub(left, right, "algebraic.fsub"),
+                "algebraicMul" => self.builder.build_float_mul(left, right, "algebraic.fmul"),
+                "algebraicDiv" => self.builder.build_float_div(left, right, "algebraic.fdiv"),
+                "algebraicRem" => self.builder.build_float_rem(left, right, "algebraic.frem"),
+                _ => unreachable!(),
+            }
+            .map_err(|error| error.to_string())?;
+            // `reassoc` is the narrow LLVM permission that corresponds to this
+            // explicit algebraic operation. Ordinary floating-point operators
+            // remain strict IEEE-754 instructions with no fast-math flags.
+            unsafe {
+                llvm_sys::core::LLVMSetFastMathFlags(
+                    result.as_value_ref(),
+                    llvm_sys::LLVMFastMathAllowReassoc,
+                );
+            }
+            return Ok(result.into());
+        }
+
         if let Some(result) = self.emit_promise_instance_method(object, method, args) {
             return result;
         }
@@ -1401,6 +1432,15 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
         // Case 1: Direct namespace call — `digest.sha256(data)`
         // The object is an Ident whose type is a crypto namespace.
+        if let ExprKind::Ident(namespace) = object.kind() {
+            if matches!(namespace.as_str(), "utf8" | "utf16") {
+                if let Some(target) =
+                    tyrus_core::encoding::encoding_method_target(namespace, method)
+                {
+                    return Some(self.emit_encoding_runtime_call(target, args));
+                }
+            }
+        }
         let obj_ty = self.expr_type_hint(object)?;
         let ty_name = match &obj_ty {
             Type::Named(name) => name.clone(),
@@ -1412,6 +1452,17 @@ impl<'ctx> Codegen<'ctx> {
                 tyrus_core::crypto::crypto_type_to_import_name(&ty_name).unwrap_or(&ty_name);
             if let Some(target) = tyrus_core::crypto::crypto_method_target(import_name, method) {
                 return Some(self.emit_crypto_runtime_call_typed(target, type_args, args));
+            }
+        }
+
+        if ty_name == "Utf8Namespace" || ty_name == "Utf16Namespace" {
+            let namespace = if ty_name == "Utf8Namespace" {
+                "utf8"
+            } else {
+                "utf16"
+            };
+            if let Some(target) = tyrus_core::encoding::encoding_method_target(namespace, method) {
+                return Some(self.emit_encoding_runtime_call(target, args));
             }
         }
 

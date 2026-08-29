@@ -1,5 +1,5 @@
 // Found running the full `hello-tyrus` aggregator under valgrind: every
-// `tyrus:crypto` call returning a fresh `u8[]` (`encodeUtf8`, `hmac.*`,
+// `tyrus:crypto` call returning a fresh `u8[]` (`hmac.*`,
 // `digest.*`, `rand.randomBytes`, `cipher.aes.encrypt`,
 // `cipher.aes.decryptBytes`, a `DigestStream`'s own `.digest()`) already had
 // registration code for its return value, but a second, independent bug hid
@@ -9,7 +9,7 @@
 // syntactic shape* — and a `tyrus:crypto` namespace method call
 // (`hmac.sha256(...)`) is not one of the shapes it knows. Whenever a
 // `VarDecl`'s initializer ALSO contained another, unrelated pending
-// allocation — an allocating argument, such as `encodeUtf8("key")` passed
+// allocation — an allocating argument, such as `utf8.encode("key")` passed
 // alongside the receiver — `has_nested_owned_native_results` took this as
 // "clone and release the source", called `forget_owned_native_result` on the
 // crypto call's own already-registered result (removing it from tracking),
@@ -24,16 +24,17 @@
 // nothing else needs to vouch for its shape.
 //
 // Expected output is 192.
-import { hmac, encodeUtf8, digest } from "tyrus:crypto";
+import { hmac, digest } from "tyrus:crypto";
+import { utf8 } from "tyrus:encoding";
 
 const main = (): void => {
     let total: usize = 0;
     for (let i: i32 = 0; i < 3; i += 1) {
         const binary: u8[] = [0, 1, 0, 255];
-        const mac: u8[] = hmac.sha256(binary, encodeUtf8("key"));
+        const mac: u8[] = hmac.sha256(binary, utf8.encode("key"));
         total += mac.length;
 
-        const hashed: u8[] = digest.sha256(encodeUtf8("payload"));
+        const hashed: u8[] = digest.sha256(utf8.encode("payload"));
         total += hashed.length;
     }
     console.log(total);

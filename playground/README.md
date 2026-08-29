@@ -43,8 +43,11 @@ playground/
 ## Quick Start
 
 ```bash
+# Prepare dependencies and the backend environment once
+npm run playground:setup
+
 # Start both frontend and backend for development
-./deploy/dev.sh
+npm run playground:dev
 ```
 
 This starts:

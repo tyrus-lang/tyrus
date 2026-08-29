@@ -48,6 +48,12 @@ Use signed integers (`i*`) when values can be negative. Use unsigned integers (`
 
 <!-- @include: ../.fragments/language/types/numeric-types.md -->
 
+## Algebraic floating-point methods
+
+`f32` and `f64` provide `algebraicAdd`, `algebraicSub`, `algebraicMul`, `algebraicDiv`, and `algebraicRem`. They correspond respectively to addition, subtraction, multiplication, division, and remainder, while explicitly allowing the compiler to reassociate the selected floating-point work for optimization. Results can vary between builds and targets, including for `NaN`, infinities, and signed zero. The ordinary arithmetic operators remain strict.
+
+<!-- @include: ../.fragments/language/types/algebraic-float-methods.md -->
+
 ::: warning Numeric width is part of the type
 Passing an `i64` where an `i32` is expected requires an explicit narrowing conversion. The compiler rejects implicit narrowing because it can lose data.
 :::

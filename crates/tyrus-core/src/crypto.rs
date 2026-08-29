@@ -182,54 +182,22 @@ pub(crate) fn crypto_builtins() -> HashMap<String, ExportInfo> {
 // ─── Root exports ───
 
 pub(crate) fn crypto_root_builtins() -> Vec<(String, ExportInfo)> {
-    vec![
-        (
-            "timingSafeEqual".to_string(),
-            ExportInfo {
-                target: TIMING_SAFE_EQUAL_TARGET.to_string(),
-                ty: Type::GenericFunction {
-                    type_params: vec![],
-                    params: vec![str_or_bytes_type(), str_or_bytes_type()],
-                    ret: Box::new(Type::Bool),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![],
+    vec![(
+        "timingSafeEqual".to_string(),
+        ExportInfo {
+            target: TIMING_SAFE_EQUAL_TARGET.to_string(),
+            ty: Type::GenericFunction {
+                type_params: vec![],
+                params: vec![str_or_bytes_type(), str_or_bytes_type()],
+                ret: Box::new(Type::Bool),
             },
-        ),
-        (
-            "encodeUtf8".to_string(),
-            ExportInfo {
-                target: ENCODE_UTF8_TARGET.to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Str],
-                    ret: Box::new(u8_array_type()),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![],
-            },
-        ),
-        (
-            "decodeUtf8".to_string(),
-            ExportInfo {
-                target: DECODE_UTF8_TARGET.to_string(),
-                ty: Type::Function {
-                    params: vec![u8_array_type()],
-                    ret: Box::new(Type::Str),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: vec![Type::Named("Error".to_string())],
-            },
-        ),
-    ]
+            interface_fields: None,
+            behavior_info: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    )]
 }
 
 // ─── hmac namespace ───

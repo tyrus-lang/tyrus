@@ -2019,7 +2019,7 @@ impl<'ctx> Codegen<'ctx> {
             other => {
                 return Err(format!(
                     "error: `@unique` does not support structural equality for `{other}`"
-                ))
+                ));
             }
         };
         Ok(equal)

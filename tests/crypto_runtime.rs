@@ -69,7 +69,8 @@ impl Drop for CryptoProject {
 #[test]
 fn synchronous_primitives_survive_native_codegen_and_runtime() {
     let project = CryptoProject::new(
-        r#"import { cipher, decodeUtf8, digest, encodeUtf8, hmac, jwt, rand, timingSafeEqual } from "tyrus:crypto";
+        r#"import { cipher, digest, hmac, jwt, rand, timingSafeEqual } from "tyrus:crypto";
+import { utf8 } from "tyrus:encoding";
 
 function check(value: boolean): void {
     console.log(value);
@@ -86,8 +87,8 @@ function exerciseRepeatedCleanup(input: u8[]): void throws Error {
 
 function runChecks(): void throws Error {
     const text: string = "cryptographic ✓";
-    const encoded: u8[] = encodeUtf8(text);
-    const decoded: string = decodeUtf8(encoded);
+    const encoded: u8[] = utf8.encode(text);
+    const decoded: string = utf8.decode(encoded);
     check(timingSafeEqual(decoded, text));
 
     const sha256: u8[] = digest.sha256(text);
@@ -122,7 +123,7 @@ function runChecks(): void throws Error {
 
     const stream: DigestStream = digest.create("sha256");
     stream.update("crypto");
-    const streamSuffix: u8[] = encodeUtf8(" stream");
+    const streamSuffix: u8[] = utf8.encode(" stream");
     stream.update(streamSuffix);
     const streamed: u8[] = stream.digest();
     check(streamed.length === 32);
@@ -139,12 +140,12 @@ function runChecks(): void throws Error {
     const encryptedBinary: u8[] = cipher.aes.encrypt(binary, key);
     const decryptedBinary: u8[] = cipher.aes.decryptBytes(encryptedBinary, key);
     check(timingSafeEqual(decryptedBinary, binary));
-    const aad: u8[] = encodeUtf8("record:42");
+    const aad: u8[] = utf8.encode("record:42");
     const protectedEnvelope: u8[] = cipher.aes.encryptWithAad(text, key, aad);
     const decryptedWithAad: string = cipher.aes.decryptTextWithAad(protectedEnvelope, key, aad);
     check(timingSafeEqual(decryptedWithAad, text));
     try {
-        const wrongAad: u8[] = encodeUtf8("record:43");
+        const wrongAad: u8[] = utf8.encode("record:43");
         cipher.aes.decryptTextWithAad(protectedEnvelope, key, wrongAad);
     } catch (error: Error) {
         check(timingSafeEqual(error.message, "ERR_CRYPTO_DECRYPTION_FAILED"));

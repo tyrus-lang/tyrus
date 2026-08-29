@@ -1,5 +1,5 @@
 use crate::analysis::{
-    analyze_with_context, render_diagnostic, AnalysisDiagnostic, AnalyzeContext, DiagnosticSeverity,
+    AnalysisDiagnostic, AnalyzeContext, DiagnosticSeverity, analyze_with_context, render_diagnostic,
 };
 use crate::ast::*;
 use crate::env::EnvSchema;
@@ -2032,6 +2032,7 @@ pub fn math_constant_value(name: &str) -> Option<f64> {
 pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
     "tyrus:cli",
     "tyrus:crypto",
+    "tyrus:encoding",
     "tyrus:fs",
     "tyrus:http",
     "tyrus:net",
@@ -2169,6 +2170,8 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
             ),
         ])),
         "tyrus:crypto" => Some(crate::crypto::crypto_builtins()),
+        "tyrus:encoding" => Some(crate::encoding::encoding_builtins()),
+        "tyrus:memory" => Some(crate::memory::memory_builtins()),
         "tyrus:math" => Some(math_builtins()),
         "tyrus:net" => Some(crate::net::net_builtins()),
         "tyrus:os" => Some(crate::os::os_builtins()),

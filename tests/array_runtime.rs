@@ -657,3 +657,33 @@ fn array_with_capacity_grows_after_its_initial_capacity_is_exhausted() {
     );
     assert_eq!(stdout, "3\n8\n30\n");
 }
+
+#[test]
+fn zeroize_releases_dynamic_values_and_reports_static_strings() {
+    let stdout = run_program(
+        "memory-zeroize-runtime",
+        r#"import { MemoryError, zeroize } from "tyrus:memory";
+
+const main = (): void => {
+    let token: string = "runtime-token".slice(0);
+    let bytes: u8[] = [7, 8, 9];
+    try {
+        zeroize(token);
+        zeroize(bytes);
+        console.log("erased");
+    } catch (error: MemoryError) {
+        console.log(error.code);
+    }
+
+    const literal = "static-token";
+    try {
+        zeroize(literal);
+    } catch (error: MemoryError) {
+        console.log(error.code);
+    }
+
+};
+"#,
+    );
+    assert_eq!(stdout, "erased\nERR_MEMORY_NOT_OWNED\n");
+}

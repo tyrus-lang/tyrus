@@ -16,30 +16,7 @@ if ! mongosh --eval "db.runCommand({ ping: 1 })" --quiet > /dev/null 2>&1; then
     echo ""
 fi
 
-# Install backend dependencies
-echo "[1/4] Installing backend dependencies..."
-cd "$BACKEND_DIR"
-npm install
-echo ""
-
-# Install frontend dependencies
-echo "[2/4] Installing frontend dependencies..."
-cd "$FRONTEND_DIR"
-npm install
-echo ""
-
-# Create .env if not exists
-if [ ! -f "$BACKEND_DIR/.env" ]; then
-    echo "[3/4] Creating .env from template..."
-    cp "$BACKEND_DIR/.env.example" "$BACKEND_DIR/.env"
-    echo "  Edit $BACKEND_DIR/.env to configure your environment."
-    echo ""
-else
-    echo "[3/4] .env already exists."
-    echo ""
-fi
-
-echo "[4/4] Starting servers..."
+echo "Starting servers..."
 echo ""
 
 # Start backend in background

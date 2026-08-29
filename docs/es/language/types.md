@@ -48,6 +48,12 @@ Usa enteros con signo (`i*`) cuando los valores pueden ser negativos. Usa entero
 
 <!-- @include: ../../.fragments/language/types/numeric-types.md -->
 
+## Métodos algebraicos de punto flotante
+
+`f32` y `f64` proporcionan `algebraicAdd`, `algebraicSub`, `algebraicMul`, `algebraicDiv` y `algebraicRem`. Corresponden respectivamente a suma, resta, multiplicación, división y resto, y permiten explícitamente que el compilador reasocie el cálculo de punto flotante seleccionado para optimización. Los resultados pueden variar entre builds y targets, incluso para `NaN`, infinito y cero con signo. Los operadores aritméticos normales permanecen estrictos.
+
+<!-- @include: ../../.fragments/language/types/algebraic-float-methods.md -->
+
 ::: warning El ancho numérico forma parte del tipo
 Pasar un `i64` donde se espera un `i32` exige conversión explícita de narrowing. El compilador rechaza narrowing implícito porque puede perder datos.
 :::

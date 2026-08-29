@@ -1592,6 +1592,12 @@ impl<'ctx> Codegen<'ctx> {
                 {
                     Some(Type::Array(Box::new(Type::U8)))
                 }
+                ExprKind::MethodCall { object, method, .. }
+                    if matches!(object.kind(), ExprKind::Ident(name) if name == "utf8")
+                        && method == "encode" =>
+                {
+                    Some(Type::Array(Box::new(Type::U8)))
+                }
                 _ => None,
             })
             .ok_or_else(|| {

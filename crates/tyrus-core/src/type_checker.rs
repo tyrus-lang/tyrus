@@ -1,9 +1,9 @@
 use crate::ast::ExprKind;
 use crate::ast::StmtKind;
 use crate::ast::{
-    contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BehaviorInterfaceInfo, BinOp,
-    EnumPayload, Expr, Field, FloatLiteral, FormatSpec, Item, MatchPattern, Param, ParamPattern,
-    Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
+    AssignOp, BehaviorInterfaceInfo, BinOp, EnumPayload, Expr, Field, FloatLiteral, FormatSpec,
+    Item, MatchPattern, Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type,
+    ValidatorDecorator, contains_outer_topic, desugar_pipeline, resolve_enum,
 };
 use crate::async_types::{
     owned_copy_array_frame_method, owned_string_array_frame_method, owned_string_frame_method,
@@ -12,8 +12,8 @@ use crate::async_types::{
 use crate::borrow_checker::closure_capture_names;
 use crate::span::Span;
 use crate::validators::{
-    regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
-    validate_literal_value, validator_display, ValidatorDiagnosticSeverity,
+    ValidatorDiagnosticSeverity, regex_runtime_pattern_with_context, validate_decorator,
+    validate_decorator_set, validate_literal_value, validator_display,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -650,6 +650,9 @@ impl TypeChecker {
             crate::crypto::digest_stream_methods(),
         );
         for (ns_name, fields) in crate::crypto::crypto_namespace_interface_fields() {
+            self.interfaces.entry(ns_name).or_insert(fields);
+        }
+        for (ns_name, fields) in crate::encoding::encoding_namespace_interface_fields() {
             self.interfaces.entry(ns_name).or_insert(fields);
         }
         for interface in crate::cli::option_interfaces() {
@@ -6404,6 +6407,22 @@ impl TypeChecker {
                     Some(callee),
                 );
             }
+            if matches!(
+                self.import_targets.get(callee).map(String::as_str),
+                Some(crate::memory::SIZE_OF_TARGET | crate::memory::ALIGN_OF_TARGET)
+            ) {
+                if let Some(ty) = type_args.first() {
+                    if !crate::memory::has_stable_layout(ty) {
+                        self.error(
+                            "memory-unstable-layout",
+                            format!(
+                                "`{callee_short}` requires a primitive type with stable layout, found `{ty}`"
+                            ),
+                            Some(callee),
+                        );
+                    }
+                }
+            }
             if is_spawn_shaped(&type_params, &params, &ret) {
                 if let Some(task) = args.first() {
                     if let ExprKind::ArrowFn {
@@ -6423,7 +6442,7 @@ impl TypeChecker {
                             "the task passed to `spawn` must be an `async` function".to_string(),
                             task.span,
                             vec![
-                                "mark the function `async`, e.g. `async () => { ... }`".to_string()
+                                "mark the function `async`, e.g. `async () => { ... }`".to_string(),
                             ],
                         );
                         return ValueType::Error;
@@ -6481,6 +6500,128 @@ impl TypeChecker {
                 let expected = substitute_generics(expected, &substitutions);
                 if !self.is_assignable(&expected, actual) {
                     self.error("E0308", format!("type mismatch for argument {} of `{callee}`: expected `{expected}`, found `{}`", index + 1, actual.display()), Some(callee));
+                }
+            }
+            if let (Some(target), Some(argument), Some(actual)) = (
+                self.import_targets.get(callee).cloned(),
+                args.first(),
+                actuals.first(),
+            ) {
+                let accepted = match target.as_str() {
+                    crate::memory::DROP_TARGET => {
+                        matches!(actual, ValueType::Known(ty) if crate::memory::supports_drop(transparent_type(ty)))
+                            || matches!(actual, ValueType::Unknown | ValueType::Error)
+                    }
+                    crate::memory::ZEROIZE_TARGET => {
+                        matches!(actual, ValueType::Known(Type::Str))
+                            || matches!(
+                                actual,
+                                ValueType::Known(Type::Array(element))
+                                    if matches!(transparent_type(element), Type::U8)
+                            )
+                            || matches!(actual, ValueType::Unknown | ValueType::Error)
+                    }
+                    _ => true,
+                };
+                if !accepted {
+                    let expected = if target == crate::memory::DROP_TARGET {
+                        "an owned string, array, collection, or native handle"
+                    } else {
+                        "`string` or `u8[]`"
+                    };
+                    self.error_at_with_help(
+                        "memory-unsupported-type",
+                        format!(
+                            "`{callee_short}` does not support {}; expected {expected}",
+                            actual.display()
+                        ),
+                        argument.span,
+                        vec![format!("pass {expected} to `{callee_short}`")],
+                    );
+                }
+                if matches!(
+                    target.as_str(),
+                    crate::memory::SWAP_TARGET | crate::memory::REPLACE_TARGET
+                ) {
+                    if target == crate::memory::SWAP_TARGET
+                        && matches!(
+                            args,
+                            [left, right]
+                                if matches!((left.kind(), right.kind()), (ExprKind::Ident(left), ExprKind::Ident(right)) if left == right)
+                        )
+                    {
+                        self.error_at_with_help(
+                            "memory-overlapping-bindings",
+                            format!("`{callee_short}` requires two distinct mutable bindings"),
+                            args[1].span,
+                            vec![format!("pass a different mutable binding as the second argument to `{callee_short}`")],
+                        );
+                    }
+                    let binding_arguments = if target == crate::memory::SWAP_TARGET {
+                        args
+                    } else {
+                        &args[..1]
+                    };
+                    for binding in binding_arguments {
+                        let ExprKind::Ident(name) = binding.kind() else {
+                            self.error_at_with_help(
+                                "memory-mutable-copy-binding",
+                                format!("`{callee_short}` requires a mutable local binding"),
+                                binding.span,
+                                vec![format!("pass a mutable `let` binding to `{callee_short}`")],
+                            );
+                            continue;
+                        };
+                        let supported = self.lookup(name).is_some_and(|symbol| {
+                            symbol.kind == SymbolKind::Variable
+                                && symbol.mutable
+                                && matches!(
+                                    &symbol.ty,
+                                    ValueType::Known(ty)
+                                        if ty.is_copy()
+                                            || matches!(transparent_type(ty), Type::Str)
+                                )
+                        });
+                        let supported = supported;
+                        if !supported {
+                            let expected = if target == crate::memory::SWAP_TARGET {
+                                "a mutable binding of a `Copy` type or `string`"
+                            } else {
+                                "a mutable binding of a `Copy` type or `string`"
+                            };
+                            self.error_at_with_help(
+                                "memory-mutable-copy-binding",
+                                format!("`{callee_short}` requires `{name}` to be {expected}"),
+                                binding.span,
+                                vec![format!("declare `{name}` with `let` and {expected}")],
+                            );
+                        }
+                    }
+                    if target == crate::memory::REPLACE_TARGET
+                        && matches!(
+                            actuals.first(),
+                            Some(ValueType::Known(ty)) if matches!(transparent_type(ty), Type::Str)
+                        )
+                    {
+                        let source = args.get(1);
+                        let supported_source = source.is_some_and(|source| match source.kind() {
+                            ExprKind::Ident(name) => self.lookup(name).is_some_and(|symbol| {
+                                symbol.kind == SymbolKind::Variable
+                                    && symbol.mutable
+                                    && matches!(&symbol.ty, ValueType::Known(ty) if matches!(transparent_type(ty), Type::Str))
+                            }),
+                            _ => false,
+                        });
+                        if !supported_source {
+                            let span = source.map(|source| source.span).unwrap_or(span);
+                            self.error_at_with_help(
+                                "memory-mutable-string-source",
+                                format!("`{callee_short}` requires its `string` source to be a mutable local binding"),
+                                span,
+                                vec![format!("pass a mutable `string` binding as the source to `{callee_short}`")],
+                            );
+                        }
+                    }
                 }
             }
             self.validate_decorated_call_arguments(callee, args);
@@ -9808,6 +9949,31 @@ impl TypeChecker {
             }
             return optional_value_type(ValueType::Known(Type::Str), optional_receiver);
         }
+        if matches!(
+            method,
+            "algebraicAdd" | "algebraicSub" | "algebraicMul" | "algebraicDiv" | "algebraicRem"
+        ) && matches!(&object_ty, ValueType::Known(Type::F32 | Type::F64))
+        {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`{method}` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            let receiver = match &object_ty {
+                ValueType::Known(ty) => ty.clone(),
+                _ => unreachable!(),
+            };
+            for arg in args {
+                let actual = self.check_expr(arg);
+                self.require_assignable(&receiver, &actual, method, "E0308");
+            }
+            return optional_value_type(ValueType::Known(receiver), optional_receiver);
+        }
         if let ValueType::Known(Type::Map(key, value)) = &object_ty {
             let (key, value) = (key.as_ref().clone(), value.as_ref().clone());
             let result = self.check_map_method(object, &key, &value, method, args);
@@ -12583,9 +12749,13 @@ impl TypeChecker {
         let target_display = target.to_string();
         let source_display = source.display();
         let reason = if numeric_source || numeric_target {
-            format!("`as` converts between numbers, and `{source_display}` and `{target_display}` are not both numeric")
+            format!(
+                "`as` converts between numbers, and `{source_display}` and `{target_display}` are not both numeric"
+            )
         } else {
-            format!("`as` converts, it does not reinterpret: a `{source_display}` value is not a `{target_display}`")
+            format!(
+                "`as` converts, it does not reinterpret: a `{source_display}` value is not a `{target_display}`"
+            )
         };
         self.error_at(
             "E0605",
@@ -16671,16 +16841,20 @@ fn is_rwlock_guard_typed(ty: &Type) -> bool {
 /// "this call is spawning a task" for the `tasks-spawn-non-async` and
 /// `tasks-await-spawn-immediately` diagnostics below.
 fn is_spawn_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
-    let [Type::Function {
-        params: task_params,
-        ret: task_ret,
-    }] = params
+    let [
+        Type::Function {
+            params: task_params,
+            ret: task_ret,
+        },
+    ] = params
     else {
         return false;
     };
@@ -16710,9 +16884,11 @@ fn is_spawn_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: 
 /// specific native export it came from, so recognizing `channel` for the
 /// unsupported-payload check below is a structural match.
 fn is_channel_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
@@ -16747,9 +16923,11 @@ fn is_channel_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret
 /// it came from, so recognizing `Mutex<T>(...)` for the unsupported-payload
 /// check below is a structural match.
 fn is_mutex_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
@@ -16778,9 +16956,11 @@ fn is_supported_mutex_payload(ty: &Type) -> bool {
 /// Whether `(type_params, params, ret)` has exactly `RwLock`'s constructor
 /// shape: `<T>(value: T): RwLock<T>`. Same rationale as `is_mutex_shaped`.
 fn is_rwlock_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
@@ -16814,9 +16994,11 @@ fn is_join_handle_array_consuming_shaped(
     type_params: &[crate::ast::TypeParam],
     params: &[Type],
 ) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };

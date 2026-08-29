@@ -9,13 +9,13 @@
     reason = "the exported functions form an internal compiler/runtime C ABI whose pointer invariants are enforced by generated code"
 )]
 
-use axum::body::{to_bytes, Body};
+use axum::Router;
+use axum::body::{Body, to_bytes};
 use axum::extract::Request;
 use axum::http::{HeaderName, HeaderValue, Method, Response, StatusCode};
 use axum::routing::{any, connect, delete, get, head, options, patch, post, put, trace};
-use axum::Router;
-use std::ffi::c_void;
 use std::ffi::CString;
+use std::ffi::c_void;
 use std::net::SocketAddr;
 use std::ptr;
 use std::time::Duration;
@@ -63,6 +63,7 @@ pub mod crypto_fuzz;
 mod decimal;
 mod deque;
 mod double_linked_list;
+mod encoding;
 mod env;
 mod executor;
 mod fenwick_tree;
@@ -77,6 +78,7 @@ mod lca;
 mod linked_list;
 mod map;
 mod math;
+mod memory;
 mod mst;
 mod mutex;
 mod net;
@@ -139,6 +141,7 @@ pub use crypto::*;
 pub use decimal::*;
 pub use deque::*;
 pub use double_linked_list::*;
+pub use encoding::*;
 pub use env::*;
 pub use executor::*;
 pub use fenwick_tree::*;
@@ -152,6 +155,7 @@ pub use json::*;
 pub use lca::*;
 pub use linked_list::*;
 pub use map::*;
+pub use memory::*;
 pub use mst::*;
 pub use net::*;
 pub use net_probe::*;

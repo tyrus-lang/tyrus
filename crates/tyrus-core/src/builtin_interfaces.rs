@@ -102,6 +102,20 @@ pub fn os_error_fields() -> Vec<Field> {
     ]
 }
 
+pub fn encoding_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
+pub fn memory_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
 pub fn sort_info_fields() -> Vec<Field> {
     vec![
         readonly_field("originalValues", Type::Array(Box::new(Type::I32))),
@@ -1005,6 +1019,8 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("BatteryInfo".to_string(), battery_info_fields());
     interfaces.insert("NetworkInterface".to_string(), network_interface_fields());
     interfaces.insert("OsError".to_string(), os_error_fields());
+    interfaces.insert("EncodingError".to_string(), encoding_error_fields());
+    interfaces.insert("MemoryError".to_string(), memory_error_fields());
     interfaces.insert("SortInfo".to_string(), sort_info_fields());
     interfaces.insert("BubbleSortInfo".to_string(), bubble_sort_info_fields());
     interfaces.insert("SearchInfo".to_string(), search_info_fields());

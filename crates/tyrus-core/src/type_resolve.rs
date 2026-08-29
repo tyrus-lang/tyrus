@@ -260,7 +260,7 @@ impl GenericDefs {
                 return Type::Apply {
                     name: name.to_string(),
                     args,
-                }
+                };
             }
             "HttpReply" => {
                 diags.push(ResolveDiag {
@@ -277,7 +277,7 @@ impl GenericDefs {
                 return Type::Apply {
                     name: name.to_string(),
                     args,
-                }
+                };
             }
             "Promise" => {
                 diags.push(ResolveDiag {
@@ -294,7 +294,7 @@ impl GenericDefs {
                 return Type::Apply {
                     name: name.to_string(),
                     args,
-                }
+                };
             }
             "JoinHandle" => {
                 diags.push(ResolveDiag {
@@ -311,7 +311,7 @@ impl GenericDefs {
                 return Type::Apply {
                     name: name.to_string(),
                     args,
-                }
+                };
             }
             "Sender" | "Receiver" => {
                 diags.push(ResolveDiag {
@@ -328,7 +328,7 @@ impl GenericDefs {
                 return Type::Apply {
                     name: name.to_string(),
                     args,
-                }
+                };
             }
             "Mutex" | "MutexGuard" => {
                 diags.push(ResolveDiag {
@@ -345,7 +345,7 @@ impl GenericDefs {
                 return Type::Apply {
                     name: name.to_string(),
                     args,
-                }
+                };
             }
             "RwLock" | "RwReadGuard" | "RwWriteGuard" => {
                 diags.push(ResolveDiag {
@@ -363,7 +363,7 @@ impl GenericDefs {
             // spelling; the remaining constructors are normalized here.
             "Tuple" => return Type::Tuple(args),
             "Optional" if args.len() == 1 => {
-                return Type::Optional(Box::new(args.into_iter().next().unwrap()))
+                return Type::Optional(Box::new(args.into_iter().next().unwrap()));
             }
             "Optional" => {
                 diags.push(ResolveDiag {
@@ -402,7 +402,7 @@ impl GenericDefs {
                 return Type::Unknown;
             }
             "Range" if args.len() == 1 => {
-                return Type::Range(Box::new(args.into_iter().next().unwrap()))
+                return Type::Range(Box::new(args.into_iter().next().unwrap()));
             }
             "Range" => {
                 diags.push(ResolveDiag {
@@ -416,28 +416,28 @@ impl GenericDefs {
                 return Type::Unknown;
             }
             "Set" if args.len() == 1 => {
-                return Type::Set(Box::new(args.into_iter().next().unwrap()))
+                return Type::Set(Box::new(args.into_iter().next().unwrap()));
             }
             "BinaryHeap" if args.len() == 1 => {
-                return Type::BinaryHeap(Box::new(args.into_iter().next().unwrap()))
+                return Type::BinaryHeap(Box::new(args.into_iter().next().unwrap()));
             }
             "BinomialHeap" if args.len() == 1 => {
-                return Type::BinomialHeap(Box::new(args.into_iter().next().unwrap()))
+                return Type::BinomialHeap(Box::new(args.into_iter().next().unwrap()));
             }
             "UnionFind" if args.len() == 1 => {
-                return Type::UnionFind(Box::new(args.into_iter().next().unwrap()))
+                return Type::UnionFind(Box::new(args.into_iter().next().unwrap()));
             }
             "Counter" if args.len() == 1 => {
-                return Type::Counter(Box::new(args.into_iter().next().unwrap()))
+                return Type::Counter(Box::new(args.into_iter().next().unwrap()));
             }
             "Deque" if args.len() == 1 => {
-                return Type::Deque(Box::new(args.into_iter().next().unwrap()))
+                return Type::Deque(Box::new(args.into_iter().next().unwrap()));
             }
             "SortedSet" if args.len() == 1 => {
-                return Type::SortedSet(Box::new(args.into_iter().next().unwrap()))
+                return Type::SortedSet(Box::new(args.into_iter().next().unwrap()));
             }
             "SkipList" if args.len() == 1 => {
-                return Type::SkipList(Box::new(args.into_iter().next().unwrap()))
+                return Type::SkipList(Box::new(args.into_iter().next().unwrap()));
             }
             "SortedMap" if args.len() == 2 => {
                 let mut args = args.into_iter();
@@ -454,22 +454,22 @@ impl GenericDefs {
                 );
             }
             "LinkedList" if args.len() == 1 => {
-                return Type::LinkedList(Box::new(args.into_iter().next().unwrap()))
+                return Type::LinkedList(Box::new(args.into_iter().next().unwrap()));
             }
             "DoubleLinkedList" if args.len() == 1 => {
-                return Type::DoubleLinkedList(Box::new(args.into_iter().next().unwrap()))
+                return Type::DoubleLinkedList(Box::new(args.into_iter().next().unwrap()));
             }
             "AvlTree" if args.len() == 1 => {
-                return Type::AvlTree(Box::new(args.into_iter().next().unwrap()))
+                return Type::AvlTree(Box::new(args.into_iter().next().unwrap()));
             }
             "RedBlackTree" if args.len() == 1 => {
-                return Type::RedBlackTree(Box::new(args.into_iter().next().unwrap()))
+                return Type::RedBlackTree(Box::new(args.into_iter().next().unwrap()));
             }
             "SplayTree" if args.len() == 1 => {
-                return Type::SplayTree(Box::new(args.into_iter().next().unwrap()))
+                return Type::SplayTree(Box::new(args.into_iter().next().unwrap()));
             }
             "Treap" if args.len() == 1 => {
-                return Type::Treap(Box::new(args.into_iter().next().unwrap()))
+                return Type::Treap(Box::new(args.into_iter().next().unwrap()));
             }
             "Map" if args.len() == 2 => {
                 let mut args = args.into_iter();

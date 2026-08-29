@@ -877,7 +877,9 @@ fn parses_contextually_typed_arrow_functions() {
 
 #[test]
 fn preserves_async_function_markers() {
-    let program = parse("async function load(): Promise<i32> { return 1; } const compute = async (): Promise<i32> => 2; const main = (): void => { const nested = async function (): Promise<i32> { return 3; }; };");
+    let program = parse(
+        "async function load(): Promise<i32> { return 1; } const compute = async (): Promise<i32> => 2; const main = (): void => { const nested = async function (): Promise<i32> { return 3; }; };",
+    );
     let Item::FnDecl {
         is_async, ret_type, ..
     } = &program.items[0]
@@ -915,7 +917,9 @@ fn preserves_async_function_markers() {
 
 #[test]
 fn preserves_comptime_declarations_and_expressions() {
-    let program = parse("comptime function double(value: i32): i32 { return value * 2; } comptime const mask = (): i32 => 3; const result = comptime(double(mask()));");
+    let program = parse(
+        "comptime function double(value: i32): i32 { return value * 2; } comptime const mask = (): i32 => 3; const result = comptime(double(mask()));",
+    );
     let Item::FnDecl {
         name,
         is_comptime,

@@ -9,7 +9,7 @@ Importe utilitários criptográficos de `tyrus:crypto`. Falhas síncronas que po
 
 ## Bytes e limites
 
-`encodeUtf8(s: string): u8[]` converte texto em bytes UTF-8. `decodeUtf8(bytes: u8[]): string` rejeita UTF-8 inválido com `ERR_CRYPTO_INVALID_UTF8`. Entradas gerais de crypto são limitadas a 64 MiB, e `rand.randomBytes` é limitado a 16 MiB por chamada.
+Use `tyrus:encoding` para conversão UTF-8 e UTF-16. Entradas gerais de crypto são limitadas a 64 MiB, e `rand.randomBytes` é limitado a 16 MiB por chamada.
 
 <!-- @include: ../../../.fragments/modules/crypto/basic-usage.md -->
 

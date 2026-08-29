@@ -205,7 +205,7 @@ impl<'ctx> Codegen<'ctx> {
             other => {
                 return Err(format!(
                     "internal: unsupported env variable type `{other}` for `{name}`"
-                ))
+                ));
             }
         };
         Ok(value)

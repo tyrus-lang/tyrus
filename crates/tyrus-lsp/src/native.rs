@@ -5,7 +5,11 @@ use tyrus_core::ast::{expr_display, lit_display, ExprKind};
 use tyrus_core::doc_comments::DocComment;
 
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
-    if module == "tyrus:crypto" || module == "tyrus:math" || module == "tyrus:net" {
+    if module == "tyrus:crypto"
+        || module == "tyrus:encoding"
+        || module == "tyrus:math"
+        || module == "tyrus:net"
+    {
         return tyrus_core::module_loader::native_export_info(module, name).map(|(ty, _, _)| ty);
     }
     match (module, name) {
@@ -614,21 +618,33 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "createRouter") => Some("() => HttpRouter"),
         ("tyrus:http", "HttpStatus") => Some("enum HttpStatus"),
         ("tyrus:http", "HttpReply") => Some("type HttpReply<T>"),
-        ("tyrus:http", "HttpError") => {
-            Some("HttpError.BadRequest(message: string) | HttpError.custom(status: HttpStatus, errorCode: string, message: string)")
-        }
+        ("tyrus:http", "HttpError") => Some(
+            "HttpError.BadRequest(message: string) | HttpError.custom(status: HttpStatus, errorCode: string, message: string)",
+        ),
         ("tyrus:net", "udpBind") => Some("(address: string) => Promise<UdpSocket> throws NetError"),
         ("tyrus:net", "UdpSocket") => Some("type UdpSocket"),
         ("tyrus:net", "UdpPacket") => Some("type UdpPacket { data: u8[], address: string }"),
-        ("tyrus:net", "ping") => Some("(address: string, timeoutMs?: u64) => Promise<u64> throws NetError"),
-        ("tyrus:net", "traceroute") => Some("(address: string, timeoutMs?: u64) => Promise<string[]> throws NetError"),
+        ("tyrus:net", "ping") => {
+            Some("(address: string, timeoutMs?: u64) => Promise<u64> throws NetError")
+        }
+        ("tyrus:net", "traceroute") => {
+            Some("(address: string, timeoutMs?: u64) => Promise<string[]> throws NetError")
+        }
         ("tyrus:net", "supportsIcmp") => Some("() => boolean"),
-        ("tyrus:net", "tcpListen") => Some("(address: string, timeoutMs?: u64) => Promise<TcpListener> throws NetError"),
+        ("tyrus:net", "tcpListen") => {
+            Some("(address: string, timeoutMs?: u64) => Promise<TcpListener> throws NetError")
+        }
         ("tyrus:net", "TcpListener") => Some("type TcpListener"),
-        ("tyrus:net", "tcpConnect") => Some("(address: string, timeoutMs?: u64) => Promise<TcpStream> throws NetError"),
+        ("tyrus:net", "tcpConnect") => {
+            Some("(address: string, timeoutMs?: u64) => Promise<TcpStream> throws NetError")
+        }
         ("tyrus:net", "TcpStream") => Some("type TcpStream"),
-        ("tyrus:net", "resolve") => Some("(host: string, timeoutMs?: u64) => Promise<string[]> throws NetError"),
-        ("tyrus:net", "reverseLookup") => Some("(address: string, timeoutMs?: u64) => Promise<string> throws NetError"),
+        ("tyrus:net", "resolve") => {
+            Some("(host: string, timeoutMs?: u64) => Promise<string[]> throws NetError")
+        }
+        ("tyrus:net", "reverseLookup") => {
+            Some("(address: string, timeoutMs?: u64) => Promise<string> throws NetError")
+        }
         ("tyrus:net", "parseIpAddress") => Some("(value: string) => IpAddress?"),
         ("tyrus:net", "parseSocketAddress") => Some("(value: string) => SocketAddress?"),
         ("tyrus:net", "NetError") => Some("type NetError { code: string, message: string }"),
@@ -650,9 +666,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:tasks", "cancel") => Some("<T>(promise: Promise<T>, reason: string) => boolean"),
         ("tyrus:tasks", "sleep") => Some("(ms: u64) => Promise<void>"),
         ("tyrus:tasks", "spawn") => Some("<T>(task: () => Promise<T>) => JoinHandle<T>"),
-        ("tyrus:tasks", "channel") => {
-            Some("<T>(capacity?: usize) => [Sender<T>, Receiver<T>]")
-        }
+        ("tyrus:tasks", "channel") => Some("<T>(capacity?: usize) => [Sender<T>, Receiver<T>]"),
         ("tyrus:tasks", "Mutex") => Some("<T>(value: T) => Mutex<T>"),
         ("tyrus:tasks", "RwLock") => Some("<T>(value: T) => RwLock<T>"),
         ("tyrus:tasks", "Semaphore") => Some("(permits: usize) => Semaphore"),
@@ -688,7 +702,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:os", "loadAvg") => Some("() => f64[]"),
         ("tyrus:os", "battery") => Some("() => BatteryInfo?"),
         ("tyrus:os", "cpuTemp") => Some("(unit?: \"celsius\" | \"fahrenheit\") => f32?"),
-        ("tyrus:os", "notify") => Some("(title: string, body: string, options?: NotifyOptions) => void"),
+        ("tyrus:os", "notify") => {
+            Some("(title: string, body: string, options?: NotifyOptions) => void")
+        }
         ("tyrus:os", "NotifyUrgency") => Some("enum NotifyUrgency"),
         ("tyrus:os", "requestAttention") => Some("(critical: boolean) => void"),
         ("tyrus:os", "revealInFolder") => Some("(path: string) => void"),
@@ -711,87 +727,224 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:temporal", "TimeZone") => Some("enum TimeZone"),
         ("tyrus:temporal", "TemporalError") => Some("{ code: string, message: string }"),
         ("tyrus:temporal", "Instant") => Some("{ seconds: i64, nanoseconds: u32 }"),
-        ("tyrus:temporal", "ZonedDateTime") => Some("{ seconds: i64, nanoseconds: u32, timeZone: TimeZone }"),
+        ("tyrus:temporal", "ZonedDateTime") => {
+            Some("{ seconds: i64, nanoseconds: u32, timeZone: TimeZone }")
+        }
         ("tyrus:temporal", "PlainDate") => Some("{ year: i32, month: u32, day: u32 }"),
-        ("tyrus:temporal", "PlainTime") => Some("{ hour: u32, minute: u32, second: u32, nanosecond: u32 }"),
-        ("tyrus:temporal", "Duration") => Some("{ years: i64, months: i64, weeks: i64, days: i64, hours: i64, minutes: i64, seconds: i64, milliseconds: i64, microseconds: i64, nanoseconds: i64 }"),
+        ("tyrus:temporal", "PlainTime") => {
+            Some("{ hour: u32, minute: u32, second: u32, nanosecond: u32 }")
+        }
+        ("tyrus:temporal", "Duration") => Some(
+            "{ years: i64, months: i64, weeks: i64, days: i64, hours: i64, minutes: i64, seconds: i64, milliseconds: i64, microseconds: i64, nanoseconds: i64 }",
+        ),
         ("tyrus:temporal", "PlainDateTime") => Some("{ date: PlainDate, time: PlainTime }"),
         ("tyrus:temporal", "PlainYearMonth") => Some("{ year: i32, month: u32 }"),
         ("tyrus:temporal", "PlainMonthDay") => Some("{ month: u32, day: u32 }"),
         ("tyrus:temporal", "timeZone") => Some("(name: string) => TimeZone throws TemporalError"),
         ("tyrus:temporal", "instantNow") => Some("() => Instant"),
-        ("tyrus:temporal", "zonedDateTimeFrom") => Some("(value: string) => ZonedDateTime throws TemporalError"),
-        ("tyrus:temporal", "zonedDateTimeToInstant") => Some("(value: ZonedDateTime) => Instant throws TemporalError"),
-        ("tyrus:temporal", "zonedDateTimeToString") => Some("(value: ZonedDateTime) => string throws TemporalError"),
-        ("tyrus:temporal", "instantToZonedDateTime") => Some("(instant: Instant, timeZone: TimeZone) => ZonedDateTime throws TemporalError"),
-        ("tyrus:temporal", "zonedDateTimeEquals") => Some("(left: ZonedDateTime, right: ZonedDateTime) => boolean"),
-        ("tyrus:temporal", "zonedDateTimeAddDuration") => Some("(value: ZonedDateTime, duration: Duration) => ZonedDateTime throws TemporalError"),
-        ("tyrus:temporal", "zonedDateTimeUntil") => Some("(start: ZonedDateTime, end: ZonedDateTime) => Duration throws TemporalError"),
-        ("tyrus:temporal", "zonedDateTimeFormat") => Some("(value: ZonedDateTime, pattern: string) => string throws TemporalError"),
-        ("tyrus:temporal", "instantFrom") => Some("(value: string) => Instant throws TemporalError"),
-        ("tyrus:temporal", "instantFromEpochMilliseconds") => Some("(milliseconds: i64) => Instant throws TemporalError"),
-        ("tyrus:temporal", "instantToEpochMilliseconds") => Some("(instant: Instant) => i64 throws TemporalError"),
-        ("tyrus:temporal", "instantToString") => Some("(instant: Instant) => string throws TemporalError"),
-        ("tyrus:temporal", "instantAddDuration" | "instantSubtractDuration") => Some("(instant: Instant, duration: Duration) => Instant throws TemporalError"),
-        ("tyrus:temporal", "plainDateFrom") => Some("(value: string) => PlainDate throws TemporalError"),
-        ("tyrus:temporal", "plainDateFromFields") => Some("(fields: PlainDate) => PlainDate throws TemporalError"),
-        ("tyrus:temporal", "plainDateWith") => Some("(date: PlainDate, fields: PlainDate) => PlainDate throws TemporalError"),
-        ("tyrus:temporal", "plainDateSubtractDuration") => Some("(date: PlainDate, duration: Duration) => PlainDate throws TemporalError"),
-        ("tyrus:temporal", "plainDateUntil" | "plainDateSince") => Some("(start: PlainDate, end: PlainDate) => Duration throws TemporalError"),
-        ("tyrus:temporal", "plainDateUntilWithOptions" | "plainDateSinceWithOptions") => Some("(start: PlainDate, end: PlainDate, largestUnit: string, smallestUnit: string, roundingIncrement: i64, roundingMode: string) => Duration throws TemporalError"),
-        ("tyrus:temporal", "plainDateToString") => Some("(date: PlainDate) => string throws TemporalError"),
-        ("tyrus:temporal", "plainDateEquals") => Some("(left: PlainDate, right: PlainDate) => boolean"),
-        ("tyrus:temporal", "plainDateAddDays") => Some("(date: PlainDate, days: i64) => PlainDate throws TemporalError"),
+        ("tyrus:temporal", "zonedDateTimeFrom") => {
+            Some("(value: string) => ZonedDateTime throws TemporalError")
+        }
+        ("tyrus:temporal", "zonedDateTimeToInstant") => {
+            Some("(value: ZonedDateTime) => Instant throws TemporalError")
+        }
+        ("tyrus:temporal", "zonedDateTimeToString") => {
+            Some("(value: ZonedDateTime) => string throws TemporalError")
+        }
+        ("tyrus:temporal", "instantToZonedDateTime") => {
+            Some("(instant: Instant, timeZone: TimeZone) => ZonedDateTime throws TemporalError")
+        }
+        ("tyrus:temporal", "zonedDateTimeEquals") => {
+            Some("(left: ZonedDateTime, right: ZonedDateTime) => boolean")
+        }
+        ("tyrus:temporal", "zonedDateTimeAddDuration") => {
+            Some("(value: ZonedDateTime, duration: Duration) => ZonedDateTime throws TemporalError")
+        }
+        ("tyrus:temporal", "zonedDateTimeUntil") => {
+            Some("(start: ZonedDateTime, end: ZonedDateTime) => Duration throws TemporalError")
+        }
+        ("tyrus:temporal", "zonedDateTimeFormat") => {
+            Some("(value: ZonedDateTime, pattern: string) => string throws TemporalError")
+        }
+        ("tyrus:temporal", "instantFrom") => {
+            Some("(value: string) => Instant throws TemporalError")
+        }
+        ("tyrus:temporal", "instantFromEpochMilliseconds") => {
+            Some("(milliseconds: i64) => Instant throws TemporalError")
+        }
+        ("tyrus:temporal", "instantToEpochMilliseconds") => {
+            Some("(instant: Instant) => i64 throws TemporalError")
+        }
+        ("tyrus:temporal", "instantToString") => {
+            Some("(instant: Instant) => string throws TemporalError")
+        }
+        ("tyrus:temporal", "instantAddDuration" | "instantSubtractDuration") => {
+            Some("(instant: Instant, duration: Duration) => Instant throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateFrom") => {
+            Some("(value: string) => PlainDate throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateFromFields") => {
+            Some("(fields: PlainDate) => PlainDate throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateWith") => {
+            Some("(date: PlainDate, fields: PlainDate) => PlainDate throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateSubtractDuration") => {
+            Some("(date: PlainDate, duration: Duration) => PlainDate throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateUntil" | "plainDateSince") => {
+            Some("(start: PlainDate, end: PlainDate) => Duration throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateUntilWithOptions" | "plainDateSinceWithOptions") => Some(
+            "(start: PlainDate, end: PlainDate, largestUnit: string, smallestUnit: string, roundingIncrement: i64, roundingMode: string) => Duration throws TemporalError",
+        ),
+        ("tyrus:temporal", "plainDateToString") => {
+            Some("(date: PlainDate) => string throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateEquals") => {
+            Some("(left: PlainDate, right: PlainDate) => boolean")
+        }
+        ("tyrus:temporal", "plainDateAddDays") => {
+            Some("(date: PlainDate, days: i64) => PlainDate throws TemporalError")
+        }
         ("tyrus:temporal", "plainDateDayOfWeek") => {
             Some("(date: PlainDate) => u32 throws TemporalError")
         }
         ("tyrus:temporal", "plainDateDayOfYear") => {
             Some("(date: PlainDate) => u32 throws TemporalError")
         }
-        ("tyrus:temporal", "plainDateAddMonths") => Some("(date: PlainDate, months: i64) => PlainDate throws TemporalError"),
-        ("tyrus:temporal", "plainDateAddYears") => Some("(date: PlainDate, years: i64) => PlainDate throws TemporalError"),
-        ("tyrus:temporal", "plainDateDaysUntil") => Some("(start: PlainDate, end: PlainDate) => i64 throws TemporalError"),
-        ("tyrus:temporal", "plainTimeFrom") => Some("(value: string) => PlainTime throws TemporalError"),
-        ("tyrus:temporal", "plainTimeFromFields") => Some("(fields: PlainTime) => PlainTime throws TemporalError"),
-        ("tyrus:temporal", "plainTimeSubtractDuration") => Some("(time: PlainTime, duration: Duration) => PlainTime throws TemporalError"),
-        ("tyrus:temporal", "plainTimeUntil" | "plainTimeSince") => Some("(start: PlainTime, end: PlainTime) => Duration throws TemporalError"),
-        ("tyrus:temporal", "plainTimeUntilWithOptions" | "plainTimeSinceWithOptions") => Some("(start: PlainTime, end: PlainTime, largestUnit: string, smallestUnit: string, roundingIncrement: i64, roundingMode: string) => Duration throws TemporalError"),
-        ("tyrus:temporal", "plainTimeToString") => Some("(time: PlainTime) => string throws TemporalError"),
-        ("tyrus:temporal", "plainTimeEquals") => Some("(left: PlainTime, right: PlainTime) => boolean"),
-        ("tyrus:temporal", "plainTimeAddSeconds") => Some("(time: PlainTime, seconds: i64) => PlainTime throws TemporalError"),
-        ("tyrus:temporal", "plainTimeSecondsUntil") => Some("(start: PlainTime, end: PlainTime) => i64 throws TemporalError"),
-        ("tyrus:temporal", "plainTimeAddNanoseconds") => Some("(time: PlainTime, nanoseconds: i64) => PlainTime throws TemporalError"),
-        ("tyrus:temporal", "plainTimeNanosecondsUntil") => Some("(start: PlainTime, end: PlainTime) => i64 throws TemporalError"),
+        ("tyrus:temporal", "plainDateAddMonths") => {
+            Some("(date: PlainDate, months: i64) => PlainDate throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateAddYears") => {
+            Some("(date: PlainDate, years: i64) => PlainDate throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateDaysUntil") => {
+            Some("(start: PlainDate, end: PlainDate) => i64 throws TemporalError")
+        }
+        ("tyrus:temporal", "plainTimeFrom") => {
+            Some("(value: string) => PlainTime throws TemporalError")
+        }
+        ("tyrus:temporal", "plainTimeFromFields") => {
+            Some("(fields: PlainTime) => PlainTime throws TemporalError")
+        }
+        ("tyrus:temporal", "plainTimeSubtractDuration") => {
+            Some("(time: PlainTime, duration: Duration) => PlainTime throws TemporalError")
+        }
+        ("tyrus:temporal", "plainTimeUntil" | "plainTimeSince") => {
+            Some("(start: PlainTime, end: PlainTime) => Duration throws TemporalError")
+        }
+        ("tyrus:temporal", "plainTimeUntilWithOptions" | "plainTimeSinceWithOptions") => Some(
+            "(start: PlainTime, end: PlainTime, largestUnit: string, smallestUnit: string, roundingIncrement: i64, roundingMode: string) => Duration throws TemporalError",
+        ),
+        ("tyrus:temporal", "plainTimeToString") => {
+            Some("(time: PlainTime) => string throws TemporalError")
+        }
+        ("tyrus:temporal", "plainTimeEquals") => {
+            Some("(left: PlainTime, right: PlainTime) => boolean")
+        }
+        ("tyrus:temporal", "plainTimeAddSeconds") => {
+            Some("(time: PlainTime, seconds: i64) => PlainTime throws TemporalError")
+        }
+        ("tyrus:temporal", "plainTimeSecondsUntil") => {
+            Some("(start: PlainTime, end: PlainTime) => i64 throws TemporalError")
+        }
+        ("tyrus:temporal", "plainTimeAddNanoseconds") => {
+            Some("(time: PlainTime, nanoseconds: i64) => PlainTime throws TemporalError")
+        }
+        ("tyrus:temporal", "plainTimeNanosecondsUntil") => {
+            Some("(start: PlainTime, end: PlainTime) => i64 throws TemporalError")
+        }
         ("tyrus:temporal", "durationFromFields") => Some("(fields: Duration) => Duration"),
-        ("tyrus:temporal", "durationTotal") => Some("(duration: Duration, unit: string) => i64 throws TemporalError"),
-        ("tyrus:temporal", "durationRound") => Some("(duration: Duration, unit: string, increment: i64, mode: string, relativeTo: PlainDate) => Duration throws TemporalError"),
-        ("tyrus:temporal", "plainDateAddDuration") => Some("(date: PlainDate, duration: Duration) => PlainDate throws TemporalError"),
-        ("tyrus:temporal", "plainTimeAddDuration") => Some("(time: PlainTime, duration: Duration) => PlainTime throws TemporalError"),
-        ("tyrus:temporal", "plainDateTimeFrom") => Some("(value: string) => PlainDateTime throws TemporalError"),
-        ("tyrus:temporal", "plainDateTimeFromFields") => Some("(fields: PlainDateTime) => PlainDateTime throws TemporalError"),
-        ("tyrus:temporal", "plainDateTimeToString") => Some("(value: PlainDateTime) => string throws TemporalError"),
-        ("tyrus:temporal", "plainDateTimeEquals") => Some("(left: PlainDateTime, right: PlainDateTime) => boolean"),
-        ("tyrus:temporal", "plainDateTimeWith") => Some("(value: PlainDateTime, replacement: PlainDateTime) => PlainDateTime throws TemporalError"),
-        ("tyrus:temporal", "plainDateTimeAddDuration" | "plainDateTimeSubtractDuration") => Some("(value: PlainDateTime, duration: Duration) => PlainDateTime throws TemporalError"),
-        ("tyrus:temporal", "plainDateTimeUntil" | "plainDateTimeSince") => Some("(start: PlainDateTime, end: PlainDateTime) => Duration throws TemporalError"),
-        ("tyrus:temporal", "plainDateTimeUntilWithOptions" | "plainDateTimeSinceWithOptions") => Some("(start: PlainDateTime, end: PlainDateTime, largestUnit: string, smallestUnit: string, roundingIncrement: i64, roundingMode: string) => Duration throws TemporalError"),
-        ("tyrus:temporal", "plainYearMonthFrom") => Some("(value: string) => PlainYearMonth throws TemporalError"),
-        ("tyrus:temporal", "plainYearMonthFromFields") => Some("(fields: PlainYearMonth) => PlainYearMonth throws TemporalError"),
-        ("tyrus:temporal", "plainYearMonthToString") => Some("(value: PlainYearMonth) => string throws TemporalError"),
-        ("tyrus:temporal", "plainYearMonthAdd") => Some("(value: PlainYearMonth, months: i64) => PlainYearMonth throws TemporalError"),
-        ("tyrus:temporal", "plainMonthDayFrom") => Some("(value: string) => PlainMonthDay throws TemporalError"),
-        ("tyrus:temporal", "plainMonthDayFromFields") => Some("(fields: PlainMonthDay) => PlainMonthDay throws TemporalError"),
-        ("tyrus:temporal", "plainMonthDayToString") => Some("(value: PlainMonthDay) => string throws TemporalError"),
-        ("tyrus:temporal", "plainMonthDayToPlainDate") => Some("(value: PlainMonthDay, year: i32) => PlainDate throws TemporalError"),
-        ("tyrus:crypto", "timingSafeEqual") => Some("(a: string | u8[], b: string | u8[]) => boolean — constant-time for equal lengths; length is not concealed"),
-        ("tyrus:crypto", "encodeUtf8") => Some("(s: string) => u8[]"),
-        ("tyrus:crypto", "decodeUtf8") => Some("(bytes: u8[]) => string"),
-        ("tyrus:crypto", "digest") => Some("namespace — create, sha256, sha384, sha512, md5 (legacy checksums only)"),
+        ("tyrus:temporal", "durationTotal") => {
+            Some("(duration: Duration, unit: string) => i64 throws TemporalError")
+        }
+        ("tyrus:temporal", "durationRound") => Some(
+            "(duration: Duration, unit: string, increment: i64, mode: string, relativeTo: PlainDate) => Duration throws TemporalError",
+        ),
+        ("tyrus:temporal", "plainDateAddDuration") => {
+            Some("(date: PlainDate, duration: Duration) => PlainDate throws TemporalError")
+        }
+        ("tyrus:temporal", "plainTimeAddDuration") => {
+            Some("(time: PlainTime, duration: Duration) => PlainTime throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateTimeFrom") => {
+            Some("(value: string) => PlainDateTime throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateTimeFromFields") => {
+            Some("(fields: PlainDateTime) => PlainDateTime throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateTimeToString") => {
+            Some("(value: PlainDateTime) => string throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateTimeEquals") => {
+            Some("(left: PlainDateTime, right: PlainDateTime) => boolean")
+        }
+        ("tyrus:temporal", "plainDateTimeWith") => Some(
+            "(value: PlainDateTime, replacement: PlainDateTime) => PlainDateTime throws TemporalError",
+        ),
+        ("tyrus:temporal", "plainDateTimeAddDuration" | "plainDateTimeSubtractDuration") => {
+            Some("(value: PlainDateTime, duration: Duration) => PlainDateTime throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateTimeUntil" | "plainDateTimeSince") => {
+            Some("(start: PlainDateTime, end: PlainDateTime) => Duration throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateTimeUntilWithOptions" | "plainDateTimeSinceWithOptions") => {
+            Some(
+                "(start: PlainDateTime, end: PlainDateTime, largestUnit: string, smallestUnit: string, roundingIncrement: i64, roundingMode: string) => Duration throws TemporalError",
+            )
+        }
+        ("tyrus:temporal", "plainYearMonthFrom") => {
+            Some("(value: string) => PlainYearMonth throws TemporalError")
+        }
+        ("tyrus:temporal", "plainYearMonthFromFields") => {
+            Some("(fields: PlainYearMonth) => PlainYearMonth throws TemporalError")
+        }
+        ("tyrus:temporal", "plainYearMonthToString") => {
+            Some("(value: PlainYearMonth) => string throws TemporalError")
+        }
+        ("tyrus:temporal", "plainYearMonthAdd") => {
+            Some("(value: PlainYearMonth, months: i64) => PlainYearMonth throws TemporalError")
+        }
+        ("tyrus:temporal", "plainMonthDayFrom") => {
+            Some("(value: string) => PlainMonthDay throws TemporalError")
+        }
+        ("tyrus:temporal", "plainMonthDayFromFields") => {
+            Some("(fields: PlainMonthDay) => PlainMonthDay throws TemporalError")
+        }
+        ("tyrus:temporal", "plainMonthDayToString") => {
+            Some("(value: PlainMonthDay) => string throws TemporalError")
+        }
+        ("tyrus:temporal", "plainMonthDayToPlainDate") => {
+            Some("(value: PlainMonthDay, year: i32) => PlainDate throws TemporalError")
+        }
+        ("tyrus:crypto", "timingSafeEqual") => Some(
+            "(a: string | u8[], b: string | u8[]) => boolean — constant-time for equal lengths; length is not concealed",
+        ),
+        ("tyrus:crypto", "digest") => {
+            Some("namespace — create, sha256, sha384, sha512, md5 (legacy checksums only)")
+        }
         ("tyrus:crypto", "hmac") => Some("namespace — sha256, sha384, sha512"),
-        ("tyrus:crypto", "cipher") => Some("namespace — versioned AES-256-GCM envelopes, 32-byte keys, and optional authenticated AAD"),
-        ("tyrus:crypto", "rand") => Some("namespace — uuidv7, uuidv4, ulid, randomBytes, randomInt, randomFloat"),
-        ("tyrus:crypto", "argon2") => Some("namespace — bounded asynchronous Argon2id hash/verify and work-factor migration checks"),
-        ("tyrus:crypto", "jwt") => Some("namespace — allowlisted HMAC, RSA, ECDSA, and EdDSA signing/verification plus hardened JWK/JWKS verification; decodeUnverified returns attacker-controlled claims"),
+        ("tyrus:crypto", "cipher") => Some(
+            "namespace — versioned AES-256-GCM envelopes, 32-byte keys, and optional authenticated AAD",
+        ),
+        ("tyrus:crypto", "rand") => {
+            Some("namespace — uuidv7, uuidv4, ulid, randomBytes, randomInt, randomFloat")
+        }
+        ("tyrus:crypto", "argon2") => Some(
+            "namespace — bounded asynchronous Argon2id hash/verify and work-factor migration checks",
+        ),
+        ("tyrus:crypto", "jwt") => Some(
+            "namespace — allowlisted HMAC, RSA, ECDSA, and EdDSA signing/verification plus hardened JWK/JWKS verification; decodeUnverified returns attacker-controlled claims",
+        ),
+        ("tyrus:encoding", "utf8") => {
+            Some("namespace: UTF-8 byte encoding and strict or lossy decoding")
+        }
+        ("tyrus:encoding", "utf16") => Some(
+            "namespace: UTF-16 code units and explicit little-endian or big-endian byte conversion",
+        ),
+        ("tyrus:encoding", "EncodingError") => Some("{ code: string, message: string }"),
         ("tyrus:math", "PI") => Some("f64 — ratio of circumference to diameter"),
         ("tyrus:math", "E") => Some("f64 — base of natural logarithms"),
         ("tyrus:math", "LN2") => Some("f64 — natural logarithm of 2"),
@@ -799,7 +952,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:math", "LOG2E") => Some("f64 — base-2 logarithm of E"),
         ("tyrus:math", "LOG10E") => Some("f64 — base-10 logarithm of E"),
         ("tyrus:math", "SQRT2") => Some("f64 — square root of 2"),
-        ("tyrus:math", "EPSILON") => Some("f64 — smallest difference between 1 and the next representable f64"),
+        ("tyrus:math", "EPSILON") => {
+            Some("f64 — smallest difference between 1 and the next representable f64")
+        }
         ("tyrus:math", "TAU") => Some("f64 — two times PI (full circle in radians)"),
         ("tyrus:math", "PHI") => Some("f64 — the golden ratio, (1 + sqrt(5)) / 2"),
         ("tyrus:math", "abs") => Some("(x: f64) => f64"),
@@ -835,7 +990,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:math", "clampMax") => Some("(value: f64, max: f64) => f64"),
         ("tyrus:math", "lerp") => Some("(start: f64, end: f64, amount: f64) => f64"),
         ("tyrus:math", "inverseLerp") => Some("(start: f64, end: f64, value: f64) => f64"),
-        ("tyrus:math", "remap") => Some("(value: f64, inMin: f64, inMax: f64, outMin: f64, outMax: f64) => f64"),
+        ("tyrus:math", "remap") => {
+            Some("(value: f64, inMin: f64, inMax: f64, outMin: f64, outMax: f64) => f64")
+        }
         ("tyrus:math", "degToRad") => Some("(degrees: f64) => f64"),
         ("tyrus:math", "radToDeg") => Some("(radians: f64) => f64"),
         ("tyrus:math", "gcd") => Some("(a: u32, b: u32) => u32"),
@@ -889,83 +1046,187 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "bubbleSortInfo") => Some(
             "(values: i32[]) => BubbleSortInfo — sorted and original snapshots with deterministic Bubble Sort metrics",
         ),
-        ("tyrus:algorithm", "binarySearchInfo") => Some("(values: i32[], target: i32) => SearchInfo — binary search snapshot and metrics"),
-        ("tyrus:algorithm", "interpolationSearchInfo") => Some("(values: i32[], target: i32) => InterpolationSearchInfo — interpolation probes and estimates"),
-        ("tyrus:algorithm", "exponentialSearchInfo") => Some("(values: i32[], target: i32) => ExponentialSearchInfo — exponential range and binary search metrics"),
-        ("tyrus:algorithm", "quickselectInfo") => Some("(values: i32[], rank: usize) => SelectionInfo — quickselect snapshot and partition metrics"),
+        ("tyrus:algorithm", "binarySearchInfo") => {
+            Some("(values: i32[], target: i32) => SearchInfo — binary search snapshot and metrics")
+        }
+        ("tyrus:algorithm", "interpolationSearchInfo") => Some(
+            "(values: i32[], target: i32) => InterpolationSearchInfo — interpolation probes and estimates",
+        ),
+        ("tyrus:algorithm", "exponentialSearchInfo") => Some(
+            "(values: i32[], target: i32) => ExponentialSearchInfo — exponential range and binary search metrics",
+        ),
+        ("tyrus:algorithm", "quickselectInfo") => Some(
+            "(values: i32[], rank: usize) => SelectionInfo — quickselect snapshot and partition metrics",
+        ),
         ("tyrus:algorithm", "SearchInfo") => Some("interface SearchInfo"),
-        ("tyrus:algorithm", "InterpolationSearchInfo") => Some("interface InterpolationSearchInfo extends SearchInfo"),
-        ("tyrus:algorithm", "ExponentialSearchInfo") => Some("interface ExponentialSearchInfo extends SearchInfo"),
+        ("tyrus:algorithm", "InterpolationSearchInfo") => {
+            Some("interface InterpolationSearchInfo extends SearchInfo")
+        }
+        ("tyrus:algorithm", "ExponentialSearchInfo") => {
+            Some("interface ExponentialSearchInfo extends SearchInfo")
+        }
         ("tyrus:algorithm", "SelectionInfo") => Some("interface SelectionInfo"),
-        ("tyrus:algorithm", "bfsInfo") => Some("(adj: usize[][] | Graph, start: usize) => TraversalInfo — breadth-first traversal metrics"),
-        ("tyrus:algorithm", "dfsInfo") => Some("(adj: usize[][] | Graph, start: usize) => TraversalInfo — depth-first traversal metrics"),
-        ("tyrus:algorithm", "iddfsInfo") => Some("(adj: usize[][] | Graph, start: usize, maxDepth: usize) => IddfsInfo — iterative-deepening traversal metrics"),
+        ("tyrus:algorithm", "bfsInfo") => Some(
+            "(adj: usize[][] | Graph, start: usize) => TraversalInfo — breadth-first traversal metrics",
+        ),
+        ("tyrus:algorithm", "dfsInfo") => Some(
+            "(adj: usize[][] | Graph, start: usize) => TraversalInfo — depth-first traversal metrics",
+        ),
+        ("tyrus:algorithm", "iddfsInfo") => Some(
+            "(adj: usize[][] | Graph, start: usize, maxDepth: usize) => IddfsInfo — iterative-deepening traversal metrics",
+        ),
         ("tyrus:algorithm", "TraversalInfo") => Some("interface TraversalInfo"),
         ("tyrus:algorithm", "IddfsInfo") => Some("interface IddfsInfo extends TraversalInfo"),
-        ("tyrus:algorithm", "dijkstraInfo") => Some("(adj: [usize, i32][][] | Graph, start: usize, end: usize) => DijkstraInfo — Dijkstra shortest-path metrics"),
-        ("tyrus:algorithm", "aStarInfo") => Some("(adj: [usize, i32][][] | Graph, start: usize, end: usize, heuristic: i32[]) => AStarInfo — A* shortest-path metrics"),
-        ("tyrus:algorithm", "bellmanFordInfo") => Some("(adj: [usize, i32][][] | Graph, start: usize) => BellmanFordInfo — Bellman-Ford passes, relaxations and negative-cycle evidence"),
-        ("tyrus:algorithm", "spfaInfo") => Some("(adj: [usize, i32][][] | Graph, start: usize) => SpfaInfo — SPFA queue and shortest-path metrics"),
-        ("tyrus:algorithm", "johnsonInfo") => Some("(adj: [usize, i32][][] | Graph) => JohnsonInfo — Johnson all-pairs distances and execution metrics"),
-        ("tyrus:algorithm", "floydWarshallInfo") => Some("(matrix: i32?[][] | Graph) => FloydWarshallInfo — Floyd-Warshall all-pairs distances and update metrics"),
+        ("tyrus:algorithm", "dijkstraInfo") => Some(
+            "(adj: [usize, i32][][] | Graph, start: usize, end: usize) => DijkstraInfo — Dijkstra shortest-path metrics",
+        ),
+        ("tyrus:algorithm", "aStarInfo") => Some(
+            "(adj: [usize, i32][][] | Graph, start: usize, end: usize, heuristic: i32[]) => AStarInfo — A* shortest-path metrics",
+        ),
+        ("tyrus:algorithm", "bellmanFordInfo") => Some(
+            "(adj: [usize, i32][][] | Graph, start: usize) => BellmanFordInfo — Bellman-Ford passes, relaxations and negative-cycle evidence",
+        ),
+        ("tyrus:algorithm", "spfaInfo") => Some(
+            "(adj: [usize, i32][][] | Graph, start: usize) => SpfaInfo — SPFA queue and shortest-path metrics",
+        ),
+        ("tyrus:algorithm", "johnsonInfo") => Some(
+            "(adj: [usize, i32][][] | Graph) => JohnsonInfo — Johnson all-pairs distances and execution metrics",
+        ),
+        ("tyrus:algorithm", "floydWarshallInfo") => Some(
+            "(matrix: i32?[][] | Graph) => FloydWarshallInfo — Floyd-Warshall all-pairs distances and update metrics",
+        ),
         ("tyrus:algorithm", "ShortestPathInfo") => Some("interface ShortestPathInfo"),
-        ("tyrus:algorithm", "DijkstraInfo") => Some("interface DijkstraInfo extends ShortestPathInfo"),
+        ("tyrus:algorithm", "DijkstraInfo") => {
+            Some("interface DijkstraInfo extends ShortestPathInfo")
+        }
         ("tyrus:algorithm", "AStarInfo") => Some("interface AStarInfo extends ShortestPathInfo"),
-        ("tyrus:algorithm", "BellmanFordInfo") => Some("interface BellmanFordInfo extends ShortestPathInfo"),
+        ("tyrus:algorithm", "BellmanFordInfo") => {
+            Some("interface BellmanFordInfo extends ShortestPathInfo")
+        }
         ("tyrus:algorithm", "SpfaInfo") => Some("interface SpfaInfo extends ShortestPathInfo"),
         ("tyrus:algorithm", "JohnsonInfo") => Some("interface JohnsonInfo"),
         ("tyrus:algorithm", "FloydWarshallInfo") => Some("interface FloydWarshallInfo"),
-        ("tyrus:algorithm", "kruskalInfo") => Some("(edges: [usize, usize, i32][], vertexCount: usize) => KruskalInfo — Kruskal construction metrics"),
-        ("tyrus:algorithm", "primInfo") => Some("(adjacency: [usize, i32][][], origin: usize) => PrimInfo — Prim construction metrics"),
-        ("tyrus:algorithm", "boruvkaInfo") => Some("(edges: [usize, usize, i32][], vertexCount: usize) => BoruvkaInfo — Boruvka phase metrics"),
-        ("tyrus:algorithm", "steinerTreeInfo") => Some("(edges: [usize, usize, i32][], vertexCount: usize, terminals: usize[]) => SteinerTreeInfo — Steiner tree result and problem limits"),
+        ("tyrus:algorithm", "kruskalInfo") => Some(
+            "(edges: [usize, usize, i32][], vertexCount: usize) => KruskalInfo — Kruskal construction metrics",
+        ),
+        ("tyrus:algorithm", "primInfo") => Some(
+            "(adjacency: [usize, i32][][], origin: usize) => PrimInfo — Prim construction metrics",
+        ),
+        ("tyrus:algorithm", "boruvkaInfo") => Some(
+            "(edges: [usize, usize, i32][], vertexCount: usize) => BoruvkaInfo — Boruvka phase metrics",
+        ),
+        ("tyrus:algorithm", "steinerTreeInfo") => Some(
+            "(edges: [usize, usize, i32][], vertexCount: usize, terminals: usize[]) => SteinerTreeInfo — Steiner tree result and problem limits",
+        ),
         ("tyrus:algorithm", "SpanningTreeInfo") => Some("interface SpanningTreeInfo"),
-        ("tyrus:algorithm", "KruskalInfo") => Some("interface KruskalInfo extends SpanningTreeInfo"),
-        ("tyrus:algorithm", "edmondsKarpInfo") => Some("(capacity: i32[][], source: usize, sink: usize) => EdmondsKarpInfo — maximum-flow snapshot and BFS metrics"),
-        ("tyrus:algorithm", "dinicInfo") => Some("(capacity: i32[][], source: usize, sink: usize) => DinicInfo — maximum-flow snapshot and level-graph metrics"),
-        ("tyrus:algorithm", "pushRelabelInfo") => Some("(capacity: i32[][], source: usize, sink: usize) => PushRelabelInfo — maximum-flow snapshot and discharge metrics"),
-        ("tyrus:algorithm", "minCutInfo") => Some("(capacity: i32[][], source: usize, sink: usize) => MinCutInfo — cut partitions and flow snapshot"),
-        ("tyrus:algorithm", "minCostMaxFlowInfo") => Some("(edges: [usize, usize, i32, i32][], vertices: usize, source: usize, sink: usize) => MinCostMaxFlowInfo — flow and cost metrics"),
+        ("tyrus:algorithm", "KruskalInfo") => {
+            Some("interface KruskalInfo extends SpanningTreeInfo")
+        }
+        ("tyrus:algorithm", "edmondsKarpInfo") => Some(
+            "(capacity: i32[][], source: usize, sink: usize) => EdmondsKarpInfo — maximum-flow snapshot and BFS metrics",
+        ),
+        ("tyrus:algorithm", "dinicInfo") => Some(
+            "(capacity: i32[][], source: usize, sink: usize) => DinicInfo — maximum-flow snapshot and level-graph metrics",
+        ),
+        ("tyrus:algorithm", "pushRelabelInfo") => Some(
+            "(capacity: i32[][], source: usize, sink: usize) => PushRelabelInfo — maximum-flow snapshot and discharge metrics",
+        ),
+        ("tyrus:algorithm", "minCutInfo") => Some(
+            "(capacity: i32[][], source: usize, sink: usize) => MinCutInfo — cut partitions and flow snapshot",
+        ),
+        ("tyrus:algorithm", "minCostMaxFlowInfo") => Some(
+            "(edges: [usize, usize, i32, i32][], vertices: usize, source: usize, sink: usize) => MinCostMaxFlowInfo — flow and cost metrics",
+        ),
         ("tyrus:algorithm", "FlowInfo") => Some("interface FlowInfo"),
-        ("tyrus:algorithm", "EdmondsKarpInfo") => Some("interface EdmondsKarpInfo extends FlowInfo"),
+        ("tyrus:algorithm", "EdmondsKarpInfo") => {
+            Some("interface EdmondsKarpInfo extends FlowInfo")
+        }
         ("tyrus:algorithm", "DinicInfo") => Some("interface DinicInfo extends FlowInfo"),
-        ("tyrus:algorithm", "PushRelabelInfo") => Some("interface PushRelabelInfo extends FlowInfo"),
+        ("tyrus:algorithm", "PushRelabelInfo") => {
+            Some("interface PushRelabelInfo extends FlowInfo")
+        }
         ("tyrus:algorithm", "MinCutInfo") => Some("interface MinCutInfo"),
         ("tyrus:algorithm", "MinCostMaxFlowInfo") => Some("interface MinCostMaxFlowInfo"),
-        ("tyrus:algorithm", "fleuryEulerianInfo") => Some("(adj: usize[][] | Graph) => FleuryEulerianInfo — Eulerian path and bridge-choice metrics"),
-        ("tyrus:algorithm", "hierholzerEulerianInfo") => Some("(adj: usize[][] | Graph) => HierholzerEulerianInfo — Eulerian path and stack metrics"),
+        ("tyrus:algorithm", "fleuryEulerianInfo") => Some(
+            "(adj: usize[][] | Graph) => FleuryEulerianInfo — Eulerian path and bridge-choice metrics",
+        ),
+        ("tyrus:algorithm", "hierholzerEulerianInfo") => Some(
+            "(adj: usize[][] | Graph) => HierholzerEulerianInfo — Eulerian path and stack metrics",
+        ),
         ("tyrus:algorithm", "EulerianInfo") => Some("interface EulerianInfo"),
-        ("tyrus:algorithm", "FleuryEulerianInfo") => Some("interface FleuryEulerianInfo extends EulerianInfo"),
-        ("tyrus:algorithm", "HierholzerEulerianInfo") => Some("interface HierholzerEulerianInfo extends EulerianInfo"),
+        ("tyrus:algorithm", "FleuryEulerianInfo") => {
+            Some("interface FleuryEulerianInfo extends EulerianInfo")
+        }
+        ("tyrus:algorithm", "HierholzerEulerianInfo") => {
+            Some("interface HierholzerEulerianInfo extends EulerianInfo")
+        }
         ("tyrus:algorithm", "PrimInfo") => Some("interface PrimInfo extends SpanningTreeInfo"),
-        ("tyrus:algorithm", "BoruvkaInfo") => Some("interface BoruvkaInfo extends SpanningTreeInfo"),
+        ("tyrus:algorithm", "BoruvkaInfo") => {
+            Some("interface BoruvkaInfo extends SpanningTreeInfo")
+        }
         ("tyrus:algorithm", "SteinerTreeInfo") => Some("interface SteinerTreeInfo"),
         ("tyrus:algorithm", "SortInfo") => Some("interface SortInfo"),
         ("tyrus:algorithm", "BubbleSortInfo") => Some("interface BubbleSortInfo extends SortInfo"),
-        ("tyrus:algorithm", "findBridgesInfo") => Some("(adj: usize[][] | Graph) => FindBridgesInfo — bridge result and low-link metrics"),
-        ("tyrus:algorithm", "findCutVerticesInfo") => Some("(adj: usize[][] | Graph) => FindCutVerticesInfo — articulation result and low-link metrics"),
-        ("tyrus:algorithm", "biconnectedComponentsInfo") => Some("(adj: usize[][] | Graph) => BiconnectedComponentsInfo — component result and low-link metrics"),
+        ("tyrus:algorithm", "findBridgesInfo") => {
+            Some("(adj: usize[][] | Graph) => FindBridgesInfo — bridge result and low-link metrics")
+        }
+        ("tyrus:algorithm", "findCutVerticesInfo") => Some(
+            "(adj: usize[][] | Graph) => FindCutVerticesInfo — articulation result and low-link metrics",
+        ),
+        ("tyrus:algorithm", "biconnectedComponentsInfo") => Some(
+            "(adj: usize[][] | Graph) => BiconnectedComponentsInfo — component result and low-link metrics",
+        ),
         ("tyrus:algorithm", "ConnectivityInfo") => Some("interface ConnectivityInfo"),
-        ("tyrus:algorithm", "FindBridgesInfo") => Some("interface FindBridgesInfo extends ConnectivityInfo"),
-        ("tyrus:algorithm", "FindCutVerticesInfo") => Some("interface FindCutVerticesInfo extends ConnectivityInfo"),
-        ("tyrus:algorithm", "BiconnectedComponentsInfo") => Some("interface BiconnectedComponentsInfo extends ConnectivityInfo"),
-        ("tyrus:algorithm", "edmondsBlossomInfo") => Some("(adj: usize[][] | Graph) => EdmondsBlossomInfo — matching and augmenting-path metrics"),
-        ("tyrus:algorithm", "hungarianInfo") => Some("(costMatrix: i32[][]) => HungarianInfo — assignment and matrix metrics"),
+        ("tyrus:algorithm", "FindBridgesInfo") => {
+            Some("interface FindBridgesInfo extends ConnectivityInfo")
+        }
+        ("tyrus:algorithm", "FindCutVerticesInfo") => {
+            Some("interface FindCutVerticesInfo extends ConnectivityInfo")
+        }
+        ("tyrus:algorithm", "BiconnectedComponentsInfo") => {
+            Some("interface BiconnectedComponentsInfo extends ConnectivityInfo")
+        }
+        ("tyrus:algorithm", "edmondsBlossomInfo") => Some(
+            "(adj: usize[][] | Graph) => EdmondsBlossomInfo — matching and augmenting-path metrics",
+        ),
+        ("tyrus:algorithm", "hungarianInfo") => {
+            Some("(costMatrix: i32[][]) => HungarianInfo — assignment and matrix metrics")
+        }
         ("tyrus:algorithm", "MatchingInfo") => Some("interface MatchingInfo"),
-        ("tyrus:algorithm", "EdmondsBlossomInfo") => Some("interface EdmondsBlossomInfo extends MatchingInfo"),
+        ("tyrus:algorithm", "EdmondsBlossomInfo") => {
+            Some("interface EdmondsBlossomInfo extends MatchingInfo")
+        }
         ("tyrus:algorithm", "HungarianInfo") => Some("interface HungarianInfo"),
-        ("tyrus:algorithm", "kmpSearchInfo") => Some("(text: string, pattern: string) => KmpSearchInfo — prefix-function search metrics"),
+        ("tyrus:algorithm", "kmpSearchInfo") => Some(
+            "(text: string, pattern: string) => KmpSearchInfo — prefix-function search metrics",
+        ),
         ("tyrus:algorithm", "StringSearchInfo") => Some("interface StringSearchInfo"),
-        ("tyrus:algorithm", "KmpSearchInfo") => Some("interface KmpSearchInfo extends StringSearchInfo"),
-        ("tyrus:algorithm", "zAlgorithmInfo") => Some("(input: string) => ZAlgorithmInfo — Z-table construction metrics"),
+        ("tyrus:algorithm", "KmpSearchInfo") => {
+            Some("interface KmpSearchInfo extends StringSearchInfo")
+        }
+        ("tyrus:algorithm", "zAlgorithmInfo") => {
+            Some("(input: string) => ZAlgorithmInfo — Z-table construction metrics")
+        }
         ("tyrus:algorithm", "ZAlgorithmInfo") => Some("interface ZAlgorithmInfo"),
-        ("tyrus:algorithm", "rabinKarpInfo") => Some("(text: string, pattern: string) => RabinKarpInfo — rolling-hash search metrics"),
-        ("tyrus:algorithm", "RabinKarpInfo") => Some("interface RabinKarpInfo extends StringSearchInfo"),
-        ("tyrus:algorithm", "boyerMooreInfo") => Some("(text: string, pattern: string) => BoyerMooreInfo — bad-character search metrics"),
-        ("tyrus:algorithm", "BoyerMooreInfo") => Some("interface BoyerMooreInfo extends StringSearchInfo"),
-        ("tyrus:algorithm", "ahoCorasickInfo") => Some("(text: string, patterns: string[]) => AhoCorasickInfo — multi-pattern automaton metrics"),
+        ("tyrus:algorithm", "rabinKarpInfo") => {
+            Some("(text: string, pattern: string) => RabinKarpInfo — rolling-hash search metrics")
+        }
+        ("tyrus:algorithm", "RabinKarpInfo") => {
+            Some("interface RabinKarpInfo extends StringSearchInfo")
+        }
+        ("tyrus:algorithm", "boyerMooreInfo") => {
+            Some("(text: string, pattern: string) => BoyerMooreInfo — bad-character search metrics")
+        }
+        ("tyrus:algorithm", "BoyerMooreInfo") => {
+            Some("interface BoyerMooreInfo extends StringSearchInfo")
+        }
+        ("tyrus:algorithm", "ahoCorasickInfo") => Some(
+            "(text: string, patterns: string[]) => AhoCorasickInfo — multi-pattern automaton metrics",
+        ),
         ("tyrus:algorithm", "AhoCorasickInfo") => Some("interface AhoCorasickInfo"),
-        ("tyrus:algorithm", "levenshteinInfo") => Some("(left: string, right: string) => EditDistanceInfo — edit-distance metrics"),
+        ("tyrus:algorithm", "levenshteinInfo") => {
+            Some("(left: string, right: string) => EditDistanceInfo — edit-distance metrics")
+        }
         ("tyrus:algorithm", "EditDistanceInfo") => Some("interface EditDistanceInfo"),
         _ => None,
     }
@@ -1050,9 +1311,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:os", "SystemCapability") => &[][..],
         ("tyrus:os", "hasCapability") => &["cap"][..],
         ("tyrus:crypto", "timingSafeEqual") => &["a", "b"][..],
-        ("tyrus:crypto", "encodeUtf8") => &["s"][..],
-        ("tyrus:crypto", "decodeUtf8") => &["bytes"][..],
         ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => &[][..],
+        ("tyrus:encoding", "utf8" | "utf16" | "EncodingError") => &[][..],
         (
             "tyrus:math",
             "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU" | "PHI",
@@ -1261,14 +1521,14 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             "const canClip: boolean = {local}(SystemCapability.Clipboard);"
         )),
         ("tyrus:crypto", "timingSafeEqual") => Some(format!("const equal: boolean = {local}(a, b);")),
-        ("tyrus:crypto", "encodeUtf8") => Some(format!("const bytes: u8[] = {local}(\"hello\");")),
-        ("tyrus:crypto", "decodeUtf8") => Some(format!("const text: string = {local}(bytes);")),
         ("tyrus:crypto", "digest") => Some(format!("const hash: u8[] = {local}.sha256(\"data\");")),
         ("tyrus:crypto", "hmac") => Some(format!("const mac: u8[] = {local}.sha256(\"data\", \"key\");")),
         ("tyrus:crypto", "cipher") => Some(format!("const enc: u8[] = {local}.aes.encrypt(\"text\", key);")),
         ("tyrus:crypto", "rand") => Some(format!("const id: string = {local}.uuidv7();")),
         ("tyrus:crypto", "argon2") => Some(format!("const hash: string = await {local}.hash(\"password\");\nconst migrate: boolean = {local}.needsRehash(hash);")),
         ("tyrus:crypto", "jwt") => Some(format!("const token: string = {local}.sign(payload, \"0123456789abcdef0123456789abcdef\");")),
+        ("tyrus:encoding", "utf8") => Some(format!("const bytes: u8[] = {local}.encode(\"hello\");")),
+        ("tyrus:encoding", "utf16") => Some(format!("const units: u16[] = {local}.encode(\"hello\");")),
         ("tyrus:cli", "select") => Some(format!(
             "const target: string = {local}({{ message: \"Target?\", choices: [\"script\", \"cli\"] }});"
         )),
@@ -1363,7 +1623,7 @@ pub(super) fn native_static_member_names(
     module: &str,
     name: &str,
 ) -> Option<Vec<(String, String)>> {
-    if module == "tyrus:crypto" {
+    if module == "tyrus:crypto" || module == "tyrus:encoding" {
         let (_, fields, _) = tyrus_core::module_loader::native_export_info(module, name)?;
         return Some(
             fields?
@@ -1411,37 +1671,79 @@ pub(super) fn native_static_member_names(
     }
 }
 
-pub(super) fn native_crypto_member_documentation(
+pub(super) fn native_namespace_member_documentation(
+    module: &str,
     namespace: &str,
     member: &str,
 ) -> Option<&'static str> {
-    match (namespace, member) {
-        ("digest", "md5") => Some("Legacy compatibility only. MD5 is cryptographically broken and must not be used for signatures, password hashing, integrity, or security decisions."),
-        ("digest", "create") => Some("Creates an incremental digest handle. The handle is dropped automatically at lexical scope exit; call `dispose()` only for deterministic early release."),
-        ("hmac", _) => Some("Use an independently generated secret key with sufficient entropy. HMAC authenticates data; a plain digest does not."),
-        ("cipher", _) => Some("AES-256-GCM requires a 32-byte key and authenticates the versioned envelope plus optional AAD before exposing plaintext. Rotate keys and never reuse externally managed nonces."),
-        ("argon2", "hash" | "verify") => Some("Argon2id runs on a bounded blocking pool with explicit password, pepper, PHC, parameter, memory, and concurrency limits. A peppered hash carries a non-secret marker, so verify rejects a missing `secret` instead of silently returning false. Pepper material must be stored separately from password hashes."),
-        ("argon2", "needsRehash") => Some("Call only after successful password verification. This inexpensive check compares the stored PHC profile with the current Argon2id profile."),
-        ("jwt", "decodeUnverified") => Some("Danger: this generic method validates the requested claims layout but does not authenticate the token. Its attacker-controlled claims must never be used for authorization or trusted decisions."),
-        ("jwt", "sign" | "verify") => Some("Claims use typed objects; verification requires an explicit type argument and rejects missing, mismatched, or out-of-range fields. Algorithms are allowlisted and must match the key family. HMAC secrets require at least 32 bytes; asymmetric signing uses a private PEM key, while verification accepts public PEM or JWK JSON."),
-        ("jwt", "fetchJwks") => Some("Fetches a bounded JWKS document over HTTPS with validated public DNS addresses, no proxy or redirects, pinned resolution, timeouts, a size/key limit, bounded caching, and single-flight request coalescing."),
-        ("jwt", "verifyWithJwks") => Some("Selects exactly one verification key by `kid`, rejects duplicate identifiers and incompatible key metadata, enforces the configured algorithm allowlist, and validates the explicitly typed claims object."),
-        ("rand", "randomBytes") => Some("Returns operating-system-backed cryptographic random bytes and rejects requests above the configured resource limit."),
+    match (module, namespace, member) {
+        ("tyrus:encoding", "utf8", "encode") => {
+            Some("Encodes the string as its UTF-8 byte sequence.")
+        }
+        ("tyrus:encoding", "utf8", "decode") => Some(
+            "Decodes valid UTF-8 bytes. Invalid byte sequences throw `EncodingError`; use `decodeLossy` to replace invalid sequences.",
+        ),
+        ("tyrus:encoding", "utf8", "decodeLossy") => Some(
+            "Decodes UTF-8 bytes and replaces every invalid sequence with the Unicode replacement character.",
+        ),
+        ("tyrus:encoding", "utf16", "encode") => Some("Encodes the string as UTF-16 code units."),
+        ("tyrus:encoding", "utf16", "encodeLE" | "encodeBE") => {
+            Some("Encodes the string as UTF-16 bytes in the explicitly selected byte order.")
+        }
+        ("tyrus:encoding", "utf16", "decode" | "decodeLE" | "decodeBE") => Some(
+            "Decodes valid UTF-16 input. Invalid surrogate sequences or odd byte lengths throw `EncodingError`; use the matching lossy method to replace invalid sequences.",
+        ),
+        ("tyrus:encoding", "utf16", "decodeLossy" | "decodeLELossy" | "decodeBELossy") => Some(
+            "Decodes UTF-16 input and replaces invalid surrogate sequences with the Unicode replacement character.",
+        ),
+        ("tyrus:crypto", "digest", "md5") => Some(
+            "Legacy compatibility only. MD5 is cryptographically broken and must not be used for signatures, password hashing, integrity, or security decisions.",
+        ),
+        ("tyrus:crypto", "digest", "create") => Some(
+            "Creates an incremental digest handle. The handle is dropped automatically at lexical scope exit; call `dispose()` only for deterministic early release.",
+        ),
+        ("tyrus:crypto", "hmac", _) => Some(
+            "Use an independently generated secret key with sufficient entropy. HMAC authenticates data; a plain digest does not.",
+        ),
+        ("tyrus:crypto", "cipher", _) => Some(
+            "AES-256-GCM requires a 32-byte key and authenticates the versioned envelope plus optional AAD before exposing plaintext. Rotate keys and never reuse externally managed nonces.",
+        ),
+        ("tyrus:crypto", "argon2", "hash" | "verify") => Some(
+            "Argon2id runs on a bounded blocking pool with explicit password, pepper, PHC, parameter, memory, and concurrency limits. A peppered hash carries a non-secret marker, so verify rejects a missing `secret` instead of silently returning false. Pepper material must be stored separately from password hashes.",
+        ),
+        ("tyrus:crypto", "argon2", "needsRehash") => Some(
+            "Call only after successful password verification. This inexpensive check compares the stored PHC profile with the current Argon2id profile.",
+        ),
+        ("tyrus:crypto", "jwt", "decodeUnverified") => Some(
+            "Danger: this generic method validates the requested claims layout but does not authenticate the token. Its attacker-controlled claims must never be used for authorization or trusted decisions.",
+        ),
+        ("tyrus:crypto", "jwt", "sign" | "verify") => Some(
+            "Claims use typed objects; verification requires an explicit type argument and rejects missing, mismatched, or out-of-range fields. Algorithms are allowlisted and must match the key family. HMAC secrets require at least 32 bytes; asymmetric signing uses a private PEM key, while verification accepts public PEM or JWK JSON.",
+        ),
+        ("tyrus:crypto", "jwt", "fetchJwks") => Some(
+            "Fetches a bounded JWKS document over HTTPS with validated public DNS addresses, no proxy or redirects, pinned resolution, timeouts, a size/key limit, bounded caching, and single-flight request coalescing.",
+        ),
+        ("tyrus:crypto", "jwt", "verifyWithJwks") => Some(
+            "Selects exactly one verification key by `kid`, rejects duplicate identifiers and incompatible key metadata, enforces the configured algorithm allowlist, and validates the explicitly typed claims object.",
+        ),
+        ("tyrus:crypto", "rand", "randomBytes") => Some(
+            "Returns operating-system-backed cryptographic random bytes and rejects requests above the configured resource limit.",
+        ),
         _ => None,
     }
 }
 
-pub(super) fn native_crypto_member_hover_at(
+pub(super) fn native_namespace_member_hover_at(
     source: &str,
     offset: usize,
 ) -> Option<(std::ops::Range<usize>, String)> {
     let tokens = tyrus_core::lexer::lex_spanned(source).ok()?;
     for import in scan_imports(source) {
-        if import.source != "tyrus:crypto" {
+        if import.source != "tyrus:crypto" && import.source != "tyrus:encoding" {
             continue;
         }
         for (imported, local) in import.specifiers {
-            let prefixes = if imported == "cipher" {
+            let prefixes = if import.source == "tyrus:crypto" && imported == "cipher" {
                 vec![(format!("{local}.aes."), "cipher")]
             } else {
                 vec![(format!("{local}."), imported.as_str())]
@@ -1465,14 +1767,15 @@ pub(super) fn native_crypto_member_hover_at(
                         continue;
                     }
                     let member = &source[range.clone()];
-                    let documentation = native_crypto_member_documentation(namespace, member)?;
-                    let detail = if namespace == "cipher" {
+                    let documentation =
+                        native_namespace_member_documentation(&import.source, namespace, member)?;
+                    let detail = if import.source == "tyrus:crypto" && namespace == "cipher" {
                         tyrus_core::crypto::cipher_aes_namespace_fields()
                             .into_iter()
                             .find(|field| field.name == member)
                             .map(|field| field.ty.to_string())
                     } else {
-                        native_static_member_names("tyrus:crypto", namespace).and_then(|members| {
+                        native_static_member_names(&import.source, namespace).and_then(|members| {
                             members
                                 .into_iter()
                                 .find(|(name, _)| name == member)
@@ -1674,14 +1977,15 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:tasks", "sleep"),
         ("tyrus:tasks", "spawn"),
         ("tyrus:crypto", "timingSafeEqual"),
-        ("tyrus:crypto", "encodeUtf8"),
-        ("tyrus:crypto", "decodeUtf8"),
         ("tyrus:crypto", "digest"),
         ("tyrus:crypto", "hmac"),
         ("tyrus:crypto", "cipher"),
         ("tyrus:crypto", "rand"),
         ("tyrus:crypto", "argon2"),
         ("tyrus:crypto", "jwt"),
+        ("tyrus:encoding", "utf8"),
+        ("tyrus:encoding", "utf16"),
+        ("tyrus:encoding", "EncodingError"),
         ("tyrus:math", "PI"),
         ("tyrus:math", "E"),
         ("tyrus:math", "LN2"),
@@ -1919,6 +2223,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias
             }
+            ("tyrus:encoding", "utf8" | "utf16") => SymbolKind::TypeAlias,
+            ("tyrus:encoding", "EncodingError") => SymbolKind::Interface,
             (
                 "tyrus:math",
                 "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU",

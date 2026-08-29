@@ -39,6 +39,19 @@ static CONFIGURED_WORKER_THREADS: AtomicUsize = AtomicUsize::new(0);
 /// program abandoned by finishing `main` while it was still pending.
 static LIVE_TASKS: AtomicUsize = AtomicUsize::new(0);
 
+/// Poll futures still executing their post-poll bookkeeping. `main` settles
+/// from inside its final poll, before that bookkeeping releases the poll's
+/// task reference, so process shutdown must also wait for this tail.
+static ACTIVE_POLLS: AtomicUsize = AtomicUsize::new(0);
+
+struct ActivePoll;
+
+impl Drop for ActivePoll {
+    fn drop(&mut self) {
+        ACTIVE_POLLS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Configure how many worker threads the asynchronous runtime may use.
 ///
 /// Emitted at the start of `main` from the project's `runtime.workerThreads`.
@@ -126,9 +139,6 @@ pub extern "C" fn tyrus_runtime_pending_tasks() -> u64 {
 /// that silently never ran because its `join` was forgotten.
 #[no_mangle]
 pub extern "C" fn tyrus_runtime_shutdown() {
-    if !reports_pending_tasks() {
-        return;
-    }
     // `block_on` returns the moment `main`'s Promise settles, which happens
     // inside the poll that is about to mark its own task complete. Without a
     // short grace period that harmless tail would be reported as abandoned
@@ -139,11 +149,19 @@ pub extern "C" fn tyrus_runtime_shutdown() {
         std::thread::yield_now();
         pending = LIVE_TASKS.load(Ordering::Acquire);
     }
-    if pending > 0 {
+    if pending > 0 && reports_pending_tasks() {
         let plural = if pending == 1 { "task" } else { "tasks" };
         eprintln!(
             "tyrus runtime: {pending} asynchronous {plural} still pending when `main` finished; cancelled without completing"
         );
+    }
+
+    // `main` settles from inside its final poll. Wait only for that poll's
+    // post-processing, not for unrelated tasks: cancellation must keep
+    // process exit prompt even when an abandoned operation would block.
+    let poll_deadline = std::time::Instant::now() + std::time::Duration::from_millis(50);
+    while ACTIVE_POLLS.load(Ordering::Acquire) > 0 && std::time::Instant::now() < poll_deadline {
+        std::thread::yield_now();
     }
 }
 
@@ -217,8 +235,10 @@ unsafe fn task_ref<'a>(task: *const TyrusAsyncTask) -> &'a TyrusAsyncTask {
 
 fn enqueue(task: *mut TyrusAsyncTask) {
     unsafe { Arc::increment_strong_count(task) };
+    ACTIVE_POLLS.fetch_add(1, Ordering::AcqRel);
     let address = task as usize;
     executor().spawn(async move {
+        let _active = ActivePoll;
         let task_ptr = address as *mut TyrusAsyncTask;
         let task = unsafe { task_ref(task_ptr) };
         task.state.store(TASK_POLLING, Ordering::Release);

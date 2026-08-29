@@ -123,8 +123,8 @@ pub fn aes_round_trip(data: &[u8], aad: &[u8]) -> Vec<u8> {
 
 pub fn aes_encrypt_one_shot(data: &[u8], aad: &[u8]) -> Vec<u8> {
     use aes_gcm::{
-        aead::{Aead, Payload},
         Aes256Gcm, KeyInit, Nonce,
+        aead::{Aead, Payload},
     };
     let cipher = Aes256Gcm::new_from_slice(&[0x5a; 32]).unwrap();
     cipher
@@ -133,7 +133,7 @@ pub fn aes_encrypt_one_shot(data: &[u8], aad: &[u8]) -> Vec<u8> {
 }
 
 pub fn aes_encrypt_in_place(data: &mut Vec<u8>, aad: &[u8]) {
-    use aes_gcm::{aead::AeadInOut, Aes256Gcm, KeyInit, Nonce};
+    use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::AeadInOut};
     let cipher = Aes256Gcm::new_from_slice(&[0x5a; 32]).unwrap();
     cipher
         .encrypt_in_place(&Nonce::from([0x42; 12]), aad, data)

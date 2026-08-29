@@ -4,8 +4,8 @@ use crate::span::Span;
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    expr_display, resolve_enum, Expr, Field, FloatLiteral, Item, Param, Program, ResolvedEnum,
-    Stmt, Type, ValidatorDecorator,
+    Expr, Field, FloatLiteral, Item, Param, Program, ResolvedEnum, Stmt, Type, ValidatorDecorator,
+    expr_display, resolve_enum,
 };
 
 pub fn resolve_membership_decorator_constants(
@@ -931,7 +931,9 @@ fn find_spec(name: &str) -> Option<&'static ValidatorSpec> {
 fn validator_description(name: &str) -> &'static str {
     match name {
         "cep" => "Validates a Brazilian postal code string.",
-        "cnpj" => "Validates a Brazilian CNPJ string, including alphanumeric CNPJ values with numeric check digits.",
+        "cnpj" => {
+            "Validates a Brazilian CNPJ string, including alphanumeric CNPJ values with numeric check digits."
+        }
         "cpf" => "Validates a Brazilian CPF string with check digits.",
         "e164" => "Validates an international E.164 phone number string.",
         "email" => "Validates a practical ASCII e-mail address string.",
@@ -964,8 +966,12 @@ fn validator_description(name: &str) -> &'static str {
         "notEqual" => "Requires a value to be different from the given primitive literal.",
         "notIn" => "Requires a value not to be included in a literal array.",
         "notNull" => "Requires an optional value to be non-null.",
-        "optional" => "Marks a nullable `T?` value as explicitly optional; absence is allowed at external boundaries (counterpart of `@required`).",
-        "port" => "Requires a numeric value to be a registered port between 1024 and 49151 (above the privileged range, below the ephemeral range).",
+        "optional" => {
+            "Marks a nullable `T?` value as explicitly optional; absence is allowed at external boundaries (counterpart of `@required`)."
+        }
+        "port" => {
+            "Requires a numeric value to be a registered port between 1024 and 49151 (above the privileged range, below the ephemeral range)."
+        }
         "positive" => "Requires a numeric value to be greater than zero.",
         "powerOfTwo" => "Requires a numeric value to be a power of two.",
         "range" => "Requires a numeric value to be inside the inclusive range.",
@@ -973,7 +979,9 @@ fn validator_description(name: &str) -> &'static str {
         "required" => "Requires a value to be present at an external boundary.",
         "safeInteger" => "Requires a numeric value to fit in the safe integer range.",
         "startsWith" => "Requires a string to start with the given prefix.",
-        "statusCode" => "Requires a numeric value to be a valid HTTP status code between 100 and 599.",
+        "statusCode" => {
+            "Requires a numeric value to be a valid HTTP status code between 100 and 599."
+        }
         "unique" => "Requires an array to contain unique items.",
         "url" => "Validates a URL string.",
         "uuid" => "Validates a UUID string.",
@@ -1236,11 +1244,7 @@ fn validate_repeated_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorD
             } else {
                 current.1 > best.1
             };
-            if stricter {
-                current
-            } else {
-                best
-            }
+            if stricter { current } else { best }
         });
         let Some((binding_occurrence, _, _)) = binding else {
             continue;

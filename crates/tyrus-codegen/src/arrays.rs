@@ -2464,7 +2464,7 @@ impl<'ctx> Codegen<'ctx> {
             _ => {
                 return Err(format!(
                     "error: array average is not supported for `{element}`"
-                ))
+                ));
             }
         };
         let current = self

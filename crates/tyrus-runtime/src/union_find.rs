@@ -5,8 +5,8 @@
 //! All pointers must be non-null and point to valid `TyrusUnionFind` allocations.
 //! Element indices must be within `[0, size)`.
 
-use crate::tyrus_panic;
 use crate::TyrusArray;
+use crate::tyrus_panic;
 use std::ptr;
 
 extern "C" {

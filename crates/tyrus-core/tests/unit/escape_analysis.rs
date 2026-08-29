@@ -362,24 +362,27 @@ function main(): void {
 /// so a pointer into the frame would dangle.
 #[test]
 fn a_returned_closure_is_not_confined() {
-    assert!(confined_names(
-        r#"
+    assert!(
+        confined_names(
+            r#"
 function make(): () => i32 {
     let n = 5;
     const f = (): i32 => n;
     return f;
 }
 "#,
-    )
-    .is_empty());
+        )
+        .is_empty()
+    );
 }
 
 /// Passing it as an argument gives the closure value away, and the callee may
 /// keep it.
 #[test]
 fn a_closure_passed_as_an_argument_is_not_confined() {
-    assert!(confined_names(
-        r#"
+    assert!(
+        confined_names(
+            r#"
 function run(f: () => i32): i32 {
     return f();
 }
@@ -389,16 +392,18 @@ function main(): void {
     console.log(run(f));
 }
 "#,
-    )
-    .is_empty());
+        )
+        .is_empty()
+    );
 }
 
 /// Aliasing it to a second name means the alias can outlive this one, so the
 /// original no longer answers for where the value goes.
 #[test]
 fn an_aliased_closure_is_not_confined() {
-    assert!(confined_names(
-        r#"
+    assert!(
+        confined_names(
+            r#"
 function main(): void {
     let n = 1;
     const f = (): i32 => n;
@@ -406,24 +411,27 @@ function main(): void {
     console.log(g());
 }
 "#,
-    )
-    .is_empty());
+        )
+        .is_empty()
+    );
 }
 
 /// An `async` arrow builds an owned environment of its own that survives every
 /// suspension — a different mechanism, left alone here.
 #[test]
 fn an_async_closure_is_never_confined() {
-    assert!(confined_names(
-        r#"
+    assert!(
+        confined_names(
+            r#"
 async function main(): Promise<void> {
     let n = 1;
     const f = async (): Promise<i32> => n;
     console.log(await f());
 }
 "#,
-    )
-    .is_empty());
+        )
+        .is_empty()
+    );
 }
 
 /// A closure captured by another closure can be run from wherever that one
@@ -608,8 +616,9 @@ const main = (): void => {
 /// memory is not a leak but a fault.
 #[test]
 fn a_global_moved_into_a_binding_is_not_constant() {
-    assert!(constant_global_names(
-        r#"
+    assert!(
+        constant_global_names(
+            r#"
 const PRIMES: i32[] = [2, 3, 5];
 const main = (): void => {
     let xs: i32[] = PRIMES;
@@ -617,8 +626,9 @@ const main = (): void => {
     console.log(xs.length);
 };
 "#
-    )
-    .is_empty());
+        )
+        .is_empty()
+    );
 }
 
 /// The mention that disqualifies does not have to be in the same item as the
@@ -627,8 +637,9 @@ const main = (): void => {
 /// in the wrong body and answer "never leaves" by not looking.
 #[test]
 fn a_global_moved_inside_another_function_is_not_constant() {
-    assert!(constant_global_names(
-        r#"
+    assert!(
+        constant_global_names(
+            r#"
 const PRIMES: i32[] = [2, 3, 5];
 function steal(): usize {
     let xs: i32[] = PRIMES;
@@ -639,39 +650,44 @@ const main = (): void => {
     console.log(steal());
 };
 "#
-    )
-    .is_empty());
+        )
+        .is_empty()
+    );
 }
 
 /// A `let` global can be reassigned and grown, so its buffer is an allocation
 /// however constant its initializer looks.
 #[test]
 fn a_mutable_global_is_never_constant() {
-    assert!(constant_global_names(
-        r#"
+    assert!(
+        constant_global_names(
+            r#"
 let PRIMES: i32[] = [2, 3, 5];
 const main = (): void => {
     PRIMES.push(9);
     console.log(PRIMES.length);
 };
 "#
-    )
-    .is_empty());
+        )
+        .is_empty()
+    );
 }
 
 /// An element that has to be computed is not known when the binary is written,
 /// whatever the declaration says.
 #[test]
 fn a_global_of_computed_elements_is_not_constant() {
-    assert!(constant_global_names(
-        r#"
+    assert!(
+        constant_global_names(
+            r#"
 const NAMES: string[] = ["a".toUpperCase(), "b"];
 const main = (): void => {
     console.log(NAMES[0]);
 };
 "#
-    )
-    .is_empty());
+        )
+        .is_empty()
+    );
 }
 
 /// A readonly global table is the best candidate there is for read-only memory,

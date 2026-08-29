@@ -355,8 +355,22 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     let nested_owned = self.has_nested_owned_native_results(val, &ty);
                     if self.async_frame_owns_value(name) {
-                        self.emit_async_clone_value_into(alloca, val, &ty)?;
-                        self.emit_async_cleanup_source_expression(val, &ty, value)?;
+                        // A freshly allocated optional already has one sole
+                        // owner. Move that box into the frame instead of
+                        // cloning it and abandoning the source allocation.
+                        // This is especially important for the unique guards
+                        // returned by tryLock/tryRead/tryWrite: cloning the
+                        // pointer inside their optional would also invent a
+                        // second owner for the same guard.
+                        let moved_owned_optional =
+                            matches!(transparent_codegen_type(&ty), Type::Optional(_))
+                                && self.take_owned_native_result(val).is_some();
+                        if moved_owned_optional {
+                            self.builder.build_store(alloca, val).unwrap();
+                        } else {
+                            self.emit_async_clone_value_into(alloca, val, &ty)?;
+                            self.emit_async_cleanup_source_expression(val, &ty, value)?;
+                        }
                         self.mark_async_frame_value_initialized(name, true);
                     } else if nested_owned {
                         self.emit_async_clone_value_into(alloca, val, &ty)?;
@@ -921,15 +935,15 @@ impl<'ctx> Codegen<'ctx> {
                         )
                         .unwrap();
                     self.builder.build_store(field_ptr, replacement).unwrap();
-                    // The replacement clone is now owned by the place that
-                    // contains this field. A synchronous aggregate that began
-                    // with only borrowed/static fields may not have needed a
-                    // cleanup plan at declaration time; after this mutation it
-                    // does. Register its root binding for deep scope cleanup.
-                    // Existing plans are simply replaced with the same deep
-                    // plan, while async frames keep using their own drop glue.
-                    if let Some(root) = place_root_binding(object) {
-                        self.mark_owned_synchronous_value(root);
+                    // The aggregate may have been built entirely from static
+                    // values and therefore needed no cleanup at declaration
+                    // time. Replacing one of its fields with an owned clone
+                    // changes that answer: its root binding now needs deep drop
+                    // glue when its declaring scope exits. Static strings are
+                    // still safe on that path because their ownership bit makes
+                    // release a no-op.
+                    if let Some(root) = tyrus_core::ast::place_root_ident(object) {
+                        self.promote_owned_synchronous_binding(root);
                     }
                     return Ok(());
                 }
@@ -2699,7 +2713,7 @@ impl<'ctx> Codegen<'ctx> {
             _ => {
                 return Err(format!(
                     "error: for...in requires an object type, found `{obj_ty}`"
-                ))
+                ));
             }
         };
 
@@ -4158,10 +4172,15 @@ impl<'ctx> Codegen<'ctx> {
                                             let byte_ptr_ty = self
                                                 .context
                                                 .ptr_type(inkwell::AddressSpace::default());
-                                            let payload_alloca = self.builder.build_alloca(
-                                                self.llvm_type(&Type::Named(type_name.clone())),
-                                                &format!("match.{enum_name}.{variant}.payload.alloca"),
-                                            ).unwrap();
+                                            let payload_alloca = self
+                                                .builder
+                                                .build_alloca(
+                                                    self.llvm_type(&Type::Named(type_name.clone())),
+                                                    &format!(
+                                                        "match.{enum_name}.{variant}.payload.alloca"
+                                                    ),
+                                                )
+                                                .unwrap();
                                             self.builder
                                                 .build_store(payload_alloca, subject)
                                                 .unwrap();
@@ -4354,7 +4373,7 @@ impl<'ctx> Codegen<'ctx> {
                             return Err(
                                 "error: match object pattern requires an object or interface type"
                                     .to_string(),
-                            )
+                            );
                         }
                     };
 
@@ -5499,16 +5518,6 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         Ok(())
-    }
-}
-
-fn place_root_binding(expression: &Expr) -> Option<&str> {
-    match expression.kind() {
-        ExprKind::Ident(name) => Some(name),
-        ExprKind::FieldAccess { object, .. } | ExprKind::IndexAccess { object, .. } => {
-            place_root_binding(object)
-        }
-        _ => None,
     }
 }
 

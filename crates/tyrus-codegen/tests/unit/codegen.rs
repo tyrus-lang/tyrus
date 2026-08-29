@@ -1023,7 +1023,8 @@ fn releases_every_owned_temporal_string_result() {
 #[test]
 fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     let source = r#"
-        import { argon2, cipher, decodeUtf8, digest, encodeUtf8, hmac, rand, timingSafeEqual } from "tyrus:crypto";
+        import { argon2, cipher, digest, hmac, rand, timingSafeEqual } from "tyrus:crypto";
+        import { utf8 } from "tyrus:encoding";
         function main(): void {
             try {
                 const bytes: u8[] = [0, 1, 2, 0, 255];
@@ -1033,8 +1034,8 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
                     16, 17, 18, 19, 20, 21, 22, 23,
                     24, 25, 26, 27, 28, 29, 30, 31
                 ];
-                const encoded: u8[] = encodeUtf8("abc");
-                const decoded: string = decodeUtf8(encoded);
+                const encoded: u8[] = utf8.encode("abc");
+                const decoded: string = utf8.decode(encoded);
                 const textHash: u8[] = digest.sha256("abc");
                 const binaryHash: u8[] = digest.sha256(bytes);
                 const hash384: u8[] = digest.sha384(bytes);
@@ -1092,8 +1093,8 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
         "recoverable crypto failures must release values owned by the abandoned try scope:\n{ir}"
     );
     for symbol in [
-        "tyrus_crypto_encode_utf8",
-        "tyrus_crypto_decode_utf8",
+        "tyrus_encoding_utf8_encode",
+        "tyrus_encoding_utf8_decode",
         "tyrus_crypto_digest_sha256",
         "tyrus_crypto_digest_sha384",
         "tyrus_crypto_digest_sha512",
@@ -1135,6 +1136,164 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn encoding_array_results_are_owned_by_their_bindings() {
+    let source = r#"
+        import { utf8, utf16 } from "tyrus:encoding";
+        function main(): void {
+            const bytes: u8[] = utf8.encode("owned bytes");
+            const words: u16[] = utf16.encode("owned words");
+            console.log(bytes.length + words.length);
+        }
+    "#;
+    let ir = compile_to_ir(source, "owned-encoding-arrays");
+    assert!(ir.contains("tyrus_encoding_utf8_encode"), "{ir}");
+    assert!(ir.contains("tyrus_encoding_utf16_encode"), "{ir}");
+    assert!(
+        ir.matches("call void @free(").count() >= 2,
+        "encoding array bindings must release their runtime buffers:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_memory_zeroize_for_owned_strings_and_u8_arrays() {
+    let source = r#"
+        function main(): void {
+            let secret: string = "token".slice(0);
+            let bytes: u8[] = [1, 2, 3];
+            __tyrus_memory_zeroize(secret);
+            __tyrus_memory_zeroize(bytes);
+        }
+    "#;
+    let ir = compile_to_ir(source, "memory-zeroize");
+    assert!(ir.contains("tyrus_memory_zeroize_string"), "{ir}");
+    assert!(ir.contains("tyrus_memory_zeroize_u8_array"), "{ir}");
+}
+
+#[test]
+fn emits_memory_drop_for_owned_strings_and_u8_arrays() {
+    let source = r#"
+        function main(): void {
+            let secret: string = "token".slice(0);
+            let bytes: u8[] = [1, 2, 3];
+            __tyrus_memory_drop(secret);
+            __tyrus_memory_drop(bytes);
+        }
+    "#;
+    let ir = compile_to_ir(source, "memory-drop");
+    assert!(ir.contains("tyrus_string_release_buffer"), "{ir}");
+    assert!(ir.contains("call void @free"), "{ir}");
+}
+
+#[test]
+fn emits_memory_drop_for_native_collections() {
+    let source = r#"
+        function main(): void {
+            let entries: Map<string, i32> = Map<string, i32>();
+            entries.set("key", 1);
+            __tyrus_memory_drop(entries);
+        }
+    "#;
+    let ir = compile_to_ir(source, "memory-drop-native-collection");
+    assert!(ir.contains("tyrus_map_free"), "{ir}");
+}
+
+#[test]
+fn emits_memory_swap_and_replace_for_copy_bindings() {
+    let source = r#"
+        function main(): void {
+            let left: i32 = 4;
+            let right: i32 = 9;
+            let first: string = "first".slice(0);
+            let second: string = "second".slice(0);
+            __tyrus_memory_swap(left, right);
+            __tyrus_memory_swap(first, second);
+            let source: string = "source".slice(0);
+            let destination: string = "destination".slice(0);
+            const previous: string = __tyrus_memory_replace(destination, source);
+            print(previous, destination);
+            const previous: i32 = __tyrus_memory_replace(left, 12);
+            print(left, right, previous);
+        }
+    "#;
+    let ir = compile_to_ir(source, "memory-swap-replace");
+    assert!(ir.contains("memory.swap.left"), "{ir}");
+    assert!(ir.contains("memory.swap.right"), "{ir}");
+    assert!(ir.contains("memory.replace.old"), "{ir}");
+    assert!(ir.contains("memory.replace.source.owned"), "{ir}");
+}
+
+#[test]
+fn rejects_memory_swap_of_the_same_binding() {
+    let error = compile_error(
+        r#"
+            function main(): void {
+                let value: i32 = 4;
+                __tyrus_memory_swap(value, value);
+            }
+        "#,
+    );
+    assert!(
+        error.contains("two distinct mutable local bindings"),
+        "{error}"
+    );
+}
+
+#[test]
+fn evaluates_memory_layout_queries_at_compile_time() {
+    let source = r#"
+        function main(): void {
+            const size: usize = __tyrus_memory_size_of<i32>();
+            const alignment: usize = __tyrus_memory_align_of<i32>();
+            print(size, alignment);
+        }
+    "#;
+    let ir = compile_to_ir(source, "memory-layout-query");
+    assert!(!ir.contains("tyrus_memory_size_of"), "{ir}");
+    assert!(!ir.contains("tyrus_memory_align_of"), "{ir}");
+    assert!(ir.contains("i64 4"), "{ir}");
+}
+
+#[test]
+fn emits_utf16_encoding_abi_for_aliased_namespaces() {
+    let source = r#"
+        import { utf16 as windowsText } from "tyrus:encoding";
+        function main(): void {
+            const units: u16[] = windowsText.encode("A😀");
+            const littleEndian: u8[] = windowsText.encodeLE("A😀");
+            const bigEndian: u8[] = windowsText.encodeBE("A😀");
+            console.log(windowsText.decode(units));
+            console.log(windowsText.decodeLE(littleEndian));
+            console.log(windowsText.decodeBE(bigEndian));
+        }
+    "#;
+    let root = std::env::temp_dir().join(format!("tyrus-encoding-source-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-encoding-abi-{}", std::process::id()));
+    compile(&program, "encoding_abi", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    for symbol in [
+        "tyrus_encoding_utf16_encode",
+        "tyrus_encoding_utf16_encode_le",
+        "tyrus_encoding_utf16_encode_be",
+        "tyrus_encoding_utf16_decode",
+        "tyrus_encoding_utf16_decode_le",
+        "tyrus_encoding_utf16_decode_be",
+        "tyrus_encoding_clear_error",
+        "tyrus_encoding_take_error",
+    ] {
+        assert!(
+            ir.contains(symbol),
+            "missing `{symbol}` in generated IR:\n{ir}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::remove_file(output.with_extension("ll"));
 }
 
 #[test]
@@ -2267,6 +2426,86 @@ fn object_literal_registers_a_boxed_optional_field_as_owned() {
 }
 
 #[test]
+fn synchronous_owned_field_assignment_promotes_the_root_binding() {
+    // The literal starts with a static string and therefore has no allocation
+    // to release. Assigning another string clones it into owned storage. The
+    // root object must be promoted at that point so scope exit releases the new
+    // field in addition to the old field released by the assignment itself.
+    let source = r#"
+        interface Record {
+            label: string;
+        }
+
+        function main() {
+            let row: Record = { label: "edge" };
+            row.label = "written";
+            console.log(row.label);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-synchronous-owned-field-assignment-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "synchronous_owned_field_assignment",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert_eq!(
+        ir.matches("call void @tyrus_string_release_buffer(")
+            .count(),
+        2,
+        "expected releases for the replaced field and its owned replacement at scope exit:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn array_map_releases_an_owned_callback_result_after_cloning_it() {
+    let source = r#"
+        function main() {
+            const values: string[] = ["alpha", "beta"];
+            const mapped: string[] = values.map((value) => value.toUpperCase());
+            console.log(mapped[0]);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-array-map-owned-callback-result-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "array_map_owned_callback_result",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let callback = ir
+        .find("callback_call")
+        .expect("expected the map callback call");
+    let push = ir[callback..]
+        .find("tyrus_array_push_owned_string")
+        .map(|offset| callback + offset)
+        .expect("expected the mapped string to be cloned into the output array");
+    let release = ir[push..]
+        .find("tyrus_string_release_buffer")
+        .map(|offset| push + offset)
+        .expect("expected the callback's owned result to be released after the clone");
+    assert!(release > push);
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn object_update_registers_a_boxed_optional_field_as_owned() {
     // The `emit_object_update` (`{ ...base, field: value }`) sibling of the
     // object-literal fix above: an update never built its own `Fields`
@@ -2318,8 +2557,8 @@ fn object_update_registers_a_boxed_optional_field_as_owned() {
 }
 
 #[test]
-fn object_update_with_an_already_allocating_optional_override_leaves_the_general_fallback_to_claim_it(
-) {
+fn object_update_with_an_already_allocating_optional_override_leaves_the_general_fallback_to_claim_it()
+ {
     // `{ ...base, label: "value".toUpperCase() }`: the override's own value
     // is already a pending owned result (the raw string `.toUpperCase()`
     // registered) *before* it gets boxed into `label`'s `string?` storage.
@@ -4657,6 +4896,34 @@ fn emits_context_typed_numeric_literals() {
     assert!(ir.contains("add i64"));
     assert!(ir.contains("fadd float"));
     std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn emits_reassoc_only_for_explicit_algebraic_float_methods() {
+    let ir = compile_to_ir(
+        r#"
+            const calculate = (a: f64, b: f64, c: f32, d: f32): void => {
+                const sum: f64 = a.algebraicAdd(b);
+                const difference: f64 = a.algebraicSub(b);
+                const product: f32 = c.algebraicMul(d);
+                const quotient: f64 = a.algebraicDiv(b);
+                const remainder: f64 = a.algebraicRem(b);
+                const nan: f64 = (0.0 / 0.0).algebraicAdd(a);
+                const infinity: f64 = (1.0 / 0.0).algebraicSub(b);
+                const signedZero: f64 = (-0.0).algebraicRem(1.0);
+                const strict: f64 = a + b;
+                console.log(sum, difference, product, quotient, remainder, nan, infinity, signedZero, strict);
+            };
+        "#,
+        "algebraic_float_methods",
+    );
+    assert!(ir.contains("fadd reassoc double"), "{ir}");
+    assert!(ir.contains("fsub reassoc double"), "{ir}");
+    assert!(ir.contains("fmul reassoc float"), "{ir}");
+    assert!(ir.contains("fdiv reassoc double"), "{ir}");
+    assert!(ir.contains("frem reassoc double"), "{ir}");
+    assert!(ir.contains("fadd double"), "{ir}");
+    assert!(!ir.contains("fast fadd"), "{ir}");
 }
 
 #[test]
@@ -7566,62 +7833,6 @@ fn emits_contextual_synchronous_functional_array_methods() {
 }
 
 #[test]
-fn releases_each_temporary_window_after_cloning_it_into_the_result() {
-    let ir = compile_to_ir(
-        r#"
-            const main = (): void => {
-                const values: i32[] = [1, 2, 3, 4];
-                console.log(values.windows(3));
-            };
-        "#,
-        "temporary_windows_release",
-    );
-
-    let window_append = ir
-        .split("array.windows.ok:")
-        .nth(1)
-        .and_then(|block| block.split("br label %array.windows.condition").next())
-        .expect("windows code generation must emit its successful append block");
-    let push = window_append
-        .find("call i64 @tyrus_array_push")
-        .expect("windows code generation must append every inner window");
-    assert!(
-        window_append[push..].contains("call void @free("),
-        "the temporary window must be released after its deep clone is appended\n{window_append}"
-    );
-}
-
-#[test]
-fn releases_each_temporary_transpose_column_after_cloning_it_into_the_result() {
-    let ir = compile_to_ir(
-        r#"
-            const main = (): void => {
-                const matrix: i32[][] = [[1, 2], [3, 4]];
-                console.log(matrix.transpose());
-            };
-        "#,
-        "temporary_transpose_column_release",
-    );
-
-    let column_append = ir
-        .split("array.transpose.rows.done:")
-        .nth(1)
-        .and_then(|block| {
-            block
-                .split("br label %array.transpose.columns.condition")
-                .next()
-        })
-        .expect("transpose code generation must emit its completed column block");
-    let push = column_append
-        .find("call i64 @tyrus_array_push")
-        .expect("transpose code generation must append every completed column");
-    assert!(
-        column_append[push..].contains("call void @free("),
-        "the temporary column must be released after its deep clone is appended\n{column_append}"
-    );
-}
-
-#[test]
 fn releases_each_owned_map_callback_result_after_cloning_it_into_the_output() {
     let ir = compile_to_ir(
         r#"
@@ -7649,6 +7860,42 @@ fn releases_each_owned_map_callback_result_after_cloning_it_into_the_output() {
         map_body[push..].contains("call void @tyrus_string_release_buffer("),
         "the owned callback result must be released after its clone is appended\n{map_body}"
     );
+}
+
+#[test]
+fn moves_fresh_windows_and_transpose_rows_into_their_outer_arrays() {
+    let source = r#"
+        const main = (): void => {
+            const values: i32[] = [1, 2, 3, 4];
+            const windows: i32[][] = values.windows(2);
+            const matrix: i32[][] = [[1, 2], [3, 4]];
+            const transposed: i32[][] = matrix.transpose();
+            console.log(windows.length);
+            console.log(transposed.length);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-functional-array-owned-moves-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "functional_array_owned_moves",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("windows_slice"));
+    assert!(ir.contains("transpose_column_value"));
+    assert!(
+        !ir.contains("call void @__tyrus_clone_async_element_array_i32"),
+        "fresh nested arrays must move into the outer array instead of being cloned:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
 }
 
 #[test]
@@ -11817,10 +12064,12 @@ fn a_string_is_two_fields_wide_as_the_c_abi_requires() {
 
     let string_type = codegen.string_type();
     assert_eq!(string_type.count_fields(), 2);
-    assert!(string_type
-        .get_field_type_at_index(0)
-        .unwrap()
-        .is_pointer_type());
+    assert!(
+        string_type
+            .get_field_type_at_index(0)
+            .unwrap()
+            .is_pointer_type()
+    );
     assert_eq!(
         string_type
             .get_field_type_at_index(1)

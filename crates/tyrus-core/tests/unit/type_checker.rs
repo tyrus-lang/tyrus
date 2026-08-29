@@ -43,6 +43,44 @@ fn accepts_well_typed_program() {
 }
 
 #[test]
+fn accepts_drop_for_native_collections() {
+    let source = r#"
+        import { drop } from "tyrus:memory";
+        const main = (): void => {
+            let entries = Map<string, i32>();
+            drop(entries);
+        };
+    "#;
+    let collection_diagnostics = diagnostics(source);
+    assert!(
+        collection_diagnostics.is_empty(),
+        "unexpected diagnostics: {collection_diagnostics:#?}"
+    );
+}
+
+#[test]
+fn types_algebraic_float_methods_only_for_matching_binary_floats() {
+    let source = r#"
+        const add = (left: f64, right: f64): f64 => left.algebraicAdd(right);
+        const remainder = (left: f32, right: f32): f32 => left.algebraicRem(right);
+        console.log(add(1.0, 2.0), remainder(5.5, 2.0));
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+    assert_error(
+        "const value: i32 = 1; const result = value.algebraicAdd(2);",
+        "E0599",
+    );
+    assert_error(
+        "const value: f64 = 1.0; const result = value.algebraicMul(2);",
+        "E0308",
+    );
+    assert_error(
+        "const value: f64 = 1.0; const result = value.algebraicDiv();",
+        "E0061",
+    );
+}
+
+#[test]
 fn accepts_partition_by_boolean_and_string_object_fields() {
     let source = r#"
         interface Ticket { title: string; completed: boolean; category: string; }
@@ -1053,12 +1091,16 @@ fn skips_static_validator_diagnostics_for_dynamic_values() {
             };
             "#,
     );
-    assert!(diagnostics
-        .iter()
-        .all(|diagnostic| diagnostic.code != "validator-decorations-failed"));
-    assert!(diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.code == "unhandled-throw"));
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "validator-decorations-failed")
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "unhandled-throw")
+    );
 }
 
 #[test]
@@ -1751,9 +1793,11 @@ fn accepts_recursive_owned_async_parameter_frames() {
             .any(|diagnostic| diagnostic.code == "async-parameter-frame-unsupported"),
         "{diagnostics:#?}"
     );
-    assert!(!diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.code == "async-owned-parameter-unsupported"));
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-owned-parameter-unsupported")
+    );
 }
 
 #[test]
@@ -2015,7 +2059,9 @@ fn rejects_a_discarded_async_function_promise() {
 #[test]
 fn accepts_async_try_with_rejection_propagation() {
     assert_eq!(
-        diagnostics("async function load(): Promise<void> { try { return; } catch (error: Error) { console.log(error.message); } }"),
+        diagnostics(
+            "async function load(): Promise<void> { try { return; } catch (error: Error) { console.log(error.message); } }"
+        ),
         Vec::<CheckDiagnostic>::new()
     );
 }
@@ -2024,7 +2070,9 @@ fn accepts_async_try_with_rejection_propagation() {
 fn promise_reject_requires_a_native_error_reason() {
     assert_error("const rejected = Promise.reject(42);", "E0308");
     assert_eq!(
-        diagnostics("const failure: Error = { message: \"boom\" }; const rejected = Promise.reject(failure);"),
+        diagnostics(
+            "const failure: Error = { message: \"boom\" }; const rejected = Promise.reject(failure);"
+        ),
         Vec::<CheckDiagnostic>::new()
     );
 }

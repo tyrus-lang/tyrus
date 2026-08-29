@@ -1838,7 +1838,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("async-unsupported-capture") || stderr.contains("async-unsupported-capture"),
+        stdout.contains("async-unsupported-capture")
+            || stderr.contains("async-unsupported-capture"),
         "expected `async-unsupported-capture` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
@@ -3942,6 +3943,11 @@ export async function main(): Promise<void> {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "10\n");
+    let ir = project.emitted_ir();
+    assert!(
+        ir.matches("async.closure.capture.sender.retain").count() >= 2,
+        "each async frame that owns the sender must retain its own reference:\n{ir}"
+    );
 }
 
 #[test]
@@ -5290,6 +5296,11 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "false\nfalse\n");
+    let ir = project.emitted_ir();
+    assert!(
+        !ir.contains("async.optional.clone"),
+        "fresh optional guards must move into the async frame instead of allocating a second box:\n{ir}"
+    );
 }
 
 /// Channel endpoints declared inside a loop are released once per iteration,
@@ -5374,4 +5385,92 @@ fn an_async_loop_rebinding_an_owned_array_frees_it_exactly_once() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "28\n");
+}
+
+#[test]
+fn zeroize_in_an_async_function_erases_before_a_later_await_and_throws_memory_error() {
+    let project = AsyncProject::new(
+        r#"import { MemoryError, zeroize } from "tyrus:memory";
+
+export async function main(): Promise<void> {
+    let token: string = "async-token".slice(0);
+    let bytes: u8[] = [1, 2, 3];
+    try {
+        zeroize(token);
+        zeroize(bytes);
+        console.log("erased");
+    } catch (error: MemoryError) {
+        console.log(error.code);
+    }
+
+    await Promise.resolve<void>();
+
+    const literal = "static-token";
+    try {
+        zeroize(literal);
+    } catch (error: MemoryError) {
+        console.log(error.code);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "erased\nERR_MEMORY_NOT_OWNED\n"
+    );
+    let ir = project.emitted_ir();
+    assert!(ir.contains("tyrus_memory_zeroize_string"), "{ir}");
+    assert!(ir.contains("tyrus_memory_zeroize_u8_array"), "{ir}");
+}
+
+#[test]
+fn drop_in_an_async_function_releases_owned_values_before_a_later_await() {
+    let project = AsyncProject::new(
+        r#"import { drop } from "tyrus:memory";
+
+export async function main(): Promise<void> {
+    let text: string = "async drop".slice(0);
+    let values: i32[] = [1, 2, 3];
+    drop(text);
+    drop(values);
+    await Promise.resolve<void>();
+    console.log("dropped");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "dropped\n");
+    let ir = project.emitted_ir();
+    assert!(ir.contains("tyrus_string_release_buffer"), "{ir}");
+    assert!(
+        ir.matches("call void @free").count() >= 3,
+        "the explicit array drop must release its buffer before the frame teardown: {ir}"
+    );
 }

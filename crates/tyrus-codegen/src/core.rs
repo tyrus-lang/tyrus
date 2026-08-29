@@ -1233,6 +1233,20 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
     }
 
+    pub(super) fn replace_mutable_string_ownership_with_bit(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        name: &str,
+        slot: PointerValue<'ctx>,
+        bit_slot: PointerValue<'ctx>,
+        value: StructValue<'ctx>,
+        new_owned: IntValue<'ctx>,
+    ) {
+        self.emit_mutable_string_release_if_owned(function, name, slot, bit_slot);
+        self.builder.build_store(slot, value).unwrap();
+        self.builder.build_store(bit_slot, new_owned).unwrap();
+    }
+
     /// The `string_array_ownership` sibling of
     /// `emit_mutable_string_ownership_cleanups_in_scope`: releases a tracked
     /// `string[]` local under whatever mode its slot holds at scope exit.
@@ -1722,6 +1736,23 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Promotes an already-declared synchronous binding after a mutation puts
+    /// an owned value inside it. Unlike declaration-time ownership, the
+    /// mutation may be emitted from a nested lexical scope, so the release
+    /// plan must be attached to the scope that actually stores the binding.
+    pub(super) fn promote_owned_synchronous_binding(&mut self, name: &str) {
+        if !self.async_results.is_empty() {
+            return;
+        }
+        let Some(scope_index) = (0..self.vars.len())
+            .rev()
+            .find(|index| self.vars[*index].contains_key(name))
+        else {
+            return;
+        };
+        self.owned_native_vars[scope_index].insert(name.to_string(), ReleasePlan::Deep);
+    }
+
     /// Hands the release of `source` over to `name`, for a move that copied a
     /// header and shared the buffer underneath it.
     ///
@@ -1779,6 +1810,9 @@ impl<'ctx> Codegen<'ctx> {
             return;
         };
         self.owned_native_vars[scope_index].remove(name);
+        self.string_array_ownership[scope_index].remove(name);
+        self.mutable_string_ownership[scope_index].remove(name);
+        self.conditionally_owned_vars[scope_index].remove(name);
         let Some((slot, ty)) = self.vars[scope_index].get(name).cloned() else {
             return;
         };
@@ -9138,7 +9172,7 @@ impl<'ctx> Codegen<'ctx> {
                     return Err(format!(
                         "internal: async continuation for `{}` reached the nested-action path",
                         async_await_kind_name(kind)
-                    ))
+                    ));
                 }
             }
         } else if returns_awaited {
@@ -13107,11 +13141,7 @@ impl<'ctx> Codegen<'ctx> {
             0
         } else {
             let previous = await_sites[segment_index - 1].outer_index;
-            if previous == end {
-                end
-            } else {
-                previous + 1
-            }
+            if previous == end { end } else { previous + 1 }
         };
         for (offset, stmt) in body[start..end].iter().enumerate() {
             let outer_index = start + offset;
@@ -16296,7 +16326,13 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .unwrap();
                 let value = function.get_nth_param(index as u32).unwrap();
-                self.store_async_frame_parameter(function, parameter, slot, value)?;
+                self.store_async_frame_parameter(
+                    function,
+                    parameter,
+                    slot,
+                    value,
+                    index < self.async_capture_param_count,
+                )?;
             }
             frame
         } else {
@@ -16373,6 +16409,7 @@ impl<'ctx> Codegen<'ctx> {
         parameter: &AsyncFrameParam,
         slot: PointerValue<'ctx>,
         mut value: BasicValueEnum<'ctx>,
+        is_capture: bool,
     ) -> Result<(), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         if async_promise_handle(&parameter.ty) {
@@ -16469,6 +16506,9 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value()
             };
             self.emit_abort_if_negative(status, "async parameter", "async.param.array")?;
+            return Ok(());
+        } else if is_capture && async_ref_counted_native_handle(&parameter.ty) {
+            self.emit_async_clone_value_into(slot, value, &parameter.ty)?;
             return Ok(());
         } else if matches!(transparent_codegen_type(&parameter.ty), Type::Optional(_))
             || self.async_object_fields(&parameter.ty).is_some()
@@ -17312,7 +17352,9 @@ impl<'ctx> Codegen<'ctx> {
             // took — measured as a double free of `Arc<TyrusMutex>` that valgrind
             // caught in `__tyrus_async_drop_*` and that showed up as heap
             // corruption far from here.
-            if parameter_index < capture_param_count {
+            if parameter_index < capture_param_count
+                && !async_ref_counted_native_handle(&parameter.ty)
+            {
                 continue;
             }
             let object_slot = self
@@ -18183,6 +18225,35 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(plan) = self.take_owned_native_result(value) {
             self.emit_owned_native_release(value, &ty, &plan);
             return Ok(());
+        }
+        // Reference-counted native handles cross an async function boundary
+        // by move. The callee's frame adopts the reference passed in, so an
+        // identifier source must stop owning that same reference immediately.
+        // Zeroing the caller's slot also makes unconditional frame/scope drop
+        // glue harmless; for an owned async local, clear its initialization
+        // bit as well. Without this transfer, `producer(tx)` left both frames
+        // dropping one Sender reference and raced into Arc use-after-free.
+        if async_ref_counted_native_handle(&ty) {
+            if let ExprKind::Ident(name) = expression.kind() {
+                if let Some((slot, _)) = self.load_var(name) {
+                    self.mark_async_frame_slot_uninitialized(slot);
+                    self.builder
+                        .build_store(
+                            slot,
+                            self.context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .const_null(),
+                        )
+                        .unwrap();
+                }
+                return Ok(());
+            }
+            // Only an identifier transfers an existing binding's reference
+            // into the callee. A constructor or another fresh expression was
+            // retained while being copied into the destination frame, so its
+            // original reference still has to reach the type-specific cleanup
+            // below. Returning here leaked one Arc allocation for every
+            // Mutex, RwLock, and Semaphore constructed inside an async frame.
         }
         let removed_direct = false;
         // `value` is not always the same SSA register the call itself
@@ -21643,6 +21714,15 @@ fn async_http_reply_handle(ty: &Type) -> bool {
 
 fn async_optional_copy(ty: &Type) -> bool {
     matches!(transparent_codegen_type(ty), Type::Optional(inner) if inner.is_copy())
+}
+
+fn async_ref_counted_native_handle(ty: &Type) -> bool {
+    matches!(
+        transparent_codegen_type(ty),
+        Type::Apply { name, args }
+            if matches!(name.as_str(), "Sender" | "Receiver" | "Mutex" | "RwLock")
+                && args.len() == 1
+    ) || matches!(transparent_codegen_type(ty), Type::Named(name) if name == "Semaphore")
 }
 
 fn async_copy_array(ty: &Type) -> bool {

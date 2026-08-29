@@ -26,10 +26,10 @@
 
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::ffi::{c_void, CString};
+use std::ffi::{CString, c_void};
 use std::ptr;
 
-use crate::{tyrus_panic, TyrusArray, TyrusGraph};
+use crate::{TyrusArray, TyrusGraph, tyrus_panic};
 use tyrus_string::TyrusString;
 
 #[repr(C)]

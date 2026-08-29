@@ -804,7 +804,6 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/crypto/') },
-            { text: t.encodeUtf8, link: withLocale('/modules/crypto/encode-utf8') },
             { text: t.timingSafeEqual, link: withLocale('/modules/crypto/timing-safe-equal') },
             { text: t.digest, link: withLocale('/modules/crypto/digest') },
             { text: t.hmac, link: withLocale('/modules/crypto/hmac') },
@@ -812,6 +811,30 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.rand, link: withLocale('/modules/crypto/rand') },
             { text: t.argon2, link: withLocale('/modules/crypto/argon2') },
             { text: t.jwt, link: withLocale('/modules/crypto/jwt') }
+          ]
+        },
+        {
+          text: 'tyrus:encoding',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/encoding/') },
+            { text: 'UTF-8', link: withLocale('/modules/encoding/utf8') },
+            { text: 'UTF-16', link: withLocale('/modules/encoding/utf16') },
+            { text: 'EncodingError', link: withLocale('/modules/encoding/errors') }
+          ]
+        },
+        {
+          text: 'tyrus:memory',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/memory/') },
+            { text: 'drop', link: withLocale('/modules/memory/drop') },
+            { text: 'swap', link: withLocale('/modules/memory/swap') },
+            { text: 'replace', link: withLocale('/modules/memory/replace') },
+            { text: 'sizeOf', link: withLocale('/modules/memory/size-of') },
+            { text: 'alignOf', link: withLocale('/modules/memory/align-of') },
+            { text: 'zeroize', link: withLocale('/modules/memory/zeroize') },
+            { text: 'MemoryError', link: withLocale('/modules/memory/errors') }
           ]
         },
         {

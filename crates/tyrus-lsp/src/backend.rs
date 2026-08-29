@@ -1072,24 +1072,38 @@ pub(super) fn native_crypto_call_signature(
     let (receiver, rest) = callee.split_once('.')?;
     let method = rest.rsplit_once('.').map_or(rest, |(_, method)| method);
     let symbol = analysis.symbol_named(receiver).filter(|symbol| {
-        symbol.kind == SymbolKind::Import && symbol.import_source.as_deref() == Some("tyrus:crypto")
+        symbol.kind == SymbolKind::Import
+            && matches!(
+                symbol.import_source.as_deref(),
+                Some("tyrus:crypto" | "tyrus:encoding")
+            )
     })?;
+    let module = symbol.import_source.as_deref()?;
     let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
-    let namespace = if callee.contains(".aes.") {
+    let namespace = if module == "tyrus:crypto" && callee.contains(".aes.") {
         "cipher.aes"
     } else {
         imported
     };
-    let fields = if namespace == "cipher.aes" {
+    let fields = if module == "tyrus:crypto" && namespace == "cipher.aes" {
         Some(tyrus_core::crypto::cipher_aes_namespace_fields())
     } else {
-        tyrus_core::module_loader::native_export_info("tyrus:crypto", imported)
+        tyrus_core::module_loader::native_export_info(module, imported)
             .and_then(|(_, fields, _)| fields)
     }?;
-    let names = tyrus_core::crypto::crypto_method_parameter_names(namespace, method)?;
+    let names = if module == "tyrus:encoding" {
+        match method {
+            "encode" | "encodeLE" | "encodeBE" => vec!["text"],
+            "decode" | "decodeLossy" | "decodeLE" | "decodeLELossy" | "decodeBE"
+            | "decodeBELossy" => vec!["bytes"],
+            _ => return None,
+        }
+    } else {
+        tyrus_core::crypto::crypto_method_parameter_names(namespace, method)?.to_vec()
+    };
     let field = fields.into_iter().find(|field| field.name == method)?;
     Some(CallSignature {
-        parameters: names.iter().map(|name| (*name).to_string()).collect(),
+        parameters: names.into_iter().map(str::to_string).collect(),
         detail: Some(field.ty.to_string()),
     })
 }

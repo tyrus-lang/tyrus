@@ -277,7 +277,7 @@ impl LanguageServer for Backend {
                 }));
             }
         }
-        if let Some((range, markdown)) = native_crypto_member_hover_at(&source, offset) {
+        if let Some((range, markdown)) = native_namespace_member_hover_at(&source, offset) {
             return Ok(Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {
                     kind: MarkupKind::Markdown,

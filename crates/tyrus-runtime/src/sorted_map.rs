@@ -10,7 +10,7 @@
 //! copy (matching the compiler's nullable-pointer `T?` representation) or null
 //! when absent; the caller owns that allocation.
 
-use super::sorted_avl::{delete, find, insert, max_key, min_key, AvlNode};
+use super::sorted_avl::{AvlNode, delete, find, insert, max_key, min_key};
 use super::*;
 use std::ptr;
 

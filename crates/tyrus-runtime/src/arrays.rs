@@ -1833,9 +1833,11 @@ mod tests {
             assert_eq!(values[2].as_bytes(), b"last");
             assert_ne!(values[1].as_raw_ptr(), inserted.as_raw_ptr());
             assert_eq!(removed_values[0].as_bytes(), b"middle");
-            assert!(values
-                .iter()
-                .all(|value| value.as_raw_ptr() != removed_values[0].as_raw_ptr()));
+            assert!(
+                values
+                    .iter()
+                    .all(|value| value.as_raw_ptr() != removed_values[0].as_raw_ptr())
+            );
             tyrus_array_drop_string_contents(&mut removed);
             tyrus_array_drop_string_contents(&mut array);
         }
