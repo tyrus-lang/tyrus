@@ -67,7 +67,7 @@ Such a closure captures a *copy* instead, taken when the closure is built. Readi
 <!-- @include: ../.fragments/language/functions-generics/escaping-capture.md -->
 
 ::: tip
-The fix is to return the value instead of writing it, or to hold the shared state in a [`Mutex`](../modules/tasks/mutex.md) that both sides can reach. The second is what a task started with [`spawn`](../modules/tasks/spawn.md) needs, and the same rule is what keeps a task from sharing mutable state with the code that started it.
+The fix is to return the value instead of writing it, or to hold the shared state in a [`Mutex`](../modules/task/mutex.md) that both sides can reach. The second is what a task started with [`spawn`](../modules/task/spawn.md) needs, and the same rule is what keeps a task from sharing mutable state with the code that started it.
 :::
 
 ## Generics

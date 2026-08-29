@@ -228,7 +228,7 @@ describe("POST /api/playground/compile", () => {
       "tyrus:http",
       "tyrus:net",
       "tyrus:os",
-      "tyrus:tasks",
+      "tyrus:task",
     ];
 
     for (const mod of modules) {

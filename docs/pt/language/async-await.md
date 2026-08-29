@@ -127,7 +127,7 @@ Encadeie continuações de promise sem `await`.
 
 ## Cancelamento Cooperativo
 
-Use `cancel` de `tyrus:tasks` para cancelar cooperativamente uma promise pendente.
+Use `cancel` de `tyrus:task` para cancelar cooperativamente uma promise pendente.
 
 <!-- @include: ../../.fragments/language/async-await/cancellation.md -->
 

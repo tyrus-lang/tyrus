@@ -267,7 +267,7 @@ fn an_array_in_an_async_function_is_never_contained() {
             r#"
 async function main(): Promise<void> {
     const numbers: i32[] = [1, 2, 3];
-    await sleep(1);
+    await sleepAsync(1);
     console.log(numbers[0]);
 };
 "#,

@@ -4180,7 +4180,7 @@ fn emits_multiple_top_level_await_states_in_async_main() {
 fn emits_nonblocking_tasks_sleep_as_an_awaitable_promise() {
     let source = r#"
         async function main(): Promise<void> {
-            await __tyrus_tasks_sleep(1);
+            await __tyrus_task_sleepAsync(1);
         }
     "#;
     let tokens = tyrus_core::lexer::lex(source).unwrap();
@@ -4188,7 +4188,7 @@ fn emits_nonblocking_tasks_sleep_as_an_awaitable_promise() {
     let output = std::env::temp_dir().join(format!("tyrus-tasks-sleep-{}", std::process::id()));
     compile(&program, "tasks_sleep", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("call ptr @tyrus_tasks_sleep(i64 1)"));
+    assert!(ir.contains("call ptr @tyrus_task_sleep_async(i64 1)"));
     assert!(ir.contains("tyrus_async_task_await"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -4198,8 +4198,8 @@ fn emits_nonblocking_tasks_sleep_as_an_awaitable_promise() {
 fn emits_public_cooperative_task_cancellation() {
     let source = r#"
         async function main(): Promise<void> {
-            const operation: Promise<void> = __tyrus_tasks_sleep(1000);
-            const cancelled: boolean = __tyrus_tasks_cancel(operation, "Cancelled by caller");
+            const operation: Promise<void> = __tyrus_task_sleepAsync(1000);
+            const cancelled: boolean = __tyrus_task_cancel(operation, "Cancelled by caller");
             console.log(cancelled);
             try {
                 await operation;
@@ -4213,7 +4213,7 @@ fn emits_public_cooperative_task_cancellation() {
     let output = std::env::temp_dir().join(format!("tyrus-tasks-cancel-{}", std::process::id()));
     compile(&program, "tasks_cancel", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("call i32 @tyrus_tasks_cancel"));
+    assert!(ir.contains("call i32 @tyrus_task_cancel"));
     assert!(ir.contains("async.error.message.clone"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -7596,7 +7596,7 @@ fn emits_async_http_handlers_that_return_promises_to_the_runtime() {
         }
         enum HttpStatus { Ok = 200 }
         async function health(request: {}, reply: HttpReply<HealthResponse>): Promise<void> {
-            await __tyrus_tasks_sleep(1);
+            await __tyrus_task_sleepAsync(1);
             reply.status(HttpStatus.Ok).send({ status: "ok" });
         }
         const app: HttpRouter = __tyrus_http_createRouter();

@@ -992,7 +992,7 @@ impl Backend {
     /// Signature help for one call, given the name of its receiver when the
     /// call is a method on a plain binding.
     ///
-    /// The receiver is consulted first and only for the `tyrus:tasks` types,
+    /// The receiver is consulted first and only for the `tyrus:task` types,
     /// which is what closes the `join` collision: `handle.join()` and
     /// `array.join(separator)` are one name for two signatures, and the
     /// name-only dispatch below has to keep answering for the array.
@@ -1117,7 +1117,7 @@ fn receiver_semantic_type(analysis: &DocumentAnalysis, receiver: &str) -> Option
         .and_then(|symbol| symbol.semantic_type.clone())
 }
 
-/// Signature help for an instance method of a `tyrus:tasks` type.
+/// Signature help for an instance method of a `tyrus:task` type.
 ///
 /// The signatures are not written again here: they are read off the same
 /// completion items the editor already shows for that receiver, so a method
@@ -1141,7 +1141,7 @@ pub(super) fn tasks_instance_call_signature(
     })
 }
 
-/// Whether `ty` is one of the types `tyrus:tasks` introduces.
+/// Whether `ty` is one of the types `tyrus:task` introduces.
 ///
 /// `Promise<T>` is deliberately absent: its methods already have entries in
 /// [`native_promise_call_signature`], and `JoinHandle<T>` is the type whose

@@ -1890,9 +1890,9 @@ fn rejects_user_declared_join_handle_type_name() {
 // `spawn`, `JoinHandle<T>` payload inference, and `.join()` dispatch are
 // covered end to end in `tests/async_runtime.rs`: `TypeChecker::check_program`
 // in isolation (the `diagnostics` helper above) never resolves native module
-// imports like `tyrus:tasks` — that wiring lives in `analysis.rs`'s
+// imports like `tyrus:task` — that wiring lives in `analysis.rs`'s
 // project-level pass — so a unit test here cannot exercise `import { spawn }
-// from "tyrus:tasks"` meaningfully.
+// from "tyrus:task"` meaningfully.
 
 #[test]
 fn accepts_panic_as_a_bare_statement_with_a_string_message() {
@@ -1970,6 +1970,14 @@ fn rejects_async_function_without_promise_return() {
 fn rejects_await_outside_async_function() {
     assert_error(
         "const load = (value: Promise<i32>): i32 => await value;",
+        "async-await-outside-async",
+    );
+}
+
+#[test]
+fn rejects_await_in_a_synchronous_function_nested_in_an_async_function() {
+    assert_error(
+        "async function outer(): Promise<void> { function inner(value: Promise<i32>): i32 { return await value; } }",
         "async-await-outside-async",
     );
 }

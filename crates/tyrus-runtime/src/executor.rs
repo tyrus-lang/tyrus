@@ -2,9 +2,9 @@
 
 pub use crate::abi::{TyrusAsyncDropFrame, TyrusAsyncPoll};
 use crate::{
-    tyrus_promise_cancel_pending, tyrus_promise_free, tyrus_promise_on_settle,
-    tyrus_promise_retain, tyrus_promise_state, wait_until_settled, TyrusPromise,
-    TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING,
+    TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING, TyrusPromise, tyrus_promise_cancel_pending,
+    tyrus_promise_free, tyrus_promise_on_settle, tyrus_promise_retain, tyrus_promise_state,
+    wait_until_settled,
 };
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, AtomicU8, AtomicUsize, Ordering};
@@ -421,7 +421,7 @@ pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32
 
 /// Return a Promise that settles after `milliseconds` without blocking an executor thread.
 #[no_mangle]
-pub extern "C" fn tyrus_tasks_sleep(milliseconds: u64) -> *mut TyrusPromise {
+pub extern "C" fn tyrus_task_sleep_async(milliseconds: u64) -> *mut TyrusPromise {
     let promise = crate::tyrus_promise_pending();
     unsafe { crate::tyrus_promise_retain(promise) };
     // The executor-owned reference lives in an RAII guard. Tokio drops the
@@ -440,6 +440,12 @@ pub extern "C" fn tyrus_tasks_sleep(milliseconds: u64) -> *mut TyrusPromise {
     promise
 }
 
+/// Block the current thread for `milliseconds`.
+#[no_mangle]
+pub extern "C" fn tyrus_sleep(milliseconds: u64) {
+    std::thread::sleep(std::time::Duration::from_millis(milliseconds));
+}
+
 /// Cooperatively cancel a pending Promise with a stable UTF-8 reason.
 ///
 /// Returns 1 only when this call performs the pending-to-cancelled transition.
@@ -448,10 +454,7 @@ pub extern "C" fn tyrus_tasks_sleep(milliseconds: u64) -> *mut TyrusPromise {
 ///
 /// `promise` must be a valid Promise handle and `reason` must be a valid NUL-terminated string.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_tasks_cancel(
-    promise: *mut TyrusPromise,
-    reason: TyrusString,
-) -> i32 {
+pub unsafe extern "C" fn tyrus_task_cancel(promise: *mut TyrusPromise, reason: TyrusString) -> i32 {
     crate::tyrus_promise_cancel_pending(promise, reason)
 }
 
@@ -613,9 +616,9 @@ mod tests {
     }
 
     #[test]
-    fn task_sleep_is_pending_before_settling_without_blocking_the_caller() {
+    fn task_sleep_async_is_pending_before_settling_without_blocking_the_caller() {
         let started = std::time::Instant::now();
-        let promise = tyrus_tasks_sleep(20);
+        let promise = tyrus_task_sleep_async(20);
         assert!(started.elapsed() < std::time::Duration::from_millis(15));
         unsafe {
             assert_eq!(
@@ -629,15 +632,27 @@ mod tests {
     }
 
     #[test]
+    fn sleep_blocks_the_current_thread() {
+        for milliseconds in [0, 1, 10, 500] {
+            let started = std::time::Instant::now();
+            tyrus_sleep(milliseconds);
+            assert!(
+                started.elapsed() >= std::time::Duration::from_millis(milliseconds),
+                "sleep({milliseconds}) returned before its requested delay"
+            );
+        }
+    }
+
+    #[test]
     fn public_task_cancellation_settles_once_and_preserves_the_reason() {
         let promise = tyrus_promise_pending();
         unsafe {
             assert_eq!(
-                tyrus_tasks_cancel(promise, TyrusString::literal("Cancelled by caller")),
+                tyrus_task_cancel(promise, TyrusString::literal("Cancelled by caller")),
                 1
             );
             assert_eq!(
-                tyrus_tasks_cancel(promise, TyrusString::literal("Ignored")),
+                tyrus_task_cancel(promise, TyrusString::literal("Ignored")),
                 0
             );
             assert_eq!(

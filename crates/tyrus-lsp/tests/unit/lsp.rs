@@ -2796,17 +2796,33 @@ fn promise_calls_expose_native_signature_help_metadata() {
 }
 
 #[test]
-fn tasks_sleep_native_metadata_exposes_promise_signature() {
+fn task_sleep_native_metadata_exposes_synchronous_signature() {
     assert_eq!(
-        crate::native::native_import_detail("tyrus:tasks", "sleep"),
-        Some("(ms: u64) => Promise<void>")
+        crate::native::native_import_detail("tyrus:task", "sleep"),
+        Some("(ms: u64) => void")
     );
     assert_eq!(
-        crate::native::native_parameter_names("tyrus:tasks", "sleep"),
+        crate::native::native_parameter_names("tyrus:task", "sleep"),
         Some(vec!["ms".to_string()])
     );
     assert_eq!(
-        crate::native::native_import_example("tyrus:tasks", "sleep", "delay"),
+        crate::native::native_import_example("tyrus:task", "sleep", "delay"),
+        Some("delay(500);".to_string())
+    );
+}
+
+#[test]
+fn task_sleep_async_native_metadata_exposes_promise_signature() {
+    assert_eq!(
+        crate::native::native_import_detail("tyrus:task", "sleepAsync"),
+        Some("(ms: u64) => Promise<void>")
+    );
+    assert_eq!(
+        crate::native::native_parameter_names("tyrus:task", "sleepAsync"),
+        Some(vec!["ms".to_string()])
+    );
+    assert_eq!(
+        crate::native::native_import_example("tyrus:task", "sleepAsync", "delay"),
         Some("await delay(500);".to_string())
     );
 }
@@ -2814,15 +2830,15 @@ fn tasks_sleep_native_metadata_exposes_promise_signature() {
 #[test]
 fn tasks_cancel_native_metadata_exposes_generic_promise_signature() {
     assert_eq!(
-        crate::native::native_import_detail("tyrus:tasks", "cancel"),
+        crate::native::native_import_detail("tyrus:task", "cancel"),
         Some("<T>(promise: Promise<T>, reason: string) => boolean")
     );
     assert_eq!(
-        crate::native::native_parameter_names("tyrus:tasks", "cancel"),
+        crate::native::native_parameter_names("tyrus:task", "cancel"),
         Some(vec!["promise".to_string(), "reason".to_string()])
     );
     assert_eq!(
-        crate::native::native_import_example("tyrus:tasks", "cancel", "stop"),
+        crate::native::native_import_example("tyrus:task", "cancel", "stop"),
         Some("const cancelled: boolean = stop(operation, \"Cancelled by caller\");".to_string())
     );
 }
@@ -2830,15 +2846,15 @@ fn tasks_cancel_native_metadata_exposes_generic_promise_signature() {
 #[test]
 fn tasks_spawn_native_metadata_exposes_generic_join_handle_signature() {
     assert_eq!(
-        crate::native::native_import_detail("tyrus:tasks", "spawn"),
+        crate::native::native_import_detail("tyrus:task", "spawn"),
         Some("<T>(task: () => Promise<T>) => JoinHandle<T>")
     );
     assert_eq!(
-        crate::native::native_parameter_names("tyrus:tasks", "spawn"),
+        crate::native::native_parameter_names("tyrus:task", "spawn"),
         Some(vec!["task".to_string()])
     );
     assert!(
-        crate::native::native_import_example("tyrus:tasks", "spawn", "run")
+        crate::native::native_import_example("tyrus:task", "spawn", "run")
             .unwrap()
             .contains("run(async")
     );
@@ -4330,7 +4346,7 @@ const text: string = windowsText.decodeLE(bytes);
 }
 
 /// The diagnostic is built by hand rather than produced by `analyze`: a
-/// single-file analysis does not resolve `tyrus:tasks`, and what is under test
+/// single-file analysis does not resolve `tyrus:task`, and what is under test
 /// here is the edit the Quick Fix derives from a range and a message.
 fn spawn_quick_fix_edit(
     source: &str,

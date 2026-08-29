@@ -1,9 +1,9 @@
 // Cancellation settles once and leaves frame-owned state for one final cleanup.
-import { cancel, sleep } from "tyrus:tasks";
+import { cancel, sleepAsync } from "tyrus:task";
 
 async function cancelOnce(): Promise<i32> {
     const owned: string = "frame".toUpperCase();
-    const operation: Promise<void> = sleep(1000);
+    const operation: Promise<void> = sleepAsync(1000);
     let cancelled: i32 = 0;
     if (cancel(operation, "Cancelled by leak test")) {
         cancelled += 1;

@@ -67,7 +67,7 @@ Uma closure assim captura uma *cópia*, tirada no momento em que ela é constru�
 <!-- @include: ../../.fragments/language/functions-generics/escaping-capture.md -->
 
 ::: tip
-A correção é devolver o valor em vez de escrevê-lo, ou guardar o estado compartilhado num [`Mutex`](../modules/tasks/mutex.md) que os dois lados alcancem. O segundo é o que uma task iniciada com [`spawn`](../modules/tasks/spawn.md) precisa, e a mesma regra é o que impede uma task de compartilhar estado mutável com o código que a iniciou.
+A correção é devolver o valor em vez de escrevê-lo, ou guardar o estado compartilhado num [`Mutex`](../modules/task/mutex.md) que os dois lados alcancem. O segundo é o que uma task iniciada com [`spawn`](../modules/task/spawn.md) precisa, e a mesma regra é o que impede uma task de compartilhar estado mutável com o código que a iniciou.
 :::
 
 ## Generics

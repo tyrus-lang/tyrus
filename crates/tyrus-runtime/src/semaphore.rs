@@ -1,11 +1,11 @@
-//! `Semaphore`/`SemaphorePermit` for `tyrus:tasks`.
+//! `Semaphore`/`SemaphorePermit` for `tyrus:task`.
 //!
 //! Unlike `Mutex<T>`/`RwLock<T>`, a `Semaphore` protects no value of its
 //! own — it only limits how many tasks may enter a region at once — so
 //! there is no boxed payload and no `.value` accessor here. `tokio::sync::
 //! Semaphore` already does the counting and the fair queueing; this module
 //! only wraps it in the FFI-friendly retain/free/acquire/release shape the
-//! rest of `tyrus:tasks` uses.
+//! rest of `tyrus:task` uses.
 //!
 //! `SemaphorePermit` is simpler than `MutexGuard<T>`/`RwReadGuard<T>`/
 //! `RwWriteGuard<T>`: a `tokio::sync::OwnedSemaphorePermit` already carries
@@ -81,11 +81,11 @@ pub unsafe extern "C" fn tyrus_semaphore_acquire(
     let promise_address = promise as usize;
     executor().spawn(async move {
         // `Semaphore::acquire_owned` only errs if the semaphore was closed —
-        // `tyrus:tasks` never closes one, so this cannot fail in practice.
+        // `tyrus:task` never closes one, so this cannot fail in practice.
         let permit = semaphore_clone
             .acquire_owned()
             .await
-            .expect("tyrus:tasks never closes a Semaphore");
+            .expect("tyrus:task never closes a Semaphore");
         let guard = Box::new(TyrusSemaphorePermit { _permit: permit });
         let guard_ptr: *mut TyrusSemaphorePermit = Box::into_raw(guard);
         let boxed = libc::malloc(std::mem::size_of::<*mut TyrusSemaphorePermit>())

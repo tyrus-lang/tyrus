@@ -1592,7 +1592,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// `JoinHandle<T>` reuses `Promise<T>`'s exact runtime representation: an
     /// opaque, refcounted `*mut TyrusPromise`. `spawn` hands back the pointer
-    /// the task closure already returned (see `__tyrus_tasks_spawn` above),
+    /// the task closure already returned (see `__tyrus_task_spawn` above),
     /// so `.join()` only needs to retain it and let the caller own the
     /// returned `Promise<T>` independently of the handle's own lifetime.
     pub(super) fn emit_join_handle_instance_method(
@@ -1628,10 +1628,10 @@ impl<'ctx> Codegen<'ctx> {
             let source = self.emit_expr(object)?.into_pointer_value();
             if method == "abort" {
                 // Reuses the cooperative-cancellation primitive `cancel`
-                // already built for `tyrus:tasks` in Fase 2 instead of a
+                // already built for `tyrus:task` in Fase 2 instead of a
                 // second cancellation mechanism: `JoinHandle<T>` is the same
                 // `*mut TyrusPromise` a plain `Promise<T>` is, so the exact
-                // same `tyrus_tasks_cancel` runtime call applies. Unlike
+                // same `tyrus_task_cancel` runtime call applies. Unlike
                 // `.join()`, `abort()` does not consume the handle — the
                 // caller keeps `handle` and may still `await handle.join()`
                 // afterward to observe the cancellation, mirroring how
@@ -1640,7 +1640,7 @@ impl<'ctx> Codegen<'ctx> {
                     .const_string_abi("Aborted by caller", "join_handle.abort.reason")
                     .into_struct_value();
                 let cancel = self.declare_libc_fn(
-                    "tyrus_tasks_cancel",
+                    "tyrus_task_cancel",
                     &[pointer.into(), self.string_abi_type()],
                     Some(self.context.i32_type().into()),
                 );
@@ -3147,7 +3147,7 @@ impl<'ctx> Codegen<'ctx> {
                         let result = self.emit_fs_watch(args)?;
                         return Ok(result);
                     }
-                    "__tyrus_tasks_cancel" => {
+                    "__tyrus_task_cancel" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `cancel` expects 2 arguments, found {}",
@@ -3158,7 +3158,7 @@ impl<'ctx> Codegen<'ctx> {
                         let reason = self.emit_expr_as(&args[1], &Type::Str)?.into_struct_value();
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let cancel = self.declare_libc_fn(
-                            "tyrus_tasks_cancel",
+                            "tyrus_task_cancel",
                             &[pointer.into(), self.string_abi_type()],
                             Some(self.context.i32_type().into()),
                         );
@@ -3181,7 +3181,7 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap()
                             .into());
                     }
-                    "__tyrus_tasks_sleep" => {
+                    "__tyrus_task_sleep" => {
                         if args.len() != 1 {
                             return Err(format!(
                                 "error: `sleep` expects 1 argument, found {}",
@@ -3189,21 +3189,39 @@ impl<'ctx> Codegen<'ctx> {
                             ));
                         }
                         let milliseconds = self.emit_expr_as(&args[0], &Type::U64)?;
+                        let sleep = self.declare_libc_fn(
+                            "tyrus_sleep",
+                            &[self.context.i64_type().into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(sleep, &[milliseconds.into()], "task.sleep")
+                            .unwrap();
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_task_sleepAsync" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `sleepAsync` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let milliseconds = self.emit_expr_as(&args[0], &Type::U64)?;
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let sleep = self.declare_libc_fn(
-                            "tyrus_tasks_sleep",
+                            "tyrus_task_sleep_async",
                             &[self.context.i64_type().into()],
                             Some(pointer.into()),
                         );
                         return Ok(self
                             .builder
-                            .build_call(sleep, &[milliseconds.into()], "tasks.sleep")
+                            .build_call(sleep, &[milliseconds.into()], "task.sleepAsync")
                             .unwrap()
                             .try_as_basic_value()
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_tasks_spawn" => {
+                    "__tyrus_task_spawn" => {
                         if args.len() != 1 {
                             return Err(format!(
                                 "error: `spawn` expects 1 argument, found {}",
@@ -3305,7 +3323,7 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         return Ok(result);
                     }
-                    "__tyrus_tasks_channel" => {
+                    "__tyrus_task_channel" => {
                         if args.len() > 1 {
                             return Err(format!(
                                 "error: `channel` expects 0 or 1 arguments, found {}",
@@ -3359,7 +3377,7 @@ impl<'ctx> Codegen<'ctx> {
                             .build_load(pair_type, out, "channel.pair.value")
                             .map_err(|error| error.to_string())?);
                     }
-                    "__tyrus_tasks_mutex_new" => {
+                    "__tyrus_task_mutex_new" => {
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let Some(value) = args.first() else {
                             return Err("error: `Mutex` expects a value argument".to_string());
@@ -3420,7 +3438,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_tasks_rwlock_new" => {
+                    "__tyrus_task_rwlock_new" => {
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let Some(value) = args.first() else {
                             return Err("error: `RwLock` expects a value argument".to_string());
@@ -3481,7 +3499,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_tasks_semaphore_new" => {
+                    "__tyrus_task_semaphore_new" => {
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let Some(permits) = args.first() else {
                             return Err(
@@ -3502,7 +3520,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_tasks_joinAll" => {
+                    "__tyrus_task_joinAll" => {
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let Some(values) = args.first() else {
                             return Err("error: `joinAll` expects an array".to_string());
@@ -3606,7 +3624,7 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         return Ok(result);
                     }
-                    "__tyrus_tasks_race" => {
+                    "__tyrus_task_race" => {
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let Some(values) = args.first() else {
                             return Err("error: `race` expects an array".to_string());
@@ -3621,7 +3639,7 @@ impl<'ctx> Codegen<'ctx> {
                             .build_extract_value(array, 1, "tasks.race.inputs.len")
                             .unwrap();
                         let combinator = self.declare_libc_fn(
-                            "tyrus_tasks_race",
+                            "tyrus_task_race",
                             &[pointer.into(), self.usize_type().into()],
                             Some(pointer.into()),
                         );
@@ -3677,7 +3695,7 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         return Ok(result);
                     }
-                    "__tyrus_tasks_timeout" => {
+                    "__tyrus_task_timeout" => {
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         if args.len() != 2 {
                             return Err(format!(
@@ -3688,7 +3706,7 @@ impl<'ctx> Codegen<'ctx> {
                         let ms = self.emit_expr_as(&args[0], &Type::U64)?;
                         let task = self.emit_expr(&args[1])?;
                         let combinator = self.declare_libc_fn(
-                            "tyrus_tasks_timeout",
+                            "tyrus_task_timeout",
                             &[self.context.i64_type().into(), pointer.into()],
                             Some(pointer.into()),
                         );
@@ -13411,16 +13429,17 @@ impl<'ctx> Codegen<'ctx> {
                 args,
                 ..
             } => crate::cli::cli_prompt_return_type(callee)
-                .or_else(|| (callee == tyrus_core::tasks::CANCEL_TARGET).then_some(Type::Bool))
+                .or_else(|| (callee == tyrus_core::task::CANCEL_TARGET).then_some(Type::Bool))
                 .or_else(|| (callee == "__tyrus_net_supportsIcmp").then_some(Type::Bool))
+                .or_else(|| (callee == tyrus_core::task::SLEEP_TARGET).then_some(Type::Void))
                 .or_else(|| {
-                    (callee == tyrus_core::tasks::SLEEP_TARGET).then_some(Type::Apply {
+                    (callee == tyrus_core::task::SLEEP_ASYNC_TARGET).then_some(Type::Apply {
                         name: "Promise".to_string(),
                         args: vec![Type::Void],
                     })
                 })
                 .or_else(|| {
-                    (callee == tyrus_core::tasks::SPAWN_TARGET)
+                    (callee == tyrus_core::task::SPAWN_TARGET)
                         .then(|| args.first())
                         .flatten()
                         .and_then(|task| match task.kind() {
@@ -13450,7 +13469,7 @@ impl<'ctx> Codegen<'ctx> {
                     // its only parameter (`capacity?: usize`) never mentions
                     // `T`, so there is nothing to infer it from the way
                     // `spawn`'s task argument lets `spawn` infer its own `T`.
-                    (callee == tyrus_core::tasks::CHANNEL_TARGET)
+                    (callee == tyrus_core::task::CHANNEL_TARGET)
                         .then(|| type_args.first())
                         .flatten()
                         .map(|payload| {
@@ -13467,7 +13486,7 @@ impl<'ctx> Codegen<'ctx> {
                         })
                 })
                 .or_else(|| {
-                    (callee == tyrus_core::tasks::JOIN_ALL_TARGET)
+                    (callee == tyrus_core::task::JOIN_ALL_TARGET)
                         .then(|| {
                             type_args.first().cloned().or_else(|| {
                                 args.first()
@@ -13489,7 +13508,7 @@ impl<'ctx> Codegen<'ctx> {
                         })
                 })
                 .or_else(|| {
-                    (callee == tyrus_core::tasks::RACE_TARGET)
+                    (callee == tyrus_core::task::RACE_TARGET)
                         .then(|| {
                             type_args.first().cloned().or_else(|| {
                                 args.first()
@@ -13511,7 +13530,7 @@ impl<'ctx> Codegen<'ctx> {
                         })
                 })
                 .or_else(|| {
-                    (callee == tyrus_core::tasks::TIMEOUT_TARGET)
+                    (callee == tyrus_core::task::TIMEOUT_TARGET)
                         .then(|| {
                             type_args.first().cloned().or_else(|| {
                                 args.get(1)
@@ -13531,7 +13550,7 @@ impl<'ctx> Codegen<'ctx> {
                         })
                 })
                 .or_else(|| {
-                    (callee == tyrus_core::tasks::MUTEX_TARGET)
+                    (callee == tyrus_core::task::MUTEX_TARGET)
                         .then(|| {
                             type_args.first().cloned().or_else(|| {
                                 args.first().and_then(|value| self.expr_type_hint(value))
@@ -13544,7 +13563,7 @@ impl<'ctx> Codegen<'ctx> {
                         })
                 })
                 .or_else(|| {
-                    (callee == tyrus_core::tasks::RWLOCK_TARGET)
+                    (callee == tyrus_core::task::RWLOCK_TARGET)
                         .then(|| {
                             type_args.first().cloned().or_else(|| {
                                 args.first().and_then(|value| self.expr_type_hint(value))
@@ -13560,7 +13579,7 @@ impl<'ctx> Codegen<'ctx> {
                     // `Semaphore` protects no value of its own, so unlike
                     // `Mutex`/`RwLock` above there is no payload type to
                     // infer from an argument or type argument.
-                    (callee == tyrus_core::tasks::SEMAPHORE_TARGET)
+                    (callee == tyrus_core::task::SEMAPHORE_TARGET)
                         .then_some(Type::Named("Semaphore".to_string()))
                 })
                 .or_else(|| self.algorithm_constructor_type(callee, type_args))

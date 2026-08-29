@@ -92,7 +92,7 @@ const FORBIDDEN_MODULES = [
   "tyrus:http",
   "tyrus:net",
   "tyrus:os",
-  "tyrus:tasks",
+  "tyrus:task",
 ];
 // Address-space ceiling for a compile, used by both paths. `ulimit -v` counts
 // reserved virtual memory, not memory in use: a compile touches about 84 MB

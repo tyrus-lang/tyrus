@@ -7,10 +7,10 @@
 // instance methods and asks for a `string` receiver, so `round.toString()` on
 // an `i32` matched no shape at all and its buffer was never released. The two
 // sides now ask one shared question (`numeric_to_string_allocates`).
-import { sleep } from "tyrus:tasks";
+import { sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
-    await sleep(0);
+    await sleepAsync(0);
     let round: i32 = 0;
     let total: usize = 0;
     while (round < 200) {

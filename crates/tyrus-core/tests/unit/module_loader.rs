@@ -163,15 +163,29 @@ fn rejects_the_removed_native_module_prefix() {
 }
 
 #[test]
-fn exposes_tasks_sleep_as_a_native_promise_function() {
-    let (ty, fields, alias) = native_export_info("tyrus:tasks", "sleep").unwrap();
-    assert_eq!(ty, crate::tasks::sleep_type());
+fn exposes_task_sleep_as_a_synchronous_native_function() {
+    let (ty, fields, alias) = native_export_info("tyrus:task", "sleep").unwrap();
+    assert_eq!(ty, crate::task::sleep_type());
     assert!(fields.is_none());
     assert!(alias.is_none());
     let (ty, fields, alias) = native_export_info("tyrus:net", "reverseLookup").unwrap();
     assert!(matches!(ty, Type::Function { .. }));
     assert!(fields.is_none());
     assert!(alias.is_none());
+}
+
+#[test]
+fn exposes_task_sleep_async_as_a_native_promise_function() {
+    let (ty, fields, alias) = native_export_info("tyrus:task", "sleepAsync").unwrap();
+    assert_eq!(ty, crate::task::sleep_async_type());
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+}
+
+#[test]
+fn does_not_resolve_the_removed_plural_task_module() {
+    let removed_module = ["tyrus", ":", "tasks"].concat();
+    assert!(native_export_info(&removed_module, "sleep").is_none());
 }
 
 #[test]
@@ -218,72 +232,72 @@ fn exposes_tyrus_net_address_and_error_types() {
 
 #[test]
 fn exposes_tasks_cancel_as_a_generic_native_function() {
-    let (ty, fields, alias) = native_export_info("tyrus:tasks", "cancel").unwrap();
-    assert_eq!(ty, crate::tasks::cancel_type());
+    let (ty, fields, alias) = native_export_info("tyrus:task", "cancel").unwrap();
+    assert_eq!(ty, crate::task::cancel_type());
     assert!(fields.is_none());
     assert!(alias.is_none());
 }
 
 #[test]
 fn exposes_tasks_spawn_as_a_generic_native_function() {
-    let (ty, fields, alias) = native_export_info("tyrus:tasks", "spawn").unwrap();
-    assert_eq!(ty, crate::tasks::spawn_type());
+    let (ty, fields, alias) = native_export_info("tyrus:task", "spawn").unwrap();
+    assert_eq!(ty, crate::task::spawn_type());
     assert!(fields.is_none());
     assert!(alias.is_none());
 }
 
 #[test]
 fn exposes_tasks_join_all_as_a_generic_native_function() {
-    let (ty, fields, alias) = native_export_info("tyrus:tasks", "joinAll").unwrap();
-    assert_eq!(ty, crate::tasks::join_all_type());
+    let (ty, fields, alias) = native_export_info("tyrus:task", "joinAll").unwrap();
+    assert_eq!(ty, crate::task::join_all_type());
     assert!(fields.is_none());
     assert!(alias.is_none());
 }
 
 #[test]
 fn exposes_tasks_race_as_a_generic_native_function() {
-    let (ty, fields, alias) = native_export_info("tyrus:tasks", "race").unwrap();
-    assert_eq!(ty, crate::tasks::race_type());
+    let (ty, fields, alias) = native_export_info("tyrus:task", "race").unwrap();
+    assert_eq!(ty, crate::task::race_type());
     assert!(fields.is_none());
     assert!(alias.is_none());
 }
 
 #[test]
 fn exposes_tasks_timeout_as_a_generic_native_function() {
-    let (ty, fields, alias) = native_export_info("tyrus:tasks", "timeout").unwrap();
-    assert_eq!(ty, crate::tasks::timeout_type());
+    let (ty, fields, alias) = native_export_info("tyrus:task", "timeout").unwrap();
+    assert_eq!(ty, crate::task::timeout_type());
     assert!(fields.is_none());
     assert!(alias.is_none());
 }
 
 #[test]
 fn exposes_tasks_channel_as_a_generic_native_function() {
-    let (ty, fields, alias) = native_export_info("tyrus:tasks", "channel").unwrap();
-    assert_eq!(ty, crate::tasks::channel_type());
+    let (ty, fields, alias) = native_export_info("tyrus:task", "channel").unwrap();
+    assert_eq!(ty, crate::task::channel_type());
     assert!(fields.is_none());
     assert!(alias.is_none());
 }
 
 #[test]
 fn exposes_tasks_mutex_as_a_generic_native_function() {
-    let (ty, fields, alias) = native_export_info("tyrus:tasks", "Mutex").unwrap();
-    assert_eq!(ty, crate::tasks::mutex_type());
+    let (ty, fields, alias) = native_export_info("tyrus:task", "Mutex").unwrap();
+    assert_eq!(ty, crate::task::mutex_type());
     assert!(fields.is_none());
     assert!(alias.is_none());
 }
 
 #[test]
 fn exposes_tasks_rwlock_as_a_generic_native_function() {
-    let (ty, fields, alias) = native_export_info("tyrus:tasks", "RwLock").unwrap();
-    assert_eq!(ty, crate::tasks::rwlock_type());
+    let (ty, fields, alias) = native_export_info("tyrus:task", "RwLock").unwrap();
+    assert_eq!(ty, crate::task::rwlock_type());
     assert!(fields.is_none());
     assert!(alias.is_none());
 }
 
 #[test]
 fn exposes_tasks_semaphore_as_a_native_function() {
-    let (ty, fields, alias) = native_export_info("tyrus:tasks", "Semaphore").unwrap();
-    assert_eq!(ty, crate::tasks::semaphore_type());
+    let (ty, fields, alias) = native_export_info("tyrus:task", "Semaphore").unwrap();
+    assert_eq!(ty, crate::task::semaphore_type());
     assert!(fields.is_none());
     assert!(alias.is_none());
 }

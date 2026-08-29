@@ -38,7 +38,7 @@
 // Narrowing rather than `??` on purpose — `??` has its own, unrelated leak,
 // recorded in `known/optional-coalesce-of-a-string.tyr`, and using it here
 // would measure that instead of this.
-import { channel } from "tyrus:tasks";
+import { channel } from "tyrus:task";
 
 export async function main(): Promise<void> {
     let total: u64 = 0;

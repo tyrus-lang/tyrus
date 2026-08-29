@@ -98,6 +98,32 @@ impl Drop for AsyncProject {
 }
 
 #[test]
+fn task_sleep_runs_synchronously_without_await() {
+    let project = AsyncProject::new(
+        r#"import { sleep } from "tyrus:task";
+
+function main(): void {
+    sleep(1);
+    console.log("slept");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "slept\n");
+}
+
+#[test]
 fn switch_cases_suspend_resume_fall_through_and_bypass_unselected_awaits() {
     let project = AsyncProject::new(
         r#"async function selectedMode(mode: string): Promise<string> {
@@ -1415,11 +1441,11 @@ async function main(): Promise<void> {
 #[test]
 fn cooperative_cancellation_propagates_once_and_cleans_owned_frame_state() {
     let project = AsyncProject::new(
-        r#"import { cancel, sleep } from "tyrus:tasks";
+        r#"import { cancel, sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     const owned: string = "frame cleanup".toUpperCase();
-    const operation: Promise<void> = sleep(1000);
+    const operation: Promise<void> = sleepAsync(1000);
     console.log(cancel(operation, "Cancelled by test"));
     console.log(cancel(operation, "Ignored"));
     try {
@@ -1455,7 +1481,7 @@ async function main(): Promise<void> {
 #[test]
 fn spawn_runs_a_task_concurrently_and_join_resolves_its_result() {
     let project = AsyncProject::new(
-        r#"import { spawn } from "tyrus:tasks";
+        r#"import { spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const handle = spawn(async (): Promise<i32> => {
@@ -1491,15 +1517,15 @@ fn spawn_runs_multiple_tasks_in_parallel_rather_than_sequentially() {
     // on the executor instead of only starting the second one after the
     // first has been awaited (which would take close to 400ms).
     let project = AsyncProject::new(
-        r#"import { spawn, sleep } from "tyrus:tasks";
+        r#"import { spawn, sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     const first = spawn(async (): Promise<i32> => {
-        await sleep(200);
+        await sleepAsync(200);
         return 1;
     });
     const second = spawn(async (): Promise<i32> => {
-        await sleep(200);
+        await sleepAsync(200);
         return 2;
     });
     const a = await first.join();
@@ -1534,7 +1560,7 @@ async function main(): Promise<void> {
 #[test]
 fn spawn_rejects_a_task_that_does_not_return_a_promise() {
     let project = AsyncProject::new(
-        r#"import { spawn } from "tyrus:tasks";
+        r#"import { spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const handle = spawn(() => 42);
@@ -1557,7 +1583,7 @@ async function main(): Promise<void> {
 #[test]
 fn join_handle_rejects_unknown_methods() {
     let project = AsyncProject::new(
-        r#"import { spawn } from "tyrus:tasks";
+        r#"import { spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const handle = spawn(async (): Promise<i32> => {
@@ -1584,11 +1610,11 @@ async function main(): Promise<void> {
 #[test]
 fn join_handle_abort_cancels_the_task_before_it_completes() {
     let project = AsyncProject::new(
-        r#"import { spawn, sleep } from "tyrus:tasks";
+        r#"import { spawn, sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     const handle = spawn(async (): Promise<i32> => {
-        await sleep(2000);
+        await sleepAsync(2000);
         return 42;
     });
     handle.abort();
@@ -1638,7 +1664,7 @@ async function main(): Promise<void> {
 #[test]
 fn rejects_joining_the_same_handle_twice() {
     let project = AsyncProject::new(
-        r#"import { spawn } from "tyrus:tasks";
+        r#"import { spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const handle = spawn(async (): Promise<i32> => {
@@ -1667,7 +1693,7 @@ async function main(): Promise<void> {
 #[test]
 fn rejects_aborting_a_handle_after_it_was_joined() {
     let project = AsyncProject::new(
-        r#"import { spawn } from "tyrus:tasks";
+        r#"import { spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const handle = spawn(async (): Promise<i32> => {
@@ -1696,7 +1722,7 @@ async function main(): Promise<void> {
 #[test]
 fn rejects_awaiting_spawn_directly_without_holding_the_join_handle() {
     let project = AsyncProject::new(
-        r#"import { spawn } from "tyrus:tasks";
+        r#"import { spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const value = await spawn(async (): Promise<i32> => {
@@ -1722,7 +1748,7 @@ async function main(): Promise<void> {
 #[test]
 fn rejects_awaiting_spawn_join_chained_in_the_same_expression() {
     let project = AsyncProject::new(
-        r#"import { spawn } from "tyrus:tasks";
+        r#"import { spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const value = await spawn(async (): Promise<i32> => {
@@ -1749,7 +1775,7 @@ async function main(): Promise<void> {
 #[test]
 fn rejects_a_discarded_join_handle_the_same_way_as_a_discarded_promise() {
     let project = AsyncProject::new(
-        r#"import { spawn } from "tyrus:tasks";
+        r#"import { spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     spawn(async (): Promise<i32> => {
@@ -1775,7 +1801,7 @@ async function main(): Promise<void> {
 #[test]
 fn spawn_propagates_a_thrown_task_error_through_join() {
     let project = AsyncProject::new(
-        r#"import { spawn } from "tyrus:tasks";
+        r#"import { spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const handle = spawn(async (): Promise<i32> throws string => {
@@ -1818,7 +1844,7 @@ async function main(): Promise<void> {
 #[test]
 fn spawn_rejects_capturing_a_local_reference() {
     let project = AsyncProject::new(
-        r#"import { spawn } from "tyrus:tasks";
+        r#"import { spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     let owner: string = "Ada";
@@ -1847,7 +1873,7 @@ async function main(): Promise<void> {
 #[test]
 fn spawn_accepts_moving_an_owned_capture_with_no_later_use() {
     let project = AsyncProject::new(
-        r#"import { spawn } from "tyrus:tasks";
+        r#"import { spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const owned: string = "Ada".toUpperCase();
@@ -1878,7 +1904,7 @@ async function main(): Promise<void> {
 #[test]
 fn spawn_rejects_reusing_an_owned_capture_after_it_moved_into_the_task() {
     let project = AsyncProject::new(
-        r#"import { spawn } from "tyrus:tasks";
+        r#"import { spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const owned: string = "Ada".toUpperCase();
@@ -1910,7 +1936,7 @@ async function main(): Promise<void> {
 #[test]
 fn spawn_accepts_copy_captures_reused_after_the_task() {
     let project = AsyncProject::new(
-        r#"import { spawn } from "tyrus:tasks";
+        r#"import { spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const count: i32 = 42;
@@ -3771,7 +3797,7 @@ async function main(): Promise<void> {
 #[test]
 fn channel_send_and_recv_deliver_a_value_in_fifo_order() {
     let project = AsyncProject::new(
-        r#"import { channel } from "tyrus:tasks";
+        r#"import { channel } from "tyrus:task";
 
 async function main(): Promise<void> {
     const [tx, rx] = channel<u64>();
@@ -3804,7 +3830,7 @@ async function main(): Promise<void> {
 #[test]
 fn channel_recv_resolves_to_none_once_every_sender_is_dropped() {
     let project = AsyncProject::new(
-        r#"import { channel } from "tyrus:tasks";
+        r#"import { channel } from "tyrus:task";
 
 async function producer(tx: Sender<u64>): Promise<void> {
     await tx.send(7);
@@ -3840,7 +3866,7 @@ export async function main(): Promise<void> {
 #[test]
 fn channel_try_send_and_try_recv_never_wait() {
     let project = AsyncProject::new(
-        r#"import { channel } from "tyrus:tasks";
+        r#"import { channel } from "tyrus:task";
 
 export async function main(): Promise<void> {
     const [tx, rx] = channel<u64>(1);
@@ -3876,7 +3902,7 @@ export async function main(): Promise<void> {
 #[test]
 fn channel_carries_string_payloads() {
     let project = AsyncProject::new(
-        r#"import { channel } from "tyrus:tasks";
+        r#"import { channel } from "tyrus:task";
 
 export async function main(): Promise<void> {
     const [tx, rx] = channel<string>();
@@ -3907,7 +3933,7 @@ export async function main(): Promise<void> {
 #[test]
 fn channel_moving_a_sender_into_a_spawned_task_delivers_every_value() {
     let project = AsyncProject::new(
-        r#"import { channel, spawn } from "tyrus:tasks";
+        r#"import { channel, spawn } from "tyrus:task";
 
 async function producer(tx: Sender<u64>): Promise<void> {
     for (let i: u64 = 0; i < 5; i = i + 1) {
@@ -3953,7 +3979,7 @@ export async function main(): Promise<void> {
 #[test]
 fn channel_rejects_an_unsupported_payload_type() {
     let project = AsyncProject::new(
-        r#"import { channel } from "tyrus:tasks";
+        r#"import { channel } from "tyrus:task";
 
 interface Point {
     x: i32;
@@ -3983,7 +4009,7 @@ export async function main(): Promise<void> {
 #[test]
 fn channel_rejects_shadowing_sender_and_receiver_as_local_names() {
     let project = AsyncProject::new(
-        r#"import { channel } from "tyrus:tasks";
+        r#"import { channel } from "tyrus:task";
 
 interface Sender {
     value: i32;
@@ -4010,7 +4036,7 @@ export async function main(): Promise<void> {
 #[test]
 fn join_all_resolves_every_handle_in_order() {
     let project = AsyncProject::new(
-        r#"import { spawn, joinAll } from "tyrus:tasks";
+        r#"import { spawn, joinAll } from "tyrus:task";
 
 async function main(): Promise<void> {
     const first = spawn(async (): Promise<i32> => { return 10; });
@@ -4041,7 +4067,7 @@ async function main(): Promise<void> {
 #[test]
 fn join_all_propagates_the_first_rejection() {
     let project = AsyncProject::new(
-        r#"import { spawn, joinAll } from "tyrus:tasks";
+        r#"import { spawn, joinAll } from "tyrus:task";
 
 async function failing(): Promise<i32> throws Error {
     const error: Error = { message: "task failed" };
@@ -4080,15 +4106,15 @@ async function main(): Promise<void> {
 #[test]
 fn race_resolves_to_the_first_settled_handle_and_cancels_the_rest() {
     let project = AsyncProject::new(
-        r#"import { spawn, race, sleep } from "tyrus:tasks";
+        r#"import { spawn, race, sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     const fast = spawn(async (): Promise<i32> => {
-        await sleep(10);
+        await sleepAsync(10);
         return 1;
     });
     const slow = spawn(async (): Promise<i32> => {
-        await sleep(500);
+        await sleepAsync(500);
         return 2;
     });
     const winner: i32 = await race([fast, slow]);
@@ -4122,7 +4148,7 @@ async function main(): Promise<void> {
 #[test]
 fn race_rejects_reusing_a_handle_already_consumed_by_the_race() {
     let project = AsyncProject::new(
-        r#"import { spawn, race } from "tyrus:tasks";
+        r#"import { spawn, race } from "tyrus:task";
 
 async function main(): Promise<void> {
     const first = spawn(async (): Promise<i32> => { return 1; });
@@ -4150,15 +4176,15 @@ async function main(): Promise<void> {
 #[test]
 fn timeout_rejects_when_the_task_does_not_settle_in_time_and_resolves_otherwise() {
     let project = AsyncProject::new(
-        r#"import { timeout, sleep } from "tyrus:tasks";
+        r#"import { timeout, sleepAsync } from "tyrus:task";
 
 async function slowTask(): Promise<i32> {
-    await sleep(300);
+    await sleepAsync(300);
     return 42;
 }
 
 async function fastTask(): Promise<i32> {
-    await sleep(5);
+    await sleepAsync(5);
     return 7;
 }
 
@@ -4198,7 +4224,7 @@ async function main(): Promise<void> {
 #[test]
 fn timeout_propagates_a_thrown_error_from_the_task() {
     let project = AsyncProject::new(
-        r#"import { timeout } from "tyrus:tasks";
+        r#"import { timeout } from "tyrus:task";
 
 async function failingTask(): Promise<i32> throws Error {
     const error: Error = { message: "boom" };
@@ -4235,7 +4261,7 @@ async function main(): Promise<void> {
 #[test]
 fn mutex_lock_and_try_lock_read_and_mutate_the_guarded_value() {
     let project = AsyncProject::new(
-        r#"import { Mutex, spawn } from "tyrus:tasks";
+        r#"import { Mutex, spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const counter = Mutex<u32>(0);
@@ -4271,7 +4297,7 @@ async function main(): Promise<void> {
 #[test]
 fn mutex_try_lock_fails_while_a_guard_from_lock_is_still_alive() {
     let project = AsyncProject::new(
-        r#"import { Mutex, spawn } from "tyrus:tasks";
+        r#"import { Mutex, spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const counter = Mutex<u32>(7);
@@ -4309,12 +4335,12 @@ async function main(): Promise<void> {
 #[test]
 fn mutex_rejects_a_guard_held_across_an_await() {
     let project = AsyncProject::new(
-        r#"import { Mutex, sleep } from "tyrus:tasks";
+        r#"import { Mutex, sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     const counter = Mutex<u32>(0);
     const guard = await counter.lock();
-    await sleep(1);
+    await sleepAsync(1);
     guard.value += 1;
 }
 "#,
@@ -4335,7 +4361,7 @@ async function main(): Promise<void> {
 #[test]
 fn mutex_rejects_an_unsupported_payload_type() {
     let project = AsyncProject::new(
-        r#"import { Mutex } from "tyrus:tasks";
+        r#"import { Mutex } from "tyrus:task";
 
 interface Point {
     x: i32;
@@ -4365,7 +4391,7 @@ export async function main(): Promise<void> {
 #[test]
 fn mutex_rejects_shadowing_mutex_and_mutex_guard_as_local_names() {
     let project = AsyncProject::new(
-        r#"import { Mutex } from "tyrus:tasks";
+        r#"import { Mutex } from "tyrus:task";
 
 interface MutexGuard {
     value: i32;
@@ -4392,7 +4418,7 @@ export async function main(): Promise<void> {
 #[test]
 fn rwlock_read_returns_the_guarded_value() {
     let project = AsyncProject::new(
-        r#"import { RwLock, spawn } from "tyrus:tasks";
+        r#"import { RwLock, spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const config = RwLock<u32>(10);
@@ -4426,7 +4452,7 @@ async function main(): Promise<void> {
 #[test]
 fn rwlock_write_mutates_the_guarded_value_exclusively() {
     let project = AsyncProject::new(
-        r#"import { RwLock, spawn } from "tyrus:tasks";
+        r#"import { RwLock, spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const config = RwLock<u32>(10);
@@ -4461,7 +4487,7 @@ async function main(): Promise<void> {
 #[test]
 fn rwlock_rejects_assigning_through_a_read_guard() {
     let project = AsyncProject::new(
-        r#"import { RwLock, spawn } from "tyrus:tasks";
+        r#"import { RwLock, spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const config = RwLock<u32>(10);
@@ -4490,12 +4516,12 @@ async function main(): Promise<void> {
 #[test]
 fn rwlock_rejects_a_guard_held_across_an_await() {
     let project = AsyncProject::new(
-        r#"import { RwLock, sleep } from "tyrus:tasks";
+        r#"import { RwLock, sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     const config = RwLock<u32>(0);
     const write = await config.write();
-    await sleep(1);
+    await sleepAsync(1);
     write.value += 1;
 }
 "#,
@@ -4516,7 +4542,7 @@ async function main(): Promise<void> {
 #[test]
 fn rwlock_rejects_an_unsupported_payload_type() {
     let project = AsyncProject::new(
-        r#"import { RwLock } from "tyrus:tasks";
+        r#"import { RwLock } from "tyrus:task";
 
 interface Point {
     x: i32;
@@ -4546,7 +4572,7 @@ export async function main(): Promise<void> {
 #[test]
 fn rwlock_rejects_shadowing_rwlock_and_guard_types_as_local_names() {
     let project = AsyncProject::new(
-        r#"import { RwLock } from "tyrus:tasks";
+        r#"import { RwLock } from "tyrus:task";
 
 interface RwWriteGuard {
     value: i32;
@@ -4573,7 +4599,7 @@ export async function main(): Promise<void> {
 #[test]
 fn semaphore_acquire_limits_concurrent_access() {
     let project = AsyncProject::new(
-        r#"import { Semaphore } from "tyrus:tasks";
+        r#"import { Semaphore } from "tyrus:task";
 
 async function main(): Promise<void> {
     const limit = Semaphore(1);
@@ -4603,7 +4629,7 @@ async function main(): Promise<void> {
 #[test]
 fn semaphore_try_acquire_returns_a_real_present_optional() {
     let project = AsyncProject::new(
-        r#"import { Semaphore } from "tyrus:tasks";
+        r#"import { Semaphore } from "tyrus:task";
 
 async function main(): Promise<void> {
     const limit = Semaphore(1);
@@ -4636,7 +4662,7 @@ async function main(): Promise<void> {
 #[test]
 fn semaphore_allows_up_to_its_own_permit_count_at_once() {
     let project = AsyncProject::new(
-        r#"import { Semaphore } from "tyrus:tasks";
+        r#"import { Semaphore } from "tyrus:task";
 
 async function main(): Promise<void> {
     const limit = Semaphore(2);
@@ -4667,12 +4693,12 @@ async function main(): Promise<void> {
 #[test]
 fn semaphore_permit_is_allowed_to_stay_alive_across_an_await() {
     let project = AsyncProject::new(
-        r#"import { Semaphore, sleep } from "tyrus:tasks";
+        r#"import { Semaphore, sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     const limit = Semaphore(1);
     const permit = await limit.acquire();
-    await sleep(1);
+    await sleepAsync(1);
     console.log("survived");
 }
 "#,
@@ -4697,7 +4723,7 @@ async function main(): Promise<void> {
 #[test]
 fn semaphore_rejects_shadowing_semaphore_and_permit_as_local_names() {
     let project = AsyncProject::new(
-        r#"import { Semaphore } from "tyrus:tasks";
+        r#"import { Semaphore } from "tyrus:task";
 
 interface SemaphorePermit {
     id: i32;
@@ -4723,10 +4749,10 @@ export async function main(): Promise<void> {
 
 /// Program source used by every worker-thread test: it has to `await`, so the
 /// executor is really built with the configured count.
-const SLEEPING_MAIN: &str = r#"import { sleep } from "tyrus:tasks";
+const SLEEPING_MAIN: &str = r#"import { sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
-    await sleep(1);
+    await sleepAsync(1);
     console.log("done");
 }
 "#;
@@ -4854,11 +4880,11 @@ fn runtime_ignores_a_worker_threads_environment_variable_that_is_not_a_positive_
 #[test]
 fn runtime_reports_tasks_still_pending_when_main_finishes() {
     let project = AsyncProject::new(
-        r#"import { sleep, spawn } from "tyrus:tasks";
+        r#"import { sleepAsync, spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const abandoned = spawn(async (): Promise<void> => {
-        await sleep(60000);
+        await sleepAsync(60000);
         console.log("unreachable");
     });
     console.log("done");
@@ -4892,11 +4918,11 @@ async function main(): Promise<void> {
 #[test]
 fn runtime_stays_silent_when_every_task_completed_before_main_finished() {
     let project = AsyncProject::new(
-        r#"import { sleep, spawn } from "tyrus:tasks";
+        r#"import { sleepAsync, spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const handle = spawn(async (): Promise<i32> => {
-        await sleep(1);
+        await sleepAsync(1);
         return 7;
     });
     const value = await handle.join();
@@ -4923,7 +4949,7 @@ fn accepts_joining_a_handle_inside_an_enclosing_expression() {
     // checked — and the second visit used to report the very same `.join()`
     // call as a second consumption of the handle.
     let project = AsyncProject::new(
-        r#"import { spawn } from "tyrus:tasks";
+        r#"import { spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const handle = spawn(async (): Promise<i32> => {
@@ -4958,16 +4984,16 @@ fn keeps_an_array_local_alive_across_a_suspension() {
     // array back through a pointer into a stack frame that was already gone
     // and the program died on SIGSEGV.
     let project = AsyncProject::new(
-        r#"import { sleep, spawn } from "tyrus:tasks";
+        r#"import { sleepAsync, spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const numbers: i32[] = [1, 2, 3];
-    await sleep(1);
+    await sleepAsync(1);
     console.log(numbers[0] + numbers[1] + numbers[2]);
 
     const handle = spawn(async (): Promise<i32> => {
         const inner: i32[] = [10, 20];
-        await sleep(1);
+        await sleepAsync(1);
         return inner[0] + inner[1];
     });
     const total = await handle.join();
@@ -5009,7 +5035,7 @@ fn assert_build_error(source: &str, code: &str) {
 #[test]
 fn rejects_a_channel_with_no_capacity() {
     assert_build_error(
-        r#"import { channel } from "tyrus:tasks";
+        r#"import { channel } from "tyrus:task";
 
 async function main(): Promise<void> {
     const [tx, rx] = channel<i32>(0);
@@ -5022,7 +5048,7 @@ async function main(): Promise<void> {
 #[test]
 fn rejects_a_semaphore_with_no_permits() {
     assert_build_error(
-        r#"import { Semaphore } from "tyrus:tasks";
+        r#"import { Semaphore } from "tyrus:task";
 
 async function main(): Promise<void> {
     const limit = Semaphore(0);
@@ -5035,7 +5061,7 @@ async function main(): Promise<void> {
 #[test]
 fn accepts_a_channel_and_a_semaphore_with_room_for_one() {
     let project = AsyncProject::new(
-        r#"import { channel, Semaphore } from "tyrus:tasks";
+        r#"import { channel, Semaphore } from "tyrus:task";
 
 async function main(): Promise<void> {
     const [tx, rx] = channel<i32>(1);
@@ -5115,10 +5141,10 @@ async function main(): Promise<void> {
 #[test]
 fn an_async_function_accepts_a_borrow_that_does_not_cross_an_await() {
     let project = AsyncProject::new(
-        r#"import { sleep } from "tyrus:tasks";
+        r#"import { sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
-    await sleep(1);
+    await sleepAsync(1);
     const owner: string = "Ada Lovelace";
     const borrowed: &string = &owner;
     console.log(borrowed);
@@ -5152,12 +5178,12 @@ async function main(): Promise<void> {
 #[test]
 fn an_async_function_still_rejects_a_borrow_held_across_an_await() {
     let project = AsyncProject::new(
-        r#"import { sleep } from "tyrus:tasks";
+        r#"import { sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     const owner: string = "Ada";
     const borrowed: &string = &owner;
-    await sleep(1);
+    await sleepAsync(1);
     console.log(borrowed);
 }
 "#,
@@ -5183,10 +5209,10 @@ async function main(): Promise<void> {
 #[test]
 fn an_async_function_owns_a_string_rendered_from_a_number() {
     let project = AsyncProject::new(
-        r#"import { sleep } from "tyrus:tasks";
+        r#"import { sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
-    await sleep(1);
+    await sleepAsync(1);
     let round: i32 = 0;
     let total: usize = 0;
     while (round < 3) {
@@ -5224,10 +5250,10 @@ async function main(): Promise<void> {
 #[test]
 fn an_async_frame_still_refuses_a_string_local_it_cannot_prove_it_owns() {
     let project = AsyncProject::new(
-        r#"import { sleep } from "tyrus:tasks";
+        r#"import { sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
-    await sleep(1);
+    await sleepAsync(1);
     const source: string = "text";
     const same: string = source.toString();
     console.log(same);
@@ -5265,7 +5291,7 @@ async function main(): Promise<void> {
 #[test]
 fn a_try_lock_guard_stored_in_an_async_frame_is_a_real_optional() {
     let project = AsyncProject::new(
-        r#"import { RwLock, Mutex, spawn } from "tyrus:tasks";
+        r#"import { RwLock, Mutex, spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const config = RwLock<u32>(10);
@@ -5314,7 +5340,7 @@ async function main(): Promise<void> {
 #[test]
 fn channel_endpoints_redeclared_in_a_loop_stay_valid_each_iteration() {
     let project = AsyncProject::new(
-        r#"import { channel } from "tyrus:tasks";
+        r#"import { channel } from "tyrus:task";
 
 export async function main(): Promise<void> {
     let total: u64 = 0;

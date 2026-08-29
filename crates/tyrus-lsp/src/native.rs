@@ -1,7 +1,7 @@
 //! Native module signatures, parameter names, and usage examples.
 
 use super::*;
-use tyrus_core::ast::{expr_display, lit_display, ExprKind};
+use tyrus_core::ast::{ExprKind, expr_display, lit_display};
 use tyrus_core::doc_comments::DocComment;
 
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
@@ -42,9 +42,10 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             .iter()
             .find(|builtin| builtin.name == name)
             .map(tyrus_core::cli::prompt_type),
-        ("tyrus:tasks", "cancel") => Some(tyrus_core::tasks::cancel_type()),
-        ("tyrus:tasks", "sleep") => Some(tyrus_core::tasks::sleep_type()),
-        ("tyrus:tasks", "spawn") => Some(tyrus_core::tasks::spawn_type()),
+        ("tyrus:task", "cancel") => Some(tyrus_core::task::cancel_type()),
+        ("tyrus:task", "sleep") => Some(tyrus_core::task::sleep_type()),
+        ("tyrus:task", "sleepAsync") => Some(tyrus_core::task::sleep_async_type()),
+        ("tyrus:task", "spawn") => Some(tyrus_core::task::spawn_type()),
         ("tyrus:os", "EOL") => Some(Type::Str),
         ("tyrus:os", "platform") => Some(Type::Function {
             params: Vec::new(),
@@ -663,16 +664,17 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:cli", "multiselect") => Some("(options: MultiSelectOptions) => string[]"),
         ("tyrus:cli", "number") => Some("(options: NumberOptions) => f64"),
         ("tyrus:cli", "integer") => Some("(options: IntegerOptions) => i64"),
-        ("tyrus:tasks", "cancel") => Some("<T>(promise: Promise<T>, reason: string) => boolean"),
-        ("tyrus:tasks", "sleep") => Some("(ms: u64) => Promise<void>"),
-        ("tyrus:tasks", "spawn") => Some("<T>(task: () => Promise<T>) => JoinHandle<T>"),
-        ("tyrus:tasks", "channel") => Some("<T>(capacity?: usize) => [Sender<T>, Receiver<T>]"),
-        ("tyrus:tasks", "Mutex") => Some("<T>(value: T) => Mutex<T>"),
-        ("tyrus:tasks", "RwLock") => Some("<T>(value: T) => RwLock<T>"),
-        ("tyrus:tasks", "Semaphore") => Some("(permits: usize) => Semaphore"),
-        ("tyrus:tasks", "joinAll") => Some("<T>(handles: JoinHandle<T>[]) => Promise<T[]>"),
-        ("tyrus:tasks", "race") => Some("<T>(handles: JoinHandle<T>[]) => Promise<T>"),
-        ("tyrus:tasks", "timeout") => Some("<T>(ms: u64, task: Promise<T>) => Promise<T>"),
+        ("tyrus:task", "cancel") => Some("<T>(promise: Promise<T>, reason: string) => boolean"),
+        ("tyrus:task", "sleep") => Some("(ms: u64) => void"),
+        ("tyrus:task", "sleepAsync") => Some("(ms: u64) => Promise<void>"),
+        ("tyrus:task", "spawn") => Some("<T>(task: () => Promise<T>) => JoinHandle<T>"),
+        ("tyrus:task", "channel") => Some("<T>(capacity?: usize) => [Sender<T>, Receiver<T>]"),
+        ("tyrus:task", "Mutex") => Some("<T>(value: T) => Mutex<T>"),
+        ("tyrus:task", "RwLock") => Some("<T>(value: T) => RwLock<T>"),
+        ("tyrus:task", "Semaphore") => Some("(permits: usize) => Semaphore"),
+        ("tyrus:task", "joinAll") => Some("<T>(handles: JoinHandle<T>[]) => Promise<T[]>"),
+        ("tyrus:task", "race") => Some("<T>(handles: JoinHandle<T>[]) => Promise<T>"),
+        ("tyrus:task", "timeout") => Some("<T>(ms: u64, task: Promise<T>) => Promise<T>"),
         ("tyrus:os", "EOL") => Some("string"),
         ("tyrus:os", "platform") => Some("() => OsPlatform"),
         ("tyrus:os", "OsPlatform") => Some("enum OsPlatform"),
@@ -1258,9 +1260,10 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "tyrus:cli",
             "input" | "password" | "confirm" | "select" | "multiselect" | "number" | "integer",
         ) => &["options"][..],
-        ("tyrus:tasks", "cancel") => &["promise", "reason"][..],
-        ("tyrus:tasks", "sleep") => &["ms"][..],
-        ("tyrus:tasks", "spawn") => &["task"][..],
+        ("tyrus:task", "cancel") => &["promise", "reason"][..],
+        ("tyrus:task", "sleep") => &["ms"][..],
+        ("tyrus:task", "sleepAsync") => &["ms"][..],
+        ("tyrus:task", "spawn") => &["task"][..],
         ("tyrus:os", "EOL") => &[][..],
         ("tyrus:os", "platform") => &[][..],
         ("tyrus:os", "OsPlatform") => &[][..],
@@ -1450,9 +1453,10 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:cli", "confirm") => Some(format!(
             "const ok: boolean = {local}({{ message: \"Continue?\", default: true, yes: \"Yes\", no: \"No\" }});"
         )),
-        ("tyrus:tasks", "cancel") => Some(format!("const cancelled: boolean = {local}(operation, \"Cancelled by caller\");")),
-        ("tyrus:tasks", "sleep") => Some(format!("await {local}(500);")),
-        ("tyrus:tasks", "spawn") => Some(format!(
+        ("tyrus:task", "cancel") => Some(format!("const cancelled: boolean = {local}(operation, \"Cancelled by caller\");")),
+        ("tyrus:task", "sleep") => Some(format!("{local}(500);")),
+        ("tyrus:task", "sleepAsync") => Some(format!("await {local}(500);")),
+        ("tyrus:task", "spawn") => Some(format!(
             "const handle = {local}(async (): Promise<i32> => {{ return 42; }});"
         )),
         ("tyrus:os", "EOL") => Some(format!("console.log(`line one${{{local}}}line two`);")),
@@ -1973,9 +1977,10 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:cli", "multiselect"),
         ("tyrus:cli", "number"),
         ("tyrus:cli", "integer"),
-        ("tyrus:tasks", "cancel"),
-        ("tyrus:tasks", "sleep"),
-        ("tyrus:tasks", "spawn"),
+        ("tyrus:task", "cancel"),
+        ("tyrus:task", "sleep"),
+        ("tyrus:task", "sleepAsync"),
+        ("tyrus:task", "spawn"),
         ("tyrus:crypto", "timingSafeEqual"),
         ("tyrus:crypto", "digest"),
         ("tyrus:crypto", "hmac"),

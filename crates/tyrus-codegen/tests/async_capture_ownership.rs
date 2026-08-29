@@ -45,7 +45,7 @@ fn functions_containing(ir: &str, needle: &str) -> Vec<String> {
 }
 
 const SOURCE: &str = r#"
-import { Mutex, spawn } from "tyrus:tasks";
+import { Mutex, spawn } from "tyrus:task";
 
 const batch = async (): Promise<void> => {
     const counter = Mutex<u32>(0);

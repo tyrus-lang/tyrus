@@ -1,4 +1,4 @@
-//! `RwLock<T>`/`RwReadGuard<T>`/`RwWriteGuard<T>` for `tyrus:tasks`.
+//! `RwLock<T>`/`RwReadGuard<T>`/`RwWriteGuard<T>` for `tyrus:task`.
 //!
 //! Mirrors `mutex.rs` exactly, except the inner lock is a
 //! `tokio::sync::RwLock<()>` instead of a `tokio::sync::Mutex<()>`, so

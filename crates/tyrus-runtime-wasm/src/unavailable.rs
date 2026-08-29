@@ -1,6 +1,6 @@
 //! Every API the playground sandbox cannot provide.
 //!
-//! These carry the *native* signature — that is the whole point. Codegen
+//! These carry the *native* signature - that is the whole point. Codegen
 //! declares each runtime function once and calls it on both targets, so a
 //! stub that disagrees is not a stub at all: `wasm-ld` replaces it with one
 //! that traps, and the program dies on `unreachable` instead of reaching the
@@ -34,7 +34,7 @@ pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_async_task_free(task: *mut TyrusAsyncTask) {
     // SAFETY: the message is a static C string literal.
@@ -46,7 +46,7 @@ pub unsafe extern "C" fn tyrus_async_task_free(task: *mut TyrusAsyncTask) {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_async_task_new(
     poll: TyrusAsyncPoll,
@@ -78,7 +78,7 @@ pub unsafe extern "C" fn tyrus_async_task_await(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_async_task_schedule(task: *mut TyrusAsyncTask) {
     // SAFETY: the message is a static C string literal.
@@ -90,14 +90,14 @@ pub unsafe extern "C" fn tyrus_async_task_schedule(task: *mut TyrusAsyncTask) {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_console_stderr_color_enabled() -> bool {
     // The sandbox has no console; "no" is the honest answer, not an error.
     false
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_encode_utf8(_str_ptr: TyrusString, _output: *mut TyrusArray) {
     // SAFETY: the message is a static C string literal.
@@ -109,7 +109,7 @@ pub unsafe extern "C" fn tyrus_crypto_encode_utf8(_str_ptr: TyrusString, _output
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_rand_random_bytes(length: u32, output: *mut TyrusArray) {
     // SAFETY: the message is a static C string literal.
@@ -121,7 +121,7 @@ pub unsafe extern "C" fn tyrus_crypto_rand_random_bytes(length: u32, output: *mu
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_crypto_rand_random_int(min: i64, max: i64) -> i64 {
     // SAFETY: the message is a static C string literal.
@@ -133,7 +133,7 @@ pub extern "C" fn tyrus_crypto_rand_random_int(min: i64, max: i64) -> i64 {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_timing_safe_equal(
     a_ptr: *const u8,
@@ -150,7 +150,7 @@ pub unsafe extern "C" fn tyrus_crypto_timing_safe_equal(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_drop_async_aggregate_error(
     aggregate: *mut TyrusAsyncAggregateError,
@@ -164,7 +164,7 @@ pub unsafe extern "C" fn tyrus_drop_async_aggregate_error(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_bool(_name: TyrusString) -> bool {
     // SAFETY: the message is a static C string literal.
@@ -176,7 +176,7 @@ pub unsafe extern "C" fn tyrus_env_get_bool(_name: TyrusString) -> bool {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_f64(_name: TyrusString) -> f64 {
     // SAFETY: the message is a static C string literal.
@@ -188,7 +188,7 @@ pub unsafe extern "C" fn tyrus_env_get_f64(_name: TyrusString) -> f64 {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_i64(_name: TyrusString) -> i64 {
     // SAFETY: the message is a static C string literal.
@@ -200,7 +200,7 @@ pub unsafe extern "C" fn tyrus_env_get_i64(_name: TyrusString) -> i64 {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_u64(_name: TyrusString) -> u64 {
     // SAFETY: the message is a static C string literal.
@@ -212,7 +212,7 @@ pub unsafe extern "C" fn tyrus_env_get_u64(_name: TyrusString) -> u64 {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_require(
     _name: TyrusString,
@@ -228,7 +228,7 @@ pub unsafe extern "C" fn tyrus_env_require(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_figlet(_text: TyrusString, _font: TyrusString) -> TyrusString {
     // SAFETY: the message is a static C string literal.
@@ -240,7 +240,7 @@ pub unsafe extern "C" fn tyrus_figlet(_text: TyrusString, _font: TyrusString) ->
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_take_error(out: *mut FsErrorTaken) {
     if out.is_null() {
@@ -252,7 +252,7 @@ pub unsafe extern "C" fn tyrus_fs_take_error(out: *mut FsErrorTaken) {
     );
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_own_response_body(body: *const c_char) {
     // SAFETY: the message is a static C string literal.
@@ -264,7 +264,7 @@ pub unsafe extern "C" fn tyrus_http_own_response_body(body: *const c_char) {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
     _response: *mut HttpResponse,
@@ -279,7 +279,7 @@ pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_reply_error(
     _response: *mut HttpResponse,
@@ -296,7 +296,7 @@ pub unsafe extern "C" fn tyrus_http_reply_error(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
     _response: *mut HttpResponse,
@@ -312,7 +312,7 @@ pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_all(
     _router: *mut HttpRouter,
@@ -331,7 +331,7 @@ pub unsafe extern "C" fn tyrus_http_router_all(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_cors(
     router: *mut HttpRouter,
@@ -346,7 +346,7 @@ pub unsafe extern "C" fn tyrus_http_router_cors(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_fallback(
     router: *mut HttpRouter,
@@ -361,7 +361,7 @@ pub unsafe extern "C" fn tyrus_http_router_fallback(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_free(router: *mut HttpRouter) {
     // SAFETY: the message is a static C string literal.
@@ -373,7 +373,7 @@ pub unsafe extern "C" fn tyrus_http_router_free(router: *mut HttpRouter) {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_listen(router: *mut HttpRouter, port: i32) -> i32 {
     // SAFETY: the message is a static C string literal.
@@ -385,7 +385,7 @@ pub unsafe extern "C" fn tyrus_http_router_listen(router: *mut HttpRouter, port:
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_http_router_new() -> *mut HttpRouter {
     // SAFETY: the message is a static C string literal.
@@ -397,7 +397,7 @@ pub extern "C" fn tyrus_http_router_new() -> *mut HttpRouter {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_set_validation_error(
     _response: *mut HttpResponse,
@@ -413,7 +413,7 @@ pub unsafe extern "C" fn tyrus_http_set_validation_error(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_net_ping(
     _address: TyrusString,
@@ -428,7 +428,7 @@ pub unsafe extern "C" fn tyrus_net_ping(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_net_resolve(
     _host: TyrusString,
@@ -443,7 +443,7 @@ pub unsafe extern "C" fn tyrus_net_resolve(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_net_reverse_lookup(
     _address: TyrusString,
@@ -458,14 +458,14 @@ pub unsafe extern "C" fn tyrus_net_reverse_lookup(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_net_supports_icmp() -> bool {
     // The sandbox has no net; "no" is the honest answer, not an error.
     false
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_net_traceroute(
     _address: TyrusString,
@@ -480,7 +480,7 @@ pub unsafe extern "C" fn tyrus_net_traceroute(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_accessible_color_contrast(
     fg: *const ColorFfi,
@@ -490,34 +490,34 @@ pub unsafe extern "C" fn tyrus_os_accessible_color_contrast(
     false
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_os_allow_sleep() -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "allowSleep");
     false
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_os_arch() -> i32 {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "arch");
     0
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_clipboard_write(_text: TyrusString) {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "clipboardWrite");
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_cpu_temp(_unit: TyrusString) -> BoxedPayload {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "cpuTemp");
     std::ptr::null_mut()
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_cpus(out_array: *mut TyrusArray) {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "cpus");
@@ -528,35 +528,35 @@ pub unsafe extern "C" fn tyrus_os_cpus(out_array: *mut TyrusArray) {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_os_has_capability(capability: i32) -> bool {
     // The sandbox has no os; "no" is the honest answer, not an error.
     false
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_os_is_dark_mode() -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "isDarkMode");
     false
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_os_is_screen_locked() -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "isScreenLocked");
     false
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_os_is_session_locked() -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "isSessionLocked");
     false
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_load_avg(out_array: *mut TyrusArray) {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "loadAvg");
@@ -567,7 +567,7 @@ pub unsafe extern "C" fn tyrus_os_load_avg(out_array: *mut TyrusArray) {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_network_interfaces(out_array: *mut TyrusArray) {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "networkInterfaces");
@@ -578,7 +578,7 @@ pub unsafe extern "C" fn tyrus_os_network_interfaces(out_array: *mut TyrusArray)
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_notify(
     _title: TyrusString,
@@ -588,40 +588,40 @@ pub unsafe extern "C" fn tyrus_os_notify(
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "notify");
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_open_url(_url: TyrusString) -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "openUrl");
     false
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_os_platform() -> i32 {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "platform");
     0
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_os_prevent_sleep() -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "preventSleep");
     false
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_os_request_attention(critical: bool) {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "requestAttention");
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_reveal_in_folder(_path: TyrusString) {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "revealInFolder");
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_system_fonts(out_array: *mut TyrusArray) {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "systemFonts");
@@ -632,7 +632,7 @@ pub unsafe extern "C" fn tyrus_os_system_fonts(out_array: *mut TyrusArray) {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_take_error(out: *mut OsErrorTaken) {
     if out.is_null() {
@@ -644,20 +644,20 @@ pub unsafe extern "C" fn tyrus_os_take_error(out: *mut OsErrorTaken) {
     );
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_trash(_path: TyrusString) -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "trash");
     false
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_user_info(out: *mut UserInfo) {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "userInfo");
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_process_argv(out_array: *mut TyrusArray) {
     // SAFETY: the message is a static C string literal.
@@ -669,7 +669,7 @@ pub unsafe extern "C" fn tyrus_process_argv(out_array: *mut TyrusArray) {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_process_cpu_usage(out: *mut CpuUsage) {
     // SAFETY: the message is a static C string literal.
@@ -681,7 +681,7 @@ pub unsafe extern "C" fn tyrus_process_cpu_usage(out: *mut CpuUsage) {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_process_memory_usage(out: *mut MemoryUsage) {
     // SAFETY: the message is a static C string literal.
@@ -693,7 +693,7 @@ pub unsafe extern "C" fn tyrus_process_memory_usage(out: *mut MemoryUsage) {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_process_pid() -> u32 {
     // SAFETY: the message is a static C string literal.
@@ -705,7 +705,7 @@ pub extern "C" fn tyrus_process_pid() -> u32 {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_process_ppid() -> u32 {
     // SAFETY: the message is a static C string literal.
@@ -717,7 +717,7 @@ pub extern "C" fn tyrus_process_ppid() -> u32 {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_process_uptime() -> u64 {
     // SAFETY: the message is a static C string literal.
@@ -729,7 +729,7 @@ pub extern "C" fn tyrus_process_uptime() -> u64 {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_aggregate_error_at(
     _promise: *const TyrusPromise,
@@ -744,7 +744,7 @@ pub unsafe extern "C" fn tyrus_promise_aggregate_error_at(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_aggregate_error_count(
     promise: *const TyrusPromise,
@@ -758,7 +758,7 @@ pub unsafe extern "C" fn tyrus_promise_aggregate_error_count(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_clone_aggregate_error(
     promise: *const TyrusPromise,
@@ -772,7 +772,7 @@ pub unsafe extern "C" fn tyrus_promise_clone_aggregate_error(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_error_code(_promise: *const TyrusPromise) -> TyrusString {
     // SAFETY: the message is a static C string literal.
@@ -784,7 +784,7 @@ pub unsafe extern "C" fn tyrus_promise_error_code(_promise: *const TyrusPromise)
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_error_message(_promise: *const TyrusPromise) -> TyrusString {
     // SAFETY: the message is a static C string literal.
@@ -796,7 +796,7 @@ pub unsafe extern "C" fn tyrus_promise_error_message(_promise: *const TyrusPromi
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_free(promise: *mut TyrusPromise) {
     // SAFETY: the message is a static C string literal.
@@ -808,7 +808,7 @@ pub unsafe extern "C" fn tyrus_promise_free(promise: *mut TyrusPromise) {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_fulfill(
     promise: *mut TyrusPromise,
@@ -824,7 +824,7 @@ pub unsafe extern "C" fn tyrus_promise_fulfill(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_fulfill_owned(
     promise: *mut TyrusPromise,
@@ -840,7 +840,7 @@ pub unsafe extern "C" fn tyrus_promise_fulfill_owned(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_promise_pending() -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
@@ -852,7 +852,7 @@ pub extern "C" fn tyrus_promise_pending() -> *mut TyrusPromise {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_propagate_failure(
     source: *const TyrusPromise,
@@ -867,7 +867,7 @@ pub unsafe extern "C" fn tyrus_promise_propagate_failure(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_reject(_message: TyrusString) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
@@ -879,7 +879,7 @@ pub unsafe extern "C" fn tyrus_promise_reject(_message: TyrusString) -> *mut Tyr
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_reject_pending(
     _promise: *mut TyrusPromise,
@@ -894,7 +894,7 @@ pub unsafe extern "C" fn tyrus_promise_reject_pending(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_promise_resolve(
     value: *mut c_void,
@@ -909,7 +909,7 @@ pub extern "C" fn tyrus_promise_resolve(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_promise_resolve_void() -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
@@ -921,7 +921,7 @@ pub extern "C" fn tyrus_promise_resolve_void() -> *mut TyrusPromise {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_retain(promise: *mut TyrusPromise) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
@@ -933,7 +933,7 @@ pub unsafe extern "C" fn tyrus_promise_retain(promise: *mut TyrusPromise) -> *mu
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_state(promise: *const TyrusPromise) -> i32 {
     // SAFETY: the message is a static C string literal.
@@ -945,7 +945,7 @@ pub unsafe extern "C" fn tyrus_promise_state(promise: *const TyrusPromise) -> i3
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_take_value(promise: *mut TyrusPromise) -> *mut c_void {
     // SAFETY: the message is a static C string literal.
@@ -957,7 +957,7 @@ pub unsafe extern "C" fn tyrus_promise_take_value(promise: *mut TyrusPromise) ->
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_value_ptr(promise: *const TyrusPromise) -> *mut c_void {
     // SAFETY: the message is a static C string literal.
@@ -969,14 +969,14 @@ pub unsafe extern "C" fn tyrus_promise_value_ptr(promise: *const TyrusPromise) -
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub extern "C" fn tyrus_stdout_is_terminal() -> bool {
     // The sandbox has no stdout; "no" is the honest answer, not an error.
     false
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_style(
     _open: TyrusString,
@@ -992,9 +992,9 @@ pub unsafe extern "C" fn tyrus_style(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_tasks_cancel(
+pub unsafe extern "C" fn tyrus_task_cancel(
     _promise: *mut TyrusPromise,
     _reason: TyrusString,
 ) -> i32 {
@@ -1007,9 +1007,9 @@ pub unsafe extern "C" fn tyrus_tasks_cancel(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
-pub extern "C" fn tyrus_tasks_sleep(milliseconds: u64) -> *mut TyrusPromise {
+pub extern "C" fn tyrus_task_sleep_async(milliseconds: u64) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
     unsafe {
         tyrus_panic(
@@ -1019,13 +1019,24 @@ pub extern "C" fn tyrus_tasks_sleep(milliseconds: u64) -> *mut TyrusPromise {
     }
 }
 
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub extern "C" fn tyrus_sleep(_milliseconds: u64) {
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `sleep` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        );
+    }
+}
+
 /// `channel<T>`'s `Sender<T>`/`Receiver<T>` handles: never constructed here,
 /// since every channel function below is unavailable in the sandbox. These
 /// exist purely so the stub signatures below type-check against the same
 /// shape codegen declares for the native runtime (see `channel.rs` in
-/// `tyrus-runtime`, which this crate does not share via `#[path]` — a
+/// `tyrus-runtime`, which this crate does not share via `#[path]` - a
 /// channel needs the same real OS thread pool `tyrus_async_task_new`/
-/// `tyrus_tasks_sleep` above do, so there is no working implementation to
+/// `tyrus_task_sleep` above do, so there is no working implementation to
 /// share in the first place).
 pub struct TyrusChannelSender {
     _private: (),
@@ -1039,7 +1050,7 @@ pub struct TyrusChannelPair {
     pub receiver: *const TyrusChannelReceiver,
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_channel_new(_capacity: *const usize, _out: *mut TyrusChannelPair) {
     // SAFETY: the message is a static C string literal.
@@ -1051,7 +1062,7 @@ pub unsafe extern "C" fn tyrus_channel_new(_capacity: *const usize, _out: *mut T
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_channel_sender_retain(
     _sender: *const TyrusChannelSender,
@@ -1065,7 +1076,7 @@ pub unsafe extern "C" fn tyrus_channel_sender_retain(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_channel_sender_free(_sender: *const TyrusChannelSender) {
     // SAFETY: the message is a static C string literal.
@@ -1077,7 +1088,7 @@ pub unsafe extern "C" fn tyrus_channel_sender_free(_sender: *const TyrusChannelS
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_channel_receiver_retain(
     _receiver: *const TyrusChannelReceiver,
@@ -1091,7 +1102,7 @@ pub unsafe extern "C" fn tyrus_channel_receiver_retain(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_channel_receiver_free(_receiver: *const TyrusChannelReceiver) {
     // SAFETY: the message is a static C string literal.
@@ -1103,7 +1114,7 @@ pub unsafe extern "C" fn tyrus_channel_receiver_free(_receiver: *const TyrusChan
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_channel_send(
     _sender: *const TyrusChannelSender,
@@ -1119,7 +1130,7 @@ pub unsafe extern "C" fn tyrus_channel_send(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_channel_try_send(
     _sender: *const TyrusChannelSender,
@@ -1135,7 +1146,7 @@ pub unsafe extern "C" fn tyrus_channel_try_send(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_channel_recv(
     _receiver: *const TyrusChannelReceiver,
@@ -1149,7 +1160,7 @@ pub unsafe extern "C" fn tyrus_channel_recv(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_channel_try_recv(
     _receiver: *const TyrusChannelReceiver,
@@ -1163,7 +1174,7 @@ pub unsafe extern "C" fn tyrus_channel_try_recv(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_channel_close(_receiver: *const TyrusChannelReceiver) {
     // SAFETY: the message is a static C string literal.
@@ -1176,7 +1187,7 @@ pub unsafe extern "C" fn tyrus_channel_close(_receiver: *const TyrusChannelRecei
 }
 
 /// `Mutex<T>`'s `MutexGuard<T>` handle: never constructed here, for the same
-/// reason `TyrusChannelSender`/`TyrusChannelReceiver` above are not — see
+/// reason `TyrusChannelSender`/`TyrusChannelReceiver` above are not - see
 /// their own doc comment.
 pub struct TyrusMutex {
     _private: (),
@@ -1185,7 +1196,7 @@ pub struct TyrusMutexGuard {
     _private: (),
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_mutex_new(
     _value: *mut c_void,
@@ -1200,7 +1211,7 @@ pub unsafe extern "C" fn tyrus_mutex_new(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_mutex_retain(_mutex: *const TyrusMutex) -> *const TyrusMutex {
     // SAFETY: the message is a static C string literal.
@@ -1212,7 +1223,7 @@ pub unsafe extern "C" fn tyrus_mutex_retain(_mutex: *const TyrusMutex) -> *const
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_mutex_free(_mutex: *const TyrusMutex) {
     // SAFETY: the message is a static C string literal.
@@ -1224,7 +1235,7 @@ pub unsafe extern "C" fn tyrus_mutex_free(_mutex: *const TyrusMutex) {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_mutex_lock(_mutex: *const TyrusMutex) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
@@ -1236,7 +1247,7 @@ pub unsafe extern "C" fn tyrus_mutex_lock(_mutex: *const TyrusMutex) -> *mut Tyr
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_mutex_try_lock(_mutex: *const TyrusMutex) -> *mut c_void {
     // SAFETY: the message is a static C string literal.
@@ -1248,7 +1259,7 @@ pub unsafe extern "C" fn tyrus_mutex_try_lock(_mutex: *const TyrusMutex) -> *mut
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_mutex_guard_storage(_guard: *const TyrusMutexGuard) -> *mut c_void {
     // SAFETY: the message is a static C string literal.
@@ -1260,7 +1271,7 @@ pub unsafe extern "C" fn tyrus_mutex_guard_storage(_guard: *const TyrusMutexGuar
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_mutex_guard_unlock(_guard: *mut TyrusMutexGuard) {
     // SAFETY: the message is a static C string literal.
@@ -1285,7 +1296,7 @@ pub struct TyrusRwLockWriteGuard {
     _private: (),
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_rwlock_new(
     _value: *mut c_void,
@@ -1300,7 +1311,7 @@ pub unsafe extern "C" fn tyrus_rwlock_new(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_rwlock_retain(_rwlock: *const TyrusRwLock) -> *const TyrusRwLock {
     // SAFETY: the message is a static C string literal.
@@ -1312,7 +1323,7 @@ pub unsafe extern "C" fn tyrus_rwlock_retain(_rwlock: *const TyrusRwLock) -> *co
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_rwlock_free(_rwlock: *const TyrusRwLock) {
     // SAFETY: the message is a static C string literal.
@@ -1324,7 +1335,7 @@ pub unsafe extern "C" fn tyrus_rwlock_free(_rwlock: *const TyrusRwLock) {
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_rwlock_read(_rwlock: *const TyrusRwLock) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
@@ -1336,7 +1347,7 @@ pub unsafe extern "C" fn tyrus_rwlock_read(_rwlock: *const TyrusRwLock) -> *mut 
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_rwlock_write(_rwlock: *const TyrusRwLock) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
@@ -1348,7 +1359,7 @@ pub unsafe extern "C" fn tyrus_rwlock_write(_rwlock: *const TyrusRwLock) -> *mut
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_rwlock_try_read(_rwlock: *const TyrusRwLock) -> *mut c_void {
     // SAFETY: the message is a static C string literal.
@@ -1360,7 +1371,7 @@ pub unsafe extern "C" fn tyrus_rwlock_try_read(_rwlock: *const TyrusRwLock) -> *
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_rwlock_try_write(_rwlock: *const TyrusRwLock) -> *mut c_void {
     // SAFETY: the message is a static C string literal.
@@ -1372,7 +1383,7 @@ pub unsafe extern "C" fn tyrus_rwlock_try_write(_rwlock: *const TyrusRwLock) -> 
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_rwlock_read_guard_storage(
     _guard: *const TyrusRwLockReadGuard,
@@ -1386,7 +1397,7 @@ pub unsafe extern "C" fn tyrus_rwlock_read_guard_storage(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_rwlock_write_guard_storage(
     _guard: *const TyrusRwLockWriteGuard,
@@ -1400,7 +1411,7 @@ pub unsafe extern "C" fn tyrus_rwlock_write_guard_storage(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_rwlock_read_guard_unlock(_guard: *mut TyrusRwLockReadGuard) {
     // SAFETY: the message is a static C string literal.
@@ -1412,7 +1423,7 @@ pub unsafe extern "C" fn tyrus_rwlock_read_guard_unlock(_guard: *mut TyrusRwLock
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_rwlock_write_guard_unlock(_guard: *mut TyrusRwLockWriteGuard) {
     // SAFETY: the message is a static C string literal.
@@ -1433,7 +1444,7 @@ pub struct TyrusSemaphorePermit {
     _private: (),
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_semaphore_new(_permits: usize) -> *const TyrusSemaphore {
     // SAFETY: the message is a static C string literal.
@@ -1445,7 +1456,7 @@ pub unsafe extern "C" fn tyrus_semaphore_new(_permits: usize) -> *const TyrusSem
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_semaphore_retain(
     _semaphore: *const TyrusSemaphore,
@@ -1459,7 +1470,7 @@ pub unsafe extern "C" fn tyrus_semaphore_retain(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_semaphore_free(_semaphore: *const TyrusSemaphore) {
     // SAFETY: the message is a static C string literal.
@@ -1471,7 +1482,7 @@ pub unsafe extern "C" fn tyrus_semaphore_free(_semaphore: *const TyrusSemaphore)
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_semaphore_acquire(
     _semaphore: *const TyrusSemaphore,
@@ -1485,7 +1496,7 @@ pub unsafe extern "C" fn tyrus_semaphore_acquire(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_semaphore_try_acquire(
     _semaphore: *const TyrusSemaphore,
@@ -1499,7 +1510,7 @@ pub unsafe extern "C" fn tyrus_semaphore_try_acquire(
     }
 }
 
-/// Unavailable in the sandbox — see the module docs.
+/// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_semaphore_permit_release(_permit: *mut TyrusSemaphorePermit) {
     // SAFETY: the message is a static C string literal.

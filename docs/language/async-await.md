@@ -127,7 +127,7 @@ Chain promise continuations without `await`.
 
 ## Cooperative Cancellation
 
-Use `cancel` from `tyrus:tasks` to cooperatively cancel a pending promise.
+Use `cancel` from `tyrus:task` to cooperatively cancel a pending promise.
 
 <!-- @include: ../.fragments/language/async-await/cancellation.md -->
 

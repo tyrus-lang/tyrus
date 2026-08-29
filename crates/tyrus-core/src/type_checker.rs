@@ -1126,11 +1126,11 @@ impl TypeChecker {
                 // types never imported by name — only their producing
                 // functions `channel`/`spawn` are), `Mutex` names its own
                 // constructor call (`Mutex<T>(value)`), so the legitimate
-                // `import { Mutex } from "tyrus:tasks";` must remain valid.
+                // `import { Mutex } from "tyrus:task";` must remain valid.
                 // Only block importing (or aliasing another export as) the
                 // name `Mutex` from anywhere else.
                 if specifier.local == "Mutex"
-                    && !(import.source == "tyrus:tasks" && specifier.imported == "Mutex")
+                    && !(import.source == "tyrus:task" && specifier.imported == "Mutex")
                 {
                     self.error_on_declaration(
                         "mutex-native-shadow",
@@ -1149,7 +1149,7 @@ impl TypeChecker {
                 // both an ambient type name and its own importable
                 // constructor function.
                 if specifier.local == "RwLock"
-                    && !(import.source == "tyrus:tasks" && specifier.imported == "RwLock")
+                    && !(import.source == "tyrus:task" && specifier.imported == "RwLock")
                 {
                     self.error_on_declaration(
                         "rwlock-native-shadow",
@@ -1171,7 +1171,7 @@ impl TypeChecker {
                 // both an ambient type name and its own importable
                 // constructor function.
                 if specifier.local == "Semaphore"
-                    && !(import.source == "tyrus:tasks" && specifier.imported == "Semaphore")
+                    && !(import.source == "tyrus:task" && specifier.imported == "Semaphore")
                 {
                     self.error_on_declaration(
                         "semaphore-native-shadow",
@@ -5772,11 +5772,12 @@ impl TypeChecker {
                         expr.span,
                     );
                 }
-                if self.async_depth == 0 {
-                    self.error(
+                if self.async_function_stack.last() != Some(&true) {
+                    self.error_at_with_help(
                         "async-await-outside-async",
                         "`await` can only be used inside an async function".to_string(),
-                        Some("await"),
+                        expr.span,
+                        vec!["move this `await` into an `async` function or mark its enclosing function `async`".to_string()],
                     );
                 }
                 let awaits_spawn_directly = self.is_spawn_task_call(inner);
@@ -15565,7 +15566,7 @@ impl TypeChecker {
             "this loop never yields to the executor: it cannot end and its body never awaits, so it starves every other task sharing its worker thread".to_string(),
             span,
             vec![
-                "add an `await` inside the loop — `await sleep(...)` is enough to hand control back — or give it a `break`, `return` or `throw` that can end it".to_string(),
+                "add an `await` inside the loop — `await sleepAsync(...)` is enough to hand control back — or give it a `break`, `return` or `throw` that can end it".to_string(),
             ],
         );
     }
@@ -16833,7 +16834,7 @@ fn is_rwlock_guard_typed(ty: &Type) -> bool {
 
 /// Whether `(type_params, params, ret)` has exactly `spawn`'s shape:
 /// `<T>(task: () => Promise<T>): JoinHandle<T>`. There is no symbol-table
-/// provenance linking a call site back to the specific native `tyrus:tasks`
+/// provenance linking a call site back to the specific native `tyrus:task`
 /// export it imported (`Symbol` only carries a `ValueType`, not an import
 /// source) — and an aliased import (`import { spawn as launch }`) means the
 /// callee name at the call site is not reliably `"spawn"` either — so a

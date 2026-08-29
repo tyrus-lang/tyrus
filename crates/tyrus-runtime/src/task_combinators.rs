@@ -1,4 +1,4 @@
-//! Task composition primitives for `tyrus:tasks`: `joinAll`, `race`, `timeout`.
+//! Task composition primitives for `tyrus:task`: `joinAll`, `race`, `timeout`.
 //!
 //! `joinAll<T>(handles: JoinHandle<T>[]): Promise<T[]>` needs no runtime code
 //! of its own: `JoinHandle<T>` reuses `Promise<T>`'s exact representation
@@ -17,7 +17,8 @@ use crate::promise_combinators::tyrus_promise_race;
 use crate::{
     TYRUS_PROMISE_FULFILLED, tyrus_promise_cancel_pending, tyrus_promise_fulfill,
     tyrus_promise_on_settle, tyrus_promise_pending, tyrus_promise_propagate_failure,
-    tyrus_promise_reject_pending, tyrus_promise_retain, tyrus_promise_state, tyrus_tasks_sleep,
+    tyrus_promise_reject_pending, tyrus_promise_retain, tyrus_promise_state,
+    tyrus_task_sleep_async,
 };
 use tyrus_string::TyrusString;
 
@@ -62,7 +63,7 @@ unsafe extern "C" fn cancel_race_losers_deferred(context: *mut c_void) {
 /// `handles` must point to `len` valid `*mut TyrusPromise` handles (or be
 /// null with `len == 0`).
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_tasks_race(
+pub unsafe extern "C" fn tyrus_task_race(
     handles: *const *mut TyrusPromise,
     len: usize,
 ) -> *mut TyrusPromise {
@@ -141,14 +142,11 @@ unsafe extern "C" fn timer_settled_first(context: *mut c_void) {
 ///
 /// `task` must be a valid Promise handle.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_tasks_timeout(
-    ms: u64,
-    task: *mut TyrusPromise,
-) -> *mut TyrusPromise {
+pub unsafe extern "C" fn tyrus_task_timeout(ms: u64, task: *mut TyrusPromise) -> *mut TyrusPromise {
     let output = tyrus_promise_pending();
     tyrus_promise_retain(output);
     tyrus_promise_retain(task);
-    let timer = tyrus_tasks_sleep(ms);
+    let timer = tyrus_task_sleep_async(ms);
 
     let state = Arc::new(TimeoutState {
         output,

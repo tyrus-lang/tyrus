@@ -2037,7 +2037,7 @@ pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
     "tyrus:http",
     "tyrus:net",
     "tyrus:os",
-    "tyrus:tasks",
+    "tyrus:task",
 ];
 
 fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
@@ -2047,12 +2047,12 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
         "tyrus:http" => Some(http_builtins()),
         "tyrus:utils" => Some(utils_builtins()),
         "tyrus:cli" => Some(cli_builtins()),
-        "tyrus:tasks" => Some(HashMap::from([
+        "tyrus:task" => Some(HashMap::from([
             (
                 "cancel".to_string(),
                 ExportInfo {
-                    target: crate::tasks::CANCEL_TARGET.to_string(),
-                    ty: crate::tasks::cancel_type(),
+                    target: crate::task::CANCEL_TARGET.to_string(),
+                    ty: crate::task::cancel_type(),
                     interface_fields: None,
                     behavior_info: None,
                     type_alias_ty: None,
@@ -2063,8 +2063,20 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
             (
                 "sleep".to_string(),
                 ExportInfo {
-                    target: crate::tasks::SLEEP_TARGET.to_string(),
-                    ty: crate::tasks::sleep_type(),
+                    target: crate::task::SLEEP_TARGET.to_string(),
+                    ty: crate::task::sleep_type(),
+                    interface_fields: None,
+                    behavior_info: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
+            (
+                "sleepAsync".to_string(),
+                ExportInfo {
+                    target: crate::task::SLEEP_ASYNC_TARGET.to_string(),
+                    ty: crate::task::sleep_async_type(),
                     interface_fields: None,
                     behavior_info: None,
                     type_alias_ty: None,
@@ -2075,8 +2087,8 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
             (
                 "spawn".to_string(),
                 ExportInfo {
-                    target: crate::tasks::SPAWN_TARGET.to_string(),
-                    ty: crate::tasks::spawn_type(),
+                    target: crate::task::SPAWN_TARGET.to_string(),
+                    ty: crate::task::spawn_type(),
                     interface_fields: None,
                     behavior_info: None,
                     type_alias_ty: None,
@@ -2087,8 +2099,8 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
             (
                 "channel".to_string(),
                 ExportInfo {
-                    target: crate::tasks::CHANNEL_TARGET.to_string(),
-                    ty: crate::tasks::channel_type(),
+                    target: crate::task::CHANNEL_TARGET.to_string(),
+                    ty: crate::task::channel_type(),
                     interface_fields: None,
                     behavior_info: None,
                     type_alias_ty: None,
@@ -2099,8 +2111,8 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
             (
                 "Mutex".to_string(),
                 ExportInfo {
-                    target: crate::tasks::MUTEX_TARGET.to_string(),
-                    ty: crate::tasks::mutex_type(),
+                    target: crate::task::MUTEX_TARGET.to_string(),
+                    ty: crate::task::mutex_type(),
                     interface_fields: None,
                     behavior_info: None,
                     type_alias_ty: None,
@@ -2111,8 +2123,8 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
             (
                 "RwLock".to_string(),
                 ExportInfo {
-                    target: crate::tasks::RWLOCK_TARGET.to_string(),
-                    ty: crate::tasks::rwlock_type(),
+                    target: crate::task::RWLOCK_TARGET.to_string(),
+                    ty: crate::task::rwlock_type(),
                     interface_fields: None,
                     behavior_info: None,
                     type_alias_ty: None,
@@ -2123,8 +2135,8 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
             (
                 "Semaphore".to_string(),
                 ExportInfo {
-                    target: crate::tasks::SEMAPHORE_TARGET.to_string(),
-                    ty: crate::tasks::semaphore_type(),
+                    target: crate::task::SEMAPHORE_TARGET.to_string(),
+                    ty: crate::task::semaphore_type(),
                     interface_fields: None,
                     behavior_info: None,
                     type_alias_ty: None,
@@ -2135,8 +2147,8 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
             (
                 "joinAll".to_string(),
                 ExportInfo {
-                    target: crate::tasks::JOIN_ALL_TARGET.to_string(),
-                    ty: crate::tasks::join_all_type(),
+                    target: crate::task::JOIN_ALL_TARGET.to_string(),
+                    ty: crate::task::join_all_type(),
                     interface_fields: None,
                     behavior_info: None,
                     type_alias_ty: None,
@@ -2147,8 +2159,8 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
             (
                 "race".to_string(),
                 ExportInfo {
-                    target: crate::tasks::RACE_TARGET.to_string(),
-                    ty: crate::tasks::race_type(),
+                    target: crate::task::RACE_TARGET.to_string(),
+                    ty: crate::task::race_type(),
                     interface_fields: None,
                     behavior_info: None,
                     type_alias_ty: None,
@@ -2159,8 +2171,8 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
             (
                 "timeout".to_string(),
                 ExportInfo {
-                    target: crate::tasks::TIMEOUT_TARGET.to_string(),
-                    ty: crate::tasks::timeout_type(),
+                    target: crate::task::TIMEOUT_TARGET.to_string(),
+                    ty: crate::task::timeout_type(),
                     interface_fields: None,
                     behavior_info: None,
                     type_alias_ty: None,
@@ -3699,7 +3711,7 @@ impl Renamer {
                 // are the ambient native types whose own name doubles as an
                 // imported *value* (`Mutex`/`RwLock`'s own constructor call):
                 // `symbols` maps that import to its native target
-                // (`__tyrus_tasks_mutex_new`/`__tyrus_tasks_rwlock_new`), but
+                // (`__tyrus_task_mutex_new`/`__tyrus_task_rwlock_new`), but
                 // a `Type::Apply` here is the *type* position, which must
                 // keep reading these names literally — renaming it here is
                 // what corrupted every `Mutex<T>`/`MutexGuard<T>` annotation

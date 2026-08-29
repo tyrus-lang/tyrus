@@ -1,4 +1,4 @@
-//! `Mutex<T>`/`MutexGuard<T>` for `tyrus:tasks`.
+//! `Mutex<T>`/`MutexGuard<T>` for `tyrus:task`.
 //!
 //! A `Mutex<T>` boxes its protected value the exact same way a channel
 //! payload or a resolved `Promise<T>` payload is (see `channel.rs`), so it is
@@ -102,7 +102,7 @@ pub unsafe extern "C" fn tyrus_mutex_free(mutex: *const TyrusMutex) {
 /// resolves with a boxed pointer to the acquired guard. The box holds only
 /// that one pointer (`tyrus_drop_async_box` frees just the box if the
 /// `Promise` is dropped without being awaited — the guard itself is not a
-/// pending `tyrus:tasks` allocation to reap: an unawaited `Promise<T>` is
+/// pending `tyrus:task` allocation to reap: an unawaited `Promise<T>` is
 /// already rejected everywhere else in the language, so this path is not
 /// reachable without also holding the lock forever, which callers of `lock`
 /// already have to avoid on their own).

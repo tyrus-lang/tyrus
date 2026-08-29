@@ -721,7 +721,7 @@ pub(super) fn join_handle_completion_items(payload: &Type) -> Vec<CompletionItem
             "abort",
             "() => void".to_string(),
             "abort()",
-            "Cooperatively cancels the task, reusing `tyrus:tasks.cancel`'s mechanism. Does not consume the handle — may be called any number of times before `join()`, which afterward observes the cancellation through its rejection.",
+            "Cooperatively cancels the task, reusing `tyrus:task.cancel`'s mechanism. Does not consume the handle — may be called any number of times before `join()`, which afterward observes the cancellation through its rejection.",
         ),
     ]
     .into_iter()

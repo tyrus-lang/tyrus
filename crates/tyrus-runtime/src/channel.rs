@@ -1,4 +1,4 @@
-//! Typed channels for `tyrus:tasks` (`channel<T>`).
+//! Typed channels for `tyrus:task` (`channel<T>`).
 //!
 //! A channel message is a boxed payload plus its drop function — exactly the
 //! convention `Promise<T>` already uses (`TyrusPromiseDrop`, see
