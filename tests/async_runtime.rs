@@ -3943,6 +3943,11 @@ export async function main(): Promise<void> {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "10\n");
+    let ir = project.emitted_ir();
+    assert!(
+        ir.matches("async.closure.capture.sender.retain").count() >= 2,
+        "each async frame that owns the sender must retain its own reference:\n{ir}"
+    );
 }
 
 #[test]
@@ -5258,6 +5263,11 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "false\nfalse\n");
+    let ir = project.emitted_ir();
+    assert!(
+        !ir.contains("async.optional.clone"),
+        "fresh optional guards must move into the async frame instead of allocating a second box:\n{ir}"
+    );
 }
 
 /// Channel endpoints declared inside a loop are released once per iteration,
@@ -5426,5 +5436,8 @@ export async function main(): Promise<void> {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "dropped\n");
     let ir = project.emitted_ir();
     assert!(ir.contains("tyrus_string_release_buffer"), "{ir}");
-    assert!(ir.contains("call void @free"), "{ir}");
+    assert!(
+        ir.matches("call void @free").count() >= 3,
+        "the explicit array drop must release its buffer before the frame teardown: {ir}"
+    );
 }

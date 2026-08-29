@@ -65,14 +65,14 @@ pub unsafe extern "C" fn tyrus_memory_take_error(out: *mut MemoryErrorTaken) {
 pub unsafe extern "C" fn tyrus_memory_zeroize_string(value: TyrusString) -> i32 {
     match unsafe { value.zeroize_and_release() } {
         Ok(()) => 0,
-        Err(ZeroizeError::NotOwned) => {
+        Err((ZeroizeError::NotOwned, _preserved)) => {
             set_memory_error(
                 c"ERR_MEMORY_NOT_OWNED",
                 c"zeroize requires an exclusively owned dynamic string",
             );
             -1
         }
-        Err(ZeroizeError::Shared) => {
+        Err((ZeroizeError::Shared, _preserved)) => {
             set_memory_error(
                 c"ERR_MEMORY_SHARED_VALUE",
                 c"zeroize cannot erase a string with shared references",

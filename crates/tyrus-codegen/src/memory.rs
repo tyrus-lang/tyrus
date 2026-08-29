@@ -206,6 +206,30 @@ impl<'ctx> Codegen<'ctx> {
                 "error: `drop` does not support `{ty}`; expected an owned string, array, collection, or native handle"
             ));
         }
+        let async_frame_slot = self
+            .async_frame_slots
+            .last()
+            .and_then(|slots| slots.get(name))
+            .is_some_and(|(candidate, _)| candidate.as_value_ref() == slot.as_value_ref());
+        if async_frame_slot {
+            let function = self
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+                .ok_or_else(|| "error: `drop` is not inside a function".to_string())?;
+            // Async locals are owned by the frame registries rather than
+            // `owned_native_vars`. Reuse the same storage-aware cleanup that
+            // runs before a frame slot is overwritten: it distinguishes
+            // buffer-only arrays, deeply owned arrays, strings and handles,
+            // and clears the initialization flag for generic owned values.
+            self.clear_async_frame_local_before_store(function, name, slot, &ty)?;
+            self.mark_async_frame_value_initialized(name, false);
+            self.dispose_owned_native_binding(name);
+            self.builder
+                .build_store(slot, self.llvm_type(&ty).const_zero())
+                .map_err(|error| error.to_string())?;
+            return Ok(self.context.i8_type().const_zero().into());
+        }
         if matches!(transparent_codegen_type(&ty), Type::Str | Type::Regex) {
             let value = self
                 .builder

@@ -245,22 +245,23 @@ impl TyrusString {
     /// The writes are volatile and followed by a compiler fence so an optimizer
     /// cannot remove them as dead stores before the allocation is freed. A
     /// shared buffer is refused: erasing it would mutate text still observable
-    /// through another value.
+    /// through another value. Failure returns both the reason and the unchanged
+    /// value so the caller can keep using or release its reference.
     ///
     /// # Safety
     ///
     /// The value must be live and must not have been released already.
-    pub unsafe fn zeroize_and_release(self) -> Result<(), ZeroizeError> {
+    pub unsafe fn zeroize_and_release(self) -> Result<(), (ZeroizeError, Self)> {
         if self.byte_len() == 0 {
             return Ok(());
         }
         if !self.is_owned() {
-            return Err(ZeroizeError::NotOwned);
+            return Err((ZeroizeError::NotOwned, self));
         }
         // SAFETY: ownership was checked, so the buffer carries a count.
         let count = unsafe { self.reference_count() };
         if count.load(Ordering::Acquire) != 1 {
-            return Err(ZeroizeError::Shared);
+            return Err((ZeroizeError::Shared, self));
         }
         // SAFETY: a count of one means this value is the only live owner, and
         // its allocation contains exactly `byte_len` writable bytes.

@@ -409,6 +409,31 @@ pub unsafe extern "C" fn tyrus_promise_on_settle(
     0
 }
 
+/// Remove the pending waiter whose context matches `context`.
+///
+/// The caller owns the retained context reference associated with a removed
+/// waiter and must release it. Once settlement has taken the waiter list this
+/// returns `false`; the wake callback then remains responsible for that
+/// reference.
+pub(crate) unsafe fn remove_pending_waiter_context(
+    promise: *mut TyrusPromise,
+    context: *mut c_void,
+) -> bool {
+    let mut data = promise_data(promise_ref(promise));
+    if data.state != PromiseState::Pending {
+        return false;
+    }
+    let Some(index) = data
+        .waiters
+        .iter()
+        .position(|(_, candidate)| *candidate == context)
+    else {
+        return false;
+    };
+    data.waiters.swap_remove(index);
+    true
+}
+
 /// Return the numeric Promise state.
 ///
 /// # Safety

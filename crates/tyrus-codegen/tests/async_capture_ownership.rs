@@ -1,14 +1,12 @@
-//! A value captured by an async closure is owned by the closure's environment,
-//! not by the async frame that borrows it.
+//! A reference-counted value captured by an async closure has one reference in
+//! the closure environment and another in the async frame.
 //!
 //! An async closure is lowered as an async function whose parameter list is
 //! `captures ++ declared`, so the captures arrive as leading frame parameters.
-//! The frame's drop glue used to release every "generic owned" parameter,
-//! which meant a captured `Mutex` was released twice: once by
-//! `<symbol>_environment_drop` and once by `__tyrus_async_drop_<symbol>`. One
-//! retain, two frees — a double free of the `Arc`, which valgrind caught as an
-//! invalid read inside `tyrus_mutex_free` and which surfaced as heap corruption
-//! far away from the closure.
+//! The closure environment is released immediately after a fresh spawned arrow
+//! is invoked, while its async frame can outlive that call. The wrapper must
+//! therefore retain a frame-owned reference before the environment releases
+//! its own. A callee receiving that handle then adopts it by move.
 
 use std::fs;
 
@@ -65,7 +63,7 @@ function main(): void {
 "#;
 
 #[test]
-fn a_captured_mutex_is_released_by_the_environment_and_not_by_the_frame() {
+fn a_captured_mutex_has_independent_environment_and_frame_references() {
     let ir = emitted_ir("captured_mutex", SOURCE);
 
     let environment_drops = functions_containing(&ir, "_environment_drop");
@@ -79,6 +77,10 @@ fn a_captured_mutex_is_released_by_the_environment_and_not_by_the_frame() {
             .any(|body| body.contains("@tyrus_mutex_free")),
         "the environment owns the capture and must release it: {environment_drops:?}"
     );
+    assert!(
+        ir.matches("async.closure.capture.mutex.retain").count() >= 2,
+        "the environment and async frame each need an independent Mutex reference:\n{ir}"
+    );
 
     let arrow_frame_drops = functions_containing(&ir, "__tyrus_async_drop___tyrus_async_arrow");
     assert!(
@@ -87,9 +89,8 @@ fn a_captured_mutex_is_released_by_the_environment_and_not_by_the_frame() {
     );
     for body in &arrow_frame_drops {
         assert!(
-            !body.contains("@tyrus_mutex_free"),
-            "the frame borrows the capture; releasing it here frees a reference \
-             nobody took: {body}"
+            body.contains("@tyrus_mutex_free"),
+            "the frame owns its retained capture reference and must release it: {body}"
         );
     }
 }

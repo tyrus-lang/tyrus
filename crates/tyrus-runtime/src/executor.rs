@@ -2,8 +2,8 @@
 
 pub use crate::abi::{TyrusAsyncDropFrame, TyrusAsyncPoll};
 use crate::{
-    TYRUS_PROMISE_FULFILLED, TyrusPromise, tyrus_promise_free, tyrus_promise_retain,
-    wait_until_settled,
+    TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING, TyrusPromise, tyrus_promise_free,
+    tyrus_promise_retain, wait_until_settled,
 };
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
@@ -37,6 +37,19 @@ static CONFIGURED_WORKER_THREADS: AtomicUsize = AtomicUsize::new(0);
 /// Tasks created but not yet completed. Read at shutdown to report work the
 /// program abandoned by finishing `main` while it was still pending.
 static LIVE_TASKS: AtomicUsize = AtomicUsize::new(0);
+
+/// Poll futures still executing their post-poll bookkeeping. `main` settles
+/// from inside its final poll, before that bookkeeping releases the poll's
+/// task reference, so process shutdown must also wait for this tail.
+static ACTIVE_POLLS: AtomicUsize = AtomicUsize::new(0);
+
+struct ActivePoll;
+
+impl Drop for ActivePoll {
+    fn drop(&mut self) {
+        ACTIVE_POLLS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 /// Configure how many worker threads the asynchronous runtime may use.
 ///
@@ -125,9 +138,6 @@ pub extern "C" fn tyrus_runtime_pending_tasks() -> u64 {
 /// that silently never ran because its `join` was forgotten.
 #[no_mangle]
 pub extern "C" fn tyrus_runtime_shutdown() {
-    if !reports_pending_tasks() {
-        return;
-    }
     // `block_on` returns the moment `main`'s Promise settles, which happens
     // inside the poll that is about to mark its own task complete. Without a
     // short grace period that harmless tail would be reported as abandoned
@@ -138,11 +148,19 @@ pub extern "C" fn tyrus_runtime_shutdown() {
         std::thread::yield_now();
         pending = LIVE_TASKS.load(Ordering::Acquire);
     }
-    if pending > 0 {
+    if pending > 0 && reports_pending_tasks() {
         let plural = if pending == 1 { "task" } else { "tasks" };
         eprintln!(
             "tyrus runtime: {pending} asynchronous {plural} still pending when `main` finished; cancelled without completing"
         );
+    }
+
+    // `main` settles from inside its final poll. Wait only for that poll's
+    // post-processing, not for unrelated tasks: cancellation must keep
+    // process exit prompt even when an abandoned operation would block.
+    let poll_deadline = std::time::Instant::now() + std::time::Duration::from_millis(50);
+    while ACTIVE_POLLS.load(Ordering::Acquire) > 0 && std::time::Instant::now() < poll_deadline {
+        std::thread::yield_now();
     }
 }
 
@@ -198,12 +216,24 @@ unsafe fn task_ref<'a>(task: *const TyrusAsyncTask) -> &'a TyrusAsyncTask {
 
 fn enqueue(task: *mut TyrusAsyncTask) {
     unsafe { Arc::increment_strong_count(task) };
+    ACTIVE_POLLS.fetch_add(1, Ordering::AcqRel);
     let address = task as usize;
     executor().spawn(async move {
+        let _active = ActivePoll;
         let task_ptr = address as *mut TyrusAsyncTask;
         let task = unsafe { task_ref(task_ptr) };
         task.state.store(TASK_POLLING, Ordering::Release);
-        let status = unsafe { (task.poll)(task.frame, task.result, task_ptr) };
+        let result_state = unsafe { crate::tyrus_promise_state(task.result) };
+        let status = if result_state == TYRUS_PROMISE_PENDING {
+            unsafe { (task.poll)(task.frame, task.result, task_ptr) }
+        } else {
+            // External cancellation settles the task's result while its frame
+            // may still be registered as a waiter on another Promise. Remove
+            // that waiter before dropping the frame; otherwise it both keeps
+            // the task alive and can later wake a freed frame.
+            unsafe { detach_pending_dependency(task_ptr, task) };
+            TYRUS_ASYNC_READY
+        };
         if status == TYRUS_ASYNC_READY {
             if task.state.swap(TASK_COMPLETE, Ordering::AcqRel) != TASK_COMPLETE {
                 LIVE_TASKS.fetch_sub(1, Ordering::AcqRel);
@@ -216,6 +246,31 @@ fn enqueue(task: *mut TyrusAsyncTask) {
         }
         unsafe { Arc::decrement_strong_count(task_ptr) };
     });
+}
+
+#[repr(C)]
+struct AsyncFramePrefix {
+    _state: i32,
+    dependency: *mut TyrusPromise,
+}
+
+unsafe fn detach_pending_dependency(task_ptr: *mut TyrusAsyncTask, task: &TyrusAsyncTask) {
+    if task.frame.is_null() {
+        return;
+    }
+    // Every compiler-generated async frame starts with `{ i32 state, ptr
+    // dependency }`, using the target's natural C-compatible padding.
+    let dependency = unsafe { (*(task.frame.cast::<AsyncFramePrefix>())).dependency };
+    if dependency.is_null() {
+        return;
+    }
+    if unsafe {
+        crate::promise::remove_pending_waiter_context(dependency, task_ptr.cast::<c_void>())
+    } {
+        // The removed waiter owned exactly one task reference, matching the
+        // retain emitted immediately before `tyrus_promise_on_settle`.
+        unsafe { Arc::decrement_strong_count(task_ptr) };
+    }
 }
 
 fn schedule(task: *mut TyrusAsyncTask) {
@@ -268,14 +323,21 @@ pub unsafe extern "C" fn tyrus_async_task_new(
 ) -> *mut TyrusAsyncTask {
     tyrus_promise_retain(result);
     LIVE_TASKS.fetch_add(1, Ordering::AcqRel);
-    Arc::into_raw(Arc::new(TyrusAsyncTask {
+    let task = Arc::into_raw(Arc::new(TyrusAsyncTask {
         poll,
         drop_frame,
         frame,
         result,
         state: AtomicU8::new(TASK_IDLE),
     }))
-    .cast_mut()
+    .cast_mut();
+    // The result Promise wakes its own task when an external operation such
+    // as JoinHandle.abort(), race(), or timeout() cancels it. Normal
+    // fulfillment also invokes this callback while the task is polling; the
+    // state machine coalesces that notification into the completing poll.
+    tyrus_async_task_retain(task);
+    crate::tyrus_promise_on_settle(result, Some(tyrus_async_task_wake), task.cast());
+    task
 }
 
 /// Retain a task while an awaited Promise owns its wake context.

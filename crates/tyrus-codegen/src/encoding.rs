@@ -44,7 +44,9 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(function, &[value.into(), output.into()], "encoding.encode")
                     .map_err(|error| error.to_string())?;
                 self.guard_encoding_runtime_error()?;
-                return Ok(self.load_encoding_array_output(&output_ty, output));
+                let result = self.load_encoding_array_output(&output_ty, output);
+                self.record_owned_native_result(result, output_ty);
+                return Ok(result);
             }
             _ => {
                 if args.len() != 1 {

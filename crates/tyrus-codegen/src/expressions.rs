@@ -9515,7 +9515,13 @@ impl<'ctx> Codegen<'ctx> {
             .build_phi(pointer, "optional.handle")
             .map_err(|error| error.to_string())?;
         result.add_incoming(&[(&boxed, present_end), (&pointer.const_null(), empty_block)]);
-        Ok(result.as_basic_value())
+        let result = result.as_basic_value();
+        self.record_owned_native_result_with(
+            result,
+            Type::Optional(Box::new(inner.clone())),
+            crate::ReleasePlan::Value,
+        );
+        Ok(result)
     }
 
     pub(super) fn emit_optional_box(

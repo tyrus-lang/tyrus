@@ -1139,6 +1139,25 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
 }
 
 #[test]
+fn encoding_array_results_are_owned_by_their_bindings() {
+    let source = r#"
+        import { utf8, utf16 } from "tyrus:encoding";
+        function main(): void {
+            const bytes: u8[] = utf8.encode("owned bytes");
+            const words: u16[] = utf16.encode("owned words");
+            console.log(bytes.length + words.length);
+        }
+    "#;
+    let ir = compile_to_ir(source, "owned-encoding-arrays");
+    assert!(ir.contains("tyrus_encoding_utf8_encode"), "{ir}");
+    assert!(ir.contains("tyrus_encoding_utf16_encode"), "{ir}");
+    assert!(
+        ir.matches("call void @free(").count() >= 2,
+        "encoding array bindings must release their runtime buffers:\n{ir}"
+    );
+}
+
+#[test]
 fn emits_memory_zeroize_for_owned_strings_and_u8_arrays() {
     let source = r#"
         function main(): void {
@@ -2402,6 +2421,86 @@ fn object_literal_registers_a_boxed_optional_field_as_owned() {
         ir.contains("native.cleanup.field"),
         "expected the object's Fields release plan to extract and release the boxed field:\n{ir}"
     );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn synchronous_owned_field_assignment_promotes_the_root_binding() {
+    // The literal starts with a static string and therefore has no allocation
+    // to release. Assigning another string clones it into owned storage. The
+    // root object must be promoted at that point so scope exit releases the new
+    // field in addition to the old field released by the assignment itself.
+    let source = r#"
+        interface Record {
+            label: string;
+        }
+
+        function main() {
+            let row: Record = { label: "edge" };
+            row.label = "written";
+            console.log(row.label);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-synchronous-owned-field-assignment-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "synchronous_owned_field_assignment",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert_eq!(
+        ir.matches("call void @tyrus_string_release_buffer(")
+            .count(),
+        2,
+        "expected releases for the replaced field and its owned replacement at scope exit:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn array_map_releases_an_owned_callback_result_after_cloning_it() {
+    let source = r#"
+        function main() {
+            const values: string[] = ["alpha", "beta"];
+            const mapped: string[] = values.map((value) => value.toUpperCase());
+            console.log(mapped[0]);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-array-map-owned-callback-result-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "array_map_owned_callback_result",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let callback = ir
+        .find("callback_call")
+        .expect("expected the map callback call");
+    let push = ir[callback..]
+        .find("tyrus_array_push_owned_string")
+        .map(|offset| callback + offset)
+        .expect("expected the mapped string to be cloned into the output array");
+    let release = ir[push..]
+        .find("tyrus_string_release_buffer")
+        .map(|offset| push + offset)
+        .expect("expected the callback's owned result to be released after the clone");
+    assert!(release > push);
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -7729,6 +7828,42 @@ fn emits_contextual_synchronous_functional_array_methods() {
     assert!(
         !ir.contains("closure_environment"),
         "synchronous callbacks must not use heap-allocated closure environments"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn moves_fresh_windows_and_transpose_rows_into_their_outer_arrays() {
+    let source = r#"
+        const main = (): void => {
+            const values: i32[] = [1, 2, 3, 4];
+            const windows: i32[][] = values.windows(2);
+            const matrix: i32[][] = [[1, 2], [3, 4]];
+            const transposed: i32[][] = matrix.transpose();
+            console.log(windows.length);
+            console.log(transposed.length);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-functional-array-owned-moves-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "functional_array_owned_moves",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("windows_slice"));
+    assert!(ir.contains("transpose_column_value"));
+    assert!(
+        !ir.contains("call void @__tyrus_clone_async_element_array_i32"),
+        "fresh nested arrays must move into the outer array instead of being cloned:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }

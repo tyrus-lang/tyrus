@@ -437,6 +437,22 @@ impl<'ctx> Codegen<'ctx> {
         } else {
             value
         };
+        self.push_owned_array_value(array, element_type, value)
+    }
+
+    /// Moves a freshly created value into an array without cloning it.
+    ///
+    /// The caller must own `value` and must not release it after this call. This
+    /// is the nested-array counterpart to a move into a local binding: the
+    /// destination becomes the sole owner of every allocation reachable from
+    /// the copied header. Borrowed input elements must continue to use
+    /// `push_array_value`, which clones non-Copy values first.
+    fn push_owned_array_value(
+        &mut self,
+        array: PointerValue<'ctx>,
+        element_type: &Type,
+        value: BasicValueEnum<'ctx>,
+    ) -> Result<(), String> {
         // Every functional method calls this from inside its own loop, and an
         // `alloca` there runs once per element: the stack grew with the input
         // and a long enough array overflowed it. The scratch slot is only alive
@@ -603,7 +619,16 @@ impl<'ctx> Codegen<'ctx> {
             let mapped = this
                 .emit_closure_call(callback, &callback_params, output_element, &arguments)?
                 .ok_or("internal: map callback returned void")?;
-            this.push_array_value(output, output_element, mapped)
+            this.push_array_value(output, output_element, mapped)?;
+            // An owned callback return is a temporary. `push_array_value`
+            // clones it so the output array has independent storage, but the
+            // callback's original still belongs to this iteration and must be
+            // released before the loop advances. Copy results borrow no
+            // allocation and need no cleanup.
+            if !this.resolve_type(output_element).is_copy() {
+                this.emit_owned_native_release(mapped, output_element, &crate::ReleasePlan::Deep);
+            }
+            Ok(())
         })?;
         self.release_synchronous_closure(callback, false)?;
         self.builder
@@ -943,7 +968,10 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_load(window_type, window, "windows_value")
                 .unwrap();
-            this.push_array_value(output, &output_element, value)
+            // The slice is already a fresh owned array. Cloning it here made
+            // the outer result own the clone while the original buffer was
+            // overwritten in `window` on the next iteration and leaked.
+            this.push_owned_array_value(output, &output_element, value)
         })?;
         self.builder.build_unconditional_branch(done).unwrap();
         self.builder.position_at_end(done);
@@ -1526,7 +1554,10 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_load(column_type, column_output, "transpose_column_value")
                 .map_err(|error| error.to_string())?;
-            this.push_array_value(output, &output_element, column_value)
+            // `column_output` was built from scratch for this iteration, so
+            // move its header into the result. Cloning it would leave the
+            // original column buffer with no owner after the slot is reused.
+            this.push_owned_array_value(output, &output_element, column_value)
         })?;
         self.builder.build_unconditional_branch(done).unwrap();
         self.builder.position_at_end(done);

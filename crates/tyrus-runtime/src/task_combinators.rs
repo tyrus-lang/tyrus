@@ -149,7 +149,6 @@ pub unsafe extern "C" fn tyrus_tasks_timeout(
     tyrus_promise_retain(output);
     tyrus_promise_retain(task);
     let timer = tyrus_tasks_sleep(ms);
-    tyrus_promise_retain(timer);
 
     let state = Arc::new(TimeoutState {
         output,

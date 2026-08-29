@@ -71,22 +71,21 @@ fn a_static_string_is_never_owned() {
 #[test]
 fn zeroize_refuses_static_text() {
     let value = TyrusString::from_static("literal").unwrap();
-    assert_eq!(
-        unsafe { value.zeroize_and_release() },
-        Err(ZeroizeError::NotOwned)
-    );
+    let (error, value) = unsafe { value.zeroize_and_release() }.unwrap_err();
+    assert_eq!(error, ZeroizeError::NotOwned);
+    assert_eq!(unsafe { value.as_str() }, "literal");
 }
 
 #[test]
 fn zeroize_refuses_a_shared_allocation_without_mutating_it() {
     let value = owned("secret");
     let shared = value.share();
-    assert_eq!(
-        unsafe { value.zeroize_and_release() },
-        Err(ZeroizeError::Shared)
-    );
+    let (error, value) = unsafe { value.zeroize_and_release() }.unwrap_err();
+    assert_eq!(error, ZeroizeError::Shared);
+    assert_eq!(unsafe { value.as_str() }, "secret");
     assert_eq!(unsafe { shared.as_str() }, "secret");
     unsafe { shared.release() };
+    unsafe { value.release() };
 }
 
 #[test]
@@ -94,7 +93,7 @@ fn zeroize_erases_and_releases_an_exclusive_allocation() {
     let value = owned("secret");
     let pointer = value.as_raw_ptr();
     let length = value.byte_len();
-    assert_eq!(unsafe { value.zeroize_and_release() }, Ok(()));
+    assert!(unsafe { value.zeroize_and_release() }.is_ok());
     // The allocation has been freed, so its contents cannot be inspected here.
     // The API's successful result is the lifetime boundary that proves release.
     assert!(!pointer.is_null());
