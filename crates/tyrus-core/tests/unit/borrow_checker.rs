@@ -194,11 +194,9 @@ fn rejects_mismatched_arrow_function_type() {
     let errors = errors_for(
         "const main = (): void => { const convert: (i32) => boolean = (value: i32): i32 => value; };",
     );
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.contains("arrow function has type"))
-    );
+    assert!(errors
+        .iter()
+        .any(|error| error.contains("arrow function has type")));
 }
 
 #[test]

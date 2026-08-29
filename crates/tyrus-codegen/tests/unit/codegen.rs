@@ -2557,8 +2557,8 @@ fn object_update_registers_a_boxed_optional_field_as_owned() {
 }
 
 #[test]
-fn object_update_with_an_already_allocating_optional_override_leaves_the_general_fallback_to_claim_it()
- {
+fn object_update_with_an_already_allocating_optional_override_leaves_the_general_fallback_to_claim_it(
+) {
     // `{ ...base, label: "value".toUpperCase() }`: the override's own value
     // is already a pending owned result (the raw string `.toUpperCase()`
     // registered) *before* it gets boxed into `label`'s `string?` storage.
@@ -12064,12 +12064,10 @@ fn a_string_is_two_fields_wide_as_the_c_abi_requires() {
 
     let string_type = codegen.string_type();
     assert_eq!(string_type.count_fields(), 2);
-    assert!(
-        string_type
-            .get_field_type_at_index(0)
-            .unwrap()
-            .is_pointer_type()
-    );
+    assert!(string_type
+        .get_field_type_at_index(0)
+        .unwrap()
+        .is_pointer_type());
     assert_eq!(
         string_type
             .get_field_type_at_index(1)

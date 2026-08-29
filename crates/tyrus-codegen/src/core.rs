@@ -13141,7 +13141,11 @@ impl<'ctx> Codegen<'ctx> {
             0
         } else {
             let previous = await_sites[segment_index - 1].outer_index;
-            if previous == end { end } else { previous + 1 }
+            if previous == end {
+                end
+            } else {
+                previous + 1
+            }
         };
         for (offset, stmt) in body[start..end].iter().enumerate() {
             let outer_index = start + offset;

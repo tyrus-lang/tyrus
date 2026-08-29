@@ -2,12 +2,12 @@
 
 use crate::executor::schedule_runtime_callback;
 use crate::promise::{
-    TyrusPromise, promise_error_string, tyrus_promise_take_payload, tyrus_promise_value_ptr,
+    promise_error_string, tyrus_promise_take_payload, tyrus_promise_value_ptr, TyrusPromise,
 };
 use crate::{
-    TYRUS_PROMISE_FULFILLED, tyrus_promise_free, tyrus_promise_on_settle, tyrus_promise_pending,
+    tyrus_promise_free, tyrus_promise_on_settle, tyrus_promise_pending,
     tyrus_promise_propagate_failure, tyrus_promise_reject_pending, tyrus_promise_retain,
-    tyrus_promise_state,
+    tyrus_promise_state, TYRUS_PROMISE_FULFILLED,
 };
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -242,15 +242,15 @@ pub unsafe extern "C" fn tyrus_promise_finally(
 mod tests {
     use super::*;
     use crate::{
+        tyrus_async_block_on, tyrus_promise_cancel_pending, tyrus_promise_free,
+        tyrus_promise_fulfill_owned, tyrus_promise_reject, tyrus_promise_resolve,
+        tyrus_promise_resolve_void, tyrus_promise_state, tyrus_promise_take_value,
         TYRUS_PROMISE_CANCELLED, TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING,
-        TYRUS_PROMISE_REJECTED, tyrus_async_block_on, tyrus_promise_cancel_pending,
-        tyrus_promise_free, tyrus_promise_fulfill_owned, tyrus_promise_reject,
-        tyrus_promise_resolve, tyrus_promise_resolve_void, tyrus_promise_state,
-        tyrus_promise_take_value,
+        TYRUS_PROMISE_REJECTED,
     };
 
-    use std::sync::Barrier;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Barrier;
 
     struct GatedCallback {
         calls: AtomicUsize,

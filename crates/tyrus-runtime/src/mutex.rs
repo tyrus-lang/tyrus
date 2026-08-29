@@ -17,10 +17,10 @@ use std::sync::Arc;
 
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
-use crate::TyrusPromise;
 use crate::abi::TyrusPromiseDrop;
 use crate::executor::executor;
 use crate::promise::{tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_retain};
+use crate::TyrusPromise;
 
 /// The `Mutex<T>` runtime handle. Reference-counted like `Sender<T>`/
 /// `Receiver<T>`'s own handles, so codegen can retain/free it the same way —

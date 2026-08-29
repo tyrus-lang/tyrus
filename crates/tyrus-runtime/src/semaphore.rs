@@ -20,9 +20,9 @@ use std::sync::Arc;
 
 use tokio::sync::Semaphore as AsyncSemaphore;
 
-use crate::TyrusPromise;
 use crate::executor::executor;
 use crate::promise::{tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_retain};
+use crate::TyrusPromise;
 
 /// The `Semaphore` runtime handle: a plain `Arc<tokio::sync::Semaphore>`.
 /// Reference-counted like `Mutex<T>`/`RwLock<T>`'s own handles, for the same

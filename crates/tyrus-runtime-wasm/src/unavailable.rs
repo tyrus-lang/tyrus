@@ -18,7 +18,7 @@ use tyrus_string::TyrusString;
 
 use crate::handles::*;
 use crate::panic::tyrus_panic;
-use crate::sandbox::{FS_ERROR, OS_ERROR, unavailable};
+use crate::sandbox::{unavailable, FS_ERROR, OS_ERROR};
 use crate::stubs::BoxedPayload;
 use std::ffi::{c_char, c_void};
 

@@ -19,7 +19,7 @@
 // The shared modules are written against the native crate root, where
 // `use super::*` resolves these names. Mirroring the imports here is what lets
 // the same source compile in both crates.
-use std::ffi::{CString, c_void};
+use std::ffi::{c_void, CString};
 use std::ptr;
 
 // wasm32 only: dlmalloc backs this allocator and is meant for the WASM/no-std

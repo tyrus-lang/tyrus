@@ -24,12 +24,12 @@
 use std::ffi::c_void;
 use std::sync::Arc;
 
-use tokio::sync::{Mutex as AsyncMutex, mpsc};
+use tokio::sync::{mpsc, Mutex as AsyncMutex};
 
-use crate::TyrusPromise;
 use crate::abi::TyrusPromiseDrop;
 use crate::executor::executor;
 use crate::promise::{tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_retain};
+use crate::TyrusPromise;
 use tyrus_string::TyrusString;
 
 /// One value moving through a channel: the boxed payload and how to free it,

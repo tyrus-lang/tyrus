@@ -1,6 +1,6 @@
 //! Runtime abort/panic helpers exposed to generated tyrus programs.
 
-use std::ffi::{CStr, c_char};
+use std::ffi::{c_char, CStr};
 use tyrus_string::TyrusString;
 
 /// Report `message` on standard error (falling back to `fallback` when the

@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr;
 
-use crate::{TyrusArray, tyrus_panic};
+use crate::{tyrus_panic, TyrusArray};
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;

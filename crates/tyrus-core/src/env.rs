@@ -13,8 +13,8 @@ use crate::parser::Parser;
 use crate::project::ProjectConfig;
 use crate::span::Span;
 use crate::validators::{
-    ValidatorDiagnostic, ValidatorDiagnosticSeverity, validate_decorator, validate_decorator_set,
-    validate_literal_value,
+    validate_decorator, validate_decorator_set, validate_literal_value, ValidatorDiagnostic,
+    ValidatorDiagnosticSeverity,
 };
 use std::fs;
 use std::ops::Range;

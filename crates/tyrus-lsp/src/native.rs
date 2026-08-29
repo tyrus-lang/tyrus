@@ -1,7 +1,7 @@
 //! Native module signatures, parameter names, and usage examples.
 
 use super::*;
-use tyrus_core::ast::{ExprKind, expr_display, lit_display};
+use tyrus_core::ast::{expr_display, lit_display, ExprKind};
 use tyrus_core::doc_comments::DocComment;
 
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {

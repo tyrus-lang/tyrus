@@ -474,7 +474,7 @@ pub(crate) fn escape_html(text: &str) -> String {
 /// Encodes all characters except unreserved characters (letters, digits, `-`,
 /// `_`, `.`, `~`), matching `encodeURIComponent`.
 pub(crate) fn url_encode(text: &str) -> String {
-    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
+    use percent_encoding::{percent_encode, AsciiSet, NON_ALPHANUMERIC};
 
     // Characters that are NOT encoded: letters, digits, and - _ . ~
     // Everything else (including /, :, ?, #, &, =, +, space, etc.) is encoded.

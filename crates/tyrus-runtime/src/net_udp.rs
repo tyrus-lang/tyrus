@@ -6,11 +6,11 @@ use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
 use std::ffi::c_void;
 use std::sync::{
-    Arc,
     atomic::{AtomicBool, Ordering},
+    Arc,
 };
 use tokio::net::UdpSocket;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{watch, Mutex};
 use tyrus_string::TyrusString;
 
 const MAX_UDP_DATAGRAM_BYTES: usize = 65_507;

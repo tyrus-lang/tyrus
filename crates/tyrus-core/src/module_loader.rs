@@ -1,5 +1,5 @@
 use crate::analysis::{
-    AnalysisDiagnostic, AnalyzeContext, DiagnosticSeverity, analyze_with_context, render_diagnostic,
+    analyze_with_context, render_diagnostic, AnalysisDiagnostic, AnalyzeContext, DiagnosticSeverity,
 };
 use crate::ast::*;
 use crate::env::EnvSchema;

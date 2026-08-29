@@ -76,7 +76,7 @@ pub unsafe extern "C" fn tyrus_promise_capability_free(capability: *mut TyrusPro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{TYRUS_PROMISE_FULFILLED, tyrus_promise_free, tyrus_promise_state};
+    use crate::{tyrus_promise_free, tyrus_promise_state, TYRUS_PROMISE_FULFILLED};
 
     #[test]
     fn capability_settles_once_and_keeps_the_promise_alive() {

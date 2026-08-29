@@ -14,12 +14,12 @@
 //! handle is heap-allocated and owned by the caller, which releases it through
 //! `tyrus_hld_free`.
 
-use std::ffi::CString;
 use std::ffi::c_void;
+use std::ffi::CString;
 use std::ptr;
 
-use crate::TyrusArray;
 use crate::tyrus_panic;
+use crate::TyrusArray;
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;

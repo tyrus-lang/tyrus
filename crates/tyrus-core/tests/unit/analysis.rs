@@ -53,24 +53,20 @@ fn comptime_arrow_mutable_capture_points_to_use_and_declaration() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let use_start = source.rfind("seed").unwrap();
     assert_eq!(diagnostic.range, use_start..use_start + "seed".len());
-    assert!(
-        diagnostic
-            .related
-            .iter()
-            .any(|related| { &source[related.range.clone()] == "let seed: i32 = 2;" })
-    );
+    assert!(diagnostic
+        .related
+        .iter()
+        .any(|related| { &source[related.range.clone()] == "let seed: i32 = 2;" }));
 }
 
 #[test]
 fn comptime_effect_analysis_allows_local_structured_mutation_only() {
     let source = "let external: i32[] = [1];\ncomptime function local(): i32 { let values: i32[] = [1]; values[0] = 2; let record = { value: values[0] }; record.value += 1; return record.value; }\ncomptime function observable(): void { external[0] = 2; }\nconst result: i32 = comptime(local());\n";
     let analysis = analyze(source);
-    assert!(
-        !analysis
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.message.contains("`local`"))
-    );
+    assert!(!analysis
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message.contains("`local`")));
     let diagnostic = analysis
         .diagnostics
         .iter()
@@ -137,18 +133,14 @@ console.log(legacy.length);
     let start = source.find("md5").unwrap();
     assert_eq!(diagnostic.range, start..start + 3);
     assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("digest.sha256"))
-    );
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("hmac.sha256"))
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("digest.sha256")));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("hmac.sha256")));
 }
 
 #[test]
@@ -249,11 +241,9 @@ fn anonymous_object_inference_diagnostic_uses_declaration_range() {
         .expect("expected anonymous object inference diagnostic");
     let declaration = source.find("isAdmin").unwrap();
     assert_eq!(diagnostic.range, declaration..declaration + "isAdmin".len());
-    assert!(
-        diagnostic
-            .message
-            .contains("requires an explicit interface annotation")
-    );
+    assert!(diagnostic
+        .message
+        .contains("requires an explicit interface annotation"));
 }
 
 #[test]
@@ -271,11 +261,9 @@ fn negative_unsigned_initializer_diagnostic_uses_declaration_range() {
         .expect("expected negative unsigned initializer diagnostic");
     let declaration = source.find("test: u128").unwrap();
     assert_eq!(diagnostic.range, declaration..declaration + "test".len());
-    assert!(
-        diagnostic
-            .message
-            .contains("use `i32`, `i64`, `i128`, or `isize`")
-    );
+    assert!(diagnostic
+        .message
+        .contains("use `i32`, `i64`, `i128`, or `isize`"));
 }
 
 #[test]
@@ -313,12 +301,10 @@ fn reports_unused_import_and_unknown_function() {
         r#"import { readFileSync } from "tyrus:fs";
            missing();"#,
     );
-    assert!(
-        analysis
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.message == "unused import `readFileSync`")
-    );
+    assert!(analysis
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message == "unused import `readFileSync`"));
     assert!(analysis.diagnostics.iter().any(|diagnostic| {
         diagnostic
             .message
@@ -628,12 +614,10 @@ fn exposes_function_call_argument_ranges() {
 fn assigns_source_ranges_to_all_semantic_nodes() {
     let source = "const add = (left: i32, right: i32): i32 => left + right;";
     let analysis = analyze(source);
-    assert!(
-        analysis
-            .node_spans
-            .iter()
-            .any(|node| node.kind == AstNodeKind::Program && node.range == (0..source.len()))
-    );
+    assert!(analysis
+        .node_spans
+        .iter()
+        .any(|node| node.kind == AstNodeKind::Program && node.range == (0..source.len())));
     assert!(
         analysis
             .node_spans
@@ -642,12 +626,10 @@ fn assigns_source_ranges_to_all_semantic_nodes() {
             .count()
             >= 2
     );
-    assert!(
-        analysis
-            .node_spans
-            .iter()
-            .all(|node| node.range.start <= node.range.end && node.range.end <= source.len())
-    );
+    assert!(analysis
+        .node_spans
+        .iter()
+        .all(|node| node.range.start <= node.range.end && node.range.end <= source.len()));
 }
 
 #[test]
@@ -712,12 +694,10 @@ fn callback_parameter_type_mismatch_points_at_parameter_annotation() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
 
     assert_eq!(&source[diagnostic.range.clone()], "i64");
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help == "change the callback parameter type to `usize`")
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "change the callback parameter type to `usize`"));
 }
 
 #[test]
@@ -742,11 +722,9 @@ fn includes_previous_declaration_in_duplicate_declaration_diagnostic() {
     // First occurrence should be the related information
     assert_eq!(&source[diagnostic.related[0].range.clone()], "words");
     assert_eq!(diagnostic.related[0].range.start, first + 6);
-    assert!(
-        diagnostic.related[0]
-            .message
-            .contains("previous declaration")
-    );
+    assert!(diagnostic.related[0]
+        .message
+        .contains("previous declaration"));
 }
 
 #[test]
@@ -765,12 +743,10 @@ fn positions_reference_type_mismatches_at_the_owned_annotation() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     assert_eq!(&source[diagnostic.range.clone()], "string");
     assert!(diagnostic.message.contains("mismatched types"));
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("change the annotation to `&string`"))
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("change the annotation to `&string`")));
     let related = diagnostic.related.first().unwrap();
     assert_eq!(&source[related.range.clone()], "&copyNewName");
     assert!(related.message.contains("creates a borrow"));
@@ -838,18 +814,14 @@ fn positions_moved_value_errors_at_the_invalid_use() {
     assert_eq!(&source[diagnostic.related[0].range.clone()], "newName");
     assert_eq!(diagnostic.related[0].range.start, move_site);
     assert!(diagnostic.related[0].message.contains("value moved here"));
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("borrow `newName`"))
-    );
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("const copyNewName: &string = &newName;"))
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("borrow `newName`")));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("const copyNewName: &string = &newName;")));
     let rendered = render_diagnostic(std::path::Path::new("examples.tyr"), source, diagnostic);
     let rendered_lines = rendered.lines().collect::<Vec<_>>();
     let code_line = rendered_lines
@@ -892,12 +864,10 @@ fn positions_dropped_value_errors_at_the_invalid_use_and_relates_drop_site() {
         drop_site..drop_site + "token".len()
     );
     assert!(diagnostic.related[0].message.contains("value dropped here"));
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("drop(token)"))
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("drop(token)")));
 }
 
 #[test]
@@ -1031,12 +1001,10 @@ fn http_reply_flow_diagnostic_includes_help() {
         .iter()
         .find(|diagnostic| diagnostic.code == "http-missing-response")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("reply.status(HttpStatus.X).send(value)"))
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("reply.status(HttpStatus.X).send(value)")));
 }
 
 #[test]
@@ -1065,12 +1033,10 @@ fn invalid_http_error_code_diagnostic_points_at_literal_with_help() {
         diagnostic.range,
         expected..expected + "\"Invalid-Code\"".len()
     );
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("invalid_code"))
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("invalid_code")));
 }
 
 #[test]
@@ -1122,12 +1088,10 @@ fn checks_calls_using_resolved_import_types() {
         },
     )]);
     let analysis = analyze_with_imports(source, &imports, &HashMap::new(), &HashMap::new());
-    assert!(
-        analysis
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == "E0308")
-    );
+    assert!(analysis
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "E0308"));
 }
 
 #[test]
@@ -1379,12 +1343,10 @@ fn async_closure_capture_points_at_the_captured_reference() {
     assert_eq!(diagnostic.related.len(), 1);
     assert_eq!(&source[diagnostic.related[0].range.clone()], "values");
     assert!(diagnostic.related[0].message.contains("declared here"));
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("explicit parameter"))
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("explicit parameter")));
 }
 
 #[test]
@@ -1551,12 +1513,10 @@ fn force_unwrap_diagnostic_is_error_with_help() {
     assert_eq!(diagnostic.severity, DiagnosticSeverity::Error);
     assert_eq!(diagnostic.range, expected..expected + "value!".len());
     assert!(diagnostic.message.contains("forced unwrap"));
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("if (value)"))
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("if (value)")));
 }
 
 #[test]
@@ -1570,12 +1530,10 @@ fn async_missing_promise_return_diagnostic_points_at_return_type_with_help() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.find("i32").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "i32".len());
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help == "change the return type to `Promise<i32>`")
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "change the return type to `Promise<i32>`"));
 }
 
 #[test]
@@ -1647,12 +1605,10 @@ fn await_non_promise_diagnostic_points_at_await_with_related_expression() {
         related.range == (value_start..value_start + "value".len())
             && related.message.contains("not a `Promise<T>`")
     }));
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("return `Promise<T>`"))
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("return `Promise<T>`")));
 }
 
 #[test]
@@ -1862,12 +1818,10 @@ fn external_thenable_diagnostic_points_at_awaited_value_with_help() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let value = source.rfind("value").unwrap();
     assert_eq!(diagnostic.range, value..value + "value".len());
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("native `Promise<T>`"))
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("native `Promise<T>`")));
 }
 
 #[test]
@@ -1890,12 +1844,10 @@ fn async_return_mismatch_points_at_value_with_declared_payload_and_help() {
         related.range == (annotation_start..annotation_start + "Promise<i32>".len())
             && related.message.contains("declared here")
     }));
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help == "return a value assignable to `i32`")
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "return a value assignable to `i32`"));
 }
 
 #[test]
@@ -1917,12 +1869,10 @@ fn async_missing_return_points_at_annotation_with_fallthrough_and_help() {
         related.range == (closing_brace..closing_brace + 1)
             && related.message.contains("reach the end")
     }));
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help == "return a value assignable to `i32` on every path")
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "return a value assignable to `i32` on every path"));
 }
 
 #[test]
@@ -1936,12 +1886,10 @@ fn unused_promise_points_at_the_discarded_call_with_shutdown_help() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let call_start = source.rfind("load()").unwrap();
     assert_eq!(diagnostic.range, call_start..call_start + "load()".len());
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("await the promise"))
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("await the promise")));
 }
 
 #[test]
@@ -1970,12 +1918,10 @@ fn await_missing_expression_diagnostic_points_at_await_keyword() {
         diagnostic.message,
         "`await` must be followed by an expression"
     );
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help == "write an expression after `await` or remove `await`")
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "write an expression after `await` or remove `await`"));
 }
 
 fn env_schema_fixture(env_source: &str) -> crate::env::EnvSchema {
@@ -2508,12 +2454,10 @@ fn break_outside_loop_points_at_the_break_keyword() {
         .expect("expected break-outside-loop diagnostic");
     let start = source.find("break").unwrap();
     assert_eq!(diagnostic.range, start..start + "break".len());
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help == "`break` can only be used inside a loop or switch")
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "`break` can only be used inside a loop or switch"));
 }
 
 #[test]
@@ -2554,12 +2498,10 @@ fn break_inside_match_arm_points_at_the_break_and_explains() {
         .expect("expected break-inside-match diagnostic");
     let start = source.find("break").unwrap();
     assert_eq!(diagnostic.range, start..start + "break".len());
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("arms do not fall through"))
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("arms do not fall through")));
 }
 
 #[test]
@@ -2681,11 +2623,9 @@ fn integer_literal_out_of_range_points_at_the_literal_and_suggests_a_wider_type(
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
 
     assert_eq!(&source[diagnostic.range.clone()], "300");
-    assert!(
-        diagnostic.message.contains(
-            "integer literal `300` does not fit in `u8`, which holds values from 0 to 255"
-        )
-    );
+    assert!(diagnostic
+        .message
+        .contains("integer literal `300` does not fit in `u8`, which holds values from 0 to 255"));
     // The suggestion keeps the signedness the code asked for: `u8` widens to
     // `u16`, never to `i16`.
     assert!(diagnostic.help.iter().any(|help| {
@@ -2707,12 +2647,10 @@ fn integer_literal_out_of_range_is_reported_for_the_wider_types_too() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
 
     assert_eq!(&source[diagnostic.range.clone()], "3000000000");
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("the narrowest type that holds this value is `i64`"))
-    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("the narrowest type that holds this value is `i64`")));
 }
 
 #[test]
@@ -2726,17 +2664,13 @@ fn constant_integer_overflow_points_at_the_operation_and_suggests_a_wider_type()
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
 
     assert_eq!(&source[diagnostic.range.clone()], "i32.MAX + 1");
-    assert!(
-        diagnostic
-            .message
-            .contains("integer constant result `2147483648`")
-    );
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("the narrowest type that holds this value is `i64`"))
-    );
+    assert!(diagnostic
+        .message
+        .contains("integer constant result `2147483648`"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("the narrowest type that holds this value is `i64`")));
 }
 
 #[test]
@@ -2753,24 +2687,18 @@ fn pointer_sized_types_have_no_min_or_max() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
 
     assert_eq!(&source[diagnostic.range.clone()], "usize.MAX");
-    assert!(
-        diagnostic
-            .message
-            .contains("`usize` has no `MAX`: it is as wide as a pointer")
-    );
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("use a fixed-width type"))
-    );
+    assert!(diagnostic
+        .message
+        .contains("`usize` has no `MAX`: it is as wide as a pointer"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("use a fixed-width type")));
     // The borrow checker must not also read `usize` as an undeclared variable.
-    assert!(
-        !analysis
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.message.contains("undeclared variable `usize`"))
-    );
+    assert!(!analysis
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message.contains("undeclared variable `usize`")));
 }
 
 #[test]
@@ -2803,17 +2731,13 @@ fn char_literal_of_the_wrong_length_points_at_the_literal() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
 
     assert_eq!(&source[diagnostic.range.clone()], "'ab'");
-    assert!(
-        diagnostic
-            .message
-            .contains("a `char` holds exactly one character, but `ab` has 2")
-    );
-    assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|help| help.contains("annotate the value with `string`"))
-    );
+    assert!(diagnostic
+        .message
+        .contains("a `char` holds exactly one character, but `ab` has 2"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("annotate the value with `string`")));
 }
 
 #[test]
@@ -2941,10 +2865,8 @@ export function main() {
             )
         });
     assert_eq!(symbol.ty, "<inferred>", "symbol: {symbol:#?}");
-    assert!(
-        analysis
-            .diagnostics
-            .iter()
-            .any(|d| d.code == "E0310" && d.range == symbol.declaration)
-    );
+    assert!(analysis
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "E0310" && d.range == symbol.declaration));
 }

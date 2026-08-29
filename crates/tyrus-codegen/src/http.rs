@@ -1647,69 +1647,68 @@ impl<'ctx> Codegen<'ctx> {
         let key = self
             .const_string_abi(field, "http.json.key")
             .into_struct_value();
-        let (runtime, value): (&str, BasicMetadataValueEnum<'ctx>) = match transparent_codegen_type(
-            ty,
-        ) {
-            Type::Str => (
-                "tyrus_json_builder_add_string",
-                value.into_struct_value().into(),
-            ),
-            Type::Bool => ("tyrus_json_builder_add_bool", value.into_int_value().into()),
-            Type::F32 => {
-                let widened = self
-                    .builder
-                    .build_float_ext(
-                        value.into_float_value(),
-                        self.context.f64_type(),
-                        "http.json.f64",
-                    )
-                    .map_err(|error| error.to_string())?;
-                ("tyrus_json_builder_add_f64", widened.into())
-            }
-            Type::F64 => (
-                "tyrus_json_builder_add_f64",
-                value.into_float_value().into(),
-            ),
-            Type::Decimal => {
-                let decimal = self
-                    .builder
-                    .build_alloca(self.llvm_type(&Type::Decimal), "http.json.decimal")
-                    .map_err(|error| error.to_string())?;
-                self.builder
-                    .build_store(decimal, value)
-                    .map_err(|error| error.to_string())?;
-                ("tyrus_json_builder_add_decimal", decimal.into())
-            }
-            Type::I32 | Type::Isize => {
-                let widened = self
-                    .builder
-                    .build_int_s_extend(
-                        value.into_int_value(),
-                        self.context.i64_type(),
-                        "http.json.i64",
-                    )
-                    .map_err(|error| error.to_string())?;
-                ("tyrus_json_builder_add_i64", widened.into())
-            }
-            Type::I64 => ("tyrus_json_builder_add_i64", value.into_int_value().into()),
-            Type::U32 | Type::Usize => {
-                let widened = self
-                    .builder
-                    .build_int_z_extend(
-                        value.into_int_value(),
-                        self.context.i64_type(),
-                        "http.json.u64",
-                    )
-                    .map_err(|error| error.to_string())?;
-                ("tyrus_json_builder_add_u64", widened.into())
-            }
-            Type::U64 => ("tyrus_json_builder_add_u64", value.into_int_value().into()),
-            other => {
-                return Err(format!(
+        let (runtime, value): (&str, BasicMetadataValueEnum<'ctx>) =
+            match transparent_codegen_type(ty) {
+                Type::Str => (
+                    "tyrus_json_builder_add_string",
+                    value.into_struct_value().into(),
+                ),
+                Type::Bool => ("tyrus_json_builder_add_bool", value.into_int_value().into()),
+                Type::F32 => {
+                    let widened = self
+                        .builder
+                        .build_float_ext(
+                            value.into_float_value(),
+                            self.context.f64_type(),
+                            "http.json.f64",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    ("tyrus_json_builder_add_f64", widened.into())
+                }
+                Type::F64 => (
+                    "tyrus_json_builder_add_f64",
+                    value.into_float_value().into(),
+                ),
+                Type::Decimal => {
+                    let decimal = self
+                        .builder
+                        .build_alloca(self.llvm_type(&Type::Decimal), "http.json.decimal")
+                        .map_err(|error| error.to_string())?;
+                    self.builder
+                        .build_store(decimal, value)
+                        .map_err(|error| error.to_string())?;
+                    ("tyrus_json_builder_add_decimal", decimal.into())
+                }
+                Type::I32 | Type::Isize => {
+                    let widened = self
+                        .builder
+                        .build_int_s_extend(
+                            value.into_int_value(),
+                            self.context.i64_type(),
+                            "http.json.i64",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    ("tyrus_json_builder_add_i64", widened.into())
+                }
+                Type::I64 => ("tyrus_json_builder_add_i64", value.into_int_value().into()),
+                Type::U32 | Type::Usize => {
+                    let widened = self
+                        .builder
+                        .build_int_z_extend(
+                            value.into_int_value(),
+                            self.context.i64_type(),
+                            "http.json.u64",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    ("tyrus_json_builder_add_u64", widened.into())
+                }
+                Type::U64 => ("tyrus_json_builder_add_u64", value.into_int_value().into()),
+                other => {
+                    return Err(format!(
                     "error: HTTP response schema field `{field}` uses unsupported type `{other}`"
                 ));
-            }
-        };
+                }
+            };
         let i32_type = self.context.i32_type();
         let value_type = match transparent_codegen_type(ty) {
             Type::Str => self.string_abi_type(),

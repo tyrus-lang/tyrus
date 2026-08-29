@@ -390,7 +390,7 @@ pub unsafe extern "C" fn putchar(c: i32) -> i32 {
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
-    use std::alloc::{Layout, alloc};
+    use std::alloc::{alloc, Layout};
     let layout = Layout::from_size_align_unchecked(size.max(1), 1);
     alloc(layout).cast()
 }
@@ -416,7 +416,7 @@ pub unsafe extern "C" fn free(_ptr: *mut c_void) {}
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
-    use std::alloc::{Layout, alloc};
+    use std::alloc::{alloc, Layout};
     if ptr.is_null() {
         let layout = Layout::from_size_align_unchecked(size.max(1), 1);
         alloc(layout).cast()
@@ -438,7 +438,7 @@ pub unsafe extern "C" fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn calloc(nmemb: usize, size: usize) -> *mut c_void {
-    use std::alloc::{Layout, alloc_zeroed};
+    use std::alloc::{alloc_zeroed, Layout};
     let total = (nmemb as u64).saturating_mul(size as u64) as usize;
     let layout = Layout::from_size_align_unchecked(total.max(1), 1);
     alloc_zeroed(layout).cast()

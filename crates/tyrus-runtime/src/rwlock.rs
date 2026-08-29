@@ -20,10 +20,10 @@ use std::sync::Arc;
 
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock as AsyncRwLock};
 
-use crate::TyrusPromise;
 use crate::abi::TyrusPromiseDrop;
 use crate::executor::executor;
 use crate::promise::{tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_retain};
+use crate::TyrusPromise;
 
 /// The `RwLock<T>` runtime handle. Reference-counted like `Mutex<T>`'s own
 /// handle, for the same reason: an `RwLock<T>` moved into a `spawn` task

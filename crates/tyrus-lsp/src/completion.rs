@@ -6,7 +6,7 @@ use tyrus_core::doc_comments::{
     declaration_doc_anchor, doc_comment_before_decl, extract_doc_comments,
 };
 use tyrus_core::span::Span;
-use tyrus_core::validators::{ValidatorInfo, validator_info, validator_infos, validator_message};
+use tyrus_core::validators::{validator_info, validator_infos, validator_message, ValidatorInfo};
 use tyrus_core::{ast::Item, lexer::Token, parser::Parser};
 
 pub(super) fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
@@ -2940,11 +2940,9 @@ mod tests {
         let items = member_completion_items(source, offset, &analysis).unwrap();
         let labels: Vec<_> = items.iter().map(|item| item.label.clone()).collect();
         assert_eq!(labels, vec!["Success", "Error", "Pending"]);
-        assert!(
-            items
-                .iter()
-                .all(|item| item.kind == Some(CompletionItemKind::ENUM_MEMBER))
-        );
+        assert!(items
+            .iter()
+            .all(|item| item.kind == Some(CompletionItemKind::ENUM_MEMBER)));
     }
 
     #[test]
@@ -2958,11 +2956,9 @@ mod tests {
         assert!(labels.contains(&"Ok".to_string()));
         assert!(labels.contains(&"Created".to_string()));
         assert!(labels.contains(&"NotFound".to_string()));
-        assert!(
-            items
-                .iter()
-                .all(|item| item.kind == Some(CompletionItemKind::ENUM_MEMBER))
-        );
+        assert!(items
+            .iter()
+            .all(|item| item.kind == Some(CompletionItemKind::ENUM_MEMBER)));
     }
 
     #[test]
@@ -3006,12 +3002,10 @@ mod tests {
             .find(|item| item.label == "isAdult")
             .expect("behavior method should be offered");
         assert_eq!(method.kind, Some(CompletionItemKind::METHOD));
-        assert!(
-            method
-                .detail
-                .as_deref()
-                .is_some_and(|detail| detail.contains("isAdult(): boolean"))
-        );
+        assert!(method
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("isAdult(): boolean")));
     }
 
     #[test]
@@ -3031,12 +3025,10 @@ mod tests {
             .find(|item| item.label == "isPositive")
             .expect("primitive behavior method should be offered");
         assert_eq!(method.kind, Some(CompletionItemKind::METHOD));
-        assert!(
-            method
-                .detail
-                .as_deref()
-                .is_some_and(|detail| detail.contains("isPositive(): boolean"))
-        );
+        assert!(method
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("isPositive(): boolean")));
     }
 
     #[test]

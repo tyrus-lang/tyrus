@@ -14,8 +14,8 @@
 
 use std::ffi::CString;
 
-use crate::TyrusArray;
 use crate::tyrus_panic;
+use crate::TyrusArray;
 
 fn panic_out_of_bounds(what: &str) -> ! {
     let message = CString::new(format!(

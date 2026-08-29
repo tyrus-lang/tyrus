@@ -4,7 +4,7 @@ use crate::abi::TyrusArray;
 use crate::executor::executor;
 use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
-use std::ffi::{CStr, c_char};
+use std::ffi::{c_char, CStr};
 use std::net::{IpAddr, ToSocketAddrs};
 use tyrus_string::TyrusString;
 

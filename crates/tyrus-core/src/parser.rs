@@ -2062,7 +2062,7 @@ impl Parser {
                 }
                 if matches!(self.peek(), Some(Token::Function)) {
                     self.advance(); // consume function
-                    // consume optional function name
+                                    // consume optional function name
                     if matches!(self.peek(), Some(Token::Ident(_))) {
                         self.advance();
                     }
@@ -3298,11 +3298,11 @@ impl Parser {
                     self.advance();
                     if let Some((start, end, inclusive)) = self.try_parse_slice_spec() {
                         self.advance(); // consume `]`
-                        // `arr[a..b]` desugars to `arr.slice(a, b)` (and its
-                        // open-ended/inclusive variants) — the exact same AST
-                        // `.slice()` written by hand already produces, so type
-                        // checking, ownership and codegen need no changes at
-                        // all for slicing.
+                                        // `arr[a..b]` desugars to `arr.slice(a, b)` (and its
+                                        // open-ended/inclusive variants) — the exact same AST
+                                        // `.slice()` written by hand already produces, so type
+                                        // checking, ownership and codegen need no changes at
+                                        // all for slicing.
                         let args = match (start, end) {
                             (None, None) => Vec::new(),
                             (Some(start), None) => vec![start],

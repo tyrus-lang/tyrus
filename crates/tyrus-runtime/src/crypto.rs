@@ -489,8 +489,8 @@ fn encrypt_aes_gcm_raw(
     aad: &[u8],
 ) -> Result<Vec<u8>, &'static CStr> {
     use aes_gcm::{
-        Aes256Gcm, KeyInit,
         aead::{Aead, Nonce, Payload},
+        Aes256Gcm, KeyInit,
     };
     if key.len() != AES_KEY_LENGTH {
         return Err(c"ERR_CRYPTO_INVALID_KEY_SIZE");
@@ -515,8 +515,8 @@ fn encrypt_aes_gcm_in_place(
     aad: &[u8],
 ) -> Result<[u8; AES_TAG_LENGTH], &'static CStr> {
     use aes_gcm::{
-        Aes256Gcm, KeyInit,
         aead::{AeadInOut, Nonce},
+        Aes256Gcm, KeyInit,
     };
     if key.len() != AES_KEY_LENGTH {
         return Err(c"ERR_CRYPTO_INVALID_KEY_SIZE");
@@ -542,8 +542,8 @@ fn decrypt_aes_gcm_raw(
     aad: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, &'static CStr> {
     use aes_gcm::{
-        Aes256Gcm, KeyInit,
         aead::{Aead, Nonce, Payload},
+        Aes256Gcm, KeyInit,
     };
     if key.len() != AES_KEY_LENGTH {
         return Err(c"ERR_CRYPTO_INVALID_KEY_SIZE");
@@ -884,7 +884,9 @@ pub unsafe extern "C" fn tyrus_crypto_argon2_hash(
     let password = match argon2_input(password_ptr, password_len, MAX_PASSWORD_BYTES) {
         Ok(password) => password,
         Err(_) => {
-            return tyrus_promise_reject(TyrusString::literal("ERR_CRYPTO_ARGON2_INVALID_PASSWORD"));
+            return tyrus_promise_reject(TyrusString::literal(
+                "ERR_CRYPTO_ARGON2_INVALID_PASSWORD",
+            ));
         }
     };
     let mut profile = Argon2Profile::default();
@@ -992,7 +994,9 @@ pub unsafe extern "C" fn tyrus_crypto_argon2_verify(
     let password = match argon2_input(password_ptr, password_len, MAX_PASSWORD_BYTES) {
         Ok(password) => password,
         Err(_) => {
-            return tyrus_promise_reject(TyrusString::literal("ERR_CRYPTO_ARGON2_INVALID_PASSWORD"));
+            return tyrus_promise_reject(TyrusString::literal(
+                "ERR_CRYPTO_ARGON2_INVALID_PASSWORD",
+            ));
         }
     };
     let mut pepper = None;
@@ -2612,17 +2616,15 @@ mod tests {
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_INVALID_KEY_SIZE")
             );
-            assert!(
-                tyrus_crypto_cipher_aes_decrypt_str(
-                    ptr::null(),
-                    1,
-                    key.as_ptr(),
-                    key.len(),
-                    ptr::null(),
-                    0,
-                )
-                .is_null()
-            );
+            assert!(tyrus_crypto_cipher_aes_decrypt_str(
+                ptr::null(),
+                1,
+                key.as_ptr(),
+                key.len(),
+                ptr::null(),
+                0,
+            )
+            .is_null());
             assert_eq!(
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_INVALID_INPUT")
@@ -2687,10 +2689,12 @@ mod tests {
             // SAFETY: the text outlives every call it is lent to below.
             let oversized_token =
                 TyrusString::lend(&oversized_token_text).expect("within the limit");
-            assert!(
-                tyrus_crypto_jwt_verify(oversized_token.borrow(), secret.borrow(), ptr::null(),)
-                    .is_null()
-            );
+            assert!(tyrus_crypto_jwt_verify(
+                oversized_token.borrow(),
+                secret.borrow(),
+                ptr::null(),
+            )
+            .is_null());
             assert_eq!(
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_JWT_INPUT_TOO_LARGE")
@@ -2782,10 +2786,8 @@ mod tests {
                 aad.len(),
                 &mut encrypted,
             );
-            assert!(
-                std::slice::from_raw_parts(encrypted.data, encrypted.length)
-                    .starts_with(AES_ENVELOPE_HEADER)
-            );
+            assert!(std::slice::from_raw_parts(encrypted.data, encrypted.length)
+                .starts_with(AES_ENVELOPE_HEADER));
             let mut decrypted = TyrusArray {
                 data: ptr::null_mut(),
                 length: 0,
@@ -2911,8 +2913,8 @@ mod tests {
     #[test]
     fn aes256_gcm_matches_nist_empty_plaintext_vector() {
         use aes_gcm::{
-            Aes256Gcm, KeyInit,
             aead::{Aead, Nonce, Payload},
+            Aes256Gcm, KeyInit,
         };
 
         let cipher = Aes256Gcm::new_from_slice(&[0u8; AES_KEY_LENGTH]).unwrap();
@@ -3225,10 +3227,12 @@ mod tests {
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_JWT_INVALID_KEY")
             );
-            assert!(
-                tyrus_crypto_jwt_sign(payload.borrow(), secret.borrow(), &invalid_sign_options,)
-                    .is_null()
-            );
+            assert!(tyrus_crypto_jwt_sign(
+                payload.borrow(),
+                secret.borrow(),
+                &invalid_sign_options,
+            )
+            .is_null());
             assert_eq!(
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_JWT_INVALID_ALGORITHM")
@@ -3242,14 +3246,12 @@ mod tests {
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_JWT_MALFORMED")
             );
-            assert!(
-                tyrus_crypto_jwt_verify_with_jwks(
-                    TyrusString::null(),
-                    TyrusString::null(),
-                    ptr::null()
-                )
-                .is_null()
-            );
+            assert!(tyrus_crypto_jwt_verify_with_jwks(
+                TyrusString::null(),
+                TyrusString::null(),
+                ptr::null()
+            )
+            .is_null());
             assert_eq!(
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_JWT_MALFORMED")
@@ -3321,11 +3323,9 @@ mod tests {
             verify_jwt(&token, wrong_secret, &JwtVerifyOptions::default()).unwrap_err(),
             c"ERR_CRYPTO_JWT_INVALID_SIGNATURE"
         );
-        assert!(
-            verify_jwt(&token, secret, &JwtVerifyOptions::default())
-                .unwrap()
-                .contains(r#""iat":123"#)
-        );
+        assert!(verify_jwt(&token, secret, &JwtVerifyOptions::default())
+            .unwrap()
+            .contains(r#""iat":123"#));
 
         let expired = sign_jwt(r#"{"exp":1}"#, secret, 1, &JwtSignOptions::default()).unwrap();
         assert_eq!(
@@ -3376,11 +3376,9 @@ mod tests {
             clock_tolerance: historical_leeway,
             ..JwtVerifyOptions::default()
         };
-        assert!(
-            verify_jwt(&hs256, &hs256_key, &hs256_options)
-                .unwrap()
-                .contains(r#""iss":"joe""#)
-        );
+        assert!(verify_jwt(&hs256, &hs256_key, &hs256_options)
+            .unwrap()
+            .contains(r#""iss":"joe""#));
 
         let rs256 = format!(
             "eyJhbGciOiJSUzI1NiJ9.{payload}.cC4hiUPoj9Eetdgtv3hF80EGrhuB__dzERat0XF9g2VtQgr9PJbu3XOiZj5RZmh7AAuHIm4Bh-0Qc_lF5YKt_O8W2Fp5jujGbds9uJdbF9CUAr7t1dnZcAcQjbKBYNX4BAynRFdiuB--f_nZLgrnbyTyWzO75vRK5h6xBArLIARNPvkSjtQBMHlb1L07Qe7K0GarZRmB_eSN9383LcOLn6_dO--xi12jzDwusC-eOkHWEsqtFZESc6BfI7noOPqvhJ1phCnvWh6IeYI2w9QOYEUipUTI8np6LbgGY9Fs98rqVt5AXLIhWkWywlVmtVrBp0igcN_IoypGlUPQGe77Rw"
@@ -3391,11 +3389,9 @@ mod tests {
             clock_tolerance: historical_leeway,
             ..JwtVerifyOptions::default()
         };
-        assert!(
-            verify_jwt(&rs256, rs256_public_jwk, &rs256_options)
-                .unwrap()
-                .contains(r#""exp":1300819380"#)
-        );
+        assert!(verify_jwt(&rs256, rs256_public_jwk, &rs256_options)
+            .unwrap()
+            .contains(r#""exp":1300819380"#));
 
         let es256 = format!(
             "eyJhbGciOiJFUzI1NiJ9.{payload}.DtEhU3ljbEg8L38VWAfUAqOyKAM6-Xx-F4GawxaepmXFCgfTjDxw5djxLa8ISlSApmWQxfKTUJqPP3-Kg6NU1Q"
@@ -3406,11 +3402,9 @@ mod tests {
             clock_tolerance: historical_leeway,
             ..JwtVerifyOptions::default()
         };
-        assert!(
-            verify_jwt(&es256, es256_public_jwk, &es256_options)
-                .unwrap()
-                .contains(r#""http://example.com/is_root":true"#)
-        );
+        assert!(verify_jwt(&es256, es256_public_jwk, &es256_options)
+            .unwrap()
+            .contains(r#""http://example.com/is_root":true"#));
     }
 
     #[test]
@@ -3512,11 +3506,9 @@ mod tests {
             subject: Some("user-42".to_string()),
             ..JwtVerifyOptions::default()
         };
-        assert!(
-            verify_jwt(&token, secret, &verify_options)
-                .unwrap()
-                .contains(r#""sub":"user-42""#)
-        );
+        assert!(verify_jwt(&token, secret, &verify_options)
+            .unwrap()
+            .contains(r#""sub":"user-42""#));
         assert_eq!(
             verify_jwt(&token, secret, &JwtVerifyOptions::default()).unwrap_err(),
             c"ERR_CRYPTO_JWT_INVALID_ALGORITHM"

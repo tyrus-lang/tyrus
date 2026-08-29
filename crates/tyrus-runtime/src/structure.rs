@@ -1,6 +1,6 @@
 //! Graph structure, connectivity, Eulerian, and matching algorithms.
 
-use crate::{TyrusArray, TyrusGraph, tyrus_panic};
+use crate::{tyrus_panic, TyrusArray, TyrusGraph};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr;

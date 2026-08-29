@@ -4,8 +4,8 @@ use crate::span::Span;
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    Expr, Field, FloatLiteral, Item, Param, Program, ResolvedEnum, Stmt, Type, ValidatorDecorator,
-    expr_display, resolve_enum,
+    expr_display, resolve_enum, Expr, Field, FloatLiteral, Item, Param, Program, ResolvedEnum,
+    Stmt, Type, ValidatorDecorator,
 };
 
 pub fn resolve_membership_decorator_constants(
@@ -1244,7 +1244,11 @@ fn validate_repeated_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorD
             } else {
                 current.1 > best.1
             };
-            if stricter { current } else { best }
+            if stricter {
+                current
+            } else {
+                best
+            }
         });
         let Some((binding_occurrence, _, _)) = binding else {
             continue;

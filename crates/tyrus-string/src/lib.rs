@@ -77,7 +77,7 @@
 //! `bytes` and the high half is `chars`. Both targets this language builds for
 //! are little-endian; a big-endian one would swap the halves.
 
-use std::ffi::{CString, c_char};
+use std::ffi::{c_char, CString};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 #[cfg(kani)]

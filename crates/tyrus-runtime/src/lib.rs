@@ -9,13 +9,13 @@
     reason = "the exported functions form an internal compiler/runtime C ABI whose pointer invariants are enforced by generated code"
 )]
 
-use axum::Router;
-use axum::body::{Body, to_bytes};
+use axum::body::{to_bytes, Body};
 use axum::extract::Request;
 use axum::http::{HeaderName, HeaderValue, Method, Response, StatusCode};
 use axum::routing::{any, connect, delete, get, head, options, patch, post, put, trace};
-use std::ffi::CString;
+use axum::Router;
 use std::ffi::c_void;
+use std::ffi::CString;
 use std::net::SocketAddr;
 use std::ptr;
 use std::time::Duration;

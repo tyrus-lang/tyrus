@@ -1091,16 +1091,12 @@ fn skips_static_validator_diagnostics_for_dynamic_values() {
             };
             "#,
     );
-    assert!(
-        diagnostics
-            .iter()
-            .all(|diagnostic| diagnostic.code != "validator-decorations-failed")
-    );
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == "unhandled-throw")
-    );
+    assert!(diagnostics
+        .iter()
+        .all(|diagnostic| diagnostic.code != "validator-decorations-failed"));
+    assert!(diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "unhandled-throw"));
 }
 
 #[test]
@@ -1793,11 +1789,9 @@ fn accepts_recursive_owned_async_parameter_frames() {
             .any(|diagnostic| diagnostic.code == "async-parameter-frame-unsupported"),
         "{diagnostics:#?}"
     );
-    assert!(
-        !diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == "async-owned-parameter-unsupported")
-    );
+    assert!(!diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "async-owned-parameter-unsupported"));
 }
 
 #[test]

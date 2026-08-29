@@ -121,8 +121,8 @@ extern "C" {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     /// The lock primitive itself, exercised directly (not through generated
     /// LLVM IR): many threads race to append to a shared buffer between

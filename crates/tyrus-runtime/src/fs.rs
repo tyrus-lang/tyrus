@@ -1323,12 +1323,11 @@ pub unsafe extern "C" fn tyrus_fs_diff(
             })
             .unwrap_or_default()
     } else {
-        vec![
-            p1.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string(),
-        ]
+        vec![p1
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string()]
     };
     let entries2: Vec<String> = if p2.is_dir() {
         fs::read_dir(p2)
@@ -1339,12 +1338,11 @@ pub unsafe extern "C" fn tyrus_fs_diff(
             })
             .unwrap_or_default()
     } else {
-        vec![
-            p2.file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string(),
-        ]
+        vec![p2
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string()]
     };
 
     let set1: std::collections::HashSet<&str> = entries1.iter().map(String::as_str).collect();

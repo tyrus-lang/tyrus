@@ -22,7 +22,7 @@
 //! domain that still crosses the eight-byte word boundary the character counter
 //! works in.
 
-use crate::{MAX_BYTE_LEN, OWNED, TyrusString};
+use crate::{TyrusString, MAX_BYTE_LEN, OWNED};
 
 /// Longest buffer modeled, chosen to cross the counter's eight-byte word
 /// boundary while staying inside the time ceiling.
