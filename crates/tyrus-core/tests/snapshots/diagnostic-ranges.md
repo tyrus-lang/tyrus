@@ -323,6 +323,7 @@ error[async-await-outside-async]: `await` can only be used inside an async funct
   at 4:24
           const value: i32 = await load();
                              ^^^^^
+  help: move this `await` into an `async` function or mark its enclosing function `async`
 ```
 
 ## unsupported-null-literal
