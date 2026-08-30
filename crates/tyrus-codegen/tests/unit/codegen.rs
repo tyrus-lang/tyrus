@@ -82,6 +82,33 @@ fn emits_string_literal_comparison_for_array_match_patterns() {
 }
 
 #[test]
+fn releases_array_match_rest_when_a_guard_rejects_the_arm() {
+    let ir = compile_to_ir(
+        r#"
+            function main(): void {
+                const values: i32[] = [-1, 2, 3];
+                match (values) {
+                    [first, ...rest] if (first > 0) => { console.log(rest.length); }
+                    _ => { return; }
+                }
+            }
+        "#,
+        "array_match_guard_cleanup",
+    );
+    let cleanup = ir
+        .find("match.array.rest.cleanup.0:")
+        .expect("a rejected guard must release the owned rest binding");
+    let free = ir[cleanup..]
+        .find("call void @free")
+        .expect("the rest cleanup block must free the copied array buffer");
+    assert!(
+        free < 600,
+        "expected nearby rest cleanup:\n{}",
+        &ir[cleanup..]
+    );
+}
+
+#[test]
 fn declaration_only_program_emits_a_no_op_main() {
     let source = r#"
         function runGraphExamples(): void {

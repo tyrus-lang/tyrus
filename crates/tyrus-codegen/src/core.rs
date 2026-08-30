@@ -705,7 +705,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_call(free, &[data.into()], "").unwrap();
     }
 
-    fn emit_owned_native_value_free(&mut self, value: BasicValueEnum<'ctx>, ty: &Type) {
+    pub(super) fn emit_owned_native_value_free(&mut self, value: BasicValueEnum<'ctx>, ty: &Type) {
         if self.async_owned_value_supported(ty) {
             if let Some(function) = self
                 .builder

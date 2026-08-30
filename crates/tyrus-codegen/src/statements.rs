@@ -1896,6 +1896,7 @@ impl<'ctx> Codegen<'ctx> {
 
                         self.builder.position_at_end(bindings_block);
                         self.push_scope();
+                        let mut rest_cleanup = None;
                         let data = self
                             .builder
                             .build_extract_value(
@@ -1998,6 +1999,7 @@ impl<'ctx> Codegen<'ctx> {
                                     self.record_owned_native_result(value, array_type.clone());
                                     self.store_var(name, output, array_type.clone());
                                     self.transfer_owned_native_result(name, value);
+                                    rest_cleanup = Some(output);
                                 }
                                 break;
                             }
@@ -2051,8 +2053,19 @@ impl<'ctx> Codegen<'ctx> {
                                 self.store_var(name, slot, element_type.clone());
                             }
                         }
+                        let failed_pattern_block = rest_cleanup.map(|_| {
+                            self.context.append_basic_block(
+                                fn_val,
+                                &format!("match.array.rest.cleanup.{i}"),
+                            )
+                        });
+                        let failed_pattern_target = failed_pattern_block.unwrap_or(next_block);
                         self.builder
-                            .build_conditional_branch(literals_match, guard_block, next_block)
+                            .build_conditional_branch(
+                                literals_match,
+                                guard_block,
+                                failed_pattern_target,
+                            )
                             .map_err(|error| error.to_string())?;
                         self.builder.position_at_end(guard_block);
                         let guard_matches = if let Some(guard) = &arm.guard {
@@ -2061,8 +2074,30 @@ impl<'ctx> Codegen<'ctx> {
                             self.context.bool_type().const_all_ones()
                         };
                         self.builder
-                            .build_conditional_branch(guard_matches, body_block, next_block)
+                            .build_conditional_branch(
+                                guard_matches,
+                                body_block,
+                                failed_pattern_target,
+                            )
                             .map_err(|error| error.to_string())?;
+
+                        if let (Some(cleanup_block), Some(output)) =
+                            (failed_pattern_block, rest_cleanup)
+                        {
+                            self.builder.position_at_end(cleanup_block);
+                            let value = self
+                                .builder
+                                .build_load(
+                                    self.llvm_type(&array_type),
+                                    output,
+                                    "match.array.rest.cleanup.value",
+                                )
+                                .map_err(|error| error.to_string())?;
+                            self.emit_owned_native_value_free(value, &array_type);
+                            self.builder
+                                .build_unconditional_branch(next_block)
+                                .map_err(|error| error.to_string())?;
+                        }
 
                         self.builder.position_at_end(body_block);
                         for stmt in &arm.body {
