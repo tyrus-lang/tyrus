@@ -3413,6 +3413,11 @@ impl Renamer {
                     self.rename_stmts(stmts);
                 }
             }
+            StmtKind::Defer { body, .. } => {
+                self.push_scope();
+                self.rename_stmts(body);
+                self.pop_scope();
+            }
         }
     }
 

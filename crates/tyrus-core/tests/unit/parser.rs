@@ -1,6 +1,6 @@
 use super::*;
-use crate::ast::ExprKind;
 use crate::ast::StmtKind;
+use crate::ast::{DeferKind, ExprKind};
 use logos::Logos;
 
 fn parse(source: &str) -> Program {
@@ -26,6 +26,53 @@ fn omitted_annotation_parses_as_infer() {
             ..
         })
     ));
+}
+
+#[test]
+fn parses_defer_expression_and_block_forms() {
+    let program = parse("defer cleanup(); defer { first(); second(); }");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::Defer {
+            kind: DeferKind::Always,
+            body,
+        },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected expression-form defer");
+    };
+    assert_eq!(body.len(), 1);
+
+    let Item::Stmt(Stmt {
+        kind: StmtKind::Defer {
+            kind: DeferKind::Always,
+            body,
+        },
+        ..
+    }) = &program.items[1]
+    else {
+        panic!("expected block-form defer");
+    };
+    assert_eq!(body.len(), 2);
+}
+
+#[test]
+fn parses_errdefer_expression_and_block_forms() {
+    let program = parse("errdefer rollback(); errdefer { first(); second(); }");
+    for (index, expected_len) in [(0, 1), (1, 2)] {
+        let Item::Stmt(Stmt {
+            kind:
+                StmtKind::Defer {
+                    kind: DeferKind::OnError,
+                    body,
+                },
+            ..
+        }) = &program.items[index]
+        else {
+            panic!("expected errdefer");
+        };
+        assert_eq!(body.len(), expected_len);
+    }
 }
 
 #[test]

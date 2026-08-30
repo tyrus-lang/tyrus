@@ -389,6 +389,11 @@ impl Analyzer {
                     merged_diverged
                 }
             }
+            StmtKind::Defer { body, .. } => {
+                let mut finalizer_state = assigned.clone();
+                self.block(&refs(body), &mut finalizer_state, out);
+                false
+            }
         }
     }
 
@@ -624,6 +629,7 @@ fn switch_clause_exit(body: &[Stmt]) -> Option<bool> {
                     }
                 }
             }
+            StmtKind::Defer { body, .. } => Some(loop_has_break(body)),
             _ => None,
         };
         if outcome.is_some() {
@@ -691,6 +697,7 @@ fn loop_has_break(body: &[Stmt]) -> bool {
             | StmtKind::Assign { .. }
             | StmtKind::IndexAssign { .. }
             | StmtKind::FieldAssign { .. } => {}
+            StmtKind::Defer { .. } => {}
         }
     }
     false

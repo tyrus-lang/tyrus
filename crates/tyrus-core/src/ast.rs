@@ -588,6 +588,7 @@ fn stmt_contains_outer_topic(stmt: &Stmt) -> bool {
                     .as_ref()
                     .is_some_and(|block| block.iter().any(stmt_contains_outer_topic))
         }
+        StmtKind::Defer { body, .. } => body.iter().any(stmt_contains_outer_topic),
         StmtKind::Continue => false,
     }
 }
@@ -1271,6 +1272,10 @@ pub enum StmtKind {
     /// continue;
     Continue,
 
+    /// Runs `body` when the enclosing lexical scope exits. `OnError` runs
+    /// only on a structured error exit.
+    Defer { kind: DeferKind, body: Vec<Stmt> },
+
     /// throw expr;
     Throw(Expr),
 
@@ -1330,6 +1335,13 @@ pub enum StmtKind {
 
     /// Any expression used as a statement (function calls, etc.)
     Expr(Expr),
+}
+
+/// Selects the exit paths that execute a deferred statement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeferKind {
+    Always,
+    OnError,
 }
 
 /// A single case clause in a switch statement.
@@ -2194,6 +2206,7 @@ fn collect_block_identifiers(body: &[Stmt], names: &mut std::collections::HashSe
                     collect_block_identifiers(body, names);
                 }
             }
+            StmtKind::Defer { body, .. } => collect_block_identifiers(body, names),
         }
     }
 }

@@ -2625,6 +2625,7 @@ fn rewrite_statement(statement: &mut Stmt, values: &HashMap<Span, &ConstValue>) 
                 rewrite_statements(body, values);
             }
         }
+        StmtKind::Defer { body, .. } => rewrite_statements(body, values),
         StmtKind::While { cond, body } | StmtKind::DoWhile { body, cond } => {
             rewrite_expr(cond, values);
             rewrite_statements(body, values);
@@ -3073,6 +3074,11 @@ fn visit_stmt_expressions<'a>(statement: &'a Stmt, visitor: &mut impl FnMut(&'a 
         StmtKind::Break(value) => {
             if let Some(value) = value {
                 visitor(value);
+            }
+        }
+        StmtKind::Defer { body, .. } => {
+            for statement in body {
+                visit_stmt_expressions(statement, visitor);
             }
         }
         StmtKind::Continue => {}

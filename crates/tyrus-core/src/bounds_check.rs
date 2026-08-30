@@ -410,7 +410,8 @@ fn declare_length(stmt: &Stmt, enclosing: &[Stmt], lengths: &mut HashMap<String,
         | StmtKind::DoWhile { .. }
         | StmtKind::For { .. }
         | StmtKind::Switch { .. }
-        | StmtKind::Match { .. } => {}
+        | StmtKind::Match { .. }
+        | StmtKind::Defer { .. } => {}
     }
 }
 
@@ -647,7 +648,8 @@ fn statement_own_bindings(stmt: &Stmt, bound: &mut HashSet<String>) {
         | StmtKind::Expr(_)
         | StmtKind::While { .. }
         | StmtKind::DoWhile { .. }
-        | StmtKind::Switch { .. } => {}
+        | StmtKind::Switch { .. }
+        | StmtKind::Defer { .. } => {}
     }
 }
 
@@ -762,7 +764,7 @@ fn statement_expressions(stmt: &Stmt) -> Vec<&Expr> {
             expressions.extend(arms.iter().filter_map(|arm| arm.guard.as_ref()));
             expressions
         }
-        StmtKind::TryCatch { .. } | StmtKind::Continue => Vec::new(),
+        StmtKind::TryCatch { .. } | StmtKind::Defer { .. } | StmtKind::Continue => Vec::new(),
     }
 }
 

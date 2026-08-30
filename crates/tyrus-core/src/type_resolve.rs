@@ -1653,6 +1653,7 @@ fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDi
                 normalize_block(finally_body, defs, diags);
             }
         }
+        StmtKind::Defer { body, .. } => normalize_block(body, defs, diags),
         StmtKind::While { cond, body } | StmtKind::DoWhile { body, cond } => {
             normalize_expr(cond, defs, diags);
             normalize_block(body, defs, diags);

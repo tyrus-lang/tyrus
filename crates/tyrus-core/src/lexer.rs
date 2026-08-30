@@ -378,6 +378,12 @@ pub enum Token {
     #[token("continue")]
     Continue,
 
+    #[token("defer")]
+    Defer,
+
+    #[token("errdefer")]
+    ErrDefer,
+
     #[token("do")]
     Do,
 

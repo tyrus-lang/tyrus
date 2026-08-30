@@ -60,6 +60,12 @@ impl<'ctx> Codegen<'ctx> {
 
     fn emit_stmt_kind(&mut self, stmt: &Stmt, fn_val: FunctionValue<'ctx>) -> Result<(), String> {
         match stmt.kind() {
+            StmtKind::Defer { .. } => {
+                return Err(
+                    "error: `defer` and `errdefer` are parsed but their scope-exit code generation is not implemented yet"
+                        .to_string(),
+                );
+            }
             StmtKind::VarDecl {
                 mutable,
                 name,

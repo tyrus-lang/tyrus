@@ -1347,6 +1347,13 @@ impl BorrowChecker {
                     self.pop_scope();
                 }
             }
+            StmtKind::Defer { body, .. } => {
+                self.push_scope();
+                for statement in body {
+                    self.check_stmt(statement);
+                }
+                self.pop_scope();
+            }
         }
     }
 
@@ -2416,6 +2423,7 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
                         stmt_refs(body, names);
                     }
                 }
+                StmtKind::Defer { body, .. } => stmt_refs(body, names),
             }
         }
     }

@@ -1,10 +1,10 @@
 use crate::ast::ExprKind;
-use crate::ast::StmtKind;
 use crate::ast::{
     contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BehaviorInterfaceInfo, BinOp,
     EnumPayload, Expr, Field, FloatLiteral, FormatSpec, Item, MatchPattern, Param, ParamPattern,
     Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
 };
+use crate::ast::{DeferKind, StmtKind};
 use crate::async_types::{
     owned_copy_array_frame_method, owned_string_array_frame_method, owned_string_frame_method,
     static_string_array_frame_literal,
@@ -3979,6 +3979,22 @@ impl TypeChecker {
                         );
                     }
                 }
+            }
+            StmtKind::Defer { kind, body } => {
+                if matches!(kind, DeferKind::OnError)
+                    && !matches!(
+                        self.expected_return.as_ref(),
+                        Some(Type::Result { .. }) | Some(Type::Optional(_))
+                    )
+                {
+                    self.error(
+                        "E0D01",
+                        "`errdefer` requires a function or closure with a fallible return type"
+                            .to_string(),
+                        None,
+                    );
+                }
+                self.check_block(body);
             }
             StmtKind::TryCatch {
                 try_body,
@@ -16323,6 +16339,7 @@ fn first_await_in_statement(statement: &Stmt) -> Option<Span> {
             })
             .or_else(|| default.as_deref().and_then(first_await_in_block)),
         StmtKind::Break(value) => value.as_ref().and_then(first_await_in_expr),
+        StmtKind::Defer { body, .. } => first_await_in_block(body),
         StmtKind::Continue => None,
     }
 }
@@ -17541,6 +17558,7 @@ fn http_reply_send_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
                     .map(|body| http_reply_send_count_in_block(body, reply_name))
                     .unwrap_or(0)
         }
+        StmtKind::Defer { body, .. } => http_reply_send_count_in_block(body, reply_name),
         StmtKind::While { body, .. }
         | StmtKind::DoWhile { body, .. }
         | StmtKind::For { body, .. }
@@ -17633,6 +17651,7 @@ fn http_reply_status_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize 
                     .map(|body| http_reply_status_count_in_block(body, reply_name))
                     .unwrap_or(0)
         }
+        StmtKind::Defer { body, .. } => http_reply_status_count_in_block(body, reply_name),
         StmtKind::While { body, .. }
         | StmtKind::DoWhile { body, .. }
         | StmtKind::For { body, .. }
@@ -19542,6 +19561,10 @@ fn walk_stmt_mutations(statement: &Stmt, names: &mut HashSet<String>) {
                 walk_block_mutations(default, names);
             }
         }
+        Stmt {
+            kind: StmtKind::Defer { body, .. },
+            ..
+        } => walk_block_mutations(body, names),
         Stmt {
             kind: StmtKind::Return(None),
             ..

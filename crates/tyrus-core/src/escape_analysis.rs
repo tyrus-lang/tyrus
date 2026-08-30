@@ -911,6 +911,7 @@ impl Walker<'_> {
                     self.statements(finally_body);
                 }
             }
+            StmtKind::Defer { body, .. } => self.statements(body),
             StmtKind::Break(value) => {
                 if let Some(value) = value {
                     self.expr(value);
@@ -958,7 +959,10 @@ pub(crate) fn expression_bodies(statement: &Stmt) -> Vec<(Vec<Stmt>, bool)> {
         StmtKind::ForOf { iterable, .. } => collect(iterable),
         StmtKind::ForIn { object, .. } => collect(object),
         StmtKind::Switch { expr, .. } | StmtKind::Match { expr, .. } => collect(expr),
-        StmtKind::TryCatch { .. } | StmtKind::Break(_) | StmtKind::Continue => {}
+        StmtKind::TryCatch { .. }
+        | StmtKind::Defer { .. }
+        | StmtKind::Break(_)
+        | StmtKind::Continue => {}
     }
     bodies
 }

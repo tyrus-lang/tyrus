@@ -19792,6 +19792,7 @@ fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
             }
         }
         StmtKind::Throw(value) => validate_codegen_expr(value)?,
+        StmtKind::Defer { body, .. } => validate_codegen_stmts(body)?,
         StmtKind::Return(Some(value)) => {
             if let ExprKind::Await(inner) = value.kind() {
                 validate_codegen_expr(inner)?;
@@ -20473,7 +20474,8 @@ fn collect_nested_async_statements<'a>(statement: &'a Stmt, statements: &mut Vec
         | StmtKind::Return(_)
         | StmtKind::Break(_)
         | StmtKind::Continue
-        | StmtKind::Throw(_) => {}
+        | StmtKind::Throw(_)
+        | StmtKind::Defer { .. } => {}
     }
 }
 

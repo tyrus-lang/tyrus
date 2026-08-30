@@ -223,6 +223,8 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::In => "in",
         Token::Break => "break",
         Token::Continue => "continue",
+        Token::Defer => "defer",
+        Token::ErrDefer => "errdefer",
         Token::Do => "do",
         Token::Switch => "switch",
         Token::Throw => "throw",
@@ -2239,6 +2241,24 @@ impl Parser {
                 self.advance();
                 self.skip_semicolon();
                 Ok(StmtKind::Continue.spanned(self.finish_span(__stmt_start)))
+            }
+
+            Some(Token::Defer) | Some(Token::ErrDefer) => {
+                let kind = if matches!(self.peek(), Some(Token::Defer)) {
+                    DeferKind::Always
+                } else {
+                    DeferKind::OnError
+                };
+                self.advance();
+                let body = if matches!(self.peek(), Some(Token::LBrace)) {
+                    self.parse_block()?
+                } else {
+                    let expression_start = self.start_span();
+                    let expression = self.parse_expr()?;
+                    self.skip_semicolon();
+                    vec![StmtKind::Expr(expression).spanned(self.finish_span(expression_start))]
+                };
+                Ok(StmtKind::Defer { kind, body }.spanned(self.finish_span(__stmt_start)))
             }
 
             Some(Token::While) => {

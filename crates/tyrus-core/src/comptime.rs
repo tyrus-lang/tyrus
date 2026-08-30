@@ -897,6 +897,14 @@ impl<'a> Analyzer<'a> {
                     );
                 }
             }
+            StmtKind::Defer { body, .. } => self.validate_statements(
+                body,
+                &mut locals.clone(),
+                entity_eligible,
+                const_eligible,
+                diagnostics,
+                enclosing,
+            ),
             StmtKind::While { cond, body } => {
                 self.validate_expr(
                     cond,
@@ -1388,6 +1396,7 @@ impl EntityScanner<'_> {
                 }
             }
             StmtKind::Expr(expr) => self.expr(expr),
+            StmtKind::Defer { body, .. } => self.statements(body),
             StmtKind::Break(value) => {
                 if let Some(value) = value {
                     self.expr(value);
@@ -2311,6 +2320,11 @@ fn visit_stmt_exprs(statement: &Stmt, visitor: &mut impl FnMut(&Expr)) {
         StmtKind::Break(value) => {
             if let Some(value) = value {
                 visitor(value);
+            }
+        }
+        StmtKind::Defer { body, .. } => {
+            for statement in body {
+                visit_stmt_exprs(statement, visitor);
             }
         }
         StmtKind::Continue => {}

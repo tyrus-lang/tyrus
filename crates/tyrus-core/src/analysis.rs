@@ -1,9 +1,9 @@
 use crate::ast::ExprKind;
-use crate::ast::StmtKind;
 use crate::ast::{
     contains_outer_topic, resolve_enum, BehaviorInterfaceInfo, Expr, Field, Item, Param,
     ParamPattern, Program, Stmt, TemplatePart, Type,
 };
+use crate::ast::{DeferKind, StmtKind};
 use crate::borrow_checker::BorrowChecker;
 use crate::doc_comments::{doc_comment_before_decl, extract_doc_comments, DocComment};
 use crate::lexer::Token;
@@ -1341,6 +1341,18 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::Continue));
             }
 
+            StmtKind::Defer { kind, body } => {
+                self.seek(|token| {
+                    matches!(
+                        (kind, token),
+                        (DeferKind::Always, Token::Defer) | (DeferKind::OnError, Token::ErrDefer)
+                    )
+                });
+                for statement in body {
+                    self.statement(statement);
+                }
+            }
+
             StmtKind::ArrayDestructure {
                 bindings, value, ..
             } => {
@@ -2000,6 +2012,11 @@ impl<'a> NodeSpanCollector<'a> {
                 }
             }
             StmtKind::Continue => {}
+            StmtKind::Defer { body, .. } => {
+                for statement in body {
+                    self.synthetic_statement(statement, range);
+                }
+            }
             StmtKind::ArrayDestructure {
                 bindings, value, ..
             }
@@ -4241,6 +4258,7 @@ fn collect_statement(
             }
         }
         StmtKind::Continue => {}
+        StmtKind::Defer { body, .. } => collect_statements(body, prototypes, interfaces),
         StmtKind::ArrayDestructure {
             bindings, value, ..
         }
