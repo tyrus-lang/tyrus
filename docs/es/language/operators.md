@@ -13,11 +13,11 @@ tyrus mantiene operadores familiares cuando la semántica puede comprobarse est�
 | --- | --- |
 | Aritméticos | `+` `-` `*` `/` `%` `**` |
 | Unarios | `-` `+` `++` `--` `!` `not` `~` |
-| Bitwise | `&` `|` `^` `~` `<<` `>>` `>>>` |
+| Bitwise | `&` `\|` `^` `~` `<<` `>>` `>>>` |
 | Comparación | `>` `<` `>=` `<=` `===` `!==` |
-| Lógicos | `&&` `and` `||` `or` |
+| Lógicos | `&&` `and` `\|\|` `or` |
 | Ternario | `? :` |
-| Asignación | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `|=` `^=` `<<=` `>>=` `>>>=` `&&=` `||=` `??=` |
+| Asignación | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `\|=` `^=` `<<=` `>>=` `>>>=` `&&=` `\|\|=` `??=` |
 | Null safety | `??` `?.` |
 | Borrow | `&` `&mut` |
 | Pertenencia | `in` `not in` |

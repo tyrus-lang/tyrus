@@ -13,11 +13,11 @@ tyrus keeps familiar operators where the semantics can be checked statically and
 | --- | --- |
 | Arithmetic | `+` `-` `*` `/` `%` `**` |
 | Unary | `-` `+` `++` `--` `!` `not` `~` |
-| Bitwise | `&` `|` `^` `~` `<<` `>>` `>>>` |
+| Bitwise | `&` `\|` `^` `~` `<<` `>>` `>>>` |
 | Comparison | `>` `<` `>=` `<=` `===` `!==` |
-| Logical | `&&` `and` `||` `or` |
+| Logical | `&&` `and` `\|\|` `or` |
 | Ternary | `? :` |
-| Assignment | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `|=` `^=` `<<=` `>>=` `>>>=` `&&=` `||=` `??=` |
+| Assignment | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `\|=` `^=` `<<=` `>>=` `>>>=` `&&=` `\|\|=` `??=` |
 | Null safety | `??` `?.` |
 | Borrow | `&` `&mut` |
 | Membership | `in` `not in` |
