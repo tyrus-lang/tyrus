@@ -1848,6 +1848,237 @@ impl<'ctx> Codegen<'ctx> {
 
                     self.builder.position_at_end(current_cont);
 
+                    if let MatchPattern::Array(elements) = &arm.pattern {
+                        let array_type = self
+                            .expr_type_hint(expr)
+                            .map(|ty| self.resolve_type(&ty))
+                            .ok_or_else(|| {
+                                "error: cannot infer type for array match expression".to_string()
+                            })?;
+                        let Type::Array(element_type) = transparent_codegen_type(&array_type)
+                        else {
+                            return Err(format!("error: array match pattern requires an array subject, found `{array_type}`"));
+                        };
+                        let element_type = element_type.as_ref().clone();
+                        let has_rest = elements.last().is_some_and(|element| element.rest);
+                        let required = elements.len() - usize::from(has_rest);
+                        let length = self
+                            .builder
+                            .build_extract_value(
+                                subject.into_struct_value(),
+                                1,
+                                &format!("match.array.{i}.length"),
+                            )
+                            .map_err(|error| error.to_string())?
+                            .into_int_value();
+                        let length_matches = self
+                            .builder
+                            .build_int_compare(
+                                if has_rest {
+                                    IntPredicate::UGE
+                                } else {
+                                    IntPredicate::EQ
+                                },
+                                length,
+                                self.context.i64_type().const_int(required as u64, false),
+                                &format!("match.array.{i}.length.matches"),
+                            )
+                            .map_err(|error| error.to_string())?;
+                        let bindings_block = self
+                            .context
+                            .append_basic_block(fn_val, &format!("match.array.bindings.{i}"));
+                        let guard_block = self
+                            .context
+                            .append_basic_block(fn_val, &format!("match.array.guard.{i}"));
+                        self.builder
+                            .build_conditional_branch(length_matches, bindings_block, next_block)
+                            .map_err(|error| error.to_string())?;
+
+                        self.builder.position_at_end(bindings_block);
+                        self.push_scope();
+                        let data = self
+                            .builder
+                            .build_extract_value(
+                                subject.into_struct_value(),
+                                0,
+                                &format!("match.array.{i}.data"),
+                            )
+                            .map_err(|error| error.to_string())?
+                            .into_pointer_value();
+                        let mut literals_match = self.context.bool_type().const_all_ones();
+                        for (element_index, element) in elements.iter().enumerate() {
+                            if element.rest {
+                                if let MatchPattern::Binding(name) = &element.pattern {
+                                    let subject_slot = self.entry_alloca(
+                                        self.llvm_type(&array_type),
+                                        "match.array.rest.subject",
+                                    )?;
+                                    self.builder
+                                        .build_store(subject_slot, subject)
+                                        .map_err(|error| error.to_string())?;
+                                    let output =
+                                        self.entry_alloca(self.llvm_type(&array_type), name)?;
+                                    let status = self.emit_array_slice_into(
+                                        subject_slot,
+                                        output,
+                                        self.context
+                                            .i64_type()
+                                            .const_int(element_index as u64, false),
+                                        length,
+                                        self.llvm_type(&element_type).size_of().ok_or_else(
+                                            || {
+                                                "error: array element has no native size"
+                                                    .to_string()
+                                            },
+                                        )?,
+                                        matches!(
+                                            transparent_codegen_type(&element_type),
+                                            Type::Str
+                                        ),
+                                    )?;
+                                    self.emit_abort_if_negative(
+                                        status,
+                                        "array match rest",
+                                        "match.array.rest",
+                                    )?;
+                                    if !matches!(transparent_codegen_type(&element_type), Type::Str)
+                                        && !self.resolve_type(&element_type).is_copy()
+                                    {
+                                        let clone_element =
+                                            self.emit_array_element_clone(&element_type)?;
+                                        let own_elements = self.declare_libc_fn(
+                                            "tyrus_array_own_elements",
+                                            &[
+                                                self.context
+                                                    .ptr_type(inkwell::AddressSpace::default())
+                                                    .into(),
+                                                self.context.i64_type().into(),
+                                                self.context
+                                                    .ptr_type(inkwell::AddressSpace::default())
+                                                    .into(),
+                                            ],
+                                            Some(self.context.i32_type().into()),
+                                        );
+                                        let clone_status = self
+                                            .builder
+                                            .build_call(
+                                                own_elements,
+                                                &[
+                                                    output.into(),
+                                                    self.llvm_type(&element_type)
+                                                        .size_of()
+                                                        .unwrap()
+                                                        .into(),
+                                                    clone_element
+                                                        .as_global_value()
+                                                        .as_pointer_value()
+                                                        .into(),
+                                                ],
+                                                "match_array_rest_own_elements",
+                                            )
+                                            .unwrap()
+                                            .try_as_basic_value()
+                                            .basic()
+                                            .unwrap()
+                                            .into_int_value();
+                                        self.emit_abort_if_negative(
+                                            clone_status,
+                                            "array match rest clone",
+                                            "match.array.rest.clone",
+                                        )?;
+                                    }
+                                    let value = self
+                                        .builder
+                                        .build_load(
+                                            self.llvm_type(&array_type),
+                                            output,
+                                            "match.array.rest.value",
+                                        )
+                                        .map_err(|error| error.to_string())?;
+                                    self.record_owned_native_result(value, array_type.clone());
+                                    self.store_var(name, output, array_type.clone());
+                                    self.transfer_owned_native_result(name, value);
+                                }
+                                break;
+                            }
+                            let slot = unsafe {
+                                self.builder.build_gep(
+                                    self.llvm_type(&element_type),
+                                    data,
+                                    &[self
+                                        .context
+                                        .i64_type()
+                                        .const_int(element_index as u64, false)],
+                                    &format!("match.array.{i}.element.{element_index}"),
+                                )
+                            }
+                            .map_err(|error| error.to_string())?;
+                            if let MatchPattern::Lit(literal) = &element.pattern {
+                                let value = self
+                                    .builder
+                                    .build_load(
+                                        self.llvm_type(&element_type),
+                                        slot,
+                                        "match.array.literal.value",
+                                    )
+                                    .map_err(|error| error.to_string())?;
+                                let literal_value = self.emit_expr_as(literal, &element_type)?;
+                                let equals =
+                                    if matches!(transparent_codegen_type(&element_type), Type::Str)
+                                    {
+                                        self.emit_string_equality(
+                                            value.into_struct_value(),
+                                            literal_value.into_struct_value(),
+                                            true,
+                                        )?
+                                        .into_int_value()
+                                    } else {
+                                        self.emit_comparison(
+                                            value,
+                                            literal_value,
+                                            IntPredicate::EQ,
+                                            inkwell::FloatPredicate::OEQ,
+                                            &format!("match.array.{i}.literal.{element_index}"),
+                                        )?
+                                        .into_int_value()
+                                    };
+                                literals_match = self
+                                    .builder
+                                    .build_and(literals_match, equals, "match.array.literals")
+                                    .map_err(|error| error.to_string())?;
+                            }
+                            if let MatchPattern::Binding(name) = &element.pattern {
+                                self.store_var(name, slot, element_type.clone());
+                            }
+                        }
+                        self.builder
+                            .build_conditional_branch(literals_match, guard_block, next_block)
+                            .map_err(|error| error.to_string())?;
+                        self.builder.position_at_end(guard_block);
+                        let guard_matches = if let Some(guard) = &arm.guard {
+                            self.emit_expr(guard)?.into_int_value()
+                        } else {
+                            self.context.bool_type().const_all_ones()
+                        };
+                        self.builder
+                            .build_conditional_branch(guard_matches, body_block, next_block)
+                            .map_err(|error| error.to_string())?;
+
+                        self.builder.position_at_end(body_block);
+                        for stmt in &arm.body {
+                            if self.current_block_terminated() {
+                                break;
+                            }
+                            self.emit_stmt(stmt, fn_val)?;
+                        }
+                        self.pop_scope();
+                        if !self.current_block_terminated() {
+                            self.builder.build_unconditional_branch(end_block).unwrap();
+                        }
+                        current_cont = next_block;
+                        continue;
+                    }
+
                     let condition = self.emit_match_condition(
                         &arm.pattern,
                         &arm.guard,

@@ -28,6 +28,60 @@ fn compile_to_ir(source: &str, label: &str) -> String {
 }
 
 #[test]
+fn emits_length_guard_before_array_match_element_accesses() {
+    let ir = compile_to_ir(
+        r#"
+            function main(): void {
+                const values: i32[] = [1, 2, 3];
+                match (values) {
+                    [first, ...rest] => { console.log(first, rest.length); }
+                    _ => { return; }
+                }
+            }
+        "#,
+        "array_match_length_guard",
+    );
+    let guard = ir
+        .find("match.array.0.length.matches")
+        .expect("array match must emit a length guard");
+    let element = ir
+        .find("match.array.0.element.0")
+        .expect("array match must access its first element only in the guarded block");
+    assert!(
+        guard < element,
+        "length guard must precede element access:\n{ir}"
+    );
+    assert!(
+        ir.contains("tyrus_array_slice"),
+        "rest binding must copy a slice:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_string_literal_comparison_for_array_match_patterns() {
+    let ir = compile_to_ir(
+        r#"
+            function main(): void {
+                const parts: string[] = ["go", "north"];
+                match (parts) {
+                    ["go", direction] => { console.log(direction); }
+                    _ => { return; }
+                }
+            }
+        "#,
+        "array_match_string_literal",
+    );
+    assert!(
+        ir.contains("match.array.literal.value"),
+        "missing literal comparison:\n{ir}"
+    );
+    assert!(
+        ir.contains("@memcmp"),
+        "string pattern must compare string contents:\n{ir}"
+    );
+}
+
+#[test]
 fn declaration_only_program_emits_a_no_op_main() {
     let source = r#"
         function runGraphExamples(): void {

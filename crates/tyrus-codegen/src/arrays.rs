@@ -1094,7 +1094,7 @@ impl<'ctx> Codegen<'ctx> {
     /// from `array_slot` into `output`. Shared by `.slice()` and `.splitAt()`,
     /// which both need the exact same clone-vs-byte-copy dispatch on element
     /// type (see the comment on the `"slice"` arm of `emit_array_method`).
-    fn emit_array_slice_into(
+    pub(super) fn emit_array_slice_into(
         &mut self,
         array_slot: PointerValue<'ctx>,
         output: PointerValue<'ctx>,
