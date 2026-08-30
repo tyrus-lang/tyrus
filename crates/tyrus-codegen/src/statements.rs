@@ -1167,7 +1167,13 @@ impl<'ctx> Codegen<'ctx> {
                             }
                             self.emit_pending_validation_cleanups(None);
                             self.emit_owned_closure_cleanups(None)?;
-                            self.builder.build_return(None).unwrap();
+                            if fn_val.get_name().to_bytes() == b"main" {
+                                self.builder
+                                    .build_return(Some(&self.context.i32_type().const_zero()))
+                                    .unwrap();
+                            } else {
+                                self.builder.build_return(None).unwrap();
+                            }
                             return Ok(());
                         }
                         let expected = self.return_types.last().cloned();

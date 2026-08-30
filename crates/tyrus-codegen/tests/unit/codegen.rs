@@ -1795,6 +1795,34 @@ fn compact_match_arms_codegen_as_returns() {
 }
 
 #[test]
+fn compact_match_arm_in_void_entry_point_returns_process_success() {
+    let source = r#"
+        const main = (value: boolean): void => {
+            match (value) {
+                true => { print("true"); }
+                false => print("false");
+            }
+        };
+    "#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-compact-main-match-{}", std::process::id()));
+    compile(
+        &program,
+        "compact_main_match",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    assert!(output.with_extension("ll").exists());
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn optional_none_match_pattern_tests_the_box_and_unboxes_the_binding() {
     let source = r#"
         function main() {
