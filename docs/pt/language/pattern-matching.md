@@ -22,7 +22,13 @@ function label(score: i32): string {
 
 <!-- @include: ../../.fragments/language/pattern-matching/match-over-unions.md -->
 
-Padrões suportados incluem matches de literal, wildcard `_`, bindings de captura, arms com guard e destructuring de objeto com match de campo literal. Padrões de array são parseados, mas atualmente rejeitados até que array-pattern codegen seja implementado.
+Padrões suportados incluem matches de literal, wildcard `_`, bindings de captura, arms com guard, destructuring de objeto com match de campo literal e padrões de array.
+
+## Padrões de Array
+
+Padrões de array desestruturam valores `Array<T>` e `readonly Array<T>`. `[]` corresponde somente a um array vazio, `[first, second]` corresponde exatamente a dois elementos e `[head, ...tail]` corresponde a um ou mais elementos. Bindings de elementos têm tipo `T`; `tail` é um novo `Array<T>` com posse dos elementos restantes, equivalente a `values.slice(1)`, e não uma view emprestada. Um padrão de array permite no máximo um padrão de resto, ele deve estar no fim e deve ser um binding ou `_`. Elementos literais devem ser atribuíveis a `T`. Padrões de array aninhados e exaustividade por comprimento ainda não estão disponíveis porque arrays comuns não carregam o comprimento no tipo.
+
+<!-- @include: ../../.fragments/language/pattern-matching/array-patterns.md -->
 
 ## Match de Literal
 

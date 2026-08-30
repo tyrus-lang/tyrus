@@ -22,7 +22,13 @@ function label(score: i32): string {
 
 <!-- @include: ../.fragments/language/pattern-matching/match-over-unions.md -->
 
-Supported patterns include literal matches, wildcard `_`, capture bindings, guarded arms and object destructuring with literal field matching. Array patterns are parsed but currently rejected until array-pattern codegen is implemented.
+Supported patterns include literal matches, wildcard `_`, capture bindings, guarded arms, object destructuring with literal field matching, and array patterns.
+
+## Array Patterns
+
+Array patterns destructure `Array<T>` and `readonly Array<T>` values. `[]` matches only an empty array, `[first, second]` matches exactly two elements, and `[head, ...tail]` matches one or more elements. Element bindings have type `T`; `tail` is a new owned `Array<T>` containing the remaining elements, equivalent to `values.slice(1)`, rather than a borrowed view. An array pattern permits at most one rest pattern, it must be final, and it must be either a binding or `_`. Literal elements must be assignable to `T`. Nested array patterns and length-based exhaustiveness remain unavailable because ordinary arrays do not carry their length in the type.
+
+<!-- @include: ../.fragments/language/pattern-matching/array-patterns.md -->
 
 ## Literal Matching
 

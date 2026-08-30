@@ -22,7 +22,13 @@ function label(score: i32): string {
 
 <!-- @include: ../../.fragments/language/pattern-matching/match-over-unions.md -->
 
-Los patrones soportados incluyen matches de literal, wildcard `_`, bindings de captura, arms con guard y destructuring de objeto con match de campo literal. Los patrones de array se parsean, pero actualmente se rechazan hasta que array-pattern codegen sea implementado.
+Los patrones soportados incluyen matches de literal, wildcard `_`, bindings de captura, arms con guard, destructuring de objeto con match de campo literal y patrones de array.
+
+## Patrones de Array
+
+Los patrones de array desestructuran valores `Array<T>` y `readonly Array<T>`. `[]` coincide solo con un array vacío, `[first, second]` coincide exactamente con dos elementos y `[head, ...tail]` coincide con uno o más elementos. Los bindings de elementos tienen tipo `T`; `tail` es un nuevo `Array<T>` con propiedad de los elementos restantes, equivalente a `values.slice(1)`, y no una vista prestada. Un patrón de array permite como máximo un patrón de resto, debe ser final y debe ser un binding o `_`. Los elementos literales deben ser asignables a `T`. Los patrones de array anidados y la exhaustividad por longitud aún no están disponibles porque los arrays ordinarios no llevan la longitud en el tipo.
+
+<!-- @include: ../../.fragments/language/pattern-matching/array-patterns.md -->
 
 ## Match de Literal
 

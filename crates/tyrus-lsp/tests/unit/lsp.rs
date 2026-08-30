@@ -386,6 +386,47 @@ fn array_match_subject_diagnostic_publishes_the_pattern_range_to_lsp() {
 }
 
 #[test]
+fn array_match_literal_diagnostic_publishes_the_literal_range_to_lsp() {
+    let source = "const values: i32[] = [1];\nmatch (values) {\n    [\"one\"] => { return; }\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let literal = source.find("\"one\"").expect("literal is present");
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, literal..literal + "\"one\"".len())
+    );
+}
+
+#[test]
+fn array_match_rest_parser_diagnostic_publishes_range_and_help_to_lsp() {
+    let source =
+        "const values: i32[] = [1];\nmatch (values) {\n    [...rest, last] => { return; }\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0792")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let rest = source.find("...rest").expect("rest pattern is present");
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, rest..rest + "...rest".len())
+    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help == "move the rest pattern to the end of the array pattern"));
+}
+
+#[test]
 fn hover_markdown_includes_documentation() {
     let doc = DocComment {
         range: 0..1,

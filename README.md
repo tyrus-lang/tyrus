@@ -2844,6 +2844,18 @@ Only a literal qualifies. `person[key]`, with `key` a variable, is `E0608`: an i
 
 Both `T[]` and `Array<T>` are accepted. Elements are checked against the declared type, empty literals require contextual typing, and every indexed read or write performs a runtime bounds check. Element writes require a `let` array.
 
+Array patterns destructure `Array<T>` and `readonly Array<T>` in `match`: `[]` matches an empty array, `[first, second]` matches exactly two elements, and `[head, ...tail]` matches at least one. Element bindings have type `T`; `tail` is an owned `Array<T>` copy of the remaining elements, equivalent to `values.slice(1)`. A pattern has at most one rest element, which must be final and be a binding or `_`. Literal elements must be assignable to `T`; nested array patterns and length-based exhaustiveness are not yet available because ordinary arrays have no static length type.
+
+```typescript
+function inspect(values: i32[]): void {
+    match (values) {
+        [] => { console.log("empty"); }
+        [value] => { console.log(value); }
+        [head, ...tail] => { console.log(head, tail.length); }
+    }
+}
+```
+
 The bounds check is skipped where a surrounding loop already proved it cannot fail. In the counting shape below, the body is only reached when `i < values.length`, and neither the counter nor the length can change before the element access, so the comparison the access would emit is the loop condition written a second time:
 
 ```typescript

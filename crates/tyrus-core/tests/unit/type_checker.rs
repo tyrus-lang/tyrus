@@ -2939,7 +2939,36 @@ fn rejects_incompatible_array_match_literal() {
             ["one"] => { return; }
         }
     "#;
-    assert_error(source, "E0308");
+    let diagnostics = spanned_diagnostics(source);
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .expect("expected incompatible array element diagnostic");
+    assert_eq!(
+        &source[diagnostic
+            .span
+            .expect("missing literal diagnostic span")
+            .to_range()],
+        "\"one\""
+    );
+}
+
+#[test]
+fn rejects_nested_array_match_patterns_until_they_have_safe_codegen() {
+    let source =
+        "const values: i32[][] = [[1]]; match (values) { [[value]] => { console.log(value); } }";
+    let diagnostics = spanned_diagnostics(source);
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0658")
+        .expect("expected nested array pattern diagnostic");
+    assert_eq!(
+        &source[diagnostic
+            .span
+            .expect("missing nested pattern span")
+            .to_range()],
+        "[value]"
+    );
 }
 
 #[test]
