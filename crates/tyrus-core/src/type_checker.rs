@@ -15238,7 +15238,7 @@ impl TypeChecker {
                 };
                 let element_ty = element.as_ref().clone();
                 for element in elements {
-                    let binding_ty = if element.rest {
+                    let binding_ty = if element.is_rest() {
                         ValueType::Known(Type::Array(Box::new(element_ty.clone())))
                     } else {
                         ValueType::Known(element_ty.clone())
@@ -15286,7 +15286,7 @@ impl TypeChecker {
                     return;
                 };
                 for element in elements {
-                    if element.rest {
+                    if element.is_rest() {
                         if !matches!(
                             element.pattern,
                             MatchPattern::Binding(_) | MatchPattern::Wildcard

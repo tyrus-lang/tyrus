@@ -391,6 +391,24 @@ impl Parser {
         message
     }
 
+    fn stash_array_pattern_error(
+        &mut self,
+        code: &'static str,
+        message: impl Into<String>,
+        span: Span,
+        help: impl Into<String>,
+    ) -> String {
+        let message = message.into();
+        self.pending_error = Some(ParseError {
+            message: message.clone(),
+            code: Some(code),
+            span: (!span.is_dummy()).then(|| span.to_range()),
+            help: vec![help.into()],
+            at_end_of_input: false,
+        });
+        message
+    }
+
     /// Whether the cursor has run past the last token, which is what "the input
     /// is an incomplete prefix" means structurally.
     fn at_end_of_input(&self) -> bool {
@@ -4841,12 +4859,21 @@ impl Parser {
                 self.advance();
                 let mut elements = vec![];
                 while !matches!(self.peek(), Some(Token::RBracket) | None) {
+                    let element_start = self.start_span();
                     let rest = matches!(self.peek(), Some(Token::Ellipsis));
                     if rest {
                         self.advance();
                     }
                     let pattern = self.parse_match_pattern()?;
-                    elements.push(MatchArrayElement { pattern, rest });
+                    elements.push(MatchArrayElement {
+                        pattern,
+                        kind: if rest {
+                            MatchArrayElementKind::Rest
+                        } else {
+                            MatchArrayElementKind::Pattern
+                        },
+                        span: self.finish_span(element_start),
+                    });
                     if matches!(self.peek(), Some(Token::Comma)) {
                         self.advance();
                     }
@@ -4855,27 +4882,38 @@ impl Parser {
                 let rest_positions = elements
                     .iter()
                     .enumerate()
-                    .filter_map(|(index, element)| element.rest.then_some(index))
+                    .filter_map(|(index, element)| element.is_rest().then_some(index))
                     .collect::<Vec<_>>();
                 if rest_positions.len() > 1 {
-                    return Err(
-                        "an array match pattern may contain at most one rest pattern".to_string(),
-                    );
+                    let duplicate = &elements[rest_positions[1]];
+                    return Err(self.stash_array_pattern_error(
+                        "E0791",
+                        "an array match pattern may contain at most one rest pattern",
+                        duplicate.span,
+                        "remove the extra rest pattern",
+                    ));
                 }
                 if let Some(rest_index) = rest_positions.first() {
                     if *rest_index + 1 != elements.len() {
-                        return Err(
-                            "the rest pattern in an array match pattern must be the last element"
-                                .to_string(),
-                        );
+                        let rest = &elements[*rest_index];
+                        return Err(self.stash_array_pattern_error(
+                            "E0792",
+                            "the rest pattern in an array match pattern must be the last element",
+                            rest.span,
+                            "move the rest pattern to the end of the array pattern",
+                        ));
                     }
                     if !matches!(
                         &elements[*rest_index].pattern,
                         MatchPattern::Binding(_) | MatchPattern::Wildcard
                     ) {
-                        return Err(
-                            "an array rest pattern must bind an identifier or use `_`".to_string()
-                        );
+                        let rest = &elements[*rest_index];
+                        return Err(self.stash_array_pattern_error(
+                            "E0793",
+                            "an array rest pattern must bind an identifier or use `_`",
+                            rest.span,
+                            "replace the rest pattern with an identifier or `_`",
+                        ));
                     }
                 }
                 Ok(MatchPattern::Array(elements))

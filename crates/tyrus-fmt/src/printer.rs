@@ -2134,7 +2134,7 @@ impl Printer {
                         self.push(", ");
                     }
                     first = false;
-                    if elem.rest {
+                    if elem.is_rest() {
                         self.push("...");
                     }
                     self.print_match_pattern(&elem.pattern);

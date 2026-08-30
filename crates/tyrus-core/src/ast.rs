@@ -1440,7 +1440,21 @@ pub enum MatchPattern {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchArrayElement {
     pub pattern: MatchPattern,
-    pub rest: bool,
+    pub kind: MatchArrayElementKind,
+    pub span: Span,
+}
+
+impl MatchArrayElement {
+    pub const fn is_rest(&self) -> bool {
+        matches!(self.kind, MatchArrayElementKind::Rest)
+    }
+}
+
+/// Distinguishes an ordinary positional element from the final rest element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MatchArrayElementKind {
+    Pattern,
+    Rest,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -1860,7 +1860,7 @@ impl<'ctx> Codegen<'ctx> {
                             return Err(format!("error: array match pattern requires an array subject, found `{array_type}`"));
                         };
                         let element_type = element_type.as_ref().clone();
-                        let has_rest = elements.last().is_some_and(|element| element.rest);
+                        let has_rest = elements.last().is_some_and(MatchArrayElement::is_rest);
                         let required = elements.len() - usize::from(has_rest);
                         let length = self
                             .builder
@@ -1907,7 +1907,7 @@ impl<'ctx> Codegen<'ctx> {
                             .into_pointer_value();
                         let mut literals_match = self.context.bool_type().const_all_ones();
                         for (element_index, element) in elements.iter().enumerate() {
-                            if element.rest {
+                            if element.is_rest() {
                                 if let MatchPattern::Binding(name) = &element.pattern {
                                     let subject_slot = self.entry_alloca(
                                         self.llvm_type(&array_type),

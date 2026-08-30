@@ -2149,8 +2149,23 @@ fn parses_array_match_pattern_with_a_final_rest_binding() {
     };
     assert_eq!(elements.len(), 2);
     assert!(matches!(elements[0].pattern, MatchPattern::Binding(ref name) if name == "first"));
-    assert!(elements[1].rest);
+    assert!(elements[1].is_rest());
     assert!(matches!(elements[1].pattern, MatchPattern::Binding(ref name) if name == "rest"));
+}
+
+#[test]
+fn parses_empty_fixed_and_nested_array_match_patterns() {
+    let program = parse(
+        "const main = (values: i32[][]): void => { match (values) { [] => { return; } [first, second] => { return; } [[nested]] => { return; } _ => { return; } } };",
+    );
+    let patterns = match_arm_patterns(&program);
+    assert!(matches!(&patterns[0], MatchPattern::Array(elements) if elements.is_empty()));
+    assert!(
+        matches!(&patterns[1], MatchPattern::Array(elements) if elements.len() == 2 && elements.iter().all(|element| !element.is_rest()))
+    );
+    assert!(
+        matches!(&patterns[2], MatchPattern::Array(elements) if matches!(elements.first().map(|element| &element.pattern), Some(MatchPattern::Array(nested)) if nested.len() == 1))
+    );
 }
 
 #[test]
@@ -2175,6 +2190,40 @@ fn rejects_array_match_rest_without_a_binding_or_wildcard() {
             .contains("array rest pattern must bind an identifier or use `_`"),
         "{error:?}"
     );
+}
+
+#[test]
+fn array_match_rest_errors_publish_stable_codes_help_and_precise_spans() {
+    let cases = [
+        (
+            "match (values) { [...first, ...second] => { return; } }",
+            "E0791",
+            "...second",
+            "remove the extra rest pattern",
+        ),
+        (
+            "match (values) { [...first, last] => { return; } }",
+            "E0792",
+            "...first",
+            "move the rest pattern to the end of the array pattern",
+        ),
+        (
+            "match (values) { [...1] => { return; } }",
+            "E0793",
+            "...1",
+            "replace the rest pattern with an identifier or `_`",
+        ),
+    ];
+    for (source, code, offending, help) in cases {
+        let error = Parser::from_source(source)
+            .expect("source must lex")
+            .parse_program()
+            .expect_err("source is deliberately malformed");
+        assert_eq!(error.code, Some(code));
+        let span = error.span.expect("array rest error must have a span");
+        assert_eq!(&source[span], offending);
+        assert_eq!(error.help, vec![help]);
+    }
 }
 
 fn match_arm_patterns(program: &Program) -> Vec<MatchPattern> {
