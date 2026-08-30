@@ -262,13 +262,22 @@ impl<'ctx> Codegen<'ctx> {
         object: &Expr,
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        let reply = self.emit_http_reply_receiver(object)?;
+        self.emit_http_reply_set_cookie_on(reply, args)?;
+        Ok(reply.into())
+    }
+
+    fn emit_http_reply_set_cookie_on(
+        &mut self,
+        reply: PointerValue<'ctx>,
+        args: &[Expr],
+    ) -> Result<(), String> {
         let [name, value] = args else {
             return Err(format!(
                 "error: `reply.setCookie` expects 2 argument(s), found {}",
                 args.len()
             ));
         };
-        let reply = self.emit_expr(object)?.into_pointer_value();
         let name = self.emit_expr_as(name, &Type::Str)?.into_struct_value();
         let value = self.emit_expr_as(value, &Type::Str)?.into_struct_value();
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -289,7 +298,7 @@ impl<'ctx> Codegen<'ctx> {
                 "http.reply.set_cookie",
             )
             .map_err(|error| error.to_string())?;
-        Ok(reply.into())
+        Ok(())
     }
 
     fn emit_http_reply_clear_cookie(
@@ -297,13 +306,22 @@ impl<'ctx> Codegen<'ctx> {
         object: &Expr,
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        let reply = self.emit_http_reply_receiver(object)?;
+        self.emit_http_reply_clear_cookie_on(reply, args)?;
+        Ok(reply.into())
+    }
+
+    fn emit_http_reply_clear_cookie_on(
+        &mut self,
+        reply: PointerValue<'ctx>,
+        args: &[Expr],
+    ) -> Result<(), String> {
         let [name] = args else {
             return Err(format!(
                 "error: `reply.clearCookie` expects 1 argument(s), found {}",
                 args.len()
             ));
         };
-        let reply = self.emit_expr(object)?.into_pointer_value();
         let name = self.emit_expr_as(name, &Type::Str)?.into_struct_value();
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
@@ -319,7 +337,7 @@ impl<'ctx> Codegen<'ctx> {
                 "http.reply.clear_cookie",
             )
             .map_err(|error| error.to_string())?;
-        Ok(reply.into())
+        Ok(())
     }
 
     fn emit_http_reply_error(
@@ -333,7 +351,7 @@ impl<'ctx> Codegen<'ctx> {
                 args.len()
             ));
         };
-        let reply = self.emit_expr(object)?.into_pointer_value();
+        let reply = self.emit_http_reply_receiver(object)?;
         let error = self
             .emit_expr_as(error, &Type::Named("HttpError".to_string()))?
             .into_struct_value();
@@ -384,13 +402,22 @@ impl<'ctx> Codegen<'ctx> {
         object: &Expr,
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        let reply = self.emit_http_reply_receiver(object)?;
+        self.emit_http_reply_status_on(reply, args)?;
+        Ok(reply.into())
+    }
+
+    fn emit_http_reply_status_on(
+        &mut self,
+        reply: PointerValue<'ctx>,
+        args: &[Expr],
+    ) -> Result<(), String> {
         let [status] = args else {
             return Err(format!(
                 "error: `reply.status` expects 1 argument, found {}",
                 args.len()
             ));
         };
-        let reply = self.emit_expr(object)?.into_pointer_value();
         let status = self.emit_expr_as(status, &Type::I32)?.into_int_value();
         let response_type = self
             .llvm_type(&Type::Named("HttpResponse".to_string()))
@@ -400,7 +427,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_struct_gep(response_type, reply, 0, "http.reply.status.ptr")
             .map_err(|error| error.to_string())?;
         self.builder.build_store(status_ptr, status).unwrap();
-        Ok(reply.into())
+        Ok(())
     }
 
     fn emit_http_reply_send(
@@ -408,7 +435,7 @@ impl<'ctx> Codegen<'ctx> {
         object: &Expr,
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let reply = self.emit_expr(object)?.into_pointer_value();
+        let reply = self.emit_http_reply_receiver(object)?;
         let body = if args.is_empty() {
             self.const_string_abi("", "http.reply.empty.body")
                 .into_struct_value()
@@ -452,6 +479,41 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
         self.builder.build_store(body_ptr, body).unwrap();
         Ok(self.context.i32_type().const_zero().into())
+    }
+
+    /// Lowers a fluent reply chain iteratively. Calling `emit_expr` for every
+    /// receiver made one full `emit_expr` frame nest per method; ASan's red
+    /// zones turned the otherwise valid four-method HTTP chain into a test
+    /// thread stack overflow. The chain is lexical and side-effect ordered, so
+    /// collecting it and replaying it from the base reply preserves evaluation
+    /// order without recursion or extra runtime state.
+    fn emit_http_reply_receiver(&mut self, object: &Expr) -> Result<PointerValue<'ctx>, String> {
+        let mut receiver = object;
+        let mut chain: Vec<(&str, &[Expr])> = Vec::new();
+        while let ExprKind::MethodCall {
+            object,
+            method,
+            args,
+            ..
+        } = receiver.kind()
+        {
+            if !matches!(method.as_str(), "setCookie" | "clearCookie" | "status") {
+                break;
+            }
+            chain.push((method.as_str(), args.as_slice()));
+            receiver = object;
+        }
+
+        let reply = self.emit_expr(receiver)?.into_pointer_value();
+        for (method, args) in chain.into_iter().rev() {
+            match method {
+                "setCookie" => self.emit_http_reply_set_cookie_on(reply, args)?,
+                "clearCookie" => self.emit_http_reply_clear_cookie_on(reply, args)?,
+                "status" => self.emit_http_reply_status_on(reply, args)?,
+                _ => unreachable!("reply chain methods are filtered above"),
+            }
+        }
+        Ok(reply)
     }
 
     fn http_reply_send_schema(&self, object: &Expr) -> Option<String> {
