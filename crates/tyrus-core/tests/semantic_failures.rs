@@ -1,6 +1,7 @@
 use logos::Logos;
 use tyrus_core::lexer::Token;
 use tyrus_core::parser::Parser;
+use tyrus_core::span::Span;
 use tyrus_core::type_checker::{CheckSeverity, TypeChecker};
 
 fn error_codes(source: &str) -> Vec<&'static str> {
@@ -1625,21 +1626,24 @@ fn rejects_bare_void_result_return_and_requires_ok() {
         .expect("expected bare Result<void, E> return diagnostic");
     assert_eq!(
         diagnostic.span,
-        Some(source.find("return;").unwrap()..source.len() - 2)
+        Some(Span::new(
+            source.find("return;").unwrap(),
+            source.find("return;").unwrap() + "return;".len(),
+        ))
     );
     assert!(diagnostic.help.iter().any(|help| help.contains("Ok()")));
 }
 
 #[test]
 fn rejects_optional_result_payloads() {
-    let codes = error_codes("function invalid(): Result<string?, string> { return \"x\"; }");
+    let codes = error_codes("function invalid(): Result<string?, string> { return Ok(\"x\"); }");
     assert!(codes.contains(&"result-optional-payload"), "got: {codes:?}");
 }
 
 #[test]
 fn rejects_result_propagation_with_a_non_result_enclosing_return() {
     let codes = error_codes(
-        "function load(): Result<i32, string> { return 1; }\nfunction invalid(): i32 {\n    let value = load()?;\n    return value;\n}",
+        "function load(): Result<i32, string> { return Ok(1); }\nfunction invalid(): i32 {\n    let value = load()?;\n    return value;\n}",
     );
     assert!(
         codes.contains(&"result-try-return-type") || codes.contains(&"result-try-non-result"),
@@ -1650,7 +1654,7 @@ fn rejects_result_propagation_with_a_non_result_enclosing_return() {
 #[test]
 fn rejects_result_propagation_with_a_different_error_type() {
     let codes = error_codes(
-        "function load(): Result<i32, string> { return 1; }\nfunction invalid(): Result<i32, boolean> { let value = load()?; return value; }",
+        "function load(): Result<i32, string> { return Ok(1); }\nfunction invalid(): Result<i32, boolean> { let value = load()?; return Ok(value); }",
     );
     assert!(
         codes.contains(&"result-error-type-mismatch"),
@@ -1661,7 +1665,7 @@ fn rejects_result_propagation_with_a_different_error_type() {
 #[test]
 fn rejects_result_propagation_outside_a_result_function() {
     let codes = error_codes(
-        "function load(): Result<i32, string> { return 1; }\nfunction invalid(): void { let value = load()?; }",
+        "function load(): Result<i32, string> { return Ok(1); }\nfunction invalid(): void { let value = load()?; }",
     );
     assert!(
         codes.contains(&"result-try-return-type") || codes.contains(&"result-try-non-result"),

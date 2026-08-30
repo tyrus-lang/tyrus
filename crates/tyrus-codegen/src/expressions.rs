@@ -9159,6 +9159,7 @@ impl<'ctx> Codegen<'ctx> {
                             0,
                             "result.explicit.void",
                         )
+                        .map(|value| value.into_struct_value().into())
                         .map_err(|error| error.to_string());
                 }
                 if matches!(callee.as_str(), "Ok" | "Err") && args.len() == 1 {

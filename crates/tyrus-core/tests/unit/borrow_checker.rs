@@ -776,7 +776,7 @@ fn tuple_with_non_copy_element_moves() {
 #[test]
 fn result_propagation_moves_non_copy_source() {
     let errors = errors_for(
-        "function load(): Result<string, string> { return \"value\"; } function main(): Result<string, string> { const result: Result<string, string> = load(); const value: string = result?; console.log(result); return value; }",
+        "function load(): Result<string, string> { return Ok(\"value\"); } function main(): Result<string, string> { const result: Result<string, string> = load(); const value: string = result?; console.log(result); return Ok(value); }",
     );
     assert!(
         errors
@@ -789,7 +789,7 @@ fn result_propagation_moves_non_copy_source() {
 #[test]
 fn result_match_moves_non_copy_subject() {
     let errors = errors_for(
-        "function load(): Result<string, string> { return \"value\"; } function main(): void { const result: Result<string, string> = load(); match (result) { value => { console.log(value); } error => { console.log(error); } } console.log(result); }",
+        "function load(): Result<string, string> { return Ok(\"value\"); } function main(): void { const result: Result<string, string> = load(); match (result) { Ok(value) => { console.log(value); } Err(error) => { console.log(error); } } console.log(result); }",
     );
     assert!(
         errors

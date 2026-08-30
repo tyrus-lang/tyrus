@@ -74,13 +74,13 @@ function propagate(ok: boolean): Result<i32, i32> {
 function main(): void {
     const success = propagate(true);
     match (success) {
-        value => { console.log(value); }
-        error => { console.log(error); }
+        Ok(value) => { console.log(value); }
+        Err(error) => { console.log(error); }
     }
     const failure = propagate(false);
     match (failure) {
-        value => { console.log(value); }
-        error => { console.log(error); }
+        Ok(value) => { console.log(value); }
+        Err(error) => { console.log(error); }
     }
 }
 "#,
@@ -105,22 +105,22 @@ fn question_mark_propagates_a_result_with_an_allocated_error() {
     let project = ResultProject::new(
         r#"
 function loadNumber(ok: boolean): Result<i32, string> {
-    if (ok) { return 42; }
+    if (ok) { return Ok(42); }
     return Err("failed");
 }
 
 function propagate(ok: boolean): Result<i32, string> {
-    return loadNumber(ok)?;
+    return Ok(loadNumber(ok)?);
 }
 
 function main(): void {
     match (propagate(true)) {
-        value => { console.log(value); }
-        error => { console.log(error); }
+        Ok(value) => { console.log(value); }
+        Err(error) => { console.log(error); }
     }
     match (propagate(false)) {
-        value => { console.log(value); }
-        error => { console.log(error); }
+        Ok(value) => { console.log(value); }
+        Err(error) => { console.log(error); }
     }
 }
 "#,
