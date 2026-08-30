@@ -43,6 +43,18 @@ fn accepts_well_typed_program() {
 }
 
 #[test]
+fn validates_defer_control_flow_and_errdefer_return_context() {
+    assert_error("const run = (): void => { errdefer cleanup(); };", "E0D01");
+    assert_error("const run = (): void => { defer { return; } };", "E0D02");
+    assert_error("const run = (): void => { defer { break; } };", "E0D03");
+    assert_error("const run = (): void => { defer { continue; } };", "E0D04");
+    assert_error(
+        "const run = (): Result<i32, string> => { defer cleanup()?; return Ok(0); };",
+        "E0D06",
+    );
+}
+
+#[test]
 fn accepts_drop_for_native_collections() {
     let source = r#"
         import { drop } from "tyrus:memory";

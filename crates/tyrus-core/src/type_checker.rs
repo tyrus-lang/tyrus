@@ -328,6 +328,10 @@ pub struct TypeChecker {
     control_stack: Vec<ControlContext>,
     /// Stack of catch clause types for nested try/catch blocks.
     try_catch_type: Vec<Type>,
+    /// Finalizer bodies may not redirect the control flow that caused the
+    /// enclosing scope to exit. This depth also rejects `?` until cleanup-error
+    /// composition has an explicit language contract.
+    finalizer_depth: usize,
     /// Nesting of conditionally-executed blocks (`if`/`switch`/`match`/`try` and
     /// loop bodies). Above zero, array length tracking is volatile: a mutation
     /// there may or may not run, so the length becomes unknown rather than
@@ -438,6 +442,7 @@ impl TypeChecker {
             current_throws: Vec::new(),
             control_stack: Vec::new(),
             try_catch_type: Vec::new(),
+            finalizer_depth: 0,
             branch_depth: 0,
             fn_depth: 0,
             env_fields: None,
@@ -3399,6 +3404,13 @@ impl TypeChecker {
                 }
             }
             StmtKind::Return(value) => {
+                if self.finalizer_depth > 0 {
+                    self.error(
+                        "E0D02",
+                        "`return` cannot appear inside a `defer` or `errdefer` body".to_string(),
+                        Some("return"),
+                    );
+                }
                 let expected = self.expected_return.clone();
                 match (expected, value) {
                     (None, _) => self.error(
@@ -3600,6 +3612,13 @@ impl TypeChecker {
                 }
             }
             StmtKind::Break(value) => {
+                if self.finalizer_depth > 0 {
+                    self.error(
+                        "E0D03",
+                        "`break` cannot appear inside a `defer` or `errdefer` body".to_string(),
+                        Some("break"),
+                    );
+                }
                 let value_type = value.as_ref().map(|value| self.check_expr(value));
                 match self.control_stack.last() {
                     Some(ControlContext::LoopExpr { value_type: slot }) => {
@@ -3666,6 +3685,13 @@ impl TypeChecker {
                 }
             }
             StmtKind::Continue => {
+                if self.finalizer_depth > 0 {
+                    self.error(
+                        "E0D04",
+                        "`continue` cannot appear inside a `defer` or `errdefer` body".to_string(),
+                        Some("continue"),
+                    );
+                }
                 if !self.control_stack.iter().any(|context| {
                     matches!(
                         context,
@@ -3994,7 +4020,16 @@ impl TypeChecker {
                         None,
                     );
                 }
+                if first_await_in_block(body).is_some() {
+                    self.error(
+                        "E0D05",
+                        "`await` is not supported inside a `defer` or `errdefer` body".to_string(),
+                        None,
+                    );
+                }
+                self.finalizer_depth += 1;
                 self.check_block(body);
+                self.finalizer_depth -= 1;
             }
             StmtKind::TryCatch {
                 try_body,
@@ -5439,6 +5474,15 @@ impl TypeChecker {
                 }
             }
             ExprKind::Try(inner) => {
+                if self.finalizer_depth > 0 {
+                    self.error(
+                        "E0D06",
+                        "`?` cannot appear inside a `defer` or `errdefer` body".to_string(),
+                        None,
+                    );
+                    self.check_expr(inner);
+                    return ValueType::Error;
+                }
                 let actual = self.check_expr(inner);
                 match actual {
                     ValueType::Known(Type::Result { success, error }) => {
