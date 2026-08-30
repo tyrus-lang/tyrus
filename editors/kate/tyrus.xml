@@ -25,10 +25,12 @@
     <item> decimal </item>
     <item> declare </item>
     <item> default </item>
+    <item> defer </item>
     <item> delete </item>
     <item> do </item>
     <item> else </item>
     <item> enum </item>
+    <item> errdefer </item>
     <item> export </item>
     <item> extends </item>
     <item> f128 </item>

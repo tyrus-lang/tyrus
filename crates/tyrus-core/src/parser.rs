@@ -2249,6 +2249,7 @@ impl Parser {
                 } else {
                     DeferKind::OnError
                 };
+                let keyword_span = self.current_span();
                 self.advance();
                 let body = if matches!(self.peek(), Some(Token::LBrace)) {
                     self.parse_block()?
@@ -2258,7 +2259,12 @@ impl Parser {
                     self.skip_semicolon();
                     vec![StmtKind::Expr(expression).spanned(self.finish_span(expression_start))]
                 };
-                Ok(StmtKind::Defer { kind, body }.spanned(self.finish_span(__stmt_start)))
+                Ok(StmtKind::Defer {
+                    kind,
+                    keyword_span,
+                    body,
+                }
+                .spanned(self.finish_span(__stmt_start)))
             }
 
             Some(Token::While) => {

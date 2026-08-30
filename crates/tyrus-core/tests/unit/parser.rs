@@ -32,10 +32,12 @@ fn omitted_annotation_parses_as_infer() {
 fn parses_defer_expression_and_block_forms() {
     let program = parse("defer cleanup(); defer { first(); second(); }");
     let Item::Stmt(Stmt {
-        kind: StmtKind::Defer {
-            kind: DeferKind::Always,
-            body,
-        },
+        kind:
+            StmtKind::Defer {
+                kind: DeferKind::Always,
+                body,
+                ..
+            },
         ..
     }) = &program.items[0]
     else {
@@ -44,10 +46,12 @@ fn parses_defer_expression_and_block_forms() {
     assert_eq!(body.len(), 1);
 
     let Item::Stmt(Stmt {
-        kind: StmtKind::Defer {
-            kind: DeferKind::Always,
-            body,
-        },
+        kind:
+            StmtKind::Defer {
+                kind: DeferKind::Always,
+                body,
+                ..
+            },
         ..
     }) = &program.items[1]
     else {
@@ -65,6 +69,7 @@ fn parses_errdefer_expression_and_block_forms() {
                 StmtKind::Defer {
                     kind: DeferKind::OnError,
                     body,
+                    ..
                 },
             ..
         }) = &program.items[index]
@@ -73,6 +78,42 @@ fn parses_errdefer_expression_and_block_forms() {
         };
         assert_eq!(body.len(), expected_len);
     }
+}
+
+#[test]
+fn defer_spans_distinguish_the_keyword_body_and_statement() {
+    let source = "defer { cleanup(); }\nerrdefer rollback();\n";
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let Item::Stmt(Stmt {
+        kind: StmtKind::Defer {
+            keyword_span, body, ..
+        },
+        span,
+    }) = &program.items[0]
+    else {
+        panic!("expected block-form defer");
+    };
+    assert_eq!(&source[keyword_span.to_range()], "defer");
+    assert_eq!(&source[body[0].span.to_range()], "cleanup();");
+    assert_eq!(&source[span.to_range()], "defer { cleanup(); }");
+
+    let Item::Stmt(Stmt {
+        kind: StmtKind::Defer { keyword_span, .. },
+        ..
+    }) = &program.items[1]
+    else {
+        panic!("expected expression-form errdefer");
+    };
+    assert_eq!(&source[keyword_span.to_range()], "errdefer");
+}
+
+#[test]
+fn rejects_defer_without_an_expression_or_block() {
+    let message = parse_error("defer;");
+    assert!(message.contains("Expected an expression"), "{message}");
 }
 
 #[test]

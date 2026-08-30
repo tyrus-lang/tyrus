@@ -4006,7 +4006,7 @@ impl TypeChecker {
                     }
                 }
             }
-            StmtKind::Defer { kind, body } => {
+            StmtKind::Defer { kind, body, .. } => {
                 if matches!(kind, DeferKind::OnError)
                     && !matches!(
                         self.expected_return.as_ref(),

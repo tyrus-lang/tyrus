@@ -1274,7 +1274,11 @@ pub enum StmtKind {
 
     /// Runs `body` when the enclosing lexical scope exits. `OnError` runs
     /// only on a structured error exit.
-    Defer { kind: DeferKind, body: Vec<Stmt> },
+    Defer {
+        kind: DeferKind,
+        keyword_span: Span,
+        body: Vec<Stmt>,
+    },
 
     /// throw expr;
     Throw(Expr),

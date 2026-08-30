@@ -147,6 +147,22 @@ fn tokenizes_the_char_type_keyword() {
 }
 
 #[test]
+fn tokenizes_defer_keywords_as_dedicated_tokens() {
+    let tokens = Token::lexer("defer errdefer deferred errdeferred")
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Token::Defer,
+            Token::ErrDefer,
+            Token::Ident("deferred".to_string()),
+            Token::Ident("errdeferred".to_string()),
+        ]
+    );
+}
+
+#[test]
 fn tokenizes_integer_literals_wider_than_i64() {
     let tokens = Token::lexer("3_000_000_000_000_000_000_000")
         .collect::<Result<Vec<_>, _>>()

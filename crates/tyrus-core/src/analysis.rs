@@ -1341,7 +1341,7 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::Continue));
             }
 
-            StmtKind::Defer { kind, body } => {
+            StmtKind::Defer { kind, body, .. } => {
                 self.seek(|token| {
                     matches!(
                         (kind, token),
