@@ -2263,6 +2263,11 @@ impl<'ctx> Codegen<'ctx> {
                     .build_conditional_branch(is_success, success_block, error_block)
                     .map_err(|error| error.to_string())?;
                 self.builder.position_at_end(error_block);
+                self.emit_deferred_finalizers_since(
+                    current_fn,
+                    0,
+                    ScopeExitReason::TryPropagation,
+                )?;
                 self.emit_pending_finally(current_fn, false, None)?;
                 if self.current_block_terminated() {
                     self.builder.position_at_end(success_block);

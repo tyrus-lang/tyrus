@@ -234,6 +234,32 @@ fn quick_fixes_for_diagnostics_dispatches_lint_fixes_and_skips_unknown_codes() {
     );
 }
 
+#[test]
+fn defer_control_flow_diagnostics_publish_related_information_without_unsafe_quick_fixes() {
+    let source = "const run = (): void => { defer { return; } };";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0D02")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    assert!(lsp_diagnostic.related_information.is_some());
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        std::path::Path::new("/workspace/src/main.tyr"),
+        &[],
+        &[],
+        &[lsp_diagnostic],
+    );
+    assert!(
+        actions.is_empty(),
+        "removing control flow would change behavior"
+    );
+}
+
 /// Creates a scratch project (`tyrus.json` + `src/main.tyr`) on disk under a
 /// unique temp directory, so `is_entry_point_uri` can walk the filesystem the
 /// same way it does for a real workspace. Returns the project root; the

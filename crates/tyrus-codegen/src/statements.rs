@@ -60,11 +60,18 @@ impl<'ctx> Codegen<'ctx> {
 
     fn emit_stmt_kind(&mut self, stmt: &Stmt, fn_val: FunctionValue<'ctx>) -> Result<(), String> {
         match stmt.kind() {
-            StmtKind::Defer { .. } => {
-                return Err(
-                    "error: `defer` and `errdefer` are parsed but their scope-exit code generation is not implemented yet"
-                        .to_string(),
-                );
+            StmtKind::Defer { kind, body, .. } => {
+                if !self.async_results.is_empty() {
+                    return Err("error: `defer` and `errdefer` inside async functions are not supported yet".to_string());
+                }
+                self.deferred_scopes
+                    .last_mut()
+                    .expect("internal: deferred finalizer registered without a scope")
+                    .push(DeferredFinalizer {
+                        kind: *kind,
+                        body: body.clone(),
+                    });
+                Ok(())
             }
             StmtKind::VarDecl {
                 mutable,
@@ -1041,6 +1048,11 @@ impl<'ctx> Codegen<'ctx> {
                     ) {
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let source = self.emit_expr(value)?.into_pointer_value();
+                        self.emit_deferred_finalizers_since(
+                            fn_val,
+                            0,
+                            self.return_exit_reason(expr.as_ref()),
+                        )?;
                         self.emit_pending_finally(fn_val, false, None)?;
                         if self.current_block_terminated() {
                             return Ok(());
@@ -1072,6 +1084,11 @@ impl<'ctx> Codegen<'ctx> {
                         return Ok(());
                     }
                     let emitted = self.emit_expr_as(value, &expected)?;
+                    self.emit_deferred_finalizers_since(
+                        fn_val,
+                        0,
+                        self.return_exit_reason(expr.as_ref()),
+                    )?;
                     self.emit_pending_finally(fn_val, false, None)?;
                     if self.current_block_terminated() {
                         return Ok(());
@@ -1105,6 +1122,11 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 if expr.is_none() {
                     if let Some(result) = self.async_results.last().copied() {
+                        self.emit_deferred_finalizers_since(
+                            fn_val,
+                            0,
+                            self.return_exit_reason(expr.as_ref()),
+                        )?;
                         self.emit_pending_finally(fn_val, false, None)?;
                         if self.current_block_terminated() {
                             return Ok(());
@@ -1134,6 +1156,11 @@ impl<'ctx> Codegen<'ctx> {
                         if matches!(self.return_types.last(), Some(Type::Void)) {
                             self.emit_expr(e)?;
                             self.discard_all_owned_native_results();
+                            self.emit_deferred_finalizers_since(
+                                fn_val,
+                                0,
+                                self.return_exit_reason(expr.as_ref()),
+                            )?;
                             self.emit_pending_finally(fn_val, false, None)?;
                             if self.current_block_terminated() {
                                 return Ok(());
@@ -1149,6 +1176,11 @@ impl<'ctx> Codegen<'ctx> {
                         } else {
                             self.emit_expr(e)?
                         };
+                        self.emit_deferred_finalizers_since(
+                            fn_val,
+                            0,
+                            self.return_exit_reason(expr.as_ref()),
+                        )?;
                         self.emit_pending_finally(fn_val, false, None)?;
                         if self.current_block_terminated() {
                             return Ok(());
@@ -1214,6 +1246,11 @@ impl<'ctx> Codegen<'ctx> {
                         }
                     }
                     None => {
+                        self.emit_deferred_finalizers_since(
+                            fn_val,
+                            0,
+                            self.return_exit_reason(expr.as_ref()),
+                        )?;
                         self.emit_pending_finally(fn_val, false, None)?;
                         if self.current_block_terminated() {
                             return Ok(());
@@ -1317,6 +1354,11 @@ impl<'ctx> Codegen<'ctx> {
                         return Ok(());
                     }
                 }
+                self.emit_deferred_finalizers_since(
+                    fn_val,
+                    target.scope_depth,
+                    ScopeExitReason::Break,
+                )?;
                 self.emit_pending_finally_since(fn_val, target.finally_depth)?;
                 if self.current_block_terminated() {
                     return Ok(());
@@ -1362,6 +1404,15 @@ impl<'ctx> Codegen<'ctx> {
                         return Ok(());
                     }
                 }
+                let (_, _, scope_depth) = *self
+                    .loop_stack
+                    .last()
+                    .ok_or("internal: continue outside loop")?;
+                self.emit_deferred_finalizers_since(
+                    fn_val,
+                    scope_depth,
+                    ScopeExitReason::Continue,
+                )?;
                 self.emit_pending_finally(fn_val, false, Some(loop_depth))?;
                 if self.current_block_terminated() {
                     return Ok(());
@@ -5162,6 +5213,81 @@ impl<'ctx> Codegen<'ctx> {
         })();
         self.finally_scopes = saved;
         result
+    }
+
+    pub(super) fn emit_deferred_finalizers_in_current_scope(
+        &mut self,
+        reason: ScopeExitReason,
+    ) -> Result<(), String> {
+        let depth = self
+            .deferred_scopes
+            .len()
+            .checked_sub(1)
+            .ok_or("internal: deferred finalizer scope stack is empty")?;
+        if self.deferred_scopes[depth].is_empty() {
+            return Ok(());
+        }
+        let fn_val = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: deferred finalizer outside a function")?;
+        self.emit_deferred_finalizers_since(fn_val, depth, reason)
+    }
+
+    pub(super) fn emit_deferred_finalizers_since(
+        &mut self,
+        fn_val: FunctionValue<'ctx>,
+        depth: usize,
+        reason: ScopeExitReason,
+    ) -> Result<(), String> {
+        let saved = self.deferred_scopes.clone();
+        let exiting_scopes = self.deferred_scopes[depth..].to_vec();
+        let result = (|| {
+            for scope in exiting_scopes.into_iter().rev() {
+                if reason.runs_errdefer() {
+                    for finalizer in scope
+                        .iter()
+                        .rev()
+                        .filter(|finalizer| matches!(finalizer.kind, DeferKind::OnError))
+                    {
+                        for stmt in &finalizer.body {
+                            if self.current_block_terminated() {
+                                return Ok(());
+                            }
+                            self.emit_stmt(stmt, fn_val)?;
+                        }
+                    }
+                }
+                for finalizer in scope
+                    .iter()
+                    .rev()
+                    .filter(|finalizer| matches!(finalizer.kind, DeferKind::Always))
+                {
+                    for stmt in &finalizer.body {
+                        if self.current_block_terminated() {
+                            return Ok(());
+                        }
+                        self.emit_stmt(stmt, fn_val)?;
+                    }
+                }
+            }
+            Ok(())
+        })();
+        self.deferred_scopes = saved;
+        result
+    }
+
+    fn return_exit_reason(&self, expr: Option<&Expr>) -> ScopeExitReason {
+        match expr.map(Expr::kind) {
+            Some(ExprKind::FnCall { callee, .. }) if callee == "Err" => {
+                ScopeExitReason::ErrorReturn
+            }
+            Some(ExprKind::None) if matches!(self.return_types.last(), Some(Type::Optional(_))) => {
+                ScopeExitReason::ErrorReturn
+            }
+            _ => ScopeExitReason::Return,
+        }
     }
 
     fn emit_pending_validation_cleanups_since(&self, depth: usize) {

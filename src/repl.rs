@@ -433,6 +433,8 @@ fn token_style(
         | Token::Try
         | Token::Catch
         | Token::Finally
+        | Token::Defer
+        | Token::ErrDefer
         | Token::Match
         | Token::Import
         | Token::Export

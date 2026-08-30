@@ -1348,6 +1348,27 @@ pub enum DeferKind {
     OnError,
 }
 
+/// The structured reason a lexical scope is being left.
+///
+/// Finalizer lowering uses this classification to decide which registrations
+/// run. `panic()` deliberately has no variant: it aborts the process instead
+/// of performing a structured scope exit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeExitReason {
+    Normal,
+    Return,
+    ErrorReturn,
+    TryPropagation,
+    Break,
+    Continue,
+}
+
+impl ScopeExitReason {
+    pub const fn runs_errdefer(self) -> bool {
+        matches!(self, Self::ErrorReturn | Self::TryPropagation)
+    }
+}
+
 /// A single case clause in a switch statement.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SwitchCase {

@@ -124,6 +124,7 @@ impl<'ctx> Codegen<'ctx> {
             validation_depth: 0,
             loop_stack: Vec::new(),
             break_targets: Vec::new(),
+            deferred_scopes: vec![Vec::new()],
             finally_scopes: Vec::new(),
             async_finally_completion_scopes: Vec::new(),
             async_catch_cleanup_scopes: Vec::new(),
@@ -209,9 +210,12 @@ impl<'ctx> Codegen<'ctx> {
         self.conditionally_owned_vars.push(HashMap::new());
         self.mutable_string_ownership.push(HashMap::new());
         self.string_array_ownership.push(HashMap::new());
+        self.deferred_scopes.push(Vec::new());
     }
     pub(super) fn pop_scope(&mut self) {
         if !self.current_block_terminated() {
+            self.emit_deferred_finalizers_in_current_scope(ScopeExitReason::Normal)
+                .expect("internal: validated deferred finalizer failed during code generation");
             let _ =
                 self.emit_owned_closure_cleanups_in_scope(self.owned_closure_vars.len() - 1, None);
             self.emit_owned_native_cleanups_in_scope(self.owned_native_vars.len() - 1, None);
@@ -237,6 +241,7 @@ impl<'ctx> Codegen<'ctx> {
         self.conditionally_owned_vars.pop();
         self.mutable_string_ownership.pop();
         self.string_array_ownership.pop();
+        self.deferred_scopes.pop();
     }
 
     pub(super) fn store_var(&mut self, name: &str, ptr: PointerValue<'ctx>, ty: Type) {

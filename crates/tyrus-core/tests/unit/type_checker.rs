@@ -52,6 +52,49 @@ fn validates_defer_control_flow_and_errdefer_return_context() {
         "const run = (): Result<i32, string> => { defer cleanup()?; return Ok(0); };",
         "E0D06",
     );
+    assert_error("const run = (): void => { defer { throw 1; } };", "E0D08");
+    assert_error(
+        "const run = async (): Promise<void> => { defer cleanup(); };",
+        "E0D09",
+    );
+}
+
+#[test]
+fn defer_diagnostics_anchor_the_keyword_or_control_token() {
+    let source = "const run = (): void => { errdefer cleanup(); defer { return; } };";
+    let diagnostics = spanned_diagnostics(source);
+    let errdefer = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0D01")
+        .expect("expected errdefer diagnostic");
+    assert_eq!(
+        &source[errdefer.span.expect("missing errdefer span").to_range()],
+        "errdefer"
+    );
+    let return_ = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0D02")
+        .expect("expected return diagnostic");
+    assert_eq!(
+        &source[return_.span.expect("missing return span").to_range()],
+        "return;"
+    );
+}
+
+#[test]
+fn scope_exit_reasons_select_errdefer_only_for_error_paths() {
+    use crate::ast::ScopeExitReason;
+
+    for reason in [
+        ScopeExitReason::Normal,
+        ScopeExitReason::Return,
+        ScopeExitReason::Break,
+        ScopeExitReason::Continue,
+    ] {
+        assert!(!reason.runs_errdefer(), "{reason:?} must not run errdefer");
+    }
+    assert!(ScopeExitReason::ErrorReturn.runs_errdefer());
+    assert!(ScopeExitReason::TryPropagation.runs_errdefer());
 }
 
 #[test]

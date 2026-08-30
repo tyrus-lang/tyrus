@@ -1393,7 +1393,22 @@ function validate(age: i32): void {
 }
 ```
 
-`panic` is recognized only as a bare statement (`panic("message");`), not as a value, `const x: i32 = panic("...")` or passing its result to a function is rejected with `E0425` (`panic` can only be used as a statement), because propagating the diverging call correctly through arbitrary expression positions (variable initializers, call arguments, binary operands, ...) is not implemented yet. `panic` is for irrecoverable failures; it does not replace `Result<T, E>`, which remains the way to signal a recoverable error.
+`panic` is recognized only as a bare statement (`panic("message");`), not as a value, `const x: i32 = panic("...")` or passing its result to a function is rejected with `E0425` (`panic` can only be used as a statement), because propagating the diverging call correctly through arbitrary expression positions (variable initializers, call arguments, binary operands, ...) is not implemented yet. `panic` is for irrecoverable failures; it does not replace `Result<T, E>`, which remains the way to signal a recoverable error. It is a terminal abort, so it does not run `defer` or `errdefer` finalizers.
+
+### `defer` and `errdefer`
+
+`defer` and `errdefer` are ambient language keywords and require no import. They accept either one expression or a block. `defer` runs on every structured exit from its lexical scope: natural completion, `return`, `?`, `break`, or `continue`. `errdefer` runs only for an explicit error return or error propagation through `?`, and is valid only in a `Result<T, E>` or `T?` function.
+
+```typescript
+function save(ok: boolean): Result<void, i32> {
+    defer console.log("close");
+    errdefer { console.log("rollback"); }
+    if (!ok) { return Err(1); }
+    return Ok();
+}
+```
+
+Finalizers of the same kind run in LIFO order. On an error exit, `errdefer` finalizers run before `defer` finalizers for each scope; inner lexical scopes finish before outer ones. A finalizer cannot use `return`, `break`, `continue`, `throw`, `await`, or `?`, which keeps the pending result or error intact. They are currently supported in synchronous functions only. `panic()` is not a structured exit and runs neither form.
 
 ### `fs` methods
 

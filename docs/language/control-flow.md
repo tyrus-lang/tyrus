@@ -73,6 +73,14 @@ Use `for...of` for arrays and iterable runtime values. The binding may destructu
 
 The checker rejects functions with non-`void` returns that can fall through without returning a value.
 
+## `defer` and `errdefer`
+
+<!-- @include: ../.fragments/language/control-flow/defer.md -->
+
+`defer` registers one expression or a block to run when its current lexical scope exits. `errdefer` has the same two forms but runs only when that scope exits by an explicit error return or by propagating an error with `?`. Both are ambient language keywords and need no import. Finalizers run in LIFO order; on an error exit, the scope's `errdefer` finalizers run first, then its `defer` finalizers. Nested scopes complete before their parent scope.
+
+The body captures values from its registration point. It cannot use `return`, `break`, `continue`, `throw`, `await`, or `?`, because cleanup must not replace the exit already in progress. `errdefer` requires a `Result<T, E>` or `T?` return type. Finalizers are currently supported in synchronous functions only. `panic()` aborts immediately and does not run either finalizer, so recoverable cleanup must use a structured error path.
+
 ## switch and match
 
 Use [`switch`](./switch.md) for literal dispatch over primitive values. Use [`match`](./pattern-matching.md) for destructuring, narrowing, and exhaustiveness over closed domains.

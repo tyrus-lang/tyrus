@@ -43,6 +43,56 @@ fn comptime_effect_analysis_publishes_the_transitive_call_chain() {
 }
 
 #[test]
+fn defer_diagnostics_include_the_finalizer_or_return_type_origin() {
+    let source = "const run = (): void => { errdefer cleanup(); defer { return; } };";
+    let analysis = analyze(source);
+    let errdefer = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0D01")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(&source[errdefer.range.clone()], "errdefer");
+    assert!(errdefer
+        .related
+        .iter()
+        .any(|related| &source[related.range.clone()] == "void"));
+
+    let return_ = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0D02")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(&source[return_.range.clone()], "return;");
+    assert!(return_
+        .related
+        .iter()
+        .any(|related| &source[related.range.clone()] == "defer"));
+    assert!(return_
+        .help
+        .iter()
+        .any(|help| help.contains("without `return`")));
+}
+
+#[test]
+fn finalizer_capture_conflicts_identify_the_registration_and_name_the_binding() {
+    let source = "const main = (): void => { const resource: string = \"open\"; defer console.log(resource); const moved: string = resource; };";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0D07")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(diagnostic
+        .related
+        .iter()
+        .any(|related| &source[related.range.clone()] == "defer"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("`resource`")));
+}
+
+#[test]
 fn comptime_arrow_mutable_capture_points_to_use_and_declaration() {
     let source = "let seed: i32 = 2;\ncomptime const scale = (value: i32): i32 => value * seed;\n";
     let analysis = analyze(source);

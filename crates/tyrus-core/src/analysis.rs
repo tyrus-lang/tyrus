@@ -734,6 +734,47 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 range = await_range;
             }
         }
+        if diagnostic.code == "E0D01" {
+            if let Some(annotation) = locate_return_annotation_before(&tokens, range.start) {
+                related.push(AnalysisRelatedInformation {
+                    range: annotation,
+                    message: "the enclosing return type is declared here".to_string(),
+                });
+            }
+        }
+        if matches!(
+            diagnostic.code,
+            "E0D02" | "E0D03" | "E0D04" | "E0D05" | "E0D06" | "E0D08"
+        ) {
+            if let Some(finalizer) = locate_finalizer_keyword_before(&tokens, range.start) {
+                related.push(AnalysisRelatedInformation {
+                    range: finalizer,
+                    message: "this finalizer is registered here".to_string(),
+                });
+            }
+            match diagnostic.code {
+                "E0D02" => help.push(
+                    "finish the cleanup body without `return`; the enclosing structured exit resumes after cleanup"
+                        .to_string(),
+                ),
+                "E0D03" => help.push(
+                    "finish the cleanup body without `break`; the enclosing structured exit resumes after cleanup"
+                        .to_string(),
+                ),
+                "E0D04" => help.push(
+                    "finish the cleanup body without `continue`; the enclosing structured exit resumes after cleanup"
+                        .to_string(),
+                ),
+                "E0D06" => help.push(
+                    "handle the cleanup failure inside the finalizer; `?` cannot replace the exit already in progress"
+                        .to_string(),
+                ),
+                "E0D08" => help.push(
+                    "handle the cleanup failure before the finalizer completes".to_string(),
+                ),
+                _ => {}
+            }
+        }
         if diagnostic.code == "async-await-position-unsupported" {
             if let Some(await_range) =
                 locate_token_after(Token::Await, &tokens, range.start.saturating_sub(1))
@@ -2235,6 +2276,15 @@ fn push_checker_diagnostic(
             });
         }
     }
+    if message.contains("captured by a pending finalizer") {
+        if let Some(finalizer) = locate_finalizer_keyword_before(tokens, quoted.end) {
+            related.push(AnalysisRelatedInformation {
+                range: finalizer,
+                message: "this finalizer keeps the captured value live until scope exit"
+                    .to_string(),
+            });
+        }
+    }
     let help = checker_help(&code, &message, &related, symbols);
     diagnostics.push(AnalysisDiagnostic {
         code,
@@ -2255,7 +2305,9 @@ fn normalize_checker_message(message: String) -> String {
 }
 
 fn checker_diagnostic_code(fallback: &str, message: &str) -> String {
-    if message.contains("use of moved value") || message.contains("use of dropped value") {
+    if message.contains("captured by a pending finalizer") {
+        "E0D07".to_string()
+    } else if message.contains("use of moved value") || message.contains("use of dropped value") {
         "E0382".to_string()
     } else if message.contains("cannot move") && message.contains("while it is borrowed") {
         "E0505".to_string()
@@ -2344,6 +2396,14 @@ fn checker_help(
         _ => {}
     }
     let name = message.split('`').nth(1);
+    if code == "E0D07" {
+        let Some(name) = name else {
+            return Vec::new();
+        };
+        return vec![format!(
+            "keep `{name}` available until the finalizer runs, or register the finalizer after the move"
+        )];
+    }
     if code == "E0382" && message.contains("use of moved value") {
         let Some(name) = name else {
             return Vec::new();
@@ -2613,6 +2673,43 @@ fn locate_async_return_annotation_before(
         }
     }
     closest
+}
+
+fn locate_return_annotation_before(tokens: &[SpannedToken], before: usize) -> Option<Range<usize>> {
+    let mut closest = None;
+    for (colon, token) in tokens.iter().enumerate() {
+        if token.token != Token::Colon {
+            continue;
+        }
+        let Some(end) = tokens[colon + 1..]
+            .iter()
+            .position(|candidate| matches!(candidate.token, Token::LBrace | Token::Arrow))
+            .map(|offset| colon + 1 + offset)
+        else {
+            continue;
+        };
+        if end <= colon + 1 || tokens[end].range.start > before {
+            continue;
+        }
+        if tokens[colon + 1..end]
+            .iter()
+            .any(|candidate| matches!(candidate.token, Token::Eq | Token::Semicolon | Token::Comma))
+        {
+            continue;
+        }
+        closest = Some(tokens[colon + 1].range.start..tokens[end - 1].range.end);
+    }
+    closest
+}
+
+fn locate_finalizer_keyword_before(tokens: &[SpannedToken], before: usize) -> Option<Range<usize>> {
+    tokens
+        .iter()
+        .rev()
+        .find(|token| {
+            token.range.end <= before && matches!(token.token, Token::Defer | Token::ErrDefer)
+        })
+        .map(|token| token.range.clone())
 }
 
 fn locate_async_fallthrough(

@@ -61,6 +61,36 @@ fn parses_defer_expression_and_block_forms() {
 }
 
 #[test]
+fn parses_defer_inside_a_function_body() {
+    parse(
+        r#"
+function value(): i32 {
+    defer cleanup();
+    defer { first(); second(); }
+    return 7;
+}
+"#,
+    );
+}
+
+#[test]
+fn parses_multiple_defer_forms_inside_a_function_body() {
+    parse(
+        r#"
+function value(): i32 {
+    defer console.log("outer-a");
+    defer { console.log("outer-b"); }
+    if (true) {
+        defer console.log("inner");
+        console.log("body");
+    }
+    return 7;
+}
+"#,
+    );
+}
+
+#[test]
 fn parses_errdefer_expression_and_block_forms() {
     let program = parse("errdefer rollback(); errdefer { first(); second(); }");
     for (index, expected_len) in [(0, 1), (1, 2)] {

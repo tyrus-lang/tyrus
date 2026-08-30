@@ -342,6 +342,7 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
                 collect_stmt_list_names(stmts, used);
             }
         }
+        StmtKind::Defer { body, .. } => collect_stmt_list_names(body, used),
     }
 }
 

@@ -398,6 +398,7 @@ pub struct Codegen<'ctx> {
     loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>, usize)>,
     /// Innermost construct that accepts `break` (`loop` or `switch`).
     break_targets: Vec<BreakTarget<'ctx>>,
+    deferred_scopes: Vec<Vec<DeferredFinalizer>>,
     finally_scopes: Vec<FinallyScope>,
     async_finally_completion_scopes: Vec<AsyncFinallyCompletionScope<'ctx>>,
     async_catch_cleanup_scopes: Vec<AsyncCatchCleanupScope<'ctx>>,
@@ -475,6 +476,12 @@ struct FinallyScope {
     body: Vec<Stmt>,
     catches_throw: bool,
     loop_depth: usize,
+}
+
+#[derive(Clone)]
+struct DeferredFinalizer {
+    kind: DeferKind,
+    body: Vec<Stmt>,
 }
 
 #[derive(Clone)]

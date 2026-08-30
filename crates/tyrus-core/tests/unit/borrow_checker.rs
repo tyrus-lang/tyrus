@@ -31,6 +31,38 @@ fn accepts_copy_capture_in_arrow_function_value() {
 }
 
 #[test]
+fn rejects_moving_a_value_captured_by_a_pending_finalizer() {
+    let errors = errors_for(
+        "const main = (): void => { const resource: string = \"open\"; defer console.log(resource); console.log(resource); const moved: string = resource; };",
+    );
+    assert!(
+        errors.iter().any(|error| error
+            .contains("cannot move `resource` because it is captured by a pending finalizer")),
+        "expected finalizer capture error, got {errors:?}"
+    );
+}
+
+#[test]
+fn rejects_double_consumption_scheduled_by_finalizers() {
+    let errors = errors_for(
+        r#"
+        import { drop } from "tyrus:memory";
+        const main = (): void => {
+            let values = [1, 2];
+            defer drop(values);
+            errdefer drop(values);
+        };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("pending finalizer already consumes it")),
+        "expected scheduled double-consumption diagnostic, got {errors:#?}"
+    );
+}
+
+#[test]
 fn accepts_reading_an_inferred_copy_binding_after_aliasing_it() {
     let errors = errors_for(
         "const main = (): void => { const number = 40; const copyNumber = number; console.log(number); console.log(copyNumber); };",

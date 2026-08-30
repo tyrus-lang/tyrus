@@ -254,6 +254,20 @@ enum ControlContext {
     Branch(&'static str),
 }
 
+#[derive(Debug, Clone)]
+struct FinalizerContext {
+    kind: DeferKind,
+    keyword_span: Span,
+    captures: HashSet<String>,
+}
+
+#[derive(Debug, Clone)]
+struct FinalizerRegistration {
+    kind: DeferKind,
+    keyword_span: Span,
+    captures: HashSet<String>,
+}
+
 pub struct TypeChecker {
     /// The closure declarations whose value never leaves the function that
     /// declared it. Those capture by reference, so a write from inside one
@@ -328,10 +342,13 @@ pub struct TypeChecker {
     control_stack: Vec<ControlContext>,
     /// Stack of catch clause types for nested try/catch blocks.
     try_catch_type: Vec<Type>,
+    /// Registrations owned by each lexical scope. This mirrors `scopes`, so the
+    /// checker and future lowering share the same lexical finalizer model.
+    finalizer_scopes: Vec<Vec<FinalizerRegistration>>,
     /// Finalizer bodies may not redirect the control flow that caused the
-    /// enclosing scope to exit. This depth also rejects `?` until cleanup-error
+    /// enclosing scope to exit. The stack also rejects `?` until cleanup-error
     /// composition has an explicit language contract.
-    finalizer_depth: usize,
+    finalizer_contexts: Vec<FinalizerContext>,
     /// Nesting of conditionally-executed blocks (`if`/`switch`/`match`/`try` and
     /// loop bodies). Above zero, array length tracking is volatile: a mutation
     /// there may or may not run, so the length becomes unknown rather than
@@ -442,7 +459,8 @@ impl TypeChecker {
             current_throws: Vec::new(),
             control_stack: Vec::new(),
             try_catch_type: Vec::new(),
-            finalizer_depth: 0,
+            finalizer_scopes: vec![Vec::new()],
+            finalizer_contexts: Vec::new(),
             branch_depth: 0,
             fn_depth: 0,
             env_fields: None,
@@ -3404,10 +3422,13 @@ impl TypeChecker {
                 }
             }
             StmtKind::Return(value) => {
-                if self.finalizer_depth > 0 {
+                if self.in_finalizer() {
                     self.error(
                         "E0D02",
-                        "`return` cannot appear inside a `defer` or `errdefer` body".to_string(),
+                        format!(
+                            "`return` cannot appear inside a `{}` body",
+                            self.active_finalizer_name().unwrap_or("defer")
+                        ),
                         Some("return"),
                     );
                 }
@@ -3612,10 +3633,13 @@ impl TypeChecker {
                 }
             }
             StmtKind::Break(value) => {
-                if self.finalizer_depth > 0 {
+                if self.in_finalizer() {
                     self.error(
                         "E0D03",
-                        "`break` cannot appear inside a `defer` or `errdefer` body".to_string(),
+                        format!(
+                            "`break` cannot appear inside a `{}` body",
+                            self.active_finalizer_name().unwrap_or("defer")
+                        ),
                         Some("break"),
                     );
                 }
@@ -3685,10 +3709,13 @@ impl TypeChecker {
                 }
             }
             StmtKind::Continue => {
-                if self.finalizer_depth > 0 {
+                if self.in_finalizer() {
                     self.error(
                         "E0D04",
-                        "`continue` cannot appear inside a `defer` or `errdefer` body".to_string(),
+                        format!(
+                            "`continue` cannot appear inside a `{}` body",
+                            self.active_finalizer_name().unwrap_or("defer")
+                        ),
                         Some("continue"),
                     );
                 }
@@ -3989,6 +4016,19 @@ impl TypeChecker {
                 self.branch_depth -= 1;
             }
             StmtKind::Throw(expr) => {
+                if self.in_finalizer() {
+                    self.error_at_with_help(
+                        "E0D08",
+                        format!(
+                            "`throw` is not allowed inside a `{}` finalizer",
+                            self.active_finalizer_name().unwrap_or("defer")
+                        ),
+                        statement.span,
+                        vec![
+                            "handle the cleanup failure before the finalizer completes".to_string()
+                        ],
+                    );
+                }
                 let actual = self.check_expr(expr);
                 if let Some(expected) = self.try_catch_type.last().cloned() {
                     self.require_assignable(&expected, &actual, "throw", "E0308");
@@ -4006,30 +4046,54 @@ impl TypeChecker {
                     }
                 }
             }
-            StmtKind::Defer { kind, body, .. } => {
+            StmtKind::Defer {
+                kind,
+                keyword_span,
+                body,
+            } => {
+                if self.async_function_stack.last() == Some(&true) {
+                    self.error_at_with_help(
+                        "E0D09",
+                        "`defer` and `errdefer` are not supported inside async functions yet"
+                            .to_string(),
+                        *keyword_span,
+                        vec!["perform cleanup in an explicit async control-flow path".to_string()],
+                    );
+                }
                 if matches!(kind, DeferKind::OnError)
                     && !matches!(
                         self.expected_return.as_ref(),
                         Some(Type::Result { .. }) | Some(Type::Optional(_))
                     )
                 {
-                    self.error(
+                    self.error_at_with_help(
                         "E0D01",
                         "`errdefer` requires a function or closure with a fallible return type"
                             .to_string(),
-                        None,
+                        *keyword_span,
+                        vec!["use `errdefer` only in a function or closure that returns `Result<T, E>` or `T?`".to_string()],
                     );
                 }
-                if first_await_in_block(body).is_some() {
-                    self.error(
+                if let Some(await_span) = first_await_in_block(body) {
+                    self.error_at_with_help(
                         "E0D05",
                         "`await` is not supported inside a `defer` or `errdefer` body".to_string(),
-                        None,
+                        await_span,
+                        vec![
+                            "move the awaited operation before registering the finalizer"
+                                .to_string(),
+                        ],
                     );
                 }
-                self.finalizer_depth += 1;
+                let captures = closure_capture_names(&[], body);
+                self.register_finalizer(*kind, *keyword_span, captures.clone());
+                self.finalizer_contexts.push(FinalizerContext {
+                    kind: *kind,
+                    keyword_span: *keyword_span,
+                    captures,
+                });
                 self.check_block(body);
-                self.finalizer_depth -= 1;
+                self.finalizer_contexts.pop();
             }
             StmtKind::TryCatch {
                 try_body,
@@ -5474,10 +5538,13 @@ impl TypeChecker {
                 }
             }
             ExprKind::Try(inner) => {
-                if self.finalizer_depth > 0 {
+                if self.in_finalizer() {
                     self.error(
                         "E0D06",
-                        "`?` cannot appear inside a `defer` or `errdefer` body".to_string(),
+                        format!(
+                            "`?` cannot appear inside a `{}` body",
+                            self.active_finalizer_name().unwrap_or("defer")
+                        ),
                         None,
                     );
                     self.check_expr(inner);
@@ -14735,15 +14802,64 @@ impl TypeChecker {
         self.joined_handle_names.push(HashMap::new());
         self.awaited_promise_names.push(HashMap::new());
         self.mutex_guard_names.push(HashSet::new());
+        self.finalizer_scopes.push(Vec::new());
     }
 
     fn pop_scope(&mut self) {
+        debug_assert_eq!(self.finalizer_scopes.len(), self.scopes.len());
+        let finalizers = self
+            .finalizer_scopes
+            .pop()
+            .expect("the root lexical finalizer scope is always present");
+        debug_assert!(finalizers.iter().all(|registration| {
+            registration.keyword_span.start <= registration.keyword_span.end
+                && matches!(registration.kind, DeferKind::Always | DeferKind::OnError)
+                && registration
+                    .captures
+                    .iter()
+                    .all(|capture| !capture.is_empty())
+        }));
         self.scopes.pop();
         self.declaration_depths.pop();
         self.validator_facts.pop();
         self.joined_handle_names.pop();
         self.awaited_promise_names.pop();
         self.mutex_guard_names.pop();
+    }
+
+    fn register_finalizer(
+        &mut self,
+        kind: DeferKind,
+        keyword_span: Span,
+        captures: HashSet<String>,
+    ) {
+        self.finalizer_scopes
+            .last_mut()
+            .expect("the root lexical finalizer scope is always present")
+            .push(FinalizerRegistration {
+                kind,
+                keyword_span,
+                captures,
+            });
+    }
+
+    fn in_finalizer(&self) -> bool {
+        self.finalizer_contexts.last().is_some_and(|context| {
+            debug_assert!(
+                context.keyword_span.start <= context.keyword_span.end
+                    && context.captures.iter().all(|capture| !capture.is_empty())
+            );
+            true
+        })
+    }
+
+    fn active_finalizer_name(&self) -> Option<&'static str> {
+        self.finalizer_contexts
+            .last()
+            .map(|context| match context.kind {
+                DeferKind::Always => "defer",
+                DeferKind::OnError => "errdefer",
+            })
     }
 
     /// Whether `name` was already consumed by a `.join()` call *other than*

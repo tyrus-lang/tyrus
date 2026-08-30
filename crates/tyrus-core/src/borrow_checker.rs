@@ -55,8 +55,17 @@ struct ReferenceOrigin {
 /// Inner scopes shadow outer ones; on exit, borrow states are released.
 type Scope = HashMap<String, VarState>;
 
+/// A finalizer registered in one lexical scope. Its captures remain live until
+/// that scope takes a structured exit.
+#[derive(Debug, Clone)]
+struct ScheduledFinalizer {
+    captures: HashSet<String>,
+    consumes: HashSet<String>,
+}
+
 pub struct BorrowChecker {
     scopes: Vec<Scope>,
+    finalizer_scopes: Vec<Vec<ScheduledFinalizer>>,
     errors: Vec<String>,
     warnings: Vec<String>,
     external_names: HashSet<String>,
@@ -84,6 +93,7 @@ impl BorrowChecker {
     pub fn new() -> Self {
         Self {
             scopes: vec![HashMap::new()],
+            finalizer_scopes: vec![Vec::new()],
             errors: vec![],
             warnings: vec![],
             external_names: HashSet::new(),
@@ -97,11 +107,125 @@ impl BorrowChecker {
 
     fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
+        self.finalizer_scopes.push(Vec::new());
     }
 
     fn pop_scope(&mut self) {
+        debug_assert_eq!(self.finalizer_scopes.len(), self.scopes.len());
         self.scopes.pop();
+        self.finalizer_scopes.pop();
         self.refresh_persistent_borrows();
+    }
+
+    fn register_finalizer(&mut self, body: &[Stmt]) {
+        let consumes = self.finalizer_consumptions(body);
+        for name in &consumes {
+            if self
+                .finalizer_scopes
+                .iter()
+                .flat_map(|scope| scope.iter())
+                .any(|finalizer| finalizer.consumes.contains(name))
+            {
+                self.error(format!(
+                    "error: cannot schedule consumption of `{name}` because a pending finalizer already consumes it"
+                ));
+            }
+        }
+        self.finalizer_scopes
+            .last_mut()
+            .expect("the root lexical finalizer scope is always present")
+            .push(ScheduledFinalizer {
+                captures: closure_capture_names(&[], body),
+                consumes,
+            });
+    }
+
+    fn finalizer_consumptions(&self, body: &[Stmt]) -> HashSet<String> {
+        let mut consumed = HashSet::new();
+        for statement in body {
+            self.collect_finalizer_consumptions(statement, &mut consumed);
+        }
+        consumed
+    }
+
+    fn collect_finalizer_consumptions(&self, statement: &Stmt, consumed: &mut HashSet<String>) {
+        match statement.kind() {
+            StmtKind::Expr(Expr {
+                kind: ExprKind::FnCall { callee, args, .. },
+                ..
+            }) if self.consuming_imports.contains(callee) => {
+                if let Some(Expr {
+                    kind: ExprKind::Ident(name),
+                    ..
+                }) = args.first()
+                {
+                    consumed.insert(name.clone());
+                }
+            }
+            StmtKind::Defer { body, .. }
+            | StmtKind::While { body, .. }
+            | StmtKind::ForOf { body, .. }
+            | StmtKind::ForIn { body, .. } => {
+                for statement in body {
+                    self.collect_finalizer_consumptions(statement, consumed);
+                }
+            }
+            StmtKind::DoWhile { body, .. } => {
+                for statement in body {
+                    self.collect_finalizer_consumptions(statement, consumed);
+                }
+            }
+            StmtKind::For {
+                init, update, body, ..
+            } => {
+                self.collect_finalizer_consumptions(init, consumed);
+                self.collect_finalizer_consumptions(update, consumed);
+                for statement in body {
+                    self.collect_finalizer_consumptions(statement, consumed);
+                }
+            }
+            StmtKind::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                for statement in try_body
+                    .iter()
+                    .chain(catch_body)
+                    .chain(finally_body.iter().flatten())
+                {
+                    self.collect_finalizer_consumptions(statement, consumed);
+                }
+            }
+            StmtKind::Switch { cases, default, .. } => {
+                for statement in cases
+                    .iter()
+                    .flat_map(|case| case.body.iter())
+                    .chain(default.iter().flatten())
+                {
+                    self.collect_finalizer_consumptions(statement, consumed);
+                }
+            }
+            StmtKind::Match { arms, default, .. } => {
+                for statement in arms
+                    .iter()
+                    .flat_map(|arm| arm.body.iter())
+                    .chain(default.iter().flatten())
+                {
+                    self.collect_finalizer_consumptions(statement, consumed);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn is_captured_by_pending_finalizer(&self, name: &str) -> bool {
+        self.finalizer_scopes
+            .iter()
+            .rev()
+            .flat_map(|scope| scope.iter())
+            .any(|finalizer| finalizer.captures.contains(name))
     }
 
     fn declare_match_bindings(&mut self, pattern: &MatchPattern) {
@@ -1348,11 +1472,22 @@ impl BorrowChecker {
                 }
             }
             StmtKind::Defer { body, .. } => {
+                // The body runs later, when this lexical scope exits. Check its
+                // captures against the state at registration, but discard its
+                // simulated moves and borrows afterwards: treating them as
+                // immediate would reject a binding used between `defer` and the
+                // scope exit. Scheduled ownership consumption is modeled by the
+                // dedicated `tyrus:memory` integration phase.
+                let scopes_before_finalizer = self.scopes.clone();
+                let finalizer_scopes_before = self.finalizer_scopes.clone();
                 self.push_scope();
                 for statement in body {
                     self.check_stmt(statement);
                 }
-                self.pop_scope();
+                self.scopes = scopes_before_finalizer;
+                self.finalizer_scopes = finalizer_scopes_before;
+                self.register_finalizer(body);
+                self.refresh_persistent_borrows();
             }
         }
     }
@@ -1576,6 +1711,12 @@ impl BorrowChecker {
                 {
                     for arg in args {
                         if let ExprKind::Ident(name) = arg.kind() {
+                            if self.is_captured_by_pending_finalizer(name) {
+                                self.error(format!(
+                                    "error: cannot consume `{name}` because it is captured by a pending finalizer"
+                                ));
+                                continue;
+                            }
                             if let Some(var) = self.lookup_mut(name) {
                                 var.availability = Availability::Dropped;
                             }
@@ -1588,6 +1729,12 @@ impl BorrowChecker {
                         ..
                     }) = args.get(1)
                     {
+                        if self.is_captured_by_pending_finalizer(name) {
+                            self.error(format!(
+                                "error: cannot move `{name}` because it is captured by a pending finalizer"
+                            ));
+                            return;
+                        }
                         if let Some(var) = self.lookup_mut(name) {
                             if matches!(var.ty, Type::Str) {
                                 var.availability = Availability::Moved;
@@ -1885,6 +2032,12 @@ impl BorrowChecker {
                 if is_escaping {
                     for (name, ty) in &captures {
                         if !ty.is_copy() {
+                            if self.is_captured_by_pending_finalizer(name) {
+                                self.error(format!(
+                                    "error: cannot move `{name}` because it is captured by a pending finalizer"
+                                ));
+                                continue;
+                            }
                             if let Some(v) = self.lookup_mut(name) {
                                 v.availability = Availability::Moved;
                             }
@@ -1935,6 +2088,12 @@ impl BorrowChecker {
 
     /// Invalidates ownership of `src` if the type is non-Copy.
     fn maybe_move(&mut self, src: &str, _target_ty: &Type) {
+        if self.is_captured_by_pending_finalizer(src) {
+            self.error(format!(
+                "error: cannot move `{src}` because it is captured by a pending finalizer"
+            ));
+            return;
+        }
         if let Some(v) = self.lookup(src) {
             if v.borrow != BorrowState::None {
                 self.error(format!("error: cannot move `{src}` while it is borrowed"));

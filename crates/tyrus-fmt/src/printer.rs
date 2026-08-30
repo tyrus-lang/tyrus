@@ -1507,6 +1507,16 @@ impl Printer {
                     self.push("}");
                 }
             }
+            StmtKind::Defer { kind, body, .. } => {
+                self.push(match kind {
+                    DeferKind::Always => "defer",
+                    DeferKind::OnError => "errdefer",
+                });
+                self.open_block();
+                self.print_body(body);
+                self.newline();
+                self.push("}");
+            }
         }
     }
 
@@ -1519,7 +1529,8 @@ impl Printer {
             | StmtKind::ForIn { .. }
             | StmtKind::Switch { .. }
             | StmtKind::Match { .. }
-            | StmtKind::TryCatch { .. } => true,
+            | StmtKind::TryCatch { .. }
+            | StmtKind::Defer { .. } => true,
             StmtKind::Expr(Expr {
                 kind: ExprKind::If { .. },
                 ..

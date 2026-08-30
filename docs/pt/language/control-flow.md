@@ -74,6 +74,14 @@ Use `for...of` para arrays e valores iteráveis de runtime. O binding pode deses
 
 O checker rejeita funções com retorno non-`void` que podem terminar sem retornar valor.
 
+## `defer` e `errdefer`
+
+<!-- @include: ../../.fragments/language/control-flow/defer.md -->
+
+`defer` agenda uma expressão ou bloco para rodar quando seu escopo léxico atual termina. `errdefer` tem as mesmas duas formas, mas roda apenas quando o escopo termina por um retorno explícito de erro ou pela propagação de erro com `?`. Ambos são palavras-chave globais da linguagem e não exigem import. Os finalizadores rodam em ordem LIFO; numa saída de erro, os `errdefer` do escopo rodam antes dos `defer`. Escopos aninhados terminam antes do escopo pai.
+
+O corpo captura valores no ponto de registro. Ele não pode usar `return`, `break`, `continue`, `throw`, `await` ou `?`, porque a limpeza não pode substituir a saída em andamento. `errdefer` exige retorno `Result<T, E>` ou `T?`. Os finalizadores são suportados atualmente apenas em funções síncronas. `panic()` aborta imediatamente e não roda nenhum dos finalizadores, portanto limpeza recuperável deve usar um caminho estruturado de erro.
+
 ## switch e match
 
 Use [`switch`](./switch.md) para dispatch literal sobre valores primitivos. Use [`match`](./pattern-matching.md) para destructuring, narrowing e exaustividade sobre domínios fechados.
