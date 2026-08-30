@@ -686,7 +686,7 @@ fn collect_match_pattern_names(pattern: &MatchPattern, used: &mut BTreeSet<Strin
                 collect_match_pattern_names(pattern, used);
             }
         }
-        MatchPattern::Wildcard | MatchPattern::Binding(_) => {}
+        MatchPattern::Wildcard | MatchPattern::Binding(_) | MatchPattern::ResultVariant { .. } => {}
         MatchPattern::Tuple(elements) => {
             for element in elements {
                 collect_match_pattern_names(element, used);

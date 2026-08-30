@@ -1591,10 +1591,13 @@ fn count_implicit_condition_shadowed_by_an_outer_binding_is_a_type_mismatch_with
 }
 
 #[test]
-fn rejects_ambiguous_result_return_and_offers_explicit_variants() {
+fn rejects_unwrapped_ambiguous_result_return_and_offers_explicit_variants() {
     let source = r#"function ambiguous(): Result<string, string> { return "value"; }"#;
     let codes = error_codes(source);
-    assert!(codes.contains(&"result-ambiguous-return"), "got: {codes:?}");
+    assert!(
+        codes.contains(&"result-return-requires-constructor"),
+        "got: {codes:?}"
+    );
     let program = Parser::from_source(source)
         .unwrap()
         .parse_program()
@@ -1602,10 +1605,29 @@ fn rejects_ambiguous_result_return_and_offers_explicit_variants() {
     let diagnostic = TypeChecker::new()
         .check_program(&program)
         .into_iter()
-        .find(|diagnostic| diagnostic.code == "result-ambiguous-return")
-        .expect("expected ambiguous Result return diagnostic");
+        .find(|diagnostic| diagnostic.code == "result-return-requires-constructor")
+        .expect("expected Result constructor diagnostic");
     assert!(diagnostic.help.iter().any(|help| help.contains("Ok")));
     assert!(diagnostic.help.iter().any(|help| help.contains("Err")));
+}
+
+#[test]
+fn rejects_bare_void_result_return_and_requires_ok() {
+    let source = "function done(): Result<void, string> { return; }";
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let diagnostic = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "result-return-requires-ok-void")
+        .expect("expected bare Result<void, E> return diagnostic");
+    assert_eq!(
+        diagnostic.span,
+        Some(source.find("return;").unwrap()..source.len() - 2)
+    );
+    assert!(diagnostic.help.iter().any(|help| help.contains("Ok()")));
 }
 
 #[test]
@@ -1651,6 +1673,14 @@ fn rejects_result_propagation_outside_a_result_function() {
 fn rejects_non_exhaustive_result_match() {
     let codes = error_codes(
         "function invalid(result: Result<i32, string>): void { match (result) { value => { console.log(value); } } }",
+    );
+    assert!(codes.contains(&"E0004"), "got: {codes:?}");
+}
+
+#[test]
+fn rejects_result_match_that_omits_err() {
+    let codes = error_codes(
+        "function invalid(result: Result<i32, string>): void { match (result) { Ok(value) => { console.log(value); } } }",
     );
     assert!(codes.contains(&"E0004"), "got: {codes:?}");
 }

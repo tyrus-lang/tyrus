@@ -4652,6 +4652,29 @@ impl Parser {
                 let name = s.clone();
                 let span = self.token_ranges.get(self.pos).cloned();
                 self.advance();
+                if matches!(name.as_str(), "Ok" | "Err")
+                    && matches!(self.peek(), Some(Token::LParen))
+                {
+                    self.advance();
+                    let binding = if matches!(self.peek(), Some(Token::RParen)) {
+                        None
+                    } else {
+                        match self.advance().cloned() {
+                            Some(Token::Ident(binding)) => Some(binding),
+                            other => {
+                                return Err(format!(
+                                    "Expected identifier binding in `{name}(...)` match pattern, found {}",
+                                    found(&other)
+                                ));
+                            }
+                        }
+                    };
+                    self.expect(&Token::RParen)?;
+                    return Ok(MatchPattern::ResultVariant {
+                        success: name == "Ok",
+                        binding,
+                    });
+                }
                 self.reject_reserved_name(&name, span)?;
                 // Check for enum variant pattern: EnumName.Variant or EnumName.Variant(payload)
                 if matches!(self.peek(), Some(Token::Dot)) {

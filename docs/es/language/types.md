@@ -133,11 +133,11 @@ Los tipos opcionales componen con colecciones y retornos de función:
 
 ## Valores Result
 
-`Result<T, E>` representa un payload de éxito exactamente `T` o un payload de error exactamente `E`. Una función puede retornar cualquiera de los payloads directamente; usa `Ok(value)` o `Err(value)` cuando los tipos de ambos payloads son idénticos. El postfix `?` extrae el payload de éxito y retorna el error desde la función actual cuando es necesario.
+`Result<T, E>` representa un payload de éxito exactamente `T` o un payload de error exactamente `E`. Todo valor retornado por una función `Result` debe envolverse en `Ok(value)` o `Err(value)`, por lo que la variante elegida es explícita incluso cuando `T` y `E` difieren. El postfix `?` extrae el payload de éxito y retorna el error desde la función actual cuando es necesario.
 
 <!-- @include: ../../.fragments/language/types/result-values.md -->
 
-Los tipos de los payloads deben ser exactos, y los payloads opcionales como `Result<User?, string>` son rechazados. `Result<void, E>` acepta tanto `return;` como `return void;`. Un result se estrecha con `match`; su brazo de éxito es el primero y el brazo de error es el segundo.
+Los tipos de los payloads deben ser exactos, y los payloads opcionales como `Result<User?, string>` son rechazados. `Result<void, E>` retorna éxito con `Ok()`. Un retorno vacío se rechaza con un Quick Fix para usar `Ok()`; un `return value;` sin constructor se rechaza con un Quick Fix que envuelve el valor en el único constructor compatible, u ofrece ambos constructores cuando los dos tipos de payload coinciden. Un result se estrecha con patrones explícitos `Ok(binding)` y `Err(binding)` en `match`, y ambas variantes son obligatorias salvo que un brazo `_` explícito cubra el caso restante. `Ok()` está disponible cuando el payload de éxito es `void`. El operador `?` es la alternativa explícita cuando el error debe propagarse al llamador.
 
 ## Tipos de objeto
 

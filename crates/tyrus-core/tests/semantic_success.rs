@@ -68,25 +68,25 @@ fn accepts_none_as_explicit_optional_absence() {
 fn accepts_result_success_error_propagation_match_and_void_success() {
     assert_well_typed(
         r#"
-            function load(): Result<i32, string> { return 7; }
-            function fail(): Result<i32, string> { return "failed"; }
+            function load(): Result<i32, string> { return Ok(7); }
+            function fail(): Result<i32, string> { return Err("failed"); }
             function use_result(): Result<i32, string> {
                 let value = load()?;
-                return value;
+                return Ok(value);
             }
-            function done(): Result<void, string> { return void; }
+            function done(): Result<void, string> { return Ok(); }
             function narrowWithIf(result: Result<i32, string>): Result<i32, string> {
                 if (result) {
-                    return result;
+                    return Ok(result);
                 } else {
-                    return result;
+                    return Err(result);
                 }
             }
             const main = (): void => {
                 let result = fail();
                 match (result) {
-                    value => { console.log(value); }
-                    error => { console.log(error); }
+                    Ok(value) => { console.log(value); }
+                    Err(error) => { console.log(error); }
                 }
             };
         "#,
@@ -99,15 +99,15 @@ fn accepts_result_in_generic_and_async_function_returns() {
         r#"
             type Outcome<T> = Result<T, string>;
             function identity<T>(value: T): Result<T, string> {
-                return value;
+                return Ok(value);
             }
-            function load(): Outcome<i32> { return 7; }
+            function load(): Outcome<i32> { return Ok(7); }
             function pass(): Outcome<i32> {
-                return load()?;
+                return Ok(load()?);
             }
             async function passAsync(): Promise<Outcome<i32>> {
                 const value = load()?;
-                return value;
+                return Ok(value);
             }
             const result: Result<i32, string> = identity<i32>(7);
         "#,

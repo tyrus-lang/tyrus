@@ -985,6 +985,22 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_result_variant_code_actions(&mut actions, uri, source, diagnostic);
             continue;
         }
+        if diagnostic_code_is(diagnostic, "result-return-requires-constructor") {
+            push_result_variant_code_actions(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "result-return-requires-ok") {
+            push_result_constructor_code_action(&mut actions, uri, source, diagnostic, "Ok");
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "result-return-requires-ok-void") {
+            push_result_void_ok_code_action(&mut actions, uri, diagnostic);
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "result-return-requires-err") {
+            push_result_constructor_code_action(&mut actions, uri, source, diagnostic, "Err");
+            continue;
+        }
         if diagnostic_code_is(diagnostic, "optional-presence-comparison") {
             push_optional_presence_code_action(&mut actions, uri, source, diagnostic);
             continue;
@@ -1309,22 +1325,7 @@ pub(super) fn push_result_variant_code_actions(
     source: &str,
     diagnostic: &Diagnostic,
 ) {
-    let cause = position_to_byte_offset(source, diagnostic.range.start);
-    let Some(return_start) = source[cause..].find("return").map(|offset| cause + offset) else {
-        return;
-    };
-    let payload_start = return_start + "return".len();
-    let payload_start =
-        payload_start + source[payload_start..].len() - source[payload_start..].trim_start().len();
-    let Some(payload_end) = source[payload_start..]
-        .find(';')
-        .map(|offset| payload_start + offset)
-    else {
-        return;
-    };
-    if payload_start >= payload_end || source[payload_start..payload_end].trim().is_empty() {
-        return;
-    }
+    let _ = source;
     for (variant, title) in [
         ("Ok", "Return this value as `Ok(...)`"),
         ("Err", "Return this value as `Err(...)`"),
@@ -1338,11 +1339,17 @@ pub(super) fn push_result_variant_code_actions(
                     uri.clone(),
                     vec![
                         TextEdit {
-                            range: byte_range_to_lsp(source, payload_start..payload_start),
+                            range: Range {
+                                start: diagnostic.range.start,
+                                end: diagnostic.range.start,
+                            },
                             new_text: format!("{variant}("),
                         },
                         TextEdit {
-                            range: byte_range_to_lsp(source, payload_end..payload_end),
+                            range: Range {
+                                start: diagnostic.range.end,
+                                end: diagnostic.range.end,
+                            },
                             new_text: ")".to_string(),
                         },
                     ],
@@ -1353,6 +1360,69 @@ pub(super) fn push_result_variant_code_actions(
             ..CodeAction::default()
         }));
     }
+}
+
+pub(super) fn push_result_constructor_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+    constructor: &str,
+) {
+    let _ = source;
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Return this value as `{constructor}(...)`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![
+                    TextEdit {
+                        range: Range {
+                            start: diagnostic.range.start,
+                            end: diagnostic.range.start,
+                        },
+                        new_text: format!("{constructor}("),
+                    },
+                    TextEdit {
+                        range: Range {
+                            start: diagnostic.range.end,
+                            end: diagnostic.range.end,
+                        },
+                        new_text: ")".to_string(),
+                    },
+                ],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+pub(super) fn push_result_void_ok_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    diagnostic: &Diagnostic,
+) {
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: "Return success as `Ok()`".to_string(),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: diagnostic.range,
+                    new_text: "return Ok();".to_string(),
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
 }
 
 /// Offers the deterministic Phase 2 fallback: keep the already type-checked

@@ -658,6 +658,12 @@ fn pattern_bindings(pattern: &MatchPattern, bound: &mut HashSet<String>) {
         MatchPattern::Binding(name) => {
             bound.insert(name.clone());
         }
+        MatchPattern::ResultVariant {
+            binding: Some(name),
+            ..
+        } => {
+            bound.insert(name.clone());
+        }
         MatchPattern::Object(fields) => {
             for field in fields {
                 // `{ name }` binds `name`; `{ name: alias }` binds the alias.
@@ -685,7 +691,10 @@ fn pattern_bindings(pattern: &MatchPattern, bound: &mut HashSet<String>) {
                 pattern_bindings(pattern, bound);
             }
         }
-        MatchPattern::Lit(_) | MatchPattern::Wildcard | MatchPattern::Range { .. } => {}
+        MatchPattern::Lit(_)
+        | MatchPattern::Wildcard
+        | MatchPattern::ResultVariant { binding: None, .. }
+        | MatchPattern::Range { .. } => {}
     }
 }
 

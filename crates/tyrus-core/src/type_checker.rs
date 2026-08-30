@@ -3469,20 +3469,27 @@ impl TypeChecker {
                         } = expr.kind()
                         {
                             if matches!(callee.as_str(), "Ok" | "Err") {
-                                if !type_args.is_empty() || args.len() != 1 {
-                                    self.error(
-                                        "result-constructor-arity",
-                                        format!("`{callee}` requires exactly one payload argument"),
-                                        Some(callee),
-                                    );
-                                    return;
-                                }
-                                let actual = self.check_expr(&args[0]);
                                 let target = if callee == "Ok" {
                                     success.as_ref()
                                 } else {
                                     error.as_ref()
                                 };
+                                if callee == "Ok"
+                                    && type_args.is_empty()
+                                    && args.is_empty()
+                                    && matches!(target, Type::Void)
+                                {
+                                    return;
+                                }
+                                if !type_args.is_empty() || args.len() != 1 {
+                                    self.error(
+                                        "result-constructor-arity",
+                                        format!("`{callee}` requires exactly one payload argument, except `Ok()` for `Result<void, E>`"),
+                                        Some(callee),
+                                    );
+                                    return;
+                                }
+                                let actual = self.check_expr(&args[0]);
                                 let actual_ty = value_type_to_type(&actual);
                                 let exact = actual_ty.as_ref().is_some_and(|ty| {
                                     ty == target
@@ -3534,35 +3541,56 @@ impl TypeChecker {
                                         | (ValueType::FloatLiteral, Type::F64)
                                 )
                         });
-                        if success_match && error_match {
-                            self.error_on_declaration_with_help(
-                                "result-ambiguous-return",
-                                format!(
-                                    "return value has type `{}` which matches both success and error in `Result<{}, {}>`",
-                                    actual.display(), success, error
-                                ),
-                                Some("return"),
-                                vec![
-                                    "mark this return as success with `Ok(...)`".to_string(),
-                                    "mark this return as error with `Err(...)`".to_string(),
-                                ],
-                            );
-                        } else if !success_match
-                            && !error_match
-                            && !matches!(actual, ValueType::Error)
-                        {
-                            self.error(
-                                "E0308",
-                                format!(
-                                    "return value `{}` does not exactly match success type `{}` or error type `{}`",
-                                    actual.display(), success, error
-                                ),
-                                Some("return"),
+                        if !matches!(actual, ValueType::Error) {
+                            let (code, constructor, payload) = if success_match && !error_match {
+                                ("result-return-requires-ok", "Ok", success.as_ref())
+                            } else if error_match && !success_match {
+                                ("result-return-requires-err", "Err", error.as_ref())
+                            } else if success_match && error_match {
+                                self.error_at_with_help(
+                                    "result-return-requires-constructor",
+                                    format!(
+                                        "a `Result<{success}, {error}>` return must use `Ok(...)` or `Err(...)`; found `{}`",
+                                        actual.display()
+                                    ),
+                                    expr.span,
+                                    vec![
+                                        format!("wrap this `{success}` value in `Ok(...)`"),
+                                        format!("wrap this `{error}` value in `Err(...)`"),
+                                    ],
+                                );
+                                return;
+                            } else {
+                                self.error(
+                                    "E0308",
+                                    format!(
+                                        "return value `{}` does not exactly match success type `{}` or error type `{}`",
+                                        actual.display(), success, error
+                                    ),
+                                    Some("return"),
+                                );
+                                return;
+                            };
+                            self.error_at_with_help(
+                                code,
+                                format!("a `Result<{success}, {error}>` return must use `{constructor}(...)`; found `{}`", actual.display()),
+                                expr.span,
+                                vec![format!("wrap this `{payload}` value in `{constructor}(...)`")],
                             );
                         }
                     }
-                    (Some(Type::Result { success, .. }), None)
-                        if matches!(success.as_ref(), Type::Void) => {}
+                    (Some(Type::Result { success, error }), None)
+                        if matches!(success.as_ref(), Type::Void) =>
+                    {
+                        self.error_at_with_help(
+                            "result-return-requires-ok-void",
+                            format!(
+                                "a `Result<{success}, {error}>` return must use `Ok()` instead of a bare return"
+                            ),
+                            statement.span,
+                            vec!["replace `return;` with `return Ok();`".to_string()],
+                        );
+                    }
                     (Some(expected), Some(expr)) => {
                         // Check against the declared return type so literals coerce
                         // to it (e.g. `return false` to a `false` literal member of
@@ -4150,10 +4178,12 @@ impl TypeChecker {
         let mut fully_covered = false;
 
         for (arm_index, arm) in arms.iter().enumerate() {
-            let matched = if matches!(subject_ty, ValueType::Known(Type::Result { .. }))
-                && matches!(arm.pattern, MatchPattern::Binding(_))
-            {
-                vec![arm_index.min(1)]
+            let matched = if matches!(subject_ty, ValueType::Known(Type::Result { .. })) {
+                match &arm.pattern {
+                    MatchPattern::ResultVariant { success, .. } => vec![usize::from(!success)],
+                    MatchPattern::Binding(_) => vec![arm_index.min(1)],
+                    _ => match_pattern_variant_indices(&arm.pattern, &variants),
+                }
             } else {
                 match_pattern_variant_indices(&arm.pattern, &variants)
             };
@@ -14946,7 +14976,12 @@ impl TypeChecker {
                     .collect(),
             ),
             ValueType::Known(Type::Result { success, error }) => {
-                let variant = if arm_index == 0 { success } else { error };
+                let variant = match pattern {
+                    MatchPattern::ResultVariant { success: true, .. } => success,
+                    MatchPattern::ResultVariant { success: false, .. } => error,
+                    _ if arm_index == 0 => success,
+                    _ => error,
+                };
                 match self.resolve_object_type(variant) {
                     Some(fields) => ValueType::Object(fields),
                     None => ValueType::Known((**variant).clone()),
@@ -14981,6 +15016,20 @@ impl TypeChecker {
                         array_len: None,
                     },
                 );
+            }
+            MatchPattern::ResultVariant { binding, .. } => {
+                if let Some(name) = binding {
+                    self.declare(
+                        name,
+                        Symbol {
+                            ty: resolved_ty.clone(),
+                            mutable: false,
+                            kind: SymbolKind::Variable,
+                            used: false,
+                            array_len: None,
+                        },
+                    );
+                }
             }
             MatchPattern::Object(fields) => {
                 match &resolved_ty {
@@ -15246,6 +15295,15 @@ impl TypeChecker {
                     }
                 }
                 let _ = (start_ty, end_ty);
+            }
+            MatchPattern::ResultVariant { .. } => {
+                if !matches!(subject_ty, ValueType::Known(Type::Result { .. })) {
+                    self.error(
+                        "result-pattern-requires-result",
+                        "`Ok(...)` and `Err(...)` patterns require a `Result` subject".to_string(),
+                        None,
+                    );
+                }
             }
             MatchPattern::Lit(_) | MatchPattern::Wildcard | MatchPattern::Binding(_) => {}
             MatchPattern::Tuple(elements) => {
@@ -20238,6 +20296,7 @@ fn variant_discriminant_matches(variant: &Type, field: &str, literal: &Expr) -> 
 fn match_pattern_variant_indices(pattern: &MatchPattern, variants: &[Type]) -> Vec<usize> {
     match pattern {
         MatchPattern::Wildcard | MatchPattern::Binding(_) => (0..variants.len()).collect(),
+        MatchPattern::ResultVariant { success, .. } => vec![usize::from(!success)],
         MatchPattern::Lit(literal) => variants
             .iter()
             .enumerate()
@@ -20333,6 +20392,9 @@ fn match_variant_object_fields(
 fn match_pattern_subject(pattern: &MatchPattern) -> Option<String> {
     match pattern {
         MatchPattern::Binding(name) => Some(name.clone()),
+        MatchPattern::ResultVariant { success, binding } => binding
+            .clone()
+            .or_else(|| Some(if *success { "Ok" } else { "Err" }.to_string())),
         MatchPattern::Object(fields) => fields
             .iter()
             .find_map(|field| field.binding.clone().or_else(|| Some(field.key.clone()))),

@@ -1986,6 +1986,12 @@ fn collect_pattern_names(pattern: &MatchPattern, names: &mut BTreeSet<String>) {
         MatchPattern::Binding(name) => {
             names.insert(name.clone());
         }
+        MatchPattern::ResultVariant {
+            binding: Some(name),
+            ..
+        } => {
+            names.insert(name.clone());
+        }
         MatchPattern::Object(fields) => {
             names.extend(fields.iter().filter_map(|field| field.binding.clone()))
         }
@@ -2044,7 +2050,7 @@ fn scan_pattern(pattern: &MatchPattern, scanner: &mut EntityScanner<'_>) {
                 scanner.expr(end);
             }
         }
-        MatchPattern::Wildcard | MatchPattern::Binding(_) => {}
+        MatchPattern::Wildcard | MatchPattern::Binding(_) | MatchPattern::ResultVariant { .. } => {}
         MatchPattern::Tuple(patterns) => {
             for pattern in patterns {
                 scan_pattern(pattern, scanner);

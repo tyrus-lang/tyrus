@@ -3901,7 +3901,11 @@ impl<'ctx> Codegen<'ctx> {
                     Ok(self.context.bool_type().const_all_ones())
                 }
             }
-            MatchPattern::Binding(name) => {
+            MatchPattern::Binding(name)
+            | MatchPattern::ResultVariant {
+                binding: Some(name),
+                ..
+            } => {
                 let subject_type = self.expr_type_hint(subject_expr).ok_or_else(|| {
                     format!("error: cannot infer type for match binding `{name}`")
                 })?;
@@ -3922,7 +3926,12 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         Type::Result { success, error } => {
                             let variants = vec![success.as_ref().clone(), error.as_ref().clone()];
-                            let variant_index = index.min(1);
+                            let variant_index = match pattern {
+                                MatchPattern::ResultVariant { success, .. } => {
+                                    usize::from(!success)
+                                }
+                                _ => index.min(1),
+                            };
                             let payload_ty = variants[variant_index].clone();
                             let slot = self.native_value_slot(
                                 self.llvm_type(&resolved_subject_ty),
@@ -3955,7 +3964,14 @@ impl<'ctx> Codegen<'ctx> {
                             .build_extract_value(subject.into_struct_value(), 0, "match.result.tag")
                             .unwrap()
                             .into_int_value();
-                        let variant = self.context.i8_type().const_int(index.min(1) as u64, false);
+                        let variant_index = match pattern {
+                            MatchPattern::ResultVariant { success, .. } => usize::from(!success),
+                            _ => index.min(1),
+                        };
+                        let variant = self
+                            .context
+                            .i8_type()
+                            .const_int(variant_index as u64, false);
                         let matches_variant = self
                             .builder
                             .build_int_compare(
@@ -3987,13 +4003,51 @@ impl<'ctx> Codegen<'ctx> {
                             .build_int_compare(
                                 IntPredicate::EQ,
                                 tag,
-                                self.context.i8_type().const_int(index.min(1) as u64, false),
+                                self.context.i8_type().const_int(
+                                    match pattern {
+                                        MatchPattern::ResultVariant { success, .. } => {
+                                            usize::from(!success)
+                                        }
+                                        _ => index.min(1),
+                                    } as u64,
+                                    false,
+                                ),
                                 "match.result.variant",
                             )
                             .unwrap())
                     } else {
                         Ok(self.context.bool_type().const_all_ones())
                     }
+                }
+            }
+            MatchPattern::ResultVariant {
+                success,
+                binding: None,
+            } => {
+                let tag = self
+                    .builder
+                    .build_extract_value(subject.into_struct_value(), 0, "match.result.tag")
+                    .unwrap()
+                    .into_int_value();
+                let matches_variant = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        tag,
+                        self.context
+                            .i8_type()
+                            .const_int(usize::from(!success) as u64, false),
+                        "match.result.variant",
+                    )
+                    .unwrap();
+                if let Some(guard_expr) = guard {
+                    let guard_val = self.emit_expr(guard_expr)?.into_int_value();
+                    Ok(self
+                        .builder
+                        .build_and(matches_variant, guard_val, "match.result.guard")
+                        .unwrap())
+                } else {
+                    Ok(matches_variant)
                 }
             }
             MatchPattern::Array(_) => {

@@ -1407,6 +1407,11 @@ pub enum MatchPattern {
     Wildcard,
     /// Binding: x (captures value)
     Binding(String),
+    /// Result variant pattern: `Ok(value)`, `Err(error)`, or `Ok()` for a void success value.
+    ResultVariant {
+        success: bool,
+        binding: Option<String>,
+    },
     /// Tuple destructure: (a, b, ...rest)
     Tuple(Vec<MatchPattern>),
     /// Object destructure: { key, key2 } or { key: "literal", key2 }

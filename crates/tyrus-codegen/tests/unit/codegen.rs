@@ -6079,23 +6079,23 @@ fn emits_object_literal_return_as_tagged_union() {
 #[test]
 fn emits_result_return_propagation_and_match() {
     let source = r#"
-        function load(): Result<i32, string> { return 7; }
+        function load(): Result<i32, string> { return Ok(7); }
         function useResult(): Result<i32, string> {
             const value = load()?;
-            return value;
+            return Ok(value);
         }
         function inspect(result: Result<i32, string>): Result<i32, string> {
             if (result) {
-                return result;
+                return Ok(result);
             } else {
-                return result;
+                return Err(result);
             }
         }
         const main = (): void => {
             const result = useResult();
             match (result) {
-                value => { console.log(value); }
-                error => { console.log(error); }
+                Ok(value) => { console.log(value); }
+                Err(error) => { console.log(error); }
             }
         };
     "#;
@@ -6114,12 +6114,12 @@ fn emits_result_return_propagation_and_match() {
 #[test]
 fn emits_non_copy_result_payload_storage() {
     let source = r#"
-        function load(): Result<string, string> { return "ready"; }
+        function load(): Result<string, string> { return Ok("ready"); }
         const main = (): void => {
             const result = load();
             match (result) {
-                value => { console.log(value); }
-                error => { console.log(error); }
+                Ok(value) => { console.log(value); }
+                Err(error) => { console.log(error); }
             }
         };
     "#;

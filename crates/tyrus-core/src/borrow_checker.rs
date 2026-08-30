@@ -233,6 +233,12 @@ impl BorrowChecker {
             MatchPattern::Binding(name) => {
                 self.declare(name, false, Type::Infer);
             }
+            MatchPattern::ResultVariant {
+                binding: Some(name),
+                ..
+            } => {
+                self.declare(name, false, Type::Infer);
+            }
             MatchPattern::Object(fields) => {
                 for field in fields {
                     if let Some(binding) = &field.binding {

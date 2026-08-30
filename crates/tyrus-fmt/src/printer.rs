@@ -2098,6 +2098,13 @@ impl Printer {
             MatchPattern::Lit(expr) => self.print_expr(expr),
             MatchPattern::Wildcard => self.push("_"),
             MatchPattern::Binding(name) => self.push(name),
+            MatchPattern::ResultVariant { success, binding } => {
+                self.push(if *success { "Ok(" } else { "Err(" });
+                if let Some(binding) = binding {
+                    self.push(binding);
+                }
+                self.push(")");
+            }
             MatchPattern::Object(fields) => {
                 self.push("({ ");
                 let mut first = true;

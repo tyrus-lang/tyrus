@@ -1,16 +1,26 @@
 ```tyrus
 function loadUser(): Result<User, string> {
-    return fetchUser();
+    return Ok(fetchUser());
 }
 
 function render(): Result<void, string> {
     const user = loadUser()?;
     console.log(user.name);
     
-    return;
+    return Ok();
 }
 
-function explicit(): Result<string, string> {
-    return Ok("ready");
+function validate(active: boolean): Result<string, boolean> {
+    if (active) {
+        return Ok("ready");
+    }
+    return Err(false);
+}
+
+function printValidation(result: Result<string, boolean>): void {
+    match (result) {
+        Ok(value) => console.log(value);
+        Err(error) => console.log(error);
+    }
 }
 ```

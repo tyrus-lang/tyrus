@@ -1779,8 +1779,9 @@ fn await_outside_async_quick_fix_adds_async_to_enclosing_function() {
 fn ambiguous_result_return_offers_ok_and_err_quick_fixes() {
     let source = "function choose(): Result<string, string> { return \"value\"; }\n";
     let uri = Url::parse("file:///test.tyr").unwrap();
+    let value_start = source.find("\"value\"").unwrap();
     let diagnostic = Diagnostic::new_simple(
-        byte_range_to_lsp(source, 0..0),
+        byte_range_to_lsp(source, value_start..value_start + "\"value\"".len()),
         "ambiguous Result return".to_string(),
     );
     let mut actions = Vec::new();
@@ -1795,6 +1796,75 @@ fn ambiguous_result_return_offers_ok_and_err_quick_fixes() {
         .collect();
     assert!(titles.contains(&"Return this value as `Ok(...)`"));
     assert!(titles.contains(&"Return this value as `Err(...)`"));
+}
+
+#[test]
+fn result_return_constructor_quick_fix_wraps_the_precise_payload_range() {
+    let source = "function choose(): Result<string, boolean> { return \"value\"; }\n";
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let value_start = source.find("\"value\"").unwrap();
+    let diagnostic = Diagnostic::new_simple(
+        byte_range_to_lsp(source, value_start..value_start + "\"value\"".len()),
+        "Result return requires Ok".to_string(),
+    );
+    let mut actions = Vec::new();
+    crate::server::push_result_constructor_code_action(
+        &mut actions,
+        &uri,
+        source,
+        &diagnostic,
+        "Ok",
+    );
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action");
+    };
+    let edits = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("expected edits");
+    assert_eq!(edits[0].new_text, "Ok(");
+    assert_eq!(
+        edits[0].range,
+        byte_range_to_lsp(source, value_start..value_start)
+    );
+    assert_eq!(edits[1].new_text, ")");
+    assert_eq!(
+        edits[1].range,
+        byte_range_to_lsp(
+            source,
+            value_start + "\"value\"".len()..value_start + "\"value\"".len()
+        )
+    );
+}
+
+#[test]
+fn void_result_return_quick_fix_replaces_the_bare_return() {
+    let source = "function done(): Result<void, string> { return; }\n";
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let return_start = source.find("return;").unwrap();
+    let diagnostic = Diagnostic::new_simple(
+        byte_range_to_lsp(source, return_start..return_start + "return;".len()),
+        "Result return requires Ok".to_string(),
+    );
+    let mut actions = Vec::new();
+    crate::server::push_result_void_ok_code_action(&mut actions, &uri, &diagnostic);
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action");
+    };
+    let edit = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .and_then(|edits| edits.first())
+        .expect("expected edit");
+    assert_eq!(
+        edit.range,
+        byte_range_to_lsp(source, return_start..return_start + "return;".len())
+    );
+    assert_eq!(edit.new_text, "return Ok();");
 }
 
 #[test]

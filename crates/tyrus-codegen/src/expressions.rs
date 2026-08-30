@@ -9148,6 +9148,19 @@ impl<'ctx> Codegen<'ctx> {
         if let Type::Result { success, error } = transparent_codegen_type(expected) {
             let variants = vec![success.as_ref().clone(), error.as_ref().clone()];
             if let ExprKind::FnCall { callee, args, .. } = expr.kind() {
+                if callee == "Ok" && args.is_empty() && matches!(success.as_ref(), Type::Void) {
+                    let union_ty = self.union_llvm_type(&variants);
+                    let value = union_ty.const_zero();
+                    return self
+                        .builder
+                        .build_insert_value(
+                            value,
+                            self.context.i8_type().const_zero(),
+                            0,
+                            "result.explicit.void",
+                        )
+                        .map_err(|error| error.to_string());
+                }
                 if matches!(callee.as_str(), "Ok" | "Err") && args.len() == 1 {
                     let variant = if callee == "Ok" { 0 } else { 1 };
                     let payload_ty = &variants[variant];
