@@ -1848,7 +1848,7 @@ impl<'ctx> Codegen<'ctx> {
 
                     self.builder.position_at_end(current_cont);
 
-                    if let MatchPattern::Array(elements) = &arm.pattern {
+                    if let MatchPattern::Array { elements, .. } = &arm.pattern {
                         let array_type = self
                             .expr_type_hint(expr)
                             .map(|ty| self.resolve_type(&ty))
@@ -4281,7 +4281,7 @@ impl<'ctx> Codegen<'ctx> {
                     Ok(matches_variant)
                 }
             }
-            MatchPattern::Array(_) => {
+            MatchPattern::Array { .. } => {
                 Err("error: match array pattern not yet supported in codegen".to_string())
             }
             MatchPattern::Tuple(_) => {

@@ -15229,7 +15229,7 @@ impl TypeChecker {
                     }
                 }
             }
-            MatchPattern::Array(elements) => {
+            MatchPattern::Array { elements, .. } => {
                 let ValueType::Known(subject) = &resolved_ty else {
                     return;
                 };
@@ -15270,18 +15270,18 @@ impl TypeChecker {
 
     fn check_match_pattern_support(&mut self, pattern: &MatchPattern, subject_ty: &ValueType) {
         match pattern {
-            MatchPattern::Array(elements) => {
+            MatchPattern::Array { elements, span } => {
                 let ValueType::Known(subject) = subject_ty else {
                     return;
                 };
                 let Type::Array(element_ty) = transparent_type(subject) else {
-                    self.error(
+                    self.error_at(
                         "E0529",
                         format!(
                             "array match patterns require an array subject, found `{}`",
                             subject_ty.display()
                         ),
-                        None,
+                        *span,
                     );
                     return;
                 };
@@ -15291,11 +15291,11 @@ impl TypeChecker {
                             element.pattern,
                             MatchPattern::Binding(_) | MatchPattern::Wildcard
                         ) {
-                            self.error(
+                            self.error_at(
                                 "array-rest-pattern-invalid",
                                 "an array rest pattern must bind an identifier or use `_`"
                                     .to_string(),
-                                None,
+                                element.span,
                             );
                         }
                         continue;
@@ -15315,10 +15315,10 @@ impl TypeChecker {
                                 );
                             }
                         }
-                        _ => self.error(
+                        _ => self.error_at(
                             "E0658",
                             "nested array match patterns are not supported yet".to_string(),
-                            None,
+                            element.span,
                         ),
                     }
                 }
@@ -20421,7 +20421,9 @@ fn match_pattern_variant_indices(pattern: &MatchPattern, variants: &[Type]) -> V
             }
             indices
         }
-        MatchPattern::Array(_) | MatchPattern::Tuple(_) | MatchPattern::Range { .. } => Vec::new(),
+        MatchPattern::Array { .. } | MatchPattern::Tuple(_) | MatchPattern::Range { .. } => {
+            Vec::new()
+        }
         MatchPattern::EnumVariant {
             enum_name, variant, ..
         } => {
@@ -20528,7 +20530,7 @@ fn match_pattern_subject(pattern: &MatchPattern) -> Option<String> {
             ..
         }) => Some("None".to_string()),
         MatchPattern::Wildcard => Some("_".to_string()),
-        MatchPattern::Array(_) | MatchPattern::Or(_) | MatchPattern::Tuple(_) => None,
+        MatchPattern::Array { .. } | MatchPattern::Or(_) | MatchPattern::Tuple(_) => None,
         MatchPattern::EnumVariant { variant, .. } => Some(variant.clone()),
         MatchPattern::Lit(_) => None,
         MatchPattern::Range {

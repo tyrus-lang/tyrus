@@ -2126,7 +2126,7 @@ impl Printer {
                 }
                 self.push(" })");
             }
-            MatchPattern::Array(elements) => {
+            MatchPattern::Array { elements, .. } => {
                 self.push("[");
                 let mut first = true;
                 for elem in elements {

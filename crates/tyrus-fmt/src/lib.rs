@@ -676,7 +676,7 @@ fn collect_match_pattern_names(pattern: &MatchPattern, used: &mut BTreeSet<Strin
                 }
             }
         }
-        MatchPattern::Array(elements) => {
+        MatchPattern::Array { elements, .. } => {
             for element in elements {
                 collect_match_pattern_names(&element.pattern, used);
             }

@@ -1417,7 +1417,10 @@ pub enum MatchPattern {
     /// Object destructure: { key, key2 } or { key: "literal", key2 }
     Object(Vec<ObjectMatchField>),
     /// Array destructure: [a, b, ...rest]
-    Array(Vec<MatchArrayElement>),
+    Array {
+        elements: Vec<MatchArrayElement>,
+        span: Span,
+    },
     /// OR pattern: pattern1 | pattern2
     Or(Vec<MatchPattern>),
     /// Range: `a..b` (exclusive), `a..=b` (inclusive), `..b`, `a..` — either

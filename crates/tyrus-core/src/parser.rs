@@ -4856,6 +4856,7 @@ impl Parser {
                 Ok(MatchPattern::Object(fields))
             }
             Some(Token::LBracket) => {
+                let array_start = self.start_span();
                 self.advance();
                 let mut elements = vec![];
                 while !matches!(self.peek(), Some(Token::RBracket) | None) {
@@ -4916,7 +4917,10 @@ impl Parser {
                         ));
                     }
                 }
-                Ok(MatchPattern::Array(elements))
+                Ok(MatchPattern::Array {
+                    elements,
+                    span: self.finish_span(array_start),
+                })
             }
             // `..b` / `..=b` — open-start range. `parse_expr` cannot parse this
             // (it has no left operand to hang the range off of), so it is

@@ -671,7 +671,7 @@ fn pattern_bindings(pattern: &MatchPattern, bound: &mut HashSet<String>) {
                 bound.insert(field.binding.clone().unwrap_or_else(|| field.key.clone()));
             }
         }
-        MatchPattern::Array(elements) => {
+        MatchPattern::Array { elements, .. } => {
             for element in elements {
                 pattern_bindings(&element.pattern, bound);
             }

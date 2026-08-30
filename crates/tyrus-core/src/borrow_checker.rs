@@ -256,7 +256,7 @@ impl BorrowChecker {
                     self.declare_match_bindings(element);
                 }
             }
-            MatchPattern::Array(elements) => {
+            MatchPattern::Array { elements, .. } => {
                 for element in elements {
                     self.declare_match_bindings(&element.pattern);
                 }

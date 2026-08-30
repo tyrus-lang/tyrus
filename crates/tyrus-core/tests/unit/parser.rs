@@ -2144,7 +2144,7 @@ fn parses_array_match_pattern_with_a_final_rest_binding() {
         "const main = (values: i32[]): void => { match (values) { [first, ...rest] => { console.log(first); } _ => { return; } } };",
     );
     let patterns = match_arm_patterns(&program);
-    let MatchPattern::Array(elements) = &patterns[0] else {
+    let MatchPattern::Array { elements, .. } = &patterns[0] else {
         panic!("expected an array pattern");
     };
     assert_eq!(elements.len(), 2);
@@ -2159,12 +2159,12 @@ fn parses_empty_fixed_and_nested_array_match_patterns() {
         "const main = (values: i32[][]): void => { match (values) { [] => { return; } [first, second] => { return; } [[nested]] => { return; } _ => { return; } } };",
     );
     let patterns = match_arm_patterns(&program);
-    assert!(matches!(&patterns[0], MatchPattern::Array(elements) if elements.is_empty()));
+    assert!(matches!(&patterns[0], MatchPattern::Array { elements, .. } if elements.is_empty()));
     assert!(
-        matches!(&patterns[1], MatchPattern::Array(elements) if elements.len() == 2 && elements.iter().all(|element| !element.is_rest()))
+        matches!(&patterns[1], MatchPattern::Array { elements, .. } if elements.len() == 2 && elements.iter().all(|element| !element.is_rest()))
     );
     assert!(
-        matches!(&patterns[2], MatchPattern::Array(elements) if matches!(elements.first().map(|element| &element.pattern), Some(MatchPattern::Array(nested)) if nested.len() == 1))
+        matches!(&patterns[2], MatchPattern::Array { elements, .. } if matches!(elements.first().map(|element| &element.pattern), Some(MatchPattern::Array { elements: nested, .. }) if nested.len() == 1))
     );
 }
 

@@ -2915,6 +2915,23 @@ fn rejects_array_match_patterns_for_non_array_subjects() {
 }
 
 #[test]
+fn array_match_subject_diagnostic_anchors_the_entire_pattern() {
+    let source = "const value: i32 = 1; match (value) { [] => { return; } }";
+    let diagnostics = spanned_diagnostics(source);
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0529")
+        .expect("expected array match subject diagnostic");
+    assert_eq!(
+        &source[diagnostic
+            .span
+            .expect("missing array pattern span")
+            .to_range()],
+        "[]"
+    );
+}
+
+#[test]
 fn rejects_incompatible_array_match_literal() {
     let source = r#"
         const values: i32[] = [1, 2];

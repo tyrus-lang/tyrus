@@ -1998,7 +1998,7 @@ fn collect_pattern_names(pattern: &MatchPattern, names: &mut BTreeSet<String>) {
         MatchPattern::Object(fields) => {
             names.extend(fields.iter().filter_map(|field| field.binding.clone()))
         }
-        MatchPattern::Array(elements) => {
+        MatchPattern::Array { elements, .. } => {
             for element in elements {
                 collect_pattern_names(&element.pattern, names);
             }
@@ -2035,7 +2035,7 @@ fn scan_pattern(pattern: &MatchPattern, scanner: &mut EntityScanner<'_>) {
                 }
             }
         }
-        MatchPattern::Array(elements) => {
+        MatchPattern::Array { elements, .. } => {
             for element in elements {
                 scan_pattern(&element.pattern, scanner);
             }
