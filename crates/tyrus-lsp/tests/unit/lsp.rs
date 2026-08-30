@@ -2639,6 +2639,14 @@ fn completes_keywords_literals_and_types() {
         forin.insert_text.as_deref(),
         Some("for (const ${1:key} in ${2:object}) {\n    $0\n}")
     );
+    let match_item = keywords.iter().find(|item| item.label == "match").unwrap();
+    assert_eq!(match_item.kind, Some(CompletionItemKind::SNIPPET));
+    assert_eq!(
+        match_item.insert_text.as_deref(),
+        Some(
+            "match (${1:value}) {\n    ${2:case} => {\n        ${3}\n    }\n    _ => {\n        $0\n    }\n}"
+        )
+    );
     let asyncfn = keywords
         .iter()
         .find(|item| item.label == "asyncfn")

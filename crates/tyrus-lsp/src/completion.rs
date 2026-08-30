@@ -1256,7 +1256,7 @@ pub(super) fn keyword_completion_items() -> Vec<CompletionItem> {
         snippet_completion_item(
             "match",
             "pattern match statement",
-            "match (${1:value}) {\n    when ${2:pattern} => {\n        $0\n    }\n}",
+            "match (${1:value}) {\n    ${2:case} => {\n        ${3}\n    }\n    _ => {\n        $0\n    }\n}",
         ),
         snippet_completion_item(
             "try",
