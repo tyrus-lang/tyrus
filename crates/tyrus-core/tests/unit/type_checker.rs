@@ -2890,16 +2890,39 @@ fn rejects_unknown_object_update_property() {
 }
 
 #[test]
-fn rejects_match_array_patterns_before_codegen() {
+fn accepts_typed_array_match_bindings_before_codegen() {
     let source = r#"
         const values: i32[] = [1, 2];
         match (values) {
-            ([first]) => {
-                console.log(first);
+            ([first, ...rest]) => {
+                const second: i32 = rest[0];
+                console.log(first + second);
             }
         }
     "#;
-    assert_error(source, "E0658");
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_array_match_patterns_for_non_array_subjects() {
+    let source = r#"
+        const value: i32 = 1;
+        match (value) {
+            [item] => { console.log(item); }
+        }
+    "#;
+    assert_error(source, "E0529");
+}
+
+#[test]
+fn rejects_incompatible_array_match_literal() {
+    let source = r#"
+        const values: i32[] = [1, 2];
+        match (values) {
+            ["one"] => { return; }
+        }
+    "#;
+    assert_error(source, "E0308");
 }
 
 #[test]

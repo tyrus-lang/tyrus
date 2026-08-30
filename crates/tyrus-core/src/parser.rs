@@ -4852,6 +4852,32 @@ impl Parser {
                     }
                 }
                 self.expect(&Token::RBracket)?;
+                let rest_positions = elements
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, element)| element.rest.then_some(index))
+                    .collect::<Vec<_>>();
+                if rest_positions.len() > 1 {
+                    return Err(
+                        "an array match pattern may contain at most one rest pattern".to_string(),
+                    );
+                }
+                if let Some(rest_index) = rest_positions.first() {
+                    if *rest_index + 1 != elements.len() {
+                        return Err(
+                            "the rest pattern in an array match pattern must be the last element"
+                                .to_string(),
+                        );
+                    }
+                    if !matches!(
+                        &elements[*rest_index].pattern,
+                        MatchPattern::Binding(_) | MatchPattern::Wildcard
+                    ) {
+                        return Err(
+                            "an array rest pattern must bind an identifier or use `_`".to_string()
+                        );
+                    }
+                }
                 Ok(MatchPattern::Array(elements))
             }
             // `..b` / `..=b` — open-start range. `parse_expr` cannot parse this

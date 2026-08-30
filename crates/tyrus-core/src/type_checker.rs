@@ -15229,6 +15229,23 @@ impl TypeChecker {
                     }
                 }
             }
+            MatchPattern::Array(elements) => {
+                let ValueType::Known(subject) = &resolved_ty else {
+                    return;
+                };
+                let Type::Array(element) = transparent_type(subject) else {
+                    return;
+                };
+                let element_ty = element.as_ref().clone();
+                for element in elements {
+                    let binding_ty = if element.rest {
+                        ValueType::Known(Type::Array(Box::new(element_ty.clone())))
+                    } else {
+                        ValueType::Known(element_ty.clone())
+                    };
+                    self.declare_match_bindings(&element.pattern, &binding_ty, arm_index);
+                }
+            }
             _ => {}
         }
     }
@@ -15253,11 +15270,59 @@ impl TypeChecker {
 
     fn check_match_pattern_support(&mut self, pattern: &MatchPattern, subject_ty: &ValueType) {
         match pattern {
-            MatchPattern::Array(_) => self.error(
-                "E0658",
-                "match array patterns are not supported yet".to_string(),
-                None,
-            ),
+            MatchPattern::Array(elements) => {
+                let ValueType::Known(subject) = subject_ty else {
+                    return;
+                };
+                let Type::Array(element_ty) = transparent_type(subject) else {
+                    self.error(
+                        "E0529",
+                        format!(
+                            "array match patterns require an array subject, found `{}`",
+                            subject_ty.display()
+                        ),
+                        None,
+                    );
+                    return;
+                };
+                for element in elements {
+                    if element.rest {
+                        if !matches!(
+                            element.pattern,
+                            MatchPattern::Binding(_) | MatchPattern::Wildcard
+                        ) {
+                            self.error(
+                                "array-rest-pattern-invalid",
+                                "an array rest pattern must bind an identifier or use `_`"
+                                    .to_string(),
+                                None,
+                            );
+                        }
+                        continue;
+                    }
+                    match &element.pattern {
+                        MatchPattern::Binding(_) | MatchPattern::Wildcard => {}
+                        MatchPattern::Lit(literal) => {
+                            let actual = self.check_expr(literal);
+                            if !self.is_assignable(element_ty, &actual) {
+                                self.error_at(
+                                    "E0308",
+                                    format!(
+                                        "array pattern element must be `{element_ty}`, found `{}`",
+                                        actual.display()
+                                    ),
+                                    literal.span,
+                                );
+                            }
+                        }
+                        _ => self.error(
+                            "E0658",
+                            "nested array match patterns are not supported yet".to_string(),
+                            None,
+                        ),
+                    }
+                }
+            }
             MatchPattern::Or(_) => self.error(
                 "E0658",
                 "match OR patterns are not supported yet".to_string(),

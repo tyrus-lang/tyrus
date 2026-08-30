@@ -2138,6 +2138,45 @@ fn rejects_compact_match_arm_without_semicolon() {
     assert!(error.message.contains("Expected Semicolon"), "{error:?}");
 }
 
+#[test]
+fn parses_array_match_pattern_with_a_final_rest_binding() {
+    let program = parse(
+        "const main = (values: i32[]): void => { match (values) { [first, ...rest] => { console.log(first); } _ => { return; } } };",
+    );
+    let patterns = match_arm_patterns(&program);
+    let MatchPattern::Array(elements) = &patterns[0] else {
+        panic!("expected an array pattern");
+    };
+    assert_eq!(elements.len(), 2);
+    assert!(matches!(elements[0].pattern, MatchPattern::Binding(ref name) if name == "first"));
+    assert!(elements[1].rest);
+    assert!(matches!(elements[1].pattern, MatchPattern::Binding(ref name) if name == "rest"));
+}
+
+#[test]
+fn rejects_array_match_rest_that_is_not_last() {
+    let tokens = crate::lexer::lex("match (values) { [...rest, last] => { return; } }").unwrap();
+    let error = Parser::new(tokens).parse_program().unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("rest pattern in an array match pattern must be the last element"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn rejects_array_match_rest_without_a_binding_or_wildcard() {
+    let tokens = crate::lexer::lex("match (values) { [...1] => { return; } }").unwrap();
+    let error = Parser::new(tokens).parse_program().unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("array rest pattern must bind an identifier or use `_`"),
+        "{error:?}"
+    );
+}
+
 fn match_arm_patterns(program: &Program) -> Vec<MatchPattern> {
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
