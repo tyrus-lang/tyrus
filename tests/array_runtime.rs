@@ -173,6 +173,57 @@ fn push_of_a_named_binding_clones_instead_of_aliasing_it() {
     assert_eq!(stdout, "item-1\nitem-1\n");
 }
 
+/// Array match arms must distinguish exact lengths from a final rest binding,
+/// evaluate guards only after their bindings exist, and retain independently
+/// owned rest elements after the source array leaves the arm's scope.
+#[test]
+fn array_match_patterns_run_with_guards_and_owned_rest_bindings() {
+    let stdout = run_program(
+        "array-match-patterns",
+        r#"function describe(values: i32[]): void {
+    match (values) {
+        [] => { console.log("empty"); }
+        [only] => { console.log("one", only); }
+        [first, second] => { console.log("pair", first + second); }
+        [first, ...rest] if (first > 0 && rest.length === 2) => {
+            console.log("many", first, rest[0], rest[1]);
+        }
+        _ => { console.log("other"); }
+    }
+}
+
+function main(): void {
+    describe([]);
+    describe([7]);
+    describe([2, 3]);
+    describe([4, 5, 6]);
+    describe([-1, 5, 6]);
+
+    const words: string[] = ["go", "north", "fast"];
+    match (words) {
+        ["go", direction, ...rest] if (rest.length === 1) => {
+            console.log(direction);
+            console.log(rest[0]);
+        }
+        _ => { console.log("wrong direction"); }
+    }
+
+    const nested: i32[][] = [[1], [2], [3]];
+    match (nested) {
+        [head, ...tail] => {
+            console.log(head[0], tail[0][0], tail[1][0]);
+        }
+        _ => { console.log("missing nested values"); }
+    }
+}
+"#,
+    );
+    assert_eq!(
+        stdout,
+        "empty\none 7\npair 5\nmany 4 5 6\nother\nnorth\nfast\n1 2 3\n"
+    );
+}
+
 /// `windows` used to reserve capacity on a freshly `alloca`ed window before
 /// filling it, so `tyrus_array_reserve` read whatever the stack happened to
 /// hold and called `realloc` on a garbage pointer. The IR verified and the
