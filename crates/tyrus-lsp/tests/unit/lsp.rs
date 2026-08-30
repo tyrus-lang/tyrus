@@ -368,6 +368,24 @@ fn undeclared_initializer_identifier_publishes_its_own_lsp_range() {
 }
 
 #[test]
+fn array_match_subject_diagnostic_publishes_the_pattern_range_to_lsp() {
+    let source = "const value: i32 = 1;\nmatch (value) {\n    [] => { return; }\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0529")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let pattern = source.find("[]").expect("array pattern is present");
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, pattern..pattern + "[]".len())
+    );
+}
+
+#[test]
 fn hover_markdown_includes_documentation() {
     let doc = DocComment {
         range: 0..1,
