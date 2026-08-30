@@ -2421,6 +2421,17 @@ mod tests {
     }
 
     #[test]
+    fn accepts_array_match_bindings_as_comptime_locals() {
+        let source = "comptime function first(values: i32[]): i32 { match (values) { [head, ...tail] => { return head + tail[0]; } _ => { return 0; } } } const answer = comptime(first([1, 2]));";
+        let facts = facts(source);
+        assert!(facts.diagnostics.is_empty(), "{:#?}", facts.diagnostics);
+        assert!(facts
+            .entities
+            .iter()
+            .any(|entity| entity.name == "first" && entity.eligible));
+    }
+
+    #[test]
     fn detects_constant_initialization_cycles_used_by_comptime() {
         let source = "const first: i32 = second; const second: i32 = first; const value: i32 = comptime(first);";
         let facts = facts(source);

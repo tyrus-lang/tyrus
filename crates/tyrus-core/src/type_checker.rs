@@ -15292,7 +15292,7 @@ impl TypeChecker {
                             MatchPattern::Binding(_) | MatchPattern::Wildcard
                         ) {
                             self.error_at(
-                                "array-rest-pattern-invalid",
+                                "E0793",
                                 "an array rest pattern must bind an identifier or use `_`"
                                     .to_string(),
                                 element.span,

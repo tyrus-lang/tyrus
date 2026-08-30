@@ -800,6 +800,14 @@ fn result_match_moves_non_copy_subject() {
 }
 
 #[test]
+fn array_match_bindings_are_scoped_to_their_arm() {
+    let errors = errors_for(
+        "function main(values: string[]): void { match (values) { [first, ...rest] => { console.log(first); console.log(rest); } _ => { return; } } }",
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
 fn returning_non_copy_result_moves_parameter() {
     let errors = errors_for(
         "function identity(result: Result<string, string>): Result<string, string> { return result; console.log(result); } function main(): void { const result: Result<string, string> = identity(\"value\"); console.log(result); }",

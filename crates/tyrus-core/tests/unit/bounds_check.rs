@@ -671,3 +671,27 @@ function total(values: i32[], rows: i32[]): i32 {
         0
     );
 }
+
+/// Array-pattern bindings are just as local as ordinary match bindings. The
+/// rest binding below must not inherit the known length of the outer constant.
+#[test]
+fn an_array_match_rest_binding_shadows_an_outer_table() {
+    assert_eq!(
+        count(
+            r#"
+function pick(rows: i32[]): i32 {
+    const rest: i32[] = [1, 2, 3];
+    match (rows) {
+        [first, ...rest] => {
+            return rest[2];
+        }
+        _ => {
+            return first;
+        }
+    }
+}
+"#,
+        ),
+        0
+    );
+}

@@ -3410,6 +3410,18 @@ mod tests {
     }
 
     #[test]
+    fn formats_array_match_patterns_with_rest_bindings() {
+        let result = crate::format_source(
+            "const main=(values:i32[]):void=>{match(values){[first,...rest]=>{console.log(first);console.log(rest);}_=>{return;}}};",
+            &Config::default(),
+        );
+        assert!(result.contains("[first, ...rest] =>"), "{result}");
+        assert_eq!(result, crate::format_source(&result, &Config::default()));
+        let mut parser = tyrus_core::parser::Parser::from_source(&result).unwrap();
+        assert!(parser.parse_program().is_ok());
+    }
+
+    #[test]
     fn collapse_blank_lines() {
         let mut config = Config::default();
         config.blank_lines = crate::config::BlankLines::Collapse;
