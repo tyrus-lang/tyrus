@@ -1598,9 +1598,11 @@ impl ConstantExpression<'_> {
                     || self.enum_names.contains(name)
             }
             ExprKind::FnCall { callee, args, .. } => {
-                self.entity_indices
-                    .get(callee)
-                    .is_some_and(|index| self.entity_eligible[*index])
+                (callee == "isNaN"
+                    || self
+                        .entity_indices
+                        .get(callee)
+                        .is_some_and(|index| self.entity_eligible[*index]))
                     && args.iter().all(|arg| self.check(arg))
             }
             ExprKind::ObjectLit(fields) => fields.iter().all(|(_, value)| self.check(value)),
@@ -1695,11 +1697,12 @@ impl ExpressionValidator<'_, '_> {
                 }
             }
             ExprKind::FnCall { callee, args, .. } => {
-                let eligible = self
-                    .analyzer
-                    .entity_indices
-                    .get(callee)
-                    .is_some_and(|index| self.entity_eligible[*index]);
+                let eligible = callee == "isNaN"
+                    || self
+                        .analyzer
+                        .entity_indices
+                        .get(callee)
+                        .is_some_and(|index| self.entity_eligible[*index]);
                 if !eligible {
                     self.push(
                         INVALID_TARGET,

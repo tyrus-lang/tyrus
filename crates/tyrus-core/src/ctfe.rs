@@ -179,6 +179,18 @@ fn decimal_literal_text(value: Decimal) -> String {
     }
 }
 
+fn float_literal_text(value: f64) -> String {
+    if value.is_nan() {
+        "NaN".to_string()
+    } else if value == f64::INFINITY {
+        "Infinity".to_string()
+    } else if value == f64::NEG_INFINITY {
+        "-Infinity".to_string()
+    } else {
+        value.to_string()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComptimeEvaluation {
     pub expression_span: Span,
@@ -1109,17 +1121,9 @@ impl<'a> Evaluator<'a> {
                 _ => return Err(self.unsupported_operator(op, span)),
             }
         };
-        if !value.is_finite() {
-            return Err(self.error(
-                UNSUPPORTED_VALUE,
-                "floating-point comptime result is not finite",
-                span,
-                "keep the operation within the finite range of its floating-point type",
-            ));
-        }
         Ok(ConstValue::Float {
             value,
-            text: value.to_string(),
+            text: float_literal_text(value),
             ty,
         })
     }
@@ -1249,6 +1253,26 @@ impl<'a> Evaluator<'a> {
         args: &[Expr],
         span: Span,
     ) -> Result<ConstValue, EvalError> {
+        if callee == "isNaN" {
+            let value = args.first().ok_or_else(|| {
+                self.error(
+                    UNSUPPORTED_VALUE,
+                    "`isNaN` requires a floating-point argument".to_string(),
+                    span,
+                    "pass a floating-point value to `isNaN`",
+                )
+            })?;
+            let value = self.eval_expr(value)?;
+            return match value {
+                ConstValue::Float { value, .. } => Ok(ConstValue::Bool(value.is_nan())),
+                value => Err(self.error(
+                    UNSUPPORTED_VALUE,
+                    format!("`isNaN` requires a floating-point argument, found `{value:?}`"),
+                    span,
+                    "pass a floating-point value to `isNaN`",
+                )),
+            };
+        }
         if !self.eligible.contains(callee) {
             return Err(self.error(
                 INVALID_TARGET,
@@ -3352,6 +3376,16 @@ mod tests {
             let result = evaluated(&source);
             assert_eq!(result.evaluations[0].value, expected, "{expression}");
         }
+    }
+
+    #[test]
+    fn evaluates_special_floating_point_values_and_is_nan() {
+        let result = evaluated("const invalid: boolean = comptime(isNaN(NaN)); const positive: f64 = comptime(Infinity * 2.0);");
+        assert!(result.diagnostics.is_empty(), "{:#?}", result.diagnostics);
+        assert_eq!(result.evaluations[0].value, ConstValue::Bool(true));
+        assert!(
+            matches!(result.evaluations[1].value, ConstValue::Float { value, ref text, ty: Type::F64 } if value == f64::INFINITY && text == "Infinity")
+        );
     }
 
     #[test]

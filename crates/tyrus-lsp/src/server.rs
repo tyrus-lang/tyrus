@@ -2054,16 +2054,25 @@ pub(super) fn global_builtin_hover_at(
     let token = tokens.iter().find(|token| {
         token.range.start <= offset
             && offset <= token.range.end
-            && matches!(&token.token, tyrus_core::lexer::Token::Ident(name) if name == "parseDecimal")
+            && matches!(&token.token, tyrus_core::lexer::Token::Ident(name) if matches!(name.as_str(), "parseDecimal" | "isNaN"))
     })?;
+    let tyrus_core::lexer::Token::Ident(name) = &token.token else {
+        return None;
+    };
+    let (detail, example) = match name.as_str() {
+        "parseDecimal" => (
+            "(text: string) => decimal?",
+            "const value: decimal? = parseDecimal(\"19.3\");",
+        ),
+        "isNaN" => (
+            "(value: f32 | f64 | f128) => boolean",
+            "const invalid = isNaN(NaN);",
+        ),
+        _ => return None,
+    };
     Some((
         token.range.clone(),
-        hover_markdown(
-            "parseDecimal",
-            "(text: string) => decimal?",
-            Some("const value: decimal? = parseDecimal(\"19.3\");"),
-            None,
-        ),
+        hover_markdown(name, detail, Some(example), None),
     ))
 }
 

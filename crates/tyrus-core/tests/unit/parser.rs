@@ -29,6 +29,33 @@ fn omitted_annotation_parses_as_infer() {
 }
 
 #[test]
+fn parses_special_floating_point_literals_and_unary_negative_infinity() {
+    let program =
+        parse("const positive = Infinity; const negative = -Infinity; const invalid = NaN;");
+    let values = program
+        .items
+        .iter()
+        .map(|item| match item {
+            Item::Stmt(Stmt {
+                kind:
+                    StmtKind::VarDecl {
+                        value: Some(value), ..
+                    },
+                ..
+            }) => value,
+            _ => panic!("expected variable declaration"),
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(values[0].kind(), ExprKind::FloatLit(value) if value.value() == f64::INFINITY)
+    );
+    assert!(
+        matches!(values[1].kind(), ExprKind::Neg(value) if matches!(value.kind(), ExprKind::FloatLit(inner) if inner.value() == f64::INFINITY))
+    );
+    assert!(matches!(values[2].kind(), ExprKind::FloatLit(value) if value.value().is_nan()));
+}
+
+#[test]
 fn parses_defer_expression_and_block_forms() {
     let program = parse("defer cleanup(); defer { first(); second(); }");
     let Item::Stmt(Stmt {

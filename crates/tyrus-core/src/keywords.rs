@@ -36,6 +36,8 @@ pub enum ReservedKind {
 /// use the correct wording. Kept in alphabetical order; the `active_keywords_lex_to_tokens`
 /// test guards against drift from the lexer.
 pub const ACTIVE_KEYWORDS: &[&str] = &[
+    "Infinity",
+    "NaN",
     "None",
     "and",
     "as",
@@ -117,7 +119,7 @@ pub const PRIMITIVE_TYPES: &[&str] = &[
 
 /// The active keywords that are value literals rather than control keywords or
 /// types (`true`, `false`, `null`), so editors can color them as constants.
-pub const LITERAL_KEYWORDS: &[&str] = &["None", "false", "null", "true"];
+pub const LITERAL_KEYWORDS: &[&str] = &["Infinity", "NaN", "None", "false", "null", "true"];
 
 /// Words reserved for future language features. They currently lex as plain
 /// identifiers, so they must be rejected explicitly in declaration positions.
@@ -186,6 +188,7 @@ pub const AMBIENT_BUILTINS: &[&str] = &[
     "assertEqual",
     "assertThrows",
     "console",
+    "isNaN",
     "panic",
     "print",
     "printCR",

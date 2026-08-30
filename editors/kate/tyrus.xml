@@ -3,6 +3,8 @@
 <language name="Tyrus" version="1.0" kateversion="5.79" section="Sources" extensions="*.tyr" case-insensitive="false" highlightSpaces="\S" highlightTrailingSpaces="true" highlightAnchorDelimiter="">
 
   <keywords>
+    <item> Infinity </item>
+    <item> NaN </item>
     <item> None </item>
     <item> abstract </item>
     <item> and </item>

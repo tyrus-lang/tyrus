@@ -54,6 +54,22 @@ Use signed integers (`i*`) when values can be negative. Use unsigned integers (`
 
 <!-- @include: ../.fragments/language/types/algebraic-float-methods.md -->
 
+## Special floating-point values
+
+`Infinity` and `NaN` are reserved floating-point literals available without an import. `-Infinity` is unary `-` applied to `Infinity`. They infer `f64` and may be contextually typed as `f32`, `f64`, or `f128`. Floating-point arithmetic follows IEEE 754, including non-finite results; integer division by zero remains a runtime error.
+
+```tyrus
+const positive: f64 = Infinity;
+const negative: f32 = -Infinity;
+const invalid: f128 = NaN;
+
+console.log(isNaN(invalid)); // true
+console.log(NaN === NaN);    // false
+console.log(NaN !== NaN);    // true
+```
+
+`isNaN(value)` accepts one floating-point value and returns `boolean`. Equality cannot identify `NaN`: every equality comparison with it is false, while every inequality comparison with it is true.
+
 ::: warning Numeric width is part of the type
 Passing an `i64` where an `i32` is expected requires an explicit narrowing conversion. The compiler rejects implicit narrowing because it can lose data.
 :::

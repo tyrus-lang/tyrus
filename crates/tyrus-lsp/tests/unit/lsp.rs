@@ -411,6 +411,33 @@ fn parse_decimal_builtin_has_completion_hover_and_signature_metadata() {
 }
 
 #[test]
+fn is_nan_builtin_has_completion_hover_and_signature_metadata() {
+    use crate::backend::global_builtin_call_signature;
+    use crate::completion::global_builtin_completion_items;
+    use crate::server::global_builtin_hover_at;
+
+    let completion = global_builtin_completion_items()
+        .into_iter()
+        .find(|item| item.label == "isNaN")
+        .unwrap();
+    assert_eq!(
+        completion.detail.as_deref(),
+        Some("(value: f32 | f64 | f128) => boolean")
+    );
+    assert_eq!(completion.insert_text.as_deref(), Some("isNaN(${1:value})"));
+    let signature = global_builtin_call_signature("isNaN").unwrap();
+    assert_eq!(signature.parameters, ["value"]);
+    assert_eq!(
+        signature.detail.as_deref(),
+        Some("(value: f32 | f64 | f128) => boolean")
+    );
+    let source = "const invalid = isNaN(NaN);";
+    let (range, markdown) = global_builtin_hover_at(source, 18).unwrap();
+    assert_eq!(&source[range], "isNaN");
+    assert!(markdown.contains("boolean"));
+}
+
+#[test]
 fn async_hover_markdown_shows_inferred_promise_return() {
     let source = "async function load(value: i32) { return value + 1; }\n";
     let analysis = analyze(source);

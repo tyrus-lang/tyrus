@@ -14,6 +14,17 @@ fn accepts_single_and_double_quoted_strings() {
 }
 
 #[test]
+fn tokenizes_special_floating_point_literals() {
+    let tokens = crate::lexer::lex("Infinity NaN").unwrap();
+    assert!(
+        matches!(tokens[0], Token::SpecialFloatLit(ref value) if value.value() == f64::INFINITY && value.text() == "Infinity")
+    );
+    assert!(
+        matches!(tokens[1], Token::SpecialFloatLit(ref value) if value.value().is_nan() && value.text() == "NaN")
+    );
+}
+
+#[test]
 fn tokenizes_regular_expression_literals() {
     let tokens = crate::lexer::lex(r"/^[a-z0-9-]+$/i").unwrap();
     assert_eq!(

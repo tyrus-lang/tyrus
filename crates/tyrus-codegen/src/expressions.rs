@@ -7933,6 +7933,9 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(result) = self.emit_conversion_builtin(callee, args)? {
                         return Ok(result);
                     }
+                    if let Some(result) = self.emit_float_predicate_builtin(callee, args)? {
+                        return Ok(result);
+                    }
                     if let Some(result) = self.emit_assert_builtin(callee, args)? {
                         return Ok(result);
                     }
@@ -10794,6 +10797,22 @@ impl<'ctx> Codegen<'ctx> {
             }
             _ => Ok(None),
         }
+    }
+
+    fn emit_float_predicate_builtin(
+        &mut self,
+        callee: &str,
+        args: &[Expr],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        if callee != "isNaN" {
+            return Ok(None);
+        }
+        let value = self.emit_expr(&args[0])?.into_float_value();
+        let result = self
+            .builder
+            .build_float_compare(inkwell::FloatPredicate::UNO, value, value, "is_nan")
+            .map_err(|error| error.to_string())?;
+        Ok(Some(result.into()))
     }
 
     pub(super) fn emit_template_literal(
@@ -13685,6 +13704,7 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         tyrus_core::algorithm::LEVENSHTEIN_TARGET => Some(Type::Usize),
                         "String" => Some(Type::Str),
+                        "isNaN" => Some(Type::Bool),
                         "parseInt" => Some(Type::Optional(Box::new(Type::I64))),
                         "parseDecimal" => Some(Type::Optional(Box::new(Type::Decimal))),
                         "parseFloat" | "Number" => Some(Type::Optional(Box::new(Type::F64))),

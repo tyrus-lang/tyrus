@@ -576,6 +576,7 @@ impl Parser {
                 | Token::IntLit(_)
                 | Token::IntOverflowLit(_)
                 | Token::FloatLit(_)
+                | Token::SpecialFloatLit(_)
                 | Token::FloatOverflowLit
                 | Token::True
                 | Token::False
@@ -1155,6 +1156,9 @@ impl Parser {
                 ExprKind::IntLit(*n).spanned(self.finish_span(__start)),
             ))),
             Some(Token::FloatLit(n)) => Ok(Type::Lit(Box::new(
+                ExprKind::FloatLit(n.clone()).spanned(self.finish_span(__start)),
+            ))),
+            Some(Token::SpecialFloatLit(n)) => Ok(Type::Lit(Box::new(
                 ExprKind::FloatLit(n.clone()).spanned(self.finish_span(__start)),
             ))),
             Some(Token::True) => Ok(Type::Lit(Box::new(
@@ -3508,6 +3512,13 @@ impl Parser {
                     unreachable!()
                 }
             }
+            Some(Token::SpecialFloatLit(_)) => {
+                if let Some(Token::SpecialFloatLit(f)) = self.advance().cloned() {
+                    Ok(ExprKind::FloatLit(f).spanned(self.finish_span(__start)))
+                } else {
+                    unreachable!()
+                }
+            }
             Some(Token::DecimalLit(_)) => {
                 if let Some(Token::DecimalLit(value)) = self.advance().cloned() {
                     Ok(ExprKind::DecimalLit(value).spanned(self.finish_span(__start)))
@@ -4606,6 +4617,9 @@ impl Parser {
             Some(Token::FloatLit(f)) => {
                 Ok(ExprKind::FloatLit(f.clone()).spanned(self.finish_span(__start)))
             }
+            Some(Token::SpecialFloatLit(f)) => {
+                Ok(ExprKind::FloatLit(f.clone()).spanned(self.finish_span(__start)))
+            }
             Some(Token::FloatOverflowLit) => Err("float literal does not fit in f64".to_string()),
             Some(Token::True) => Ok(ExprKind::BoolLit(true).spanned(self.finish_span(__start))),
             Some(Token::False) => Ok(ExprKind::BoolLit(false).spanned(self.finish_span(__start))),
@@ -4776,6 +4790,7 @@ impl Parser {
                             Some(Token::StringLit(_))
                             | Some(Token::IntLit(_))
                             | Some(Token::FloatLit(_))
+                            | Some(Token::SpecialFloatLit(_))
                             | Some(Token::True)
                             | Some(Token::False)
                             | Some(Token::Null)

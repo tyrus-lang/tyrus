@@ -546,6 +546,10 @@ pub enum Token {
     #[regex(r"[0-9]+[eE][+-]?[0-9]+", |lex| decode_float(lex.slice()))]
     FloatLit(FloatLiteral),
 
+    #[token("Infinity", |_| FloatLiteral::new(f64::INFINITY, "Infinity"))]
+    #[token("NaN", |_| FloatLiteral::new(f64::NAN, "NaN"))]
+    SpecialFloatLit(FloatLiteral),
+
     FloatOverflowLit,
 
     #[regex(r"0[xX][0-9a-fA-F_]+", |lex| decode_hex(lex.slice()))]
@@ -889,11 +893,13 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError>
                         continue;
                     }
                 }
-                if matches!(token, Token::IntLit(_) | Token::FloatLit(_))
-                    && source
-                        .get(range.end..)
-                        .and_then(|rest| rest.chars().next())
-                        .is_some_and(|character| character.is_ascii_alphabetic())
+                if matches!(
+                    token,
+                    Token::IntLit(_) | Token::FloatLit(_) | Token::SpecialFloatLit(_)
+                ) && source
+                    .get(range.end..)
+                    .and_then(|rest| rest.chars().next())
+                    .is_some_and(|character| character.is_ascii_alphabetic())
                 {
                     return Err(LexError {
                         range: range.start..range.end + 1,

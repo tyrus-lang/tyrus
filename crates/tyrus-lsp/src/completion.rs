@@ -1415,6 +1415,17 @@ pub(super) fn global_builtin_completion_items() -> Vec<CompletionItem> {
         insert_text_format: Some(InsertTextFormat::SNIPPET),
         sort_text: Some("0_function_parseDecimal".to_string()),
         ..CompletionItem::default()
+    }, CompletionItem {
+        label: "isNaN".to_string(),
+        kind: Some(CompletionItemKind::FUNCTION),
+        detail: Some("(value: f32 | f64 | f128) => boolean".to_string()),
+        documentation: Some(Documentation::String(
+            "Returns true when a floating-point value is NaN.".to_string(),
+        )),
+        insert_text: Some("isNaN(${1:value})".to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some("0_function_isNaN".to_string()),
+        ..CompletionItem::default()
     }]
 }
 
@@ -1852,6 +1863,7 @@ fn parse_validator_hover_arg(
     let expr = match token {
         Token::IntLit(value) => ExprKind::IntLit(*value),
         Token::FloatLit(value) => ExprKind::FloatLit(value.clone()),
+        Token::SpecialFloatLit(value) => ExprKind::FloatLit(value.clone()),
         Token::StringLit(value) => ExprKind::StrLit(value.clone()),
         Token::True => ExprKind::BoolLit(true),
         Token::False => ExprKind::BoolLit(false),

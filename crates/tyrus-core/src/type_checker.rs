@@ -6540,6 +6540,9 @@ impl TypeChecker {
             if let Some(result) = self.check_conversion_builtin(callee, args) {
                 return result;
             }
+            if let Some(result) = self.check_float_predicate_builtin(callee, args) {
+                return result;
+            }
             if let Some(result) = self.check_assert_builtin(callee, args) {
                 return result;
             }
@@ -11569,6 +11572,39 @@ impl TypeChecker {
             }
         }
         Some(ValueType::Known(ret))
+    }
+
+    /// Floating-point predicates available without an import.
+    fn check_float_predicate_builtin(&mut self, callee: &str, args: &[Expr]) -> Option<ValueType> {
+        if callee != "isNaN" {
+            return None;
+        }
+        if args.len() != 1 {
+            self.error(
+                "E0061",
+                format!(
+                    "`isNaN` expects 1 argument, but {} were provided",
+                    args.len()
+                ),
+                Some(callee),
+            );
+        }
+        for arg in args {
+            let actual = self.check_expr(arg);
+            let is_float = matches!(actual, ValueType::FloatLiteral)
+                || matches!(&actual, ValueType::Known(ty) if is_float_type(transparent_type(ty)));
+            if !is_float && !matches!(actual, ValueType::Error | ValueType::Unknown) {
+                self.error(
+                    "E0277",
+                    format!(
+                        "`isNaN` expects a floating-point value, found `{}`",
+                        actual.display()
+                    ),
+                    expression_subject(arg),
+                );
+            }
+        }
+        Some(ValueType::Known(Type::Bool))
     }
 
     /// Built-in test assertions: `assert(cond, message?)` and `assertEqual(a, b)`

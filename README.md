@@ -764,6 +764,22 @@ const largestDecimal: decimal = decimal.MAX;
 
 `f32` and `f64` also expose `algebraicAdd`, `algebraicSub`, `algebraicMul`, `algebraicDiv`, and `algebraicRem`. They explicitly permit LLVM to reassociate the selected operation; results may vary between builds and targets, including for `NaN`, infinities, and signed zero. Ordinary arithmetic operators remain strict.
 
+### Special floating-point values
+
+`Infinity` and `NaN` are reserved floating-point literals available without an import. `-Infinity` is the unary negation of `Infinity`. They infer `f64` and can be contextually typed as `f32`, `f64`, or `f128`. Floating-point arithmetic follows IEEE 754, including non-finite results; integer division by zero remains a runtime error.
+
+```tyrus
+const positive: f64 = Infinity;
+const negative: f32 = -Infinity;
+const invalid: f128 = NaN;
+
+console.log(isNaN(invalid)); // true
+console.log(NaN === NaN);    // false
+console.log(NaN !== NaN);    // true
+```
+
+`isNaN(value)` accepts one floating-point value and returns `boolean`. Direct equality cannot identify `NaN`: every equality comparison with it is false, while every inequality comparison with it is true.
+
 `parseDecimal(text)` parses a complete base-ten decimal string and returns `decimal?`; invalid text, a `d`/`D` suffix, malformed separators, or a value outside the decimal range yield absence. Integer-to-decimal casts are exact, and a decimal cast to an integer requires an integral value that fits the destination.
 
 `isize` and `usize` are as wide as a pointer on the machine the program is built for, so their bounds are not fixed by the language and they expose no `MIN` or `MAX`; use a fixed-width type when the limit itself matters.

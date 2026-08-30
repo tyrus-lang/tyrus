@@ -54,6 +54,22 @@ Use inteiros assinados (`i*`) quando valores podem ser negativos. Use inteiros u
 
 <!-- @include: ../../.fragments/language/types/algebraic-float-methods.md -->
 
+## Valores especiais de ponto flutuante
+
+`Infinity` e `NaN` são literais reservados de ponto flutuante disponíveis sem importação. `-Infinity` é o `-` unário aplicado a `Infinity`. Eles inferem `f64` e podem receber contexto como `f32`, `f64` ou `f128`. A aritmética de ponto flutuante segue IEEE 754, inclusive para resultados não finitos; divisão inteira por zero continua sendo erro de runtime.
+
+```tyrus
+const positive: f64 = Infinity;
+const negative: f32 = -Infinity;
+const invalid: f128 = NaN;
+
+console.log(isNaN(invalid)); // true
+console.log(NaN === NaN);    // false
+console.log(NaN !== NaN);    // true
+```
+
+`isNaN(value)` aceita um valor de ponto flutuante e retorna `boolean`. Igualdade não identifica `NaN`: toda comparação de igualdade com ele é falsa, enquanto toda comparação de desigualdade é verdadeira.
+
 ::: warning Largura numérica faz parte do tipo
 Passar um `i64` onde um `i32` é esperado exige conversão explícita de narrowing. O compilador rejeita narrowing implícito porque pode perder dados.
 :::

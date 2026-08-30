@@ -1061,6 +1061,10 @@ pub(super) fn global_builtin_call_signature(callee: &str) -> Option<CallSignatur
             parameters: vec!["text".to_string()],
             detail: Some("(text: string) => decimal?".to_string()),
         }),
+        "isNaN" => Some(CallSignature {
+            parameters: vec!["value".to_string()],
+            detail: Some("(value: f32 | f64 | f128) => boolean".to_string()),
+        }),
         _ => None,
     }
 }

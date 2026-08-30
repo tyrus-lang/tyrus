@@ -58,6 +58,22 @@ fn declaration_only_program_emits_a_no_op_main() {
 }
 
 #[test]
+fn emits_special_float_constants_and_is_nan_as_an_unordered_comparison() {
+    let ir = compile_to_ir(
+        "function main(): void { const positive: f64 = Infinity; const negative: f32 = -Infinity; const invalid: f128 = NaN; console.log(isNaN(positive), isNaN(negative), isNaN(invalid), NaN === NaN, NaN !== NaN); }",
+        "special_float_literals",
+    );
+    assert!(
+        ir.contains("fcmp uno"),
+        "expected isNaN lowering, got:\n{ir}"
+    );
+    assert!(
+        ir.contains("0x7FF0000000000000"),
+        "expected f64 infinity, got:\n{ir}"
+    );
+}
+
+#[test]
 fn emits_net_ip_address_parser_with_optional_owned_object_result() {
     let root = std::env::temp_dir().join(format!(
         "tyrus-codegen-net-ip-address-source-{}",

@@ -1597,7 +1597,10 @@ impl<'a> NodeSpanCollector<'a> {
                 start = self.last_start();
             }
             ExprKind::FloatLit(value) => {
-                self.seek(|token| matches!(token, Token::FloatLit(number) if number == value));
+                self.seek(|token| {
+                    matches!(token, Token::FloatLit(number) if number == value)
+                        || matches!(token, Token::SpecialFloatLit(number) if (number.value() == value.value()) || (number.value().is_nan() && value.value().is_nan()))
+                });
                 start = self.last_start();
             }
             ExprKind::BoolLit(value) => {

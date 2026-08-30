@@ -64,7 +64,13 @@ use crate::strings_core::INDEX_UNSET;
 /// not `1` or `1.000000`). Returns a heap C string owned by the caller.
 #[no_mangle]
 pub extern "C" fn tyrus_format_f64(value: f64) -> TyrusString {
-    let formatted = if value.is_finite() && value == value.trunc() {
+    let formatted = if value.is_nan() {
+        "NaN".to_string()
+    } else if value == f64::INFINITY {
+        "Infinity".to_string()
+    } else if value == f64::NEG_INFINITY {
+        "-Infinity".to_string()
+    } else if value.is_finite() && value == value.trunc() {
         format!("{value:.1}")
     } else {
         format!("{value}")
@@ -78,7 +84,13 @@ pub extern "C" fn tyrus_format_f64(value: f64) -> TyrusString {
 /// text round-tripping the *`f64`*. Rounded against `f32` it is just `0.1`.
 #[no_mangle]
 pub extern "C" fn tyrus_format_f32(value: f32) -> TyrusString {
-    let formatted = if value.is_finite() && value == value.trunc() {
+    let formatted = if value.is_nan() {
+        "NaN".to_string()
+    } else if value == f32::INFINITY {
+        "Infinity".to_string()
+    } else if value == f32::NEG_INFINITY {
+        "-Infinity".to_string()
+    } else if value.is_finite() && value == value.trunc() {
         format!("{value:.1}")
     } else {
         format!("{value}")
@@ -1551,6 +1563,16 @@ mod tests {
         assert_eq!(owned(tyrus_format_f64_precision(12.34567, 2)), "12.35");
         assert_eq!(owned(tyrus_format_f64_precision(3.0, 2)), "3.00");
         assert_eq!(owned(tyrus_format_f64_precision(12.34567, 0)), "12");
+    }
+
+    #[test]
+    fn formats_special_floating_point_values_with_tyrus_literal_spellings() {
+        assert_eq!(owned(tyrus_format_f64(f64::INFINITY)), "Infinity");
+        assert_eq!(owned(tyrus_format_f64(f64::NEG_INFINITY)), "-Infinity");
+        assert_eq!(owned(tyrus_format_f64(f64::NAN)), "NaN");
+        assert_eq!(owned(tyrus_format_f32(f32::INFINITY)), "Infinity");
+        assert_eq!(owned(tyrus_format_f32(f32::NEG_INFINITY)), "-Infinity");
+        assert_eq!(owned(tyrus_format_f32(f32::NAN)), "NaN");
     }
 
     #[test]

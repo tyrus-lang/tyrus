@@ -54,6 +54,22 @@ Usa enteros con signo (`i*`) cuando los valores pueden ser negativos. Usa entero
 
 <!-- @include: ../../.fragments/language/types/algebraic-float-methods.md -->
 
+## Valores especiales de punto flotante
+
+`Infinity` y `NaN` son literales reservados de punto flotante disponibles sin importación. `-Infinity` es el `-` unario aplicado a `Infinity`. Se infieren como `f64` y pueden recibir contexto como `f32`, `f64` o `f128`. La aritmética de punto flotante sigue IEEE 754, incluso para resultados no finitos; la división entera por cero sigue siendo un error de runtime.
+
+```tyrus
+const positive: f64 = Infinity;
+const negative: f32 = -Infinity;
+const invalid: f128 = NaN;
+
+console.log(isNaN(invalid)); // true
+console.log(NaN === NaN);    // false
+console.log(NaN !== NaN);    // true
+```
+
+`isNaN(value)` acepta un valor de punto flotante y devuelve `boolean`. La igualdad no identifica `NaN`: toda comparación de igualdad con él es falsa, mientras que toda comparación de desigualdad es verdadera.
+
 ::: warning El ancho numérico forma parte del tipo
 Pasar un `i64` donde se espera un `i32` exige conversión explícita de narrowing. El compilador rechaza narrowing implícito porque puede perder datos.
 :::

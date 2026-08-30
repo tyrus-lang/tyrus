@@ -43,6 +43,14 @@ fn accepts_well_typed_program() {
 }
 
 #[test]
+fn types_special_floating_point_literals_and_is_nan() {
+    let source = "const a: f32 = Infinity; const b: f64 = -Infinity; const c: f128 = NaN; const invalid: boolean = isNaN(c); const equal: boolean = NaN === NaN; const unequal: boolean = NaN !== NaN;";
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+    assert_error("const invalid = isNaN(42);", "E0277");
+    assert_error("const invalid = isNaN();", "E0061");
+}
+
+#[test]
 fn validates_defer_control_flow_and_errdefer_return_context() {
     assert_error("const run = (): void => { errdefer cleanup(); };", "E0D01");
     assert_error("const run = (): void => { defer { return; } };", "E0D02");

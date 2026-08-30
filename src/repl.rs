@@ -381,6 +381,7 @@ fn token_style(
         Token::IntLit(_)
         | Token::IntOverflowLit(_)
         | Token::FloatLit(_)
+        | Token::SpecialFloatLit(_)
         | Token::FloatOverflowLit => Style::new().fg(NUMBER_COLOR),
         Token::DecimalLit(_)
         | Token::TypedUIntLit(_)
