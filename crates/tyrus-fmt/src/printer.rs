@@ -1,4 +1,7 @@
+use std::collections::VecDeque;
+
 use tyrus_core::ast::*;
+use tyrus_core::lexer::{lex_spanned, Token};
 use tyrus_core::span::Span;
 
 use crate::config::{Config, PipelineChainLayout};
@@ -22,10 +25,14 @@ pub struct Printer {
     /// `const`/`let` — writing the keyword form there would produce a file that
     /// no longer parses.
     readonly_keyword_allowed: bool,
+    source_block_brace_newlines: VecDeque<bool>,
+    source_continuation_newlines: VecDeque<bool>,
 }
 
 impl Printer {
     pub fn new(config: Config, source: &str) -> Self {
+        let (source_block_brace_newlines, source_continuation_newlines) =
+            source_layout_newlines(source);
         Self {
             config,
             source: source.to_string(),
@@ -33,6 +40,8 @@ impl Printer {
             indent: 0,
             line_len: 0,
             readonly_keyword_allowed: true,
+            source_block_brace_newlines,
+            source_continuation_newlines,
         }
     }
 
@@ -116,6 +125,17 @@ impl Printer {
     /// drops the brace to its own line at the current indent.
     fn open_block(&mut self) {
         match self.config.brace_style {
+            crate::config::BraceStyle::Off => {
+                if self
+                    .source_block_brace_newlines
+                    .pop_front()
+                    .unwrap_or(false)
+                {
+                    self.newline();
+                } else {
+                    self.push_space();
+                }
+            }
             crate::config::BraceStyle::SameLine => self.push_space(),
             crate::config::BraceStyle::NextLine => self.newline(),
         }
@@ -127,6 +147,17 @@ impl Printer {
     /// next-line drops the keyword to its own line.
     fn brace_keyword_sep(&mut self) {
         match self.config.brace_style {
+            crate::config::BraceStyle::Off => {
+                if self
+                    .source_continuation_newlines
+                    .pop_front()
+                    .unwrap_or(false)
+                {
+                    self.newline();
+                } else {
+                    self.push_space();
+                }
+            }
             crate::config::BraceStyle::SameLine => self.push_space(),
             crate::config::BraceStyle::NextLine => self.newline(),
         }
@@ -2096,11 +2127,14 @@ impl Printer {
         collect_pipeline_parts(left, &mut parts);
         parts.push(right);
 
+        let preserve_inline = matches!(self.config.pipeline_chain_layout, PipelineChainLayout::Off)
+            && !self.pipeline_was_multiline(left, right);
         if parts.len() <= 2
             || matches!(
                 self.config.pipeline_chain_layout,
                 PipelineChainLayout::Inline
             )
+            || preserve_inline
         {
             self.print_expr(left);
             self.push(" |> ");
@@ -2116,6 +2150,18 @@ impl Printer {
             self.print_expr(part);
         }
         self.indent -= 1;
+    }
+
+    fn pipeline_was_multiline(&self, left: &Expr, right: &Expr) -> bool {
+        self.source
+            .get(left.span.start..right.span.end)
+            .is_some_and(|source| {
+                source.contains("|>\n")
+                    || source
+                        .lines()
+                        .skip(1)
+                        .any(|line| line.trim_start().starts_with("|>"))
+            })
     }
 
     fn print_match_pattern(&mut self, pattern: &MatchPattern) {
@@ -2539,10 +2585,7 @@ impl Printer {
     }
 
     fn has_trailing_comma(&self) -> bool {
-        matches!(
-            self.config.trailing_comma,
-            crate::config::TrailingComma::Es5 | crate::config::TrailingComma::All
-        )
+        self.config.trailing_comma
     }
 
     fn will_exceed_width(&self, extra: usize) -> bool {
@@ -2551,6 +2594,7 @@ impl Printer {
 
     fn should_expand_array(&self, elements: &[Expr]) -> bool {
         let base = match self.config.array_expand {
+            crate::config::LiteralExpand::Off => return false,
             crate::config::LiteralExpand::ExpandAll => elements.len() > 1,
             crate::config::LiteralExpand::Simple => {
                 elements.len() > 1 && elements.iter().any(|e| self.is_complex_expr(e))
@@ -2569,6 +2613,7 @@ impl Printer {
 
     fn should_expand_object(&self, fields: &[(String, Expr)]) -> bool {
         let base = match self.config.object_expand {
+            crate::config::LiteralExpand::Off => return false,
             crate::config::LiteralExpand::ExpandAll => fields.len() > 1,
             crate::config::LiteralExpand::Simple => {
                 fields.len() > 1 && fields.iter().any(|(_, v)| self.is_complex_expr(v))
@@ -3076,6 +3121,49 @@ fn type_inline_len(ty: &Type) -> usize {
     }
 }
 
+fn source_layout_newlines(source: &str) -> (VecDeque<bool>, VecDeque<bool>) {
+    let Ok(tokens) = lex_spanned(source) else {
+        return (VecDeque::new(), VecDeque::new());
+    };
+    let mut block_brace_newlines = VecDeque::new();
+    let mut continuation_newlines = VecDeque::new();
+    for (index, (token, range)) in tokens.iter().enumerate() {
+        let Some((previous, previous_range)) = index
+            .checked_sub(1)
+            .and_then(|previous| tokens.get(previous))
+        else {
+            continue;
+        };
+        let has_newline = source
+            .get(previous_range.end..range.start)
+            .is_some_and(|between| between.contains('\n'));
+        if matches!(token, Token::LBrace)
+            && matches!(
+                previous,
+                Token::Arrow
+                    | Token::RParen
+                    | Token::Else
+                    | Token::Try
+                    | Token::Finally
+                    | Token::Loop
+                    | Token::Do
+                    | Token::Defer
+                    | Token::ErrDefer
+            )
+        {
+            block_brace_newlines.push_back(has_newline);
+        }
+        if matches!(
+            token,
+            Token::Else | Token::Catch | Token::Finally | Token::While
+        ) && matches!(previous, Token::RBrace)
+        {
+            continuation_newlines.push_back(has_newline);
+        }
+    }
+    (block_brace_newlines, continuation_newlines)
+}
+
 /// A float literal is reprinted from the author's own text rather than from its
 /// `f64` value: reformatting must never change what a literal means, and an
 /// `f128` literal carries more precision than the `f64` could hold.
@@ -3170,6 +3258,25 @@ mod tests {
         assert_eq!(
             printer.into_string(),
             "const single: string = 'it\\'s';\nconst double: string = \"say \\\"hi\\\"\";\n"
+        );
+    }
+
+    #[test]
+    fn literal_expand_off_keeps_arrays_and_objects_inline_past_the_line_width() {
+        let source = "const values=[firstValue,secondValue];const options={first:firstValue,second:secondValue};";
+        let config = Config {
+            array_expand: crate::config::LiteralExpand::Off,
+            object_expand: crate::config::LiteralExpand::Off,
+            line_width: 1,
+            ..Config::default()
+        };
+        let mut parser = tyrus_core::parser::Parser::from_source(source).unwrap();
+        let program = parser.parse_program().unwrap();
+        let mut printer = Printer::new(config, source);
+        printer.print_program(&program);
+        assert_eq!(
+            printer.into_string(),
+            "const values = [firstValue, secondValue];\nconst options = { first: firstValue, second: secondValue };\n"
         );
     }
 
@@ -3582,6 +3689,17 @@ enum Command{Quit,Move(i32,i32),ChangeColor{r:u8,g:u8,b:u8}}
     }
 
     #[test]
+    fn brace_style_off_preserves_each_block_and_continuation_layout() {
+        let source = "const main=():void=>\n{if(true) {first();}\nelse\n{second();}};";
+        let mut config = Config::default();
+        config.brace_style = crate::config::BraceStyle::Off;
+        assert_eq!(
+            fmt_with_config(source, config),
+            "const main = (): void =>\n{\n    if (true) {\n        first();\n    }\n    else\n    {\n        second();\n    }\n};\n"
+        );
+    }
+
+    #[test]
     fn else_block_with_single_statement_keeps_braces() {
         // `else { stmt; }` must not collapse into a brace-less `else stmt`.
         let result = fmt("const f=():void=>{if(x){a();}else{b();}};");
@@ -3905,6 +4023,17 @@ const main = (): void => {
         assert_eq!(
             fmt_with_config("const r=x|>a|>b;", config),
             "const r = x |> a |> b;\n"
+        );
+    }
+
+    #[test]
+    fn pipeline_chain_layout_off_preserves_each_chain_layout() {
+        let mut config = Config::default();
+        config.pipeline_chain_layout = PipelineChainLayout::Off;
+        let source = "const inline=value|>first|>second;const multiline=value\n|>first\n|>second;";
+        assert_eq!(
+            fmt_with_config(source, config),
+            "const inline = value |> first |> second;\nconst multiline = value\n    |> first\n    |> second;\n"
         );
     }
 

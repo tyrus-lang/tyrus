@@ -12,15 +12,6 @@ pub enum IndentStyle {
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum TrailingComma {
-    All,
-    #[default]
-    Es5,
-    None,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
 pub enum QuoteStyle {
     /// Keep the delimiter and escapes exactly as written in the source.
     Off,
@@ -32,6 +23,8 @@ pub enum QuoteStyle {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BraceStyle {
+    /// Preserve each source block and continuation keyword layout.
+    Off,
     #[default]
     SameLine,
     NextLine,
@@ -40,6 +33,8 @@ pub enum BraceStyle {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LiteralExpand {
+    /// Never expand the literal, even when it exceeds the configured line width.
+    Off,
     #[default]
     Simple,
     ExpandAll,
@@ -56,6 +51,8 @@ pub enum BlankLines {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PipelineChainLayout {
+    /// Preserve whether each source chain was inline or multi-line.
+    Off,
     #[default]
     LineByLine,
     Inline,
@@ -95,8 +92,8 @@ pub struct Config {
     pub quote_style: QuoteStyle,
     #[serde(default = "default_true")]
     pub remove_unused_imports: bool,
-    #[serde(default)]
-    pub trailing_comma: TrailingComma,
+    #[serde(default = "default_true")]
+    pub trailing_comma: bool,
 }
 
 fn default_indent_width() -> u8 {
@@ -130,7 +127,7 @@ impl Default for Config {
             prefer_arrow_function: false,
             quote_style: QuoteStyle::Double,
             remove_unused_imports: true,
-            trailing_comma: TrailingComma::Es5,
+            trailing_comma: true,
         }
     }
 }
@@ -207,7 +204,7 @@ mod tests {
     "prefer_arrow_function": false,
     "quote_style": "double",
     "remove_unused_imports": true,
-    "trailing_comma": "es5"
+    "trailing_comma": true
 }
 "#;
 
@@ -239,5 +236,36 @@ mod tests {
     fn quote_style_accepts_off() {
         let config: Config = serde_json::from_str(r#"{ "quote_style": "off" }"#).unwrap();
         assert!(matches!(config.quote_style, QuoteStyle::Off));
+    }
+
+    #[test]
+    fn literal_expand_accepts_off() {
+        let config: Config =
+            serde_json::from_str(r#"{ "array_expand": "off", "object_expand": "off" }"#).unwrap();
+        assert!(matches!(config.array_expand, LiteralExpand::Off));
+        assert!(matches!(config.object_expand, LiteralExpand::Off));
+    }
+
+    #[test]
+    fn pipeline_chain_layout_accepts_off() {
+        let config: Config = serde_json::from_str(r#"{ "pipeline_chain_layout": "off" }"#).unwrap();
+        assert!(matches!(
+            config.pipeline_chain_layout,
+            PipelineChainLayout::Off
+        ));
+    }
+
+    #[test]
+    fn brace_style_accepts_off() {
+        let config: Config = serde_json::from_str(r#"{ "brace_style": "off" }"#).unwrap();
+        assert!(matches!(config.brace_style, BraceStyle::Off));
+    }
+
+    #[test]
+    fn trailing_comma_accepts_boolean_values() {
+        let enabled: Config = serde_json::from_str(r#"{ "trailing_comma": true }"#).unwrap();
+        let disabled: Config = serde_json::from_str(r#"{ "trailing_comma": false }"#).unwrap();
+        assert!(enabled.trailing_comma);
+        assert!(!disabled.trailing_comma);
     }
 }

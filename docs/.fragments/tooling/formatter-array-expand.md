@@ -22,3 +22,13 @@ const simple = [
 ```
 
 With `"expand-all"`, every multi-element array expands regardless of complexity.
+
+```json
+{ "array_expand": "off" }
+```
+
+```tyrus
+const values = [firstValue, secondValue];
+```
+
+With `"off"`, arrays remain inline even when they exceed `line_width`.

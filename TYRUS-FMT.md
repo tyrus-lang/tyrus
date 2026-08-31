@@ -26,12 +26,13 @@ The formatter reads `tyrus-fmt.json` from the project root. All keys are optiona
 
 Controls when an array literal is expanded to multi-line.
 
-| Default    | Values                       |
-|------------|------------------------------|
-| `"simple"` | `"simple"`, `"expand-all"`   |
+| Default    | Values                              |
+|------------|-------------------------------------|
+| `"simple"` | `"simple"`, `"expand-all"`, `"off"` |
 
 - `"simple"` — expand only when at least one element is a complex expression (function call, method call, nested literal, operator, etc.) Example: `["a", "b", "c"]` stays inline; `[foo(1), bar(2)]` expands.
 - `"expand-all"` — always expand if there are multiple elements.
+- `"off"`: never expand an array, even when it exceeds `line_width`.
 
 ---
 
@@ -111,9 +112,9 @@ Whether to print a space between curly braces and their content.
 
 Controls placement of the opening brace of code blocks: function bodies and control-flow statements (`if`/`else`, `while`, `do`/`while`, `for`, `for...of`, `for...in`, `switch`, `match`, `try`/`catch`/`finally`). It does not affect object literals or `interface`/`type`/`enum` declarations.
 
-| Default        | Values                          |
-|----------------|---------------------------------|
-| `"same-line"`  | `"same-line"`, `"next-line"`    |
+| Default        | Values                                 |
+|----------------|----------------------------------------|
+| `"same-line"`  | `"same-line"`, `"next-line"`, `"off"` |
 
 - `"same-line"` — opening brace stays on the header line:
 
@@ -135,6 +136,8 @@ Controls placement of the opening brace of code blocks: function bodies and cont
       bar();
   }
   ```
+
+- `"off"`: preserve the source layout of every block and continuation keyword.
 
 ---
 
@@ -196,12 +199,13 @@ Maximum line length in characters. Arrays, object literals, function-call argume
 
 Controls when an object literal is expanded to multi-line.
 
-| Default    | Values                       |
-|------------|------------------------------|
-| `"simple"` | `"simple"`, `"expand-all"`   |
+| Default    | Values                              |
+|------------|-------------------------------------|
+| `"simple"` | `"simple"`, `"expand-all"`, `"off"` |
 
 - `"simple"` — expand only when at least one value is a complex expression. Example: `{ x: 1, y: 2 }` stays inline; `{ x: foo(1) }` expands.
 - `"expand-all"` — always expand if there are multiple fields.
+- `"off"`: never expand an object, even when it exceeds `line_width`.
 
 ---
 
@@ -209,9 +213,9 @@ Controls when an object literal is expanded to multi-line.
 
 Controls how pipeline chains with more than one `|>` are printed.
 
-| Default          | Values                        |
-|------------------|-------------------------------|
-| `"line-by-line"` | `"line-by-line"`, `"inline"`  |
+| Default          | Values                                |
+|------------------|---------------------------------------|
+| `"line-by-line"` | `"line-by-line"`, `"inline"`, `"off"` |
 
 - `"line-by-line"` — print each pipeline step on its own line:
 
@@ -226,6 +230,8 @@ Controls how pipeline chains with more than one `|>` are printed.
   ```typescript
   const result = value |> first |> second(%);
   ```
+
+- `"off"`: preserve whether each source chain was written inline or across multiple lines.
 
 ---
 
@@ -292,10 +298,9 @@ Removes unused import specifiers when enabled. If all specifiers in an import de
 
 Controls whether a trailing comma is added after the last element in multi-line arrays and objects.
 
-| Default | Values                |
-|---------|-----------------------|
-| `"es5"` | `"es5"`, `"all"`, `"none"` |
+| Default | Values          |
+|---------|-----------------|
+| `true`  | `true`, `false` |
 
-- `"es5"` — add trailing comma where valid in ES5 (arrays, objects)
-- `"all"` — add trailing comma everywhere (same effect as `"es5"` currently)
-- `"none"` — never add trailing comma
+- `true`: add trailing commas to multi-line arrays and objects.
+- `false`: do not add trailing commas.

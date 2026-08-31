@@ -21,23 +21,23 @@ description: Referencia completa de comandos y configuración de tyrus-fmt.
 
 | Opción | Default | Valores | Finalidad |
 |--------|---------|---------|-----------|
-| `array_expand` | `"simple"` | `"simple"`, `"expand-all"` | Controla cuándo los arrays literales se expanden a varias líneas. |
-| `blank_lines` | `"collapse"` | `"collapse"`, `"off"` | Controla líneas en blanco entre imports, declaraciones, statements y bloques de flujo. |
-| `blank_lines_around_blocks` | `true` | `true`, `false` | Agrega líneas en blanco antes y después de statements de bloque y funciones. |
-| `blank_lines_around_decorations` | `true` | `true`, `false` | Agrega separación alrededor de campos decorados en interface/type. |
-| `brace_spacing` | `true` | `true`, `false` | Imprime objetos como `{ x: 1 }` o `{x: 1}`. |
-| `brace_style` | `"same-line"` | `"same-line"`, `"next-line"` | Controla llaves de apertura en funciones y bloques de control. |
-| `final_newline` | `true` | `true`, `false` | Garantiza newline final en el archivo. |
-| `indent_style` | `"spaces"` | `"spaces"`, `"tab"` | Selecciona espacios o tabs para indentación. |
-| `indent_width` | `4` | entero `>= 0` | Número de espacios por nivel cuando `indent_style` es `"spaces"`. |
-| `imports_sort` | `true` | `true`, `false` | Ordena imports por ruta de módulo y mantiene imports `tyrus:*` primero. |
-| `line_width` | `80` | entero `>= 0` | Expande arrays, objetos, argumentos de llamada y ternarios que exceden el ancho configurado. |
-| `object_expand` | `"simple"` | `"simple"`, `"expand-all"` | Controla cuándo los objetos literales se expanden a varias líneas. |
-| `pipeline_chain_layout` | `"line-by-line"` | `"line-by-line"`, `"inline"` | Controla el layout de chains con más de un `|>`. |
-| `prefer_arrow_function` | `false` | `true`, `false` | Fuerza toda declaración de función de nivel superior a la forma arrow (`true`), o mantiene cada una en la forma en que fue escrita, mezclando `function` y arrow libremente (`false`). |
-| `quote_style` | `"double"` | `"double"`, `"single"`, `"off"` | Selecciona comillas preferidas para strings o preserva las comillas y escapes originales de cada literal. |
-| `remove_unused_imports` | `true` | `true`, `false` | Elimina specifiers de import no usados o declaraciones completas de import no usado. |
-| `trailing_comma` | `"es5"` | `"es5"`, `"all"`, `"none"` | Controla comas finales en arrays y objetos multi-line. |
+| [`array_expand`](#array_expand) | `"simple"` | `"simple"`, `"expand-all"`, `"off"` | Controla cuándo los arrays literales se expanden a varias líneas. |
+| [`blank_lines`](#blank_lines) | `"collapse"` | `"collapse"`, `"off"` | Controla líneas en blanco entre imports, declaraciones, statements y bloques de flujo. |
+| [`blank_lines_around_blocks`](#blank_lines_around_blocks) | `true` | `true`, `false` | Agrega líneas en blanco antes y después de statements de bloque y funciones. |
+| [`blank_lines_around_decorations`](#blank_lines_around_decorations) | `true` | `true`, `false` | Agrega separación alrededor de campos decorados en interface/type. |
+| [`brace_spacing`](#brace_spacing) | `true` | `true`, `false` | Imprime objetos como `{ x: 1 }` o `{x: 1}`. |
+| [`brace_style`](#brace_style) | `"same-line"` | `"same-line"`, `"next-line"`, `"off"` | Controla llaves de apertura en funciones y bloques de control. |
+| [`final_newline`](#final_newline) | `true` | `true`, `false` | Garantiza newline final en el archivo. |
+| [`indent_style`](#indent_style) | `"spaces"` | `"spaces"`, `"tab"` | Selecciona espacios o tabs para indentación. |
+| [`indent_width`](#indent_width) | `4` | entero `>= 0` | Número de espacios por nivel cuando `indent_style` es `"spaces"`. |
+| [`imports_sort`](#imports_sort) | `true` | `true`, `false` | Ordena imports por ruta de módulo y mantiene imports `tyrus:*` primero. |
+| [`line_width`](#line_width) | `80` | entero `>= 0` | Expande arrays, objetos, argumentos de llamada y ternarios que exceden el ancho configurado. |
+| [`object_expand`](#object_expand) | `"simple"` | `"simple"`, `"expand-all"`, `"off"` | Controla cuándo los objetos literales se expanden a varias líneas. |
+| [`pipeline_chain_layout`](#pipeline_chain_layout) | `"line-by-line"` | `"line-by-line"`, `"inline"`, `"off"` | Controla el layout de chains con más de un `|>`. |
+| [`prefer_arrow_function`](#prefer_arrow_function) | `false` | `true`, `false` | Fuerza toda declaración de función de nivel superior a la forma arrow (`true`), o mantiene cada una en la forma en que fue escrita, mezclando `function` y arrow libremente (`false`). |
+| [`quote_style`](#quote_style) | `"double"` | `"double"`, `"single"`, `"off"` | Selecciona comillas preferidas para strings o preserva las comillas y escapes originales de cada literal. |
+| [`remove_unused_imports`](#remove_unused_imports) | `true` | `true`, `false` | Elimina specifiers de import no usados o declaraciones completas de import no usado. |
+| [`trailing_comma`](#trailing_comma) | `true` | `true`, `false` | Controla comas finales en arrays y objetos multi-line. |
 
 ## `array_expand`
 
@@ -57,7 +57,7 @@ Agrega líneas en blanco antes y después de statements de bloque y declaracione
 
 <!-- @include: ../../.fragments/tooling/formatter-blank-lines-around-blocks.md -->
 
-## Campos decorados
+## `blank_lines_around_decorations`
 
 `blank_lines_around_decorations` mantiene interfaces con muchos validators fáciles de leer.
 
@@ -81,11 +81,15 @@ Controla si se agrega un newline final al final del archivo.
 
 <!-- @include: ../../.fragments/tooling/formatter-final-newline.md -->
 
-## `indent_style` e `indent_width`
+## `indent_style`
 
-Controla el estilo de indentación (espacios o tabs) y el número de espacios por nivel.
+Controla el estilo de indentación (espacios o tabs).
 
 <!-- @include: ../../.fragments/tooling/formatter-indent-style.md -->
+
+## `indent_width`
+
+Controla el número de espacios por nivel de indentación.
 
 <!-- @include: ../../.fragments/tooling/formatter-indent-width.md -->
 
@@ -131,6 +135,8 @@ Controla comas finales en arrays y objetos multi-line.
 
 <!-- @include: ../../.fragments/tooling/formatter-trailing-comma.md -->
 
+Con `true`, se agregan comas finales en arrays y objetos multi-line. Con `false`, no se agrega ninguna coma final.
+
 ## Antes y después
 
 <!-- @include: ../../.fragments/tooling/formatter-before.md -->
@@ -141,12 +147,14 @@ Controla comas finales en arrays y objetos multi-line.
 `tyrus fmt --check` verifica formato sin escribir archivos, así que es el comando correcto para pull requests y pipelines de release.
 :::
 
-## Layout de pipeline
+## `pipeline_chain_layout`
 
 `pipeline_chain_layout` es útil para transformaciones funcionales porque cada paso sigue siendo fácil de revisar.
 
 <!-- @include: ../../.fragments/tooling/formatter-pipeline-layout.md -->
 
 Defínelo como `"inline"` cuando el proyecto prefiera chains cortas y compactas.
+
+Defínelo como `"off"` para preservar si cada chain fue escrita en una línea o en varias líneas.
 
 <!-- @include: ../../.fragments/tooling/formatter-pipeline-inline.md -->

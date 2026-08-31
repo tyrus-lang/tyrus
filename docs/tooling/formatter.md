@@ -21,23 +21,23 @@ description: Complete tyrus-fmt command and configuration reference.
 
 | Option | Default | Values | Purpose |
 |--------|---------|--------|---------|
-| `array_expand` | `"simple"` | `"simple"`, `"expand-all"` | Controls when array literals expand to multiple lines. |
-| `blank_lines` | `"collapse"` | `"collapse"`, `"off"` | Controls blank lines between imports, declarations, statements, and control-flow blocks. |
-| `blank_lines_around_blocks` | `true` | `true`, `false` | Adds blank lines before and after block statements and function declarations. |
-| `blank_lines_around_decorations` | `true` | `true`, `false` | Adds separation around decorated interface/type fields. |
-| `brace_spacing` | `true` | `true`, `false` | Prints object literals as `{ x: 1 }` or `{x: 1}`. |
-| `brace_style` | `"same-line"` | `"same-line"`, `"next-line"` | Controls opening braces for function bodies and control-flow blocks. |
-| `final_newline` | `true` | `true`, `false` | Ensures the file ends with a trailing newline. |
-| `indent_style` | `"spaces"` | `"spaces"`, `"tab"` | Selects spaces or tabs for indentation. |
-| `indent_width` | `4` | integer `>= 0` | Number of spaces per indentation level when `indent_style` is `"spaces"`. |
-| `imports_sort` | `true` | `true`, `false` | Sorts imports by module path and keeps `tyrus:*` module imports first. |
-| `line_width` | `80` | integer `>= 0` | Expands arrays, objects, call arguments, and ternaries that exceed the configured width. |
-| `object_expand` | `"simple"` | `"simple"`, `"expand-all"` | Controls when object literals expand to multiple lines. |
-| `pipeline_chain_layout` | `"line-by-line"` | `"line-by-line"`, `"inline"` | Controls layout for chains that use more than one `|>`. |
-| `prefer_arrow_function` | `false` | `true`, `false` | Forces every top-level function declaration to the arrow form (`true`), or leaves each one in whichever form it was written, mixing `function` and arrow freely (`false`). |
-| `quote_style` | `"double"` | `"double"`, `"single"`, `"off"` | Selects preferred string literal quotes or preserves each literal's original quotes and escapes. |
-| `remove_unused_imports` | `true` | `true`, `false` | Removes unused import specifiers or entire unused import declarations. |
-| `trailing_comma` | `"es5"` | `"es5"`, `"all"`, `"none"` | Controls trailing commas in multi-line arrays and objects. |
+| [`array_expand`](#array_expand) | `"simple"` | `"simple"`, `"expand-all"`, `"off"` | Controls when array literals expand to multiple lines. |
+| [`blank_lines`](#blank_lines) | `"collapse"` | `"collapse"`, `"off"` | Controls blank lines between imports, declarations, statements, and control-flow blocks. |
+| [`blank_lines_around_blocks`](#blank_lines_around_blocks) | `true` | `true`, `false` | Adds blank lines before and after block statements and function declarations. |
+| [`blank_lines_around_decorations`](#blank_lines_around_decorations) | `true` | `true`, `false` | Adds separation around decorated interface/type fields. |
+| [`brace_spacing`](#brace_spacing) | `true` | `true`, `false` | Prints object literals as `{ x: 1 }` or `{x: 1}`. |
+| [`brace_style`](#brace_style) | `"same-line"` | `"same-line"`, `"next-line"`, `"off"` | Controls opening braces for function bodies and control-flow blocks. |
+| [`final_newline`](#final_newline) | `true` | `true`, `false` | Ensures the file ends with a trailing newline. |
+| [`indent_style`](#indent_style) | `"spaces"` | `"spaces"`, `"tab"` | Selects spaces or tabs for indentation. |
+| [`indent_width`](#indent_width) | `4` | integer `>= 0` | Number of spaces per indentation level when `indent_style` is `"spaces"`. |
+| [`imports_sort`](#imports_sort) | `true` | `true`, `false` | Sorts imports by module path and keeps `tyrus:*` module imports first. |
+| [`line_width`](#line_width) | `80` | integer `>= 0` | Expands arrays, objects, call arguments, and ternaries that exceed the configured width. |
+| [`object_expand`](#object_expand) | `"simple"` | `"simple"`, `"expand-all"`, `"off"` | Controls when object literals expand to multiple lines. |
+| [`pipeline_chain_layout`](#pipeline_chain_layout) | `"line-by-line"` | `"line-by-line"`, `"inline"`, `"off"` | Controls layout for chains that use more than one `|>`. |
+| [`prefer_arrow_function`](#prefer_arrow_function) | `false` | `true`, `false` | Forces every top-level function declaration to the arrow form (`true`), or leaves each one in whichever form it was written, mixing `function` and arrow freely (`false`). |
+| [`quote_style`](#quote_style) | `"double"` | `"double"`, `"single"`, `"off"` | Selects preferred string literal quotes or preserves each literal's original quotes and escapes. |
+| [`remove_unused_imports`](#remove_unused_imports) | `true` | `true`, `false` | Removes unused import specifiers or entire unused import declarations. |
+| [`trailing_comma`](#trailing_comma) | `true` | `true`, `false` | Controls trailing commas in multi-line arrays and objects. |
 
 ## `array_expand`
 
@@ -57,7 +57,7 @@ Adds blank lines before and after block statements and function declarations.
 
 <!-- @include: ../.fragments/tooling/formatter-blank-lines-around-blocks.md -->
 
-## Decorated Fields
+## `blank_lines_around_decorations`
 
 `blank_lines_around_decorations` keeps validator-heavy interfaces readable.
 
@@ -81,11 +81,15 @@ Controls whether a trailing newline is added at the end of the file.
 
 <!-- @include: ../.fragments/tooling/formatter-final-newline.md -->
 
-## `indent_style` and `indent_width`
+## `indent_style`
 
-Controls indentation style (spaces or tabs) and the number of spaces per level.
+Controls indentation style (spaces or tabs).
 
 <!-- @include: ../.fragments/tooling/formatter-indent-style.md -->
+
+## `indent_width`
+
+Controls the number of spaces per indentation level.
 
 <!-- @include: ../.fragments/tooling/formatter-indent-width.md -->
 
@@ -131,6 +135,8 @@ Controls trailing commas in multi-line arrays and objects.
 
 <!-- @include: ../.fragments/tooling/formatter-trailing-comma.md -->
 
+With `true`, trailing commas are added in multi-line arrays and objects. With `false`, no trailing commas are added.
+
 ## Before and After
 
 <!-- @include: ../.fragments/tooling/formatter-before.md -->
@@ -141,12 +147,14 @@ Controls trailing commas in multi-line arrays and objects.
 `tyrus fmt --check` verifies formatting without writing files, which makes it the right command for pull requests and release pipelines.
 :::
 
-## Pipeline Layout
+## `pipeline_chain_layout`
 
 `pipeline_chain_layout` is useful for functional transformations because each step stays easy to scan.
 
 <!-- @include: ../.fragments/tooling/formatter-pipeline-layout.md -->
 
 Set it to `"inline"` when the project prefers compact short chains.
+
+Set it to `"off"` to preserve whether each chain was written inline or across multiple lines.
 
 <!-- @include: ../.fragments/tooling/formatter-pipeline-inline.md -->

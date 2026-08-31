@@ -4,7 +4,7 @@ const expected = {
   array_expand: {
     type: "string",
     default: "simple",
-    enum: ["simple", "expand-all"],
+    enum: ["simple", "expand-all", "off"],
   },
   blank_lines: {
     type: "string",
@@ -26,7 +26,7 @@ const expected = {
   brace_style: {
     type: "string",
     default: "same-line",
-    enum: ["same-line", "next-line"],
+    enum: ["same-line", "next-line", "off"],
   },
   final_newline: {
     type: "boolean",
@@ -54,12 +54,12 @@ const expected = {
   object_expand: {
     type: "string",
     default: "simple",
-    enum: ["simple", "expand-all"],
+    enum: ["simple", "expand-all", "off"],
   },
   pipeline_chain_layout: {
     type: "string",
     default: "line-by-line",
-    enum: ["line-by-line", "inline"],
+    enum: ["line-by-line", "inline", "off"],
   },
   prefer_arrow_function: {
     type: "boolean",
@@ -75,9 +75,8 @@ const expected = {
     default: true,
   },
   trailing_comma: {
-    type: "string",
-    default: "es5",
-    enum: ["es5", "all", "none"],
+    type: "boolean",
+    default: true,
   },
 };
 

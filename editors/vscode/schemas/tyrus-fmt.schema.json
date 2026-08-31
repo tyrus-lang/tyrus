@@ -8,8 +8,8 @@
     "array_expand": {
       "type": "string",
       "default": "simple",
-      "enum": ["simple", "expand-all"],
-      "description": "When to expand array literals to multi-line."
+      "enum": ["simple", "expand-all", "off"],
+      "description": "When to expand array literals to multi-line, or off to keep them inline even past line_width."
     },
     "blank_lines": {
       "type": "string",
@@ -35,8 +35,8 @@
     "brace_style": {
       "type": "string",
       "default": "same-line",
-      "enum": ["same-line", "next-line"],
-      "description": "Placement of opening braces."
+      "enum": ["same-line", "next-line", "off"],
+      "description": "Placement of opening braces, or off to preserve each source layout."
     },
     "final_newline": {
       "type": "boolean",
@@ -69,14 +69,14 @@
     "object_expand": {
       "type": "string",
       "default": "simple",
-      "enum": ["simple", "expand-all"],
-      "description": "When to expand object literals to multi-line."
+      "enum": ["simple", "expand-all", "off"],
+      "description": "When to expand object literals to multi-line, or off to keep them inline even past line_width."
     },
     "pipeline_chain_layout": {
       "type": "string",
       "default": "line-by-line",
-      "enum": ["line-by-line", "inline"],
-      "description": "How to print pipeline chains with more than one |>."
+      "enum": ["line-by-line", "inline", "off"],
+      "description": "How to print pipeline chains with more than one |>, or off to preserve each chain's original layout."
     },
     "prefer_arrow_function": {
       "type": "boolean",
@@ -95,10 +95,9 @@
       "description": "Remove unused import specifiers and delete import declarations that become empty."
     },
     "trailing_comma": {
-      "type": "string",
-      "default": "es5",
-      "enum": ["es5", "all", "none"],
-      "description": "Controls trailing comma in multi-line literals."
+      "type": "boolean",
+      "default": true,
+      "description": "Whether to add trailing commas to multi-line literals."
     }
   }
 }

@@ -21,3 +21,13 @@ const simple = {
 ```
 
 With `"expand-all"`, every multi-field object expands regardless of value complexity.
+
+```json
+{ "object_expand": "off" }
+```
+
+```tyrus
+const options = { first: firstValue, second: secondValue };
+```
+
+With `"off"`, objects remain inline even when they exceed `line_width`.

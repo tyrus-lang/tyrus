@@ -28,3 +28,9 @@ else
 ```
 
 With `"next-line"`, the opening brace drops to its own line, and `else` starts a new line too.
+
+```json
+{ "brace_style": "off" }
+```
+
+With `"off"`, each code block and continuation keyword keeps its original same-line or next-line layout.

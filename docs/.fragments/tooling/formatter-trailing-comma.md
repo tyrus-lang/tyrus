@@ -1,5 +1,5 @@
 ```json
-{ "trailing_comma": "es5" }
+{ "trailing_comma": true }
 ```
 
 ```tyrus
@@ -15,10 +15,8 @@ const config = {
 };
 ```
 
-With `"es5"`, trailing commas are added in multi-line arrays and objects.
-
 ```json
-{ "trailing_comma": "none" }
+{ "trailing_comma": false }
 ```
 
 ```tyrus
@@ -33,5 +31,3 @@ const config = {
     port: 8080
 };
 ```
-
-With `"none"`, no trailing commas are added.
