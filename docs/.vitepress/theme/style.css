@@ -27,6 +27,12 @@ body {
     padding-left: 8px;
   }
 
+  .VPDoc.has-aside .aside-container {
+    position: sticky;
+    top: calc(var(--vp-nav-height) + var(--vp-layout-top-height, 0px) + var(--vp-doc-top-height, 0px) + 48px);
+    height: calc(100vh - var(--vp-nav-height) - var(--vp-layout-top-height, 0px) - var(--vp-doc-top-height, 0px) - 48px);
+  }
+
   .VPDoc.has-aside .content-container {
     min-width: 100%;
     max-width: 100%;
