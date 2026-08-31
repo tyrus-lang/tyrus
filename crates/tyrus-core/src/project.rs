@@ -355,6 +355,9 @@ pub fn project_config_json(project_name: &str, target: Option<&str>) -> String {
             "    \"envFile\": \".env\",\n",
             "    \"envSealed\": false\n",
             "  }},\n",
+            "  \"imports\": {{\n",
+            "    \"#\": \"./src\"\n",
+            "  }},\n",
             "  \"dependencies\": {{}}\n",
             "}}\n"
         ),
@@ -433,6 +436,10 @@ fn render_project_config_json(value: &serde_json::Value) -> String {
         .get("dependencies")
         .cloned()
         .unwrap_or_else(|| serde_json::json!({}));
+    let imports = value
+        .get("imports")
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!({ "#": "./src" }));
 
     let mut rendered = String::new();
     rendered.push_str("{\n");
@@ -456,6 +463,7 @@ fn render_project_config_json(value: &serde_json::Value) -> String {
     rendered.push_str(&format!("    \"envFile\": {},\n", json_string(env_file)));
     rendered.push_str(&format!("    \"envSealed\": {env_sealed}\n"));
     rendered.push_str("  },\n");
+    rendered.push_str(&format!("  \"imports\": {},\n", compact_json(&imports)));
     let extras = value
         .as_object()
         .map(|object| {
@@ -464,7 +472,7 @@ fn render_project_config_json(value: &serde_json::Value) -> String {
                 .filter(|(key, _)| {
                     !matches!(
                         key.as_str(),
-                        "project" | "scripts" | "security" | "dependencies"
+                        "project" | "scripts" | "security" | "imports" | "dependencies"
                     )
                 })
                 .collect::<Vec<_>>()
@@ -729,6 +737,7 @@ mod tests {
         assert_eq!(value["scripts"]["lint"], "tyrus lint");
         assert_eq!(value["security"]["envFile"], ".env");
         assert_eq!(value["security"]["envSealed"], true);
+        assert_eq!(value["imports"]["#"], "./src");
         assert_eq!(value["dependencies"], serde_json::json!({}));
     }
 
@@ -738,13 +747,17 @@ mod tests {
         let project = config.find("\"project\"").unwrap();
         let scripts = config.find("\"scripts\"").unwrap();
         let security = config.find("\"security\"").unwrap();
+        let imports = config.find("\"imports\"").unwrap();
         let dependencies = config.find("\"dependencies\"").unwrap();
 
         assert!(project < scripts);
         assert!(scripts < security);
+        assert!(security < imports);
+        assert!(imports < dependencies);
         assert!(security < dependencies);
         assert!(!config.contains("\"build\""));
         assert!(config.contains("\"lint\": \"tyrus lint\""));
+        assert!(config.contains("\"#\": \"./src\""));
         assert!(config.contains("\"target\": \"cli\""));
     }
 }

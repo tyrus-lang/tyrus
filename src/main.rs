@@ -1811,6 +1811,7 @@ mod tests {
         );
         assert_eq!(value["security"]["envFile"], ".env");
         assert_eq!(value["security"]["envSealed"], false);
+        assert_eq!(value["imports"]["#"], "./src");
         fs::remove_dir_all(&root).unwrap();
     }
 

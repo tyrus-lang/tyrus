@@ -82,6 +82,17 @@
         }
       }
     },
+    "imports": {
+      "type": "object",
+      "description": "Static aliases that map import prefixes beginning with # to directories relative to the project root.",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^\\./"
+      },
+      "default": {
+        "#": "./src"
+      }
+    },
     "dependencies": {
       "type": "object",
       "description": "Project dependencies.",
