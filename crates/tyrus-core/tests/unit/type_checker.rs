@@ -1,5 +1,6 @@
 use super::*;
 use crate::parser::Parser;
+use crate::span::Span;
 
 fn diagnostics(source: &str) -> Vec<CheckDiagnostic> {
     let tokens = crate::lexer::lex(source).unwrap();
@@ -40,6 +41,51 @@ fn accepts_well_typed_program() {
         console.log(result);
     "#;
     assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn onfail_binds_result_error_only_inside_its_handler() {
+    let source = r#"
+        interface User { name: string; }
+        interface LoadError { message: string; }
+
+        const loadUser = (): Result<User, LoadError> => {
+            const user: User = { name: "Ada" };
+            return Ok(user);
+        };
+
+        const render = (): Result<void, LoadError> => {
+            const result = loadUser() onfail {
+                console.error(result.message);
+            };
+            console.log(result.name);
+            return Ok();
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn onfail_requires_a_result_initializer() {
+    assert_error(
+        "const render = (): void => { const result = 1 onfail console.error(result); };",
+        "E0277",
+    );
+}
+
+#[test]
+fn onfail_non_result_diagnostic_points_to_the_handler_keyword() {
+    let source = "const render = (): void => { const result = 1 onfail console.error(result); };";
+    let diagnostic = spanned_diagnostics(source)
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E0277")
+        .expect("expected onfail diagnostic");
+    let start = source.find("onfail").expect("expected onfail keyword");
+    let end = start
+        + source[start..]
+            .find(';')
+            .expect("expected statement terminator");
+    assert_eq!(diagnostic.span, Some(Span::new(start, end)));
 }
 
 #[test]

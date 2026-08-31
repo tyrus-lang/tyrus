@@ -1,8 +1,8 @@
 use crate::ast::ExprKind;
 use crate::ast::{
     contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BehaviorInterfaceInfo, BinOp,
-    EnumPayload, Expr, Field, FloatLiteral, FormatSpec, Item, MatchPattern, Param, ParamPattern,
-    Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
+    EnumPayload, Expr, Field, FloatLiteral, FormatSpec, Item, MatchPattern, OnFail, OnFailHandler,
+    Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
 };
 use crate::ast::{DeferKind, StmtKind};
 use crate::async_types::{
@@ -2807,7 +2807,7 @@ impl TypeChecker {
                 name,
                 ty,
                 value,
-                ..
+                onfail,
             } => {
                 // Taken before anything else so it is consumed exactly once,
                 // by the declaration the `for` arm parked it for.
@@ -2848,6 +2848,11 @@ impl TypeChecker {
                 let actual = match expected_ty.as_ref() {
                     Some(expected) => self.check_expr_as(value, expected),
                     None => self.check_expr(value),
+                };
+                let actual = if let Some(onfail) = onfail {
+                    self.check_onfail_result(name, onfail, actual)
+                } else {
+                    actual
                 };
                 let resolved_ty = expected_ty
                     .unwrap_or_else(|| self.resolve_declared_type(name, ty, value, &actual));
@@ -4542,6 +4547,57 @@ impl TypeChecker {
             self.check_stmt(statement);
         }
         self.pop_scope();
+    }
+
+    fn check_onfail_result(&mut self, name: &str, onfail: &OnFail, actual: ValueType) -> ValueType {
+        let ValueType::Known(Type::Result { success, error }) = actual else {
+            if !matches!(actual, ValueType::Error) {
+                self.error_at(
+                    "E0277",
+                    format!(
+                        "`onfail` requires a `Result<T, E>` initializer, found `{}`",
+                        actual.display()
+                    ),
+                    onfail.span,
+                );
+            }
+            return ValueType::Error;
+        };
+
+        match self.expected_return.as_ref() {
+            Some(Type::Result { error: expected_error, .. }) if error.as_ref() == expected_error.as_ref() => {}
+            Some(Type::Result { error: expected_error, .. }) => self.error_at(
+                "E0308",
+                format!("`onfail` handles `{error}`, but the enclosing function returns `{expected_error}` as its error type"),
+                onfail.span,
+            ),
+            _ => self.error_at(
+                "E0277",
+                "`onfail` on a `Result<T, E>` requires the enclosing function to return `Result<U, E>`".to_string(),
+                onfail.span,
+            ),
+        }
+
+        self.push_scope();
+        self.declare(
+            name,
+            Symbol {
+                ty: ValueType::Known(*error),
+                mutable: false,
+                kind: SymbolKind::Variable,
+                used: false,
+                array_len: None,
+            },
+        );
+        match &onfail.handler {
+            OnFailHandler::Expr(handler) => {
+                self.check_expr(handler);
+            }
+            OnFailHandler::Block(handler) => self.check_block(handler),
+        }
+        self.pop_scope();
+
+        ValueType::Known(*success)
     }
 
     fn check_expr(&mut self, expr: &Expr) -> ValueType {
