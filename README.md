@@ -3370,18 +3370,18 @@ Projects can also declare static internal aliases in `tyrus.json` under `imports
 ```json
 {
   "imports": {
-    "#config": "./src/config.tyr",
-    "#utils/*": "./src/utils/*"
+    "#": "./src",
+    "#config": "./src/config"
   }
 }
 ```
 
 ```typescript
-import { settings } from "#config";
-import { formatDate } from "#utils/dates";
+import { settings } from "#config/settings";
+import { formatDate } from "#/utils/dates";
 ```
 
-Each alias begins with `#`. Exact aliases resolve one module; a terminal `*` captures a subpath. Destinations are local to the project root, exact aliases win over patterns, and longer pattern prefixes win over shorter ones. Aliases expand once at compile time and do not resolve packages, URLs, or runtime values.
+Each alias begins with `#` and names a local directory. `#` maps the source root, so `#/utils/dates` resolves inside `src`; `#config` maps `src/config`, so `#config/settings` resolves inside that directory. Longer alias prefixes win over shorter ones. Aliases expand once at compile time and do not resolve packages, URLs, or runtime values.
 
 ### Error handling
 

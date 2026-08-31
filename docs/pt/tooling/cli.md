@@ -5,7 +5,7 @@ description: Interface de linha de comando do tyrus para scaffold, check, build,
 
 # CLI
 
-A CLI `tyrus` compila, executa, formata, analisa e cria scaffolds de projetos tyrus.
+A CLI Tyrus compila, executa, formata, analisa e cria scaffolds de projetos Tyrus.
 
 ## Criar um projeto
 
@@ -29,7 +29,7 @@ Execute `tyrus new` sem informação suficiente para usar o fluxo interativo. A 
 
 | Comando | Finalidade |
 |---------|------------|
-| `tyrus new [name] [--target script|cli|api]` | Cria um novo projeto, de forma interativa quando faltam informações. |
+| `tyrus new [name] [--target script\|cli\|api]` | Cria um novo projeto, de forma interativa quando faltam informações. |
 | `tyrus --init` | Adiciona chaves default ausentes em `tyrus.json` preservando valores existentes. |
 | `tyrus info` | Imprime metadados do projeto. |
 | `tyrus check` | Faz parse, type-check e borrow-check sem gerar binário nativo. |

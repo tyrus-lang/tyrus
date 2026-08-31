@@ -51,7 +51,28 @@ pub(super) fn attach_import_alias_related_information(
     let Ok(config_source) = fs::read_to_string(&config_path) else {
         return;
     };
-    let Ok(key) = serde_json::to_string(specifier) else {
+    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&config_source) else {
+        return;
+    };
+    let Some(imports) = manifest
+        .get("imports")
+        .and_then(serde_json::Value::as_object)
+    else {
+        return;
+    };
+    let Some(alias) = imports
+        .keys()
+        .filter(|key| {
+            specifier == key.as_str()
+                || specifier
+                    .strip_prefix(key.as_str())
+                    .is_some_and(|subpath| subpath.starts_with('/'))
+        })
+        .max_by_key(|key| key.len())
+    else {
+        return;
+    };
+    let Ok(key) = serde_json::to_string(alias) else {
         return;
     };
     let Some(start) = config_source.find(&key).map(|offset| offset + 1) else {
@@ -66,9 +87,9 @@ pub(super) fn attach_import_alias_related_information(
         .push(DiagnosticRelatedInformation {
             location: Location {
                 uri: config_uri,
-                range: byte_range_to_lsp(&config_source, start..start + specifier.len()),
+                range: byte_range_to_lsp(&config_source, start..start + alias.len()),
             },
-            message: format!("import alias `{specifier}` is declared here"),
+            message: format!("import alias `{alias}` is declared here"),
         });
 }
 

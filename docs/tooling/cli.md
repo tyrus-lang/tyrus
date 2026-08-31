@@ -5,7 +5,7 @@ description: tyrus command line interface for scaffolding, checking, building, r
 
 # CLI
 
-The `tyrus` CLI builds, runs, formats, analyzes, and scaffolds tyrus projects.
+The Tyrus CLI builds, runs, formats, analyzes, and scaffolds Tyrus projects.
 
 ## Create a Project
 
@@ -29,7 +29,7 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 
 | Command | Purpose |
 |---------|---------|
-| `tyrus new [name] [--target script|cli|api]` | Creates a new project, interactively when required information is missing. |
+| `tyrus new [name] [--target script\|cli\|api]` | Creates a new project, interactively when required information is missing. |
 | `tyrus --init` | Adds missing default keys to `tyrus.json` while keeping existing values. |
 | `tyrus info` | Prints project metadata. |
 | `tyrus check` | Parses, type-checks, and borrow-checks without generating a native binary. |

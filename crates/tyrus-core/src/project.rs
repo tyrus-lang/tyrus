@@ -7,8 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug, Clone, Default)]
 pub struct ImportMap {
-    exact: HashMap<String, PathBuf>,
-    patterns: Vec<(String, PathBuf)>,
+    aliases: Vec<(String, PathBuf)>,
 }
 
 #[derive(Deserialize)]
@@ -70,32 +69,28 @@ impl ImportMap {
         };
         let mut map = Self::default();
         for (key, destination) in imports.0 {
-            let pattern = validate_import_alias(&key, &destination)?;
+            validate_import_alias(&key, &destination)?;
             let destination = PathBuf::from(destination);
-            if pattern {
-                map.patterns
-                    .push((key.trim_end_matches('*').to_string(), destination));
-            } else {
-                map.exact.insert(key, destination);
-            }
+            map.aliases.push((key, destination));
         }
-        map.patterns
+        map.aliases
             .sort_by(|(left, _), (right, _)| right.len().cmp(&left.len()));
         Ok(map)
     }
 
     pub fn resolve(&self, root: &Path, source: &str) -> Result<Option<PathBuf>, String> {
-        let destination = if let Some(destination) = self.exact.get(source) {
-            destination.clone()
-        } else if let Some((prefix, destination)) = self
-            .patterns
-            .iter()
-            .find(|(prefix, _)| source.starts_with(prefix))
-        {
-            let capture = &source[prefix.len()..];
-            validate_alias_capture(source, capture)?;
-            let destination = destination.to_string_lossy();
-            PathBuf::from(destination.replacen('*', capture, 1))
+        let destination = if let Some((alias, destination)) =
+            self.aliases.iter().find_map(|(alias, destination)| {
+                import_alias_subpath(alias, source).map(|subpath| (subpath, destination))
+            }) {
+            if !alias.is_empty() {
+                validate_alias_capture(source, alias)?;
+            }
+            if alias.is_empty() {
+                destination.clone()
+            } else {
+                destination.join(alias)
+            }
         } else {
             return Ok(None);
         };
@@ -165,8 +160,8 @@ pub fn resolve_import_path_in_project(
     ))
 }
 
-fn validate_import_alias(key: &str, destination: &str) -> Result<bool, String> {
-    if !key.starts_with('#') || key.len() == 1 {
+fn validate_import_alias(key: &str, destination: &str) -> Result<(), String> {
+    if !key.starts_with('#') {
         return Err(format!(
             "invalid tyrus.json: import alias `{key}` must start with '#'"
         ));
@@ -176,11 +171,9 @@ fn validate_import_alias(key: &str, destination: &str) -> Result<bool, String> {
             "invalid tyrus.json: import alias `{key}` must use '/' as its path separator"
         ));
     }
-    let wildcard_count = key.matches('*').count();
-    let pattern = wildcard_count == 1;
-    if wildcard_count > 1 || (pattern && (!key.ends_with("/*") || key == "#*")) {
+    if key.contains('*') {
         return Err(format!(
-            "invalid tyrus.json: import alias `{key}` has an invalid wildcard"
+            "invalid tyrus.json: import alias `{key}` must not contain `*`"
         ));
     }
     if key
@@ -196,13 +189,9 @@ fn validate_import_alias(key: &str, destination: &str) -> Result<bool, String> {
             "invalid tyrus.json: import alias `{key}` must use a `./` destination"
         ));
     }
-    let destination_wildcards = destination.matches('*').count();
-    if destination_wildcards != usize::from(pattern)
-        || (pattern && !destination.ends_with("/*"))
-        || (!pattern && destination_wildcards != 0)
-    {
+    if destination.contains('*') {
         return Err(format!(
-            "invalid tyrus.json: import alias `{key}` has an incompatible destination wildcard"
+            "invalid tyrus.json: import alias `{key}` must not use a destination wildcard"
         ));
     }
     if Path::new(destination).components().any(|component| {
@@ -215,7 +204,22 @@ fn validate_import_alias(key: &str, destination: &str) -> Result<bool, String> {
             "invalid tyrus.json: import alias `{key}` escapes the project root"
         ));
     }
-    Ok(pattern)
+    if Path::new(destination).extension().is_some() {
+        return Err(format!(
+            "invalid tyrus.json: import alias `{key}` must target a directory, not a file"
+        ));
+    }
+    Ok(())
+}
+
+fn import_alias_subpath<'a>(alias: &str, source: &'a str) -> Option<&'a str> {
+    if source == alias {
+        return Some("");
+    }
+    source
+        .strip_prefix(alias)?
+        .strip_prefix('/')
+        .filter(|subpath| !subpath.is_empty())
 }
 
 fn validate_alias_capture(source: &str, capture: &str) -> Result<(), String> {
@@ -570,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn resolves_exact_and_pattern_import_aliases_inside_the_project() {
+    fn resolves_directory_import_aliases_inside_the_project() {
         let root = std::env::temp_dir().join(format!(
             "tyrus-import-aliases-project-test-{}",
             std::process::id()
@@ -581,13 +585,19 @@ mod tests {
             root.join("tyrus.json"),
             r##"{
                 "imports": {
-                    "#theme": "./src/theme.tyr",
-                    "#utils/*": "./src/utils/*"
+                    "#": "./src",
+                    "#theme": "./src/theme",
+                    "#utils": "./src/utils"
                 }
             }"##,
         )
         .unwrap();
-        fs::write(root.join("src/theme.tyr"), "export const color = `blue`;").unwrap();
+        fs::create_dir_all(root.join("src/theme")).unwrap();
+        fs::write(
+            root.join("src/theme/index.tyr"),
+            "export const color = `blue`;",
+        )
+        .unwrap();
         fs::write(
             root.join("src/utils/strings.tyr"),
             "export const upper = `UP`;",
@@ -598,10 +608,14 @@ mod tests {
         let imports = ImportMap::load(&root).unwrap();
         assert_eq!(
             imports.resolve(&root, "#theme").unwrap(),
-            Some(root.join("src/theme.tyr"))
+            Some(root.join("src/theme/index.tyr"))
         );
         assert_eq!(
             imports.resolve(&root, "#utils/strings").unwrap(),
+            Some(root.join("src/utils/strings.tyr"))
+        );
+        assert_eq!(
+            imports.resolve(&root, "#/utils/strings").unwrap(),
             Some(root.join("src/utils/strings.tyr"))
         );
         fs::remove_dir_all(root).unwrap();
@@ -609,7 +623,7 @@ mod tests {
 
     #[test]
     fn rejects_import_aliases_that_can_escape_the_project() {
-        let error = validate_import_alias("#src/*", "./src/../outside/*")
+        let error = validate_import_alias("#src", "./src/../outside")
             .expect_err("parent traversal must be rejected");
         assert!(error.contains("escapes the project root"));
 
@@ -622,14 +636,11 @@ mod tests {
     fn validates_alias_syntax_and_destination_wildcards() {
         for (key, destination, expected) in [
             ("utils/*", "./src/*", "must start with '#'"),
-            (
-                "#utils/*",
-                "./src/utils",
-                "incompatible destination wildcard",
-            ),
-            ("#utils", "./src/*", "incompatible destination wildcard"),
-            ("#utils/**", "./src/*", "invalid wildcard"),
-            ("#utils/*", ".\\src\\utils\\*", "must use '/'"),
+            ("#utils/*", "./src/utils", "must not contain `*`"),
+            ("#utils", "./src/*", "must not use a destination wildcard"),
+            ("#utils/**", "./src/*", "must not contain `*`"),
+            ("#utils", ".\\src\\utils", "must use '/'"),
+            ("#config", "./src/config.tyr", "must target a directory"),
         ] {
             let error = validate_import_alias(key, destination)
                 .expect_err("the invalid alias configuration must be rejected");
@@ -655,6 +666,27 @@ mod tests {
     }
 
     #[test]
+    fn relative_imports_remain_independent_from_import_aliases() {
+        let root = std::env::temp_dir().join(format!(
+            "tyrus-relative-import-with-aliases-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src/nested")).unwrap();
+        fs::write(
+            root.join("tyrus.json"),
+            r##"{ "imports": { "#": "./src" } }"##,
+        )
+        .unwrap();
+        fs::write(root.join("src/shared.tyr"), "export const value: i32 = 1;").unwrap();
+
+        let resolved = resolve_import_path(&root.join("src/nested/main.tyr"), "../shared")
+            .expect("relative imports must not consult the alias map");
+        assert_eq!(resolved, Some(root.join("src/shared.tyr")));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn rejects_duplicate_aliases_and_accepts_a_manifest_without_imports() {
         let root = std::env::temp_dir().join(format!(
             "tyrus-import-alias-manifest-test-{}",
@@ -664,11 +696,11 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
 
         fs::write(root.join("tyrus.json"), "{}\n").unwrap();
-        assert!(ImportMap::load(&root).unwrap().exact.is_empty());
+        assert!(ImportMap::load(&root).unwrap().aliases.is_empty());
 
         fs::write(
             root.join("tyrus.json"),
-            r##"{ "imports": { "#same": "./src/a.tyr", "#same": "./src/b.tyr" } }"##,
+            r##"{ "imports": { "#same": "./src/a", "#same": "./src/b" } }"##,
         )
         .unwrap();
         let error = ImportMap::load(&root).expect_err("duplicate aliases must be rejected");

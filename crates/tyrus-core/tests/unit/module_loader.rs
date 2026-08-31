@@ -71,7 +71,7 @@ fn resolves_local_and_native_named_imports() {
 }
 
 #[test]
-fn resolves_exact_and_pattern_import_aliases_from_the_project_manifest() {
+fn resolves_directory_import_aliases_from_the_project_manifest() {
     let root = std::env::temp_dir().join(format!(
         "tyrus-module-import-aliases-test-{}",
         std::process::id()
@@ -82,14 +82,15 @@ fn resolves_exact_and_pattern_import_aliases_from_the_project_manifest() {
         root.join("tyrus.json"),
         r##"{
             "imports": {
-                "#config": "./src/config.tyr",
-                "#utils/*": "./src/utils/*"
+                "#config": "./src/config",
+                "#utils": "./src/utils"
             }
         }"##,
     )
     .unwrap();
+    fs::create_dir_all(root.join("src/config")).unwrap();
     fs::write(
-        root.join("src/config.tyr"),
+        root.join("src/config/index.tyr"),
         "export const port: i32 = 3000;",
     )
     .unwrap();
@@ -116,15 +117,17 @@ fn import_aliases_report_missing_modules_exports_and_cycles() {
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("src/module")).unwrap();
+    fs::create_dir_all(root.join("src/first")).unwrap();
+    fs::create_dir_all(root.join("src/second")).unwrap();
     fs::write(
         root.join("tyrus.json"),
         r##"{
             "imports": {
-                "#missing": "./src/missing.tyr",
-                "#module": "./src/module.tyr",
-                "#first": "./src/first.tyr",
-                "#second": "./src/second.tyr"
+                "#missing": "./src/missing",
+                "#module": "./src/module",
+                "#first": "./src/first",
+                "#second": "./src/second"
             }
         }"##,
     )
@@ -135,18 +138,22 @@ fn import_aliases_report_missing_modules_exports_and_cycles() {
     let error = load_program(&entry, None).expect_err("the missing alias target must fail");
     assert!(error.contains("#missing"), "got: {error}");
 
-    fs::write(root.join("src/module.tyr"), "export const other: i32 = 1;").unwrap();
+    fs::write(
+        root.join("src/module/index.tyr"),
+        "export const other: i32 = 1;",
+    )
+    .unwrap();
     fs::write(&entry, "import { value } from \"#module\";").unwrap();
     let error = load_program(&entry, None).expect_err("a missing export must fail");
     assert!(error.contains("does not export `value`"), "got: {error}");
 
     fs::write(
-        root.join("src/first.tyr"),
+        root.join("src/first/index.tyr"),
         "import { second } from \"#second\"; export const first: i32 = second;",
     )
     .unwrap();
     fs::write(
-        root.join("src/second.tyr"),
+        root.join("src/second/index.tyr"),
         "import { first } from \"#first\"; export const second: i32 = first;",
     )
     .unwrap();

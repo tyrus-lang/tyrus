@@ -1428,7 +1428,7 @@ fn import_alias_diagnostics_point_to_the_module_specifier_and_manifest_entry() {
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(
         root.join("tyrus.json"),
-        r##"{ "imports": { "#missing/value": "./src/value.tyr" } }"##,
+        r##"{ "imports": { "#missing": "./src/missing" } }"##,
     )
     .unwrap();
     let uri = Url::from_file_path(src.join("main.tyr")).unwrap();
@@ -1452,7 +1452,7 @@ fn import_alias_diagnostics_point_to_the_module_specifier_and_manifest_entry() {
     );
     assert_eq!(
         related[0].message,
-        "import alias `#missing/value` is declared here"
+        "import alias `#missing` is declared here"
     );
     std::fs::remove_dir_all(root).unwrap();
 }

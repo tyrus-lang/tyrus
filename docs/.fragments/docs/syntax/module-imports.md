@@ -10,13 +10,12 @@ import { default as plus } from "./math";    // explicit default
 ```json
 {
   "imports": {
-    "#config": "./src/config.tyr",
-    "#utils/*": "./src/utils/*"
+    "#src/*": "./src/*"
   }
 }
 ```
 
 ```tyrus
-import { settings } from "#config";
-import { formatDate } from "#utils/dates";
+import { settings } from "#src/config/settings";
+import { formatDate } from "#src/utils/dates";
 ```

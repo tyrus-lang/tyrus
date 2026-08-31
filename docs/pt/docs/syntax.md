@@ -37,7 +37,7 @@ O lado do import tem as formas correspondentes. Um import default liga o export 
 
 <!-- @include: ../../.fragments/docs/syntax/module-imports.md -->
 
-`tyrus.json` pode declarar aliases internos estáticos no objeto `imports`. Chaves começam com `#`; chaves exatas resolvem um módulo, enquanto um `*` terminal captura um subcaminho. Os destinos dos aliases precisam permanecer dentro da raiz do projeto. Aliases exatos têm precedência sobre padrões, e prefixos de padrão mais longos têm precedência sobre os mais curtos. Aliases são expandidos uma vez em tempo de compilação e nunca resolvem pacotes, URLs ou valores de runtime.
+`tyrus.json` pode declarar aliases internos estáticos no objeto `imports`. Cada chave começa com `#` e mapeia uma pasta dentro da raiz do projeto. `#` mapeia a raiz de código fonte, enquanto uma chave mais longa como `#config` mapeia uma pasta aninhada. Prefixos de alias mais longos têm precedência sobre os mais curtos. Aliases são expandidos uma vez em tempo de compilação e nunca resolvem pacotes, URLs ou valores de runtime.
 
 Um namespace é resolvido em tempo de compilação: `math.add(1, 2)` vira uma chamada direta à função daquele módulo, e nenhum valor de namespace existe em runtime. Citar um membro que o módulo não exporta é erro de compilação, e a mensagem nomeia tanto o módulo quanto o membro.
 
