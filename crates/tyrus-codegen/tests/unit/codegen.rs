@@ -13310,6 +13310,42 @@ fn a_declared_interface_is_stored_widest_field_first() {
 }
 
 #[test]
+fn mapped_readonly_objects_keep_their_source_interface_storage_layout() {
+    let source = r#"
+        interface Address {
+            city: string;
+        }
+
+        interface User {
+            name: string;
+            tags: string[];
+            address: Address;
+        }
+
+        const makeUser = (): User => ({
+            name: "Ada",
+            tags: ["admin", "dev"],
+            address: { city: "Rio" },
+        });
+
+        function main(): void {
+            const frozen: Readonly<User> = makeUser();
+            console.log(frozen.tags.length, frozen.name);
+        }
+    "#;
+    let ir = compile_to_ir(source, "readonly-object-storage-order");
+    let storage = "{ { ptr, i64, i64 }, { ptr, i64 }, { { ptr, i64 } } }";
+    assert!(
+        ir.contains(storage),
+        "mapped readonly objects must use the interface storage order, got:\n{ir}"
+    );
+    assert!(
+        !ir.contains("{ { ptr, i64 }, { ptr, i64, i64 }, { { ptr, i64 } } }"),
+        "mapped readonly objects used their declared order instead of the ABI layout:\n{ir}"
+    );
+}
+
+#[test]
 fn a_native_interface_keeps_the_field_order_the_runtime_agrees_on() {
     let context = Context::create();
     let mut codegen = Codegen::new(&context, "native-layout", false, CompileTarget::Native);

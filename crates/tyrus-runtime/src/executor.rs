@@ -189,6 +189,23 @@ impl Drop for PromiseTaskOwner {
     }
 }
 
+impl PromiseTaskOwner {
+    /// Settles the promise while this task still owns its retained reference.
+    ///
+    /// Reading `self.promise` into a local allowed non-lexical lifetimes to
+    /// drop the guard before the native call. If the caller had released its
+    /// handle meanwhile, the completion path then dereferenced freed memory.
+    unsafe fn fulfill_void(&self) {
+        unsafe {
+            crate::tyrus_promise_fulfill(
+                self.promise as *mut TyrusPromise,
+                std::ptr::null_mut(),
+                None,
+            );
+        }
+    }
+}
+
 #[repr(C)]
 pub struct TyrusAsyncTask {
     poll: TyrusAsyncPoll,
@@ -432,10 +449,7 @@ pub extern "C" fn tyrus_task_sleep_async(milliseconds: u64) -> *mut TyrusPromise
     };
     executor().spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(milliseconds)).await;
-        let promise = owner.promise as *mut TyrusPromise;
-        unsafe {
-            crate::tyrus_promise_fulfill(promise, std::ptr::null_mut(), None);
-        }
+        unsafe { owner.fulfill_void() };
     });
     promise
 }
@@ -629,6 +643,13 @@ mod tests {
             assert!(started.elapsed() >= std::time::Duration::from_millis(15));
             crate::tyrus_promise_free(promise);
         }
+    }
+
+    #[test]
+    fn task_sleep_async_keeps_the_promise_alive_after_the_caller_releases_it() {
+        let promise = tyrus_task_sleep_async(1);
+        unsafe { crate::tyrus_promise_free(promise) };
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 
     #[test]

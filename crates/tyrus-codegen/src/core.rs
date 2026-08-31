@@ -727,13 +727,12 @@ impl<'ctx> Codegen<'ctx> {
         }
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let object_fields = match transparent_codegen_type(ty) {
-            Type::Named(name) if name != "DigestStream" => self.interfaces.get(name),
-            Type::Object(fields) => Some(fields),
+            Type::Named(name) if name != "DigestStream" => self.interfaces.get(name).cloned(),
+            Type::Object(fields) => Some(fields.clone()),
             _ => None,
         };
         if let Some(fields) = object_fields {
             let object = value.into_struct_value();
-            let fields = fields.clone();
             for (index, field) in fields.iter().enumerate() {
                 let field_type = self.resolve_type(&field_storage_type(field));
                 if !matches!(transparent_codegen_type(&field_type), Type::Str) {
@@ -3236,15 +3235,19 @@ impl<'ctx> Codegen<'ctx> {
     /// the same access written two ways, and both are a fixed offset.
     pub(super) fn struct_field_index(&self, ty: &Type, field: &str) -> Option<u32> {
         let resolved = self.resolve_type(ty);
-        let fields = match transparent_codegen_type(&resolved) {
-            Type::Named(name) => self.interfaces.get(name.as_str())?,
-            Type::Object(fields) => fields,
-            _ => return None,
-        };
-        fields
-            .iter()
-            .position(|candidate| candidate.name == field)
-            .map(|index| index as u32)
+        match transparent_codegen_type(&resolved) {
+            Type::Named(name) => self
+                .interfaces
+                .get(name.as_str())?
+                .iter()
+                .position(|candidate| candidate.name == field)
+                .map(|index| index as u32),
+            Type::Object(fields) => fields
+                .iter()
+                .position(|candidate| candidate.name == field)
+                .map(|index| index as u32),
+            _ => None,
+        }
     }
 
     /// The declared type of a struct field, alongside

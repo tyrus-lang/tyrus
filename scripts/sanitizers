@@ -105,6 +105,9 @@ sanitizer_cargo=(
     cargo "+${toolchain}" test
     -Zbuild-std
     --target "${target}"
+)
+sanitizer_runtime_cargo=(
+    "${sanitizer_cargo[@]}"
     --features tyrus-runtime/system-allocator
 )
 
@@ -123,7 +126,14 @@ echo "==> Building the runtime staticlib for JIT symbol resolution"
 cargo "+${toolchain}" build -Zbuild-std --target "${target}" --package tyrus-runtime --features system-allocator
 
 if [[ $# -eq 0 ]]; then
-    RUST_TEST_THREADS=1 "${sanitizer_cargo[@]}" --package tyrus --bin tyrus
+    RUST_TEST_THREADS=1 "${sanitizer_runtime_cargo[@]}" --package tyrus --bin tyrus
+
+    # `tyrus-codegen` runs LLVM JIT compilation inside the test process. ASan
+    # substantially enlarges those recursive compiler frames, and libtest's
+    # parallel workers can exhaust a worker stack nondeterministically even
+    # though every test passes in isolation. Keep the entire package serial,
+    # matching the in-process JIT policy announced above.
+    RUST_TEST_THREADS=1 "${sanitizer_cargo[@]}" --package tyrus-codegen
 
     integration_targets=()
     for test_file in tests/*.rs; do
@@ -132,10 +142,10 @@ if [[ $# -eq 0 ]]; then
         integration_targets+=(--test "${test_name%.rs}")
     done
     if [[ ${#integration_targets[@]} -gt 0 ]]; then
-        "${sanitizer_cargo[@]}" --package tyrus "${integration_targets[@]}"
+        "${sanitizer_runtime_cargo[@]}" --package tyrus "${integration_targets[@]}"
     fi
 
-    "${sanitizer_cargo[@]}" --workspace --exclude tyrus
+    "${sanitizer_runtime_cargo[@]}" --workspace --exclude tyrus --exclude tyrus-codegen
 else
-    RUST_TEST_THREADS=1 "${sanitizer_cargo[@]}" "${test_scope[@]}" "$@"
+    RUST_TEST_THREADS=1 "${sanitizer_runtime_cargo[@]}" "${test_scope[@]}" "$@"
 fi

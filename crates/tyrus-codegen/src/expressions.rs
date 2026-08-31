@@ -664,6 +664,15 @@ impl<'ctx> Codegen<'ctx> {
         let Type::Union(variants) = settled else {
             return Err("internal: Promise.allSettled result is not a union".to_string());
         };
+        let fulfilled_value_index = self
+            .struct_field_index(&variants[0], "value")
+            .expect("fulfilled result always has a value field");
+        let rejected_reason_index = self
+            .struct_field_index(&variants[1], "reason")
+            .expect("rejected result always has a reason field");
+        let error_message_index = self
+            .struct_field_index(&Type::Named("Error".to_string()), "message")
+            .expect("Error always has a message field");
         let symbol = format!("__tyrus_drop_settled_array_{}", self.arrow_fn_count);
         self.arrow_fn_count += 1;
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -745,7 +754,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_extract_value(
                 fulfilled_result.into_struct_value(),
-                1,
+                fulfilled_value_index,
                 "settled.fulfilled.value",
             )
             .map_err(|error| error.to_string())?;
@@ -766,12 +775,12 @@ impl<'ctx> Codegen<'ctx> {
             .into_struct_value();
         let reason = self
             .builder
-            .build_extract_value(rejected_value, 1, "settled.reason")
+            .build_extract_value(rejected_value, rejected_reason_index, "settled.reason")
             .unwrap()
             .into_struct_value();
         let message = self
             .builder
-            .build_extract_value(reason, 0, "settled.reason.message")
+            .build_extract_value(reason, error_message_index, "settled.reason.message")
             .unwrap();
         self.emit_string_release(message.into_struct_value())?;
         let free = self.declare_libc_fn(
@@ -2651,14 +2660,13 @@ impl<'ctx> Codegen<'ctx> {
                             .build_extract_value(value, index as u32, field)
                             .map_err(|error| error.to_string())
                     }
-                    Type::Object(fields) => {
-                        let index = fields
-                            .iter()
-                            .position(|candidate| candidate.name == *field)
+                    Type::Object(_) => {
+                        let index = self
+                            .struct_field_index(&object_type, field)
                             .ok_or_else(|| format!("error: object has no field `{field}`"))?;
                         let value = self.emit_expr(object)?.into_struct_value();
                         self.builder
-                            .build_extract_value(value, index as u32, field)
+                            .build_extract_value(value, index, field)
                             .map_err(|error| error.to_string())
                     }
                     _ => Err("error: field access requires an object value".to_string()),
@@ -15750,11 +15758,15 @@ impl<'ctx> Codegen<'ctx> {
                 (index, field_storage_type(&fields[index]))
             }
             Type::Object(fields) => {
-                let index = fields
-                    .iter()
-                    .position(|candidate| candidate.name == *field)
+                let index = self
+                    .struct_field_index(&resolved, field)
                     .ok_or_else(|| format!("error: object has no field `{field}`"))?;
-                (index, field_storage_type(&fields[index]))
+                let field_type = fields
+                    .iter()
+                    .find(|candidate| candidate.name == *field)
+                    .map(field_storage_type)
+                    .expect("object field index was resolved from the same type");
+                (index as usize, field_type)
             }
             other => {
                 return Err(format!(

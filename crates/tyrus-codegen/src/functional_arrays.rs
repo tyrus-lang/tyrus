@@ -1097,18 +1097,20 @@ impl<'ctx> Codegen<'ctx> {
                 ));
             }
         };
-        let fields = match transparent_codegen_type(&view.element_type) {
-            Type::Named(name) => self.interfaces.get(name),
-            Type::Object(fields) => Some(fields),
-            _ => None,
+        let is_object = matches!(
+            transparent_codegen_type(&view.element_type),
+            Type::Object(_)
+        ) || matches!(transparent_codegen_type(&view.element_type), Type::Named(name) if self.interfaces.contains_key(name));
+        if !is_object {
+            return Err(format!("error: `{method}` requires object elements"));
         }
-        .ok_or_else(|| format!("error: `{method}` requires object elements"))?;
-        let index = fields
-            .iter()
-            .position(|field| field.name == *key)
+        let index = self
+            .struct_field_index(&view.element_type, key)
             .ok_or_else(|| format!("error: `{method}` key `{key}` is not a field"))?;
-        let field_type = self.resolve_type(&field_storage_type(&fields[index]));
-        Ok((index, field_type))
+        let field_type = self
+            .struct_field_type(&view.element_type, key)
+            .expect("field index and field type must resolve together");
+        Ok((index as usize, field_type))
     }
 
     fn hash_callback_expr(&self, expression: &Expr) -> Expr {
@@ -3115,33 +3117,37 @@ impl<'ctx> Codegen<'ctx> {
                 );
             }
         };
-        let fields = match transparent_codegen_type(&view.element_type) {
-            Type::Named(name) => self.interfaces.get(name),
-            Type::Object(fields) => Some(fields),
-            _ => None,
-        }
-        .ok_or_else(|| {
-            format!(
+        let is_object = matches!(
+            transparent_codegen_type(&view.element_type),
+            Type::Object(_)
+        ) || matches!(transparent_codegen_type(&view.element_type), Type::Named(name) if self.interfaces.contains_key(name));
+        if !is_object {
+            return Err(format!(
                 "error: keyed array sorting requires object elements, found `{}`",
                 view.element_type
-            )
-        })?;
-        let field_index = fields
-            .iter()
-            .position(|field| field.name == *key)
+            ));
+        }
+        let field_index = self
+            .struct_field_index(&view.element_type, key)
             .ok_or_else(|| {
                 format!(
                     "error: sort key `{key}` is not a field of `{}`",
                     view.element_type
                 )
             })?;
-        let field = &fields[field_index];
-        let field_type = self.resolve_type(&field_storage_type(field));
+        let field_type = self
+            .struct_field_type(&view.element_type, key)
+            .expect("field index and field type must resolve together");
         let descending = matches!(
             args.get(1).map(|argument| argument.kind()),
             Some(ExprKind::StrLit(value)) if value == "desc"
         );
-        self.emit_sort(view, &[], copy, Some((field_index, field_type, descending)))
+        self.emit_sort(
+            view,
+            &[],
+            copy,
+            Some((field_index as usize, field_type, descending)),
+        )
     }
 
     pub(super) fn emit_keyed_aggregate(
@@ -3159,28 +3165,27 @@ impl<'ctx> Codegen<'ctx> {
                 );
             }
         };
-        let fields = match transparent_codegen_type(&view.element_type) {
-            Type::Named(name) => self.interfaces.get(name),
-            Type::Object(fields) => Some(fields),
-            _ => None,
-        }
-        .ok_or_else(|| {
-            format!(
+        let is_object = matches!(
+            transparent_codegen_type(&view.element_type),
+            Type::Object(_)
+        ) || matches!(transparent_codegen_type(&view.element_type), Type::Named(name) if self.interfaces.contains_key(name));
+        if !is_object {
+            return Err(format!(
                 "error: keyed array aggregation requires object elements, found `{}`",
                 view.element_type
-            )
-        })?;
-        let field_index = fields
-            .iter()
-            .position(|field| field.name == *key)
+            ));
+        }
+        let field_index = self
+            .struct_field_index(&view.element_type, key)
             .ok_or_else(|| {
                 format!(
                     "error: aggregate key `{key}` is not a field of `{}`",
                     view.element_type
                 )
             })?;
-        let field = &fields[field_index];
-        let field_type = self.resolve_type(&field_storage_type(field));
+        let field_type = self
+            .struct_field_type(&view.element_type, key)
+            .expect("field index and field type must resolve together");
         let field_llvm = self.llvm_type(&field_type);
 
         let data = view.data;

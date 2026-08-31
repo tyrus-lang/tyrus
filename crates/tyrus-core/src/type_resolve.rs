@@ -8,7 +8,7 @@ use crate::ast::{
     Expr, ExprKind, Field, Item, Param, Program, Stmt, TemplatePart, Type, TypeParam,
 };
 use crate::span::Span;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The built-in utility type names, resolved by the mapped-type/conditional
 /// phases rather than here. Left untouched (not flagged as unknown) so those
@@ -536,7 +536,7 @@ impl GenericDefs {
         let Some(fields) = self.object_fields(&args[0], diags) else {
             return self.utility_non_object(name, &args[0], diags);
         };
-        let fields = fields
+        let mut fields: Vec<_> = fields
             .into_iter()
             .map(|field| match modifier {
                 Modifier::Optional => Field {
@@ -554,7 +554,69 @@ impl GenericDefs {
                 },
             })
             .collect();
+        // User-declared interfaces use a compact native storage order. A
+        // `Readonly<T>` result is structural, but it can receive a `T` value
+        // without a conversion, so it must preserve that exact ABI order.
+        if matches!(modifier, Modifier::Readonly) {
+            self.readonly_storage_order(&mut fields);
+        }
         Type::Object(fields)
+    }
+
+    fn readonly_storage_order(&self, fields: &mut [Field]) {
+        fields.sort_by_key(|field| {
+            let mut seen = HashSet::new();
+            let (align, size) = self.readonly_storage_weight(field, &mut seen);
+            std::cmp::Reverse((align, size))
+        });
+    }
+
+    fn readonly_storage_weight(&self, field: &Field, seen: &mut HashSet<String>) -> (u32, u32) {
+        if field.optional {
+            return (8, 8);
+        }
+        self.readonly_type_storage_weight(&field.ty, seen)
+    }
+
+    fn readonly_type_storage_weight(&self, ty: &Type, seen: &mut HashSet<String>) -> (u32, u32) {
+        match ty {
+            Type::Readonly(inner) | Type::Ref(inner) | Type::MutRef(inner) => {
+                self.readonly_type_storage_weight(inner, seen)
+            }
+            Type::Bool | Type::I8 | Type::U8 => (1, 1),
+            Type::I16 | Type::U16 => (2, 2),
+            Type::I32 | Type::U32 | Type::F32 | Type::Char => (4, 4),
+            Type::I64 | Type::U64 | Type::F64 | Type::Isize | Type::Usize => (8, 8),
+            Type::I128 | Type::U128 | Type::F128 => (16, 16),
+            Type::Decimal => (16, 32),
+            Type::Array(_) => (8, 24),
+            Type::Str | Type::Regex => (8, 16),
+            Type::Tuple(elements) => elements.iter().fold((1, 0), |(align, size), element| {
+                let (element_align, element_size) =
+                    self.readonly_type_storage_weight(element, seen);
+                (align.max(element_align), size + element_size)
+            }),
+            Type::Object(fields) => fields.iter().fold((1, 0), |(align, size), field| {
+                let (field_align, field_size) = self.readonly_storage_weight(field, seen);
+                (align.max(field_align), size + field_size)
+            }),
+            Type::Named(name) => {
+                if !seen.insert(name.clone()) {
+                    return (8, 8);
+                }
+                self.interfaces.get(name).map_or((8, 8), |definition| {
+                    definition
+                        .fields
+                        .iter()
+                        .fold((1, 0), |(align, size), field| {
+                            let (field_align, field_size) =
+                                self.readonly_storage_weight(field, seen);
+                            (align.max(field_align), size + field_size)
+                        })
+                })
+            }
+            _ => (8, 8),
+        }
     }
 
     /// The type a `Readonly<T>` field carries, so the guarantee survives past
