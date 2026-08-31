@@ -424,6 +424,7 @@ impl<'a> Evaluator<'a> {
                             name,
                             ty,
                             value: Some(value),
+                            ..
                         },
                     span,
                 }) => {
@@ -1385,6 +1386,7 @@ impl<'a> Evaluator<'a> {
                 name,
                 ty,
                 value,
+                ..
             } => {
                 let value = value.as_ref().ok_or_else(|| {
                     self.error(

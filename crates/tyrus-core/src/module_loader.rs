@@ -3233,6 +3233,7 @@ impl Renamer {
                         name,
                         mut ty,
                         mut value,
+                        onfail,
                     },
                 span,
             }) => {
@@ -3246,6 +3247,7 @@ impl Renamer {
                         name: self.rename_global(&name),
                         ty,
                         value,
+                        onfail,
                     },
                     span,
                 })

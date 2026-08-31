@@ -994,6 +994,7 @@ impl TypeChecker {
                             name,
                             ty,
                             value,
+                            ..
                         },
                     ..
                 }) => {
@@ -2806,6 +2807,7 @@ impl TypeChecker {
                 name,
                 ty,
                 value,
+                ..
             } => {
                 // Taken before anything else so it is consumed exactly once,
                 // by the declaration the `for` arm parked it for.

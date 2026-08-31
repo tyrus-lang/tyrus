@@ -1222,6 +1222,7 @@ pub enum StmtKind {
         name: String,
         ty: Type,
         value: Option<Expr>,
+        onfail: Option<OnFail>,
     },
 
     /// const [a, b] = expr;
@@ -1339,6 +1340,23 @@ pub enum StmtKind {
 
     /// Any expression used as a statement (function calls, etc.)
     Expr(Expr),
+}
+
+/// The failure handler attached to a simple variable declaration initializer.
+///
+/// The declared binding is contextual: semantic analysis resolves it as the
+/// failure payload inside this handler and as the success payload after the
+/// declaration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OnFail {
+    pub handler: OnFailHandler,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum OnFailHandler {
+    Expr(Expr),
+    Block(Vec<Stmt>),
 }
 
 /// Selects the exit paths that execute a deferred statement.

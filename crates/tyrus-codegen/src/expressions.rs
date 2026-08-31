@@ -10737,6 +10737,7 @@ impl<'ctx> Codegen<'ctx> {
                 name: flag.clone(),
                 ty: Type::Bool,
                 value: Some(Expr::synthetic(ExprKind::BoolLit(false))),
+                onfail: None,
             }),
             Stmt::synthetic(StmtKind::TryCatch {
                 try_body: vec![Stmt::synthetic(StmtKind::Expr(Expr::synthetic(

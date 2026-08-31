@@ -1208,6 +1208,7 @@ impl Printer {
                 name,
                 ty,
                 value,
+                onfail,
             } => {
                 // `readonly const x: T` and `const x: readonly T` are the same
                 // declaration, so the formatter settles on the keyword spelling
@@ -1226,7 +1227,7 @@ impl Printer {
                 // Deferred initialization (`let x: T;`) has no initializer.
                 if let Some(value) = value {
                     self.push(" =");
-                    if self.print_char_literal_after_space(ty, value) {
+                    if onfail.is_none() && self.print_char_literal_after_space(ty, value) {
                         if top_level {
                             self.push(";");
                         }
@@ -1242,6 +1243,20 @@ impl Printer {
                     } else {
                         self.push(" ");
                         self.print_expr(value);
+                    }
+                }
+                if let Some(onfail) = onfail {
+                    self.push(" onfail ");
+                    match &onfail.handler {
+                        OnFailHandler::Expr(handler) => self.print_expr(handler),
+                        OnFailHandler::Block(body) => {
+                            self.open_block();
+                            if !body.is_empty() {
+                                self.print_body(body);
+                                self.newline();
+                            }
+                            self.push("}");
+                        }
                     }
                 }
                 if top_level {
@@ -1598,6 +1613,7 @@ impl Printer {
                 name,
                 ty,
                 value: Some(value),
+                ..
             } => {
                 let kw = if *mutable {
                     "let ".len()

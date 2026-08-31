@@ -366,6 +366,9 @@ pub enum Token {
     #[token("of")]
     Of,
 
+    #[token("onfail")]
+    OnFail,
+
     #[token("in")]
     In,
 

@@ -974,6 +974,7 @@ impl BorrowChecker {
                 name,
                 ty,
                 value,
+                ..
             } => {
                 let Some(value) = value else {
                     // Deferred initialization (`let x: T;`): nothing to move or

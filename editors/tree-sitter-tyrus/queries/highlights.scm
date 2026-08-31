@@ -59,6 +59,7 @@
   "match"
   "not"
   "of"
+  "onfail"
   "or"
   "readonly"
   "return"

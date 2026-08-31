@@ -391,6 +391,7 @@ pub fn analyze_constant_global_arrays(program: &Program) -> ConstantGlobalArrays
             name,
             ty,
             value: Some(value),
+            ..
         } = stmt.kind()
         else {
             continue;

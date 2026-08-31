@@ -174,6 +174,18 @@ fn tokenizes_defer_keywords_as_dedicated_tokens() {
 }
 
 #[test]
+fn tokenizes_onfail_as_a_dedicated_keyword() {
+    let tokens = Token::lexer("onfail onfailure")
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+
+    assert_eq!(
+        tokens,
+        vec![Token::OnFail, Token::Ident("onfailure".to_string())]
+    );
+}
+
+#[test]
 fn tokenizes_integer_literals_wider_than_i64() {
     let tokens = Token::lexer("3_000_000_000_000_000_000_000")
         .collect::<Result<Vec<_>, _>>()

@@ -78,7 +78,11 @@ impl<'ctx> Codegen<'ctx> {
                 name,
                 ty,
                 value,
+                onfail,
             } => {
+                if onfail.is_some() {
+                    return Err("`onfail` has not been lowered yet".to_string());
+                }
                 // The analysis answered for this declaration before anything
                 // was emitted; the flag carries the answer to the array literal
                 // that is about to be built for it.

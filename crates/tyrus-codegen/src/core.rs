@@ -15352,6 +15352,7 @@ impl<'ctx> Codegen<'ctx> {
                     name,
                     ty,
                     value,
+                    ..
                 } = stmt.kind()
                 {
                     let resolved = self.resolve_binding_type(ty, value.as_ref())?;

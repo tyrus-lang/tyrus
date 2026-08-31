@@ -1,6 +1,6 @@
 use super::*;
 use crate::ast::StmtKind;
-use crate::ast::{DeferKind, ExprKind};
+use crate::ast::{DeferKind, ExprKind, OnFailHandler};
 use logos::Logos;
 
 fn parse(source: &str) -> Program {
@@ -2941,4 +2941,49 @@ fn parses_array_repeat_with_const_count() {
         "expected identifier N, got {:?}",
         count.kind
     );
+}
+
+#[test]
+fn parses_onfail_block_as_a_variable_declaration_handler() {
+    let program = parse("const result = loadUser() onfail { console.error(result.message); };");
+    let Item::Stmt(Stmt {
+        kind:
+            StmtKind::VarDecl {
+                name,
+                value: Some(value),
+                onfail: Some(onfail),
+                ..
+            },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected variable declaration with an onfail handler");
+    };
+
+    assert_eq!(name, "result");
+    assert!(matches!(value.kind(), ExprKind::FnCall { .. }));
+    assert!(matches!(&onfail.handler, OnFailHandler::Block(body) if body.len() == 1));
+}
+
+#[test]
+fn parses_onfail_expression_as_a_variable_declaration_handler() {
+    let program = parse("let result = loadUser() onfail report(result);");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            onfail: Some(onfail),
+            ..
+        },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected variable declaration with an onfail handler");
+    };
+
+    assert!(matches!(
+        &onfail.handler,
+        OnFailHandler::Expr(Expr {
+            kind: ExprKind::FnCall { .. },
+            ..
+        })
+    ));
 }

@@ -220,6 +220,7 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::Loop => "loop",
         Token::For => "for",
         Token::Of => "of",
+        Token::OnFail => "onfail",
         Token::In => "in",
         Token::Break => "break",
         Token::Continue => "continue",
@@ -1128,10 +1129,15 @@ impl Parser {
         )
     }
 
-    fn parse_var_decl_value(&mut self, mutable: bool) -> Result<Option<Expr>, String> {
+    fn parse_var_decl_value(
+        &mut self,
+        mutable: bool,
+    ) -> Result<(Option<Expr>, Option<OnFail>), String> {
         if matches!(self.peek(), Some(Token::Eq)) {
             self.advance();
-            return Ok(Some(self.parse_expr()?));
+            let value = self.parse_expr()?;
+            let onfail = self.parse_onfail()?;
+            return Ok((Some(value), onfail));
         }
         if !mutable {
             return Err(
@@ -1139,7 +1145,26 @@ impl Parser {
                     .to_string(),
             );
         }
-        Ok(None)
+        Ok((None, None))
+    }
+
+    fn parse_onfail(&mut self) -> Result<Option<OnFail>, String> {
+        if !matches!(self.peek(), Some(Token::OnFail)) {
+            return Ok(None);
+        }
+
+        let start = self.start_span();
+        self.advance();
+        let handler = if matches!(self.peek(), Some(Token::LBrace)) {
+            OnFailHandler::Block(self.parse_block()?)
+        } else {
+            OnFailHandler::Expr(self.parse_expr()?)
+        };
+
+        Ok(Some(OnFail {
+            handler,
+            span: self.finish_span(start),
+        }))
     }
 
     fn parse_base_type(&mut self) -> Result<Type, String> {
@@ -2133,7 +2158,7 @@ impl Parser {
                 ty
             };
 
-            let value = self.parse_var_decl_value(mutable)?;
+            let (value, onfail) = self.parse_var_decl_value(mutable)?;
             self.skip_semicolon();
 
             return Ok(Item::Stmt(
@@ -2142,6 +2167,7 @@ impl Parser {
                     name,
                     ty,
                     value,
+                    onfail,
                 }
                 .spanned(self.finish_span(__stmt_start)),
             ));
@@ -2509,6 +2535,7 @@ impl Parser {
                             }
                             .spanned(self.finish_span(__start)),
                         ),
+                        onfail: None,
                     }
                     .spanned(self.finish_span(__stmt_start)));
                 }
@@ -2520,7 +2547,7 @@ impl Parser {
                     ty
                 };
 
-                let value = self.parse_var_decl_value(mutable)?;
+                let (value, onfail) = self.parse_var_decl_value(mutable)?;
                 self.skip_semicolon();
 
                 Ok(StmtKind::VarDecl {
@@ -2528,6 +2555,7 @@ impl Parser {
                     name,
                     ty,
                     value,
+                    onfail,
                 }
                 .spanned(self.finish_span(__stmt_start)))
             }
