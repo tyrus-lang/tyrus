@@ -91,6 +91,80 @@ fn oversubscribed_worker_threads() -> usize {
         + 1
 }
 
+#[test]
+fn onfail_handles_an_await_rejection_before_an_outer_finally() {
+    let project = AsyncProject::new(
+        r#"async function main(): Promise<void> {
+    try {
+        const ready = await Promise.resolve<i32>(7) onfail {
+            console.log(ready.message);
+        };
+        console.log(ready);
+        const value = await Promise.reject<i32>({ message: "boom" }) onfail {
+            console.log(value.message);
+        };
+        console.log(value);
+    } catch (error: Error) {
+        console.log(error.message);
+    } finally {
+        console.log("finally");
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "7\nboom\nfinally\n"
+    );
+}
+
+#[test]
+fn onfail_rejects_a_non_void_async_function_after_handling_the_error() {
+    let project = AsyncProject::new(
+        r#"async function work(): Promise<i32> throws Error {
+    const value = await Promise.reject<i32>({ message: "boom" }) onfail {
+        console.log(value.message);
+    };
+    return value;
+}
+
+async function main(): Promise<void> {
+    try {
+        const value = await work();
+        console.log(value);
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "boom\nboom\n");
+}
+
 impl Drop for AsyncProject {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);

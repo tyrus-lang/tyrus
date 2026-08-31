@@ -4565,6 +4565,9 @@ impl TypeChecker {
     }
 
     fn direct_onfail_exception(&self, value: &Expr) -> Option<Type> {
+        if matches!(value.kind(), ExprKind::Await(_)) {
+            return Some(Type::Named("Error".to_string()));
+        }
         let ExprKind::FnCall { callee, .. } = value.kind() else {
             return None;
         };

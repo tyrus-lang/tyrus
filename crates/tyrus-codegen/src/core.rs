@@ -6,8 +6,7 @@
 )]
 
 use super::*;
-use tyrus_core::ast::ExprKind;
-use tyrus_core::ast::StmtKind;
+use tyrus_core::ast::{Expr, ExprKind, OnFailHandler, Stmt, StmtKind};
 use tyrus_core::async_shapes::{
     async_expression_children, async_prefix_requires_storage, collect_await_expressions,
     collect_prefixes_before_await, expression_contains_await_span, first_await_expression,
@@ -6552,6 +6551,80 @@ impl<'ctx> Codegen<'ctx> {
                 _ => {}
             }
         }
+    }
+
+    /// Rewrites the await form of `onfail` into the existing async try/catch
+    /// representation before suspension sites and frame locals are collected.
+    /// The deferred outer binding is initialized only by the success assignment;
+    /// the catch binding shadows it for the handler, exactly matching the
+    /// source-level contextual scope.
+    fn lower_async_onfail_body(
+        &mut self,
+        body: &[Stmt],
+        payload_type: &Type,
+    ) -> Result<Vec<Stmt>, String> {
+        let mut lowered = Vec::with_capacity(body.len());
+        for statement in body {
+            let StmtKind::VarDecl {
+                name,
+                ty,
+                value: Some(value),
+                onfail: Some(onfail),
+                ..
+            } = statement.kind()
+            else {
+                lowered.push(statement.clone());
+                continue;
+            };
+            let exception = match value.kind() {
+                ExprKind::Await(_) => Some(Type::Named("Error".to_string())),
+                ExprKind::FnCall { callee, .. } => self
+                    .fn_throws
+                    .get(callee)
+                    .filter(|effects| effects.len() == 1)
+                    .map(|effects| effects[0].clone()),
+                _ => None,
+            };
+            let Some(exception) = exception else {
+                lowered.push(statement.clone());
+                continue;
+            };
+            let binding_ty = self.resolve_binding_type(ty, Some(value))?;
+            lowered.push(Stmt::synthetic(StmtKind::VarDecl {
+                mutable: true,
+                name: name.clone(),
+                ty: binding_ty,
+                value: None,
+                onfail: None,
+            }));
+            let mut catch_body = match &onfail.handler {
+                OnFailHandler::Expr(handler) => {
+                    vec![Stmt::synthetic(StmtKind::Expr(handler.clone()))]
+                }
+                OnFailHandler::Block(handler) => handler.clone(),
+            };
+            catch_body.push(
+                if matches!(transparent_codegen_type(payload_type), Type::Void) {
+                    Stmt::synthetic(StmtKind::Return(None))
+                } else {
+                    Stmt::synthetic(StmtKind::Throw(Expr::synthetic(ExprKind::Ident(
+                        name.clone(),
+                    ))))
+                },
+            );
+            lowered.push(Stmt::synthetic(StmtKind::TryCatch {
+                try_body: vec![Stmt::synthetic(StmtKind::Assign {
+                    name: name.clone(),
+                    op: tyrus_core::ast::AssignOp::Assign,
+                    value: value.clone(),
+                })],
+                catch_binding: name.clone(),
+                catch_type: exception,
+                catch_body,
+                finally_body: None,
+            }));
+        }
+        Ok(lowered)
     }
 
     fn async_switch_await_sites(
@@ -15232,6 +15305,8 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: async codegen requires a `Promise<T>` return type".to_string());
         };
         let payload_type = self.resolve_type(payload_type);
+        let lowered_body = self.lower_async_onfail_body(body, &payload_type)?;
+        let body = lowered_body.as_slice();
         if name == "main" && (!params.is_empty() || !matches!(payload_type, Type::Void)) {
             return Err(
                 "error: `async main` must have no parameters and return `Promise<void>`"
