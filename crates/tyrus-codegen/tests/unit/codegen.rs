@@ -8716,6 +8716,31 @@ fn validation_failure_releases_owned_temporaries_before_longjmp() {
 }
 
 #[test]
+fn optional_argument_box_is_released_when_validation_rejects_before_the_call() {
+    let ir = compile_to_ir(
+        r#"
+            const read = (): i32 => 1;
+            const check = (@min(5) value?: i32): void => { console.log(value ?? 0); };
+            const main = (): void => {
+                try { check(read()); }
+                catch (_error: ValidationError) {}
+            };
+        "#,
+        "optional-argument-validation-cleanup",
+    );
+    let failure_blocks = ir
+        .split("\n\n")
+        .filter(|block| block.starts_with("validation.collection.failure"))
+        .collect::<Vec<_>>();
+    assert!(
+        failure_blocks
+            .iter()
+            .any(|block| block.contains("call void @free(")),
+        "pre-call validation failure must release the caller-owned optional box:\n{ir}"
+    );
+}
+
+#[test]
 fn returning_validation_issues_clones_before_releasing_the_catch_binding() {
     let source = r#"
         const check = (@min(5) n: i32): void => { console.log(n); };
@@ -11662,6 +11687,60 @@ fn array_join_keys_and_entries_register_their_result_as_owned() {
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn partition_sorted_by_and_avg_by_results_are_released_at_scope_exit() {
+    let ir = compile_to_ir(
+        r#"
+            interface Point { x: i32; y: i32; }
+            function main() {
+                const values: i32[] = [1, 2, 3, 4];
+                const halves: [i32[], i32[]] = values.partition(value % 2 === 0);
+                const points: Point[] = [{ x: 2, y: 4 }, { x: 1, y: 3 }];
+                const sorted: Point[] = points.sortedBy("x");
+                const average: f64? = points.avgBy("y");
+                console.log(halves[0].length, sorted[0].x, average ?? 0.0);
+            }
+        "#,
+        "functional-array-owned-results",
+    );
+    let free_calls = ir.matches("call void @free(").count();
+    assert!(
+        free_calls >= 6,
+        "expected input arrays, both partition arrays, sortedBy, and avgBy to be released, found {free_calls} frees:\n{ir}"
+    );
+}
+
+#[test]
+fn printing_an_async_owned_handle_keeps_its_frame_drop_armed() {
+    let ir = compile_to_ir(
+        r#"
+            import { SemaphorePermit } from "tyrus:task";
+
+            async function show(permit: SemaphorePermit): Promise<void> {
+                const local: SemaphorePermit = permit;
+                print(local);
+            }
+        "#,
+        "async-print-owned-handle",
+    );
+    let after_print_load = ir
+        .split("%local = load")
+        .nth(1)
+        .expect("local permit must be loaded for printing");
+    let before_fulfill = after_print_load
+        .split("async.fulfill.void")
+        .next()
+        .unwrap_or(after_print_load);
+    assert!(
+        !before_fulfill.contains("store i1 false, ptr %async.frame.local.local.initialized"),
+        "printing must borrow the permit without disarming its frame cleanup:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_semaphore_permit_release("),
+        "async frame drop must release the printed permit:\n{ir}"
+    );
 }
 
 #[test]

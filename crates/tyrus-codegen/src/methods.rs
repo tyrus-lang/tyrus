@@ -1926,7 +1926,15 @@ impl<'ctx> Codegen<'ctx> {
                     arg_index,
                 } => {
                     self.emit_print_value_inline_to(*val, type_hint, false, output)?;
-                    if !self.async_results.is_empty() && self.async_owned_value_supported(type_hint)
+                    // Printing borrows an existing binding. The generic async
+                    // source-cleanup routine also implements ownership
+                    // transfer for move-only native handles, so invoking it on
+                    // an identifier would mark that frame local uninitialized
+                    // and suppress its eventual drop. Fresh expressions still
+                    // need their ordinary temporary cleanup after printing.
+                    if !matches!(args[*arg_index].kind(), ExprKind::Ident(_))
+                        && !self.async_results.is_empty()
+                        && self.async_owned_value_supported(type_hint)
                     {
                         self.emit_async_cleanup_source_expression(
                             *val,
@@ -3385,6 +3393,7 @@ pub(super) fn array_method_allocates(method: &str) -> bool {
             | "first"
             | "last"
             | "avg"
+            | "avgBy"
             | "pop"
             | "shift"
             | "find"

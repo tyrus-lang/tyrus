@@ -8044,6 +8044,32 @@ impl<'ctx> Codegen<'ctx> {
                                 &Type::Optional(Box::new(param_type.clone())),
                             )?
                         };
+                        // Coercing a bare argument into `T?` allocates the
+                        // optional box in the caller. The callee only borrows
+                        // that box, so it remains a caller-owned temporary on
+                        // both the normal path and the pre-call validation
+                        // failure path. Register the box independently from
+                        // any owned payload produced while evaluating the
+                        // argument: `Value` releases only the container, while
+                        // the payload keeps its own precise pending plan.
+                        if let Some(argument) = args.get(index) {
+                            let source_is_optional = self
+                                .expr_type_hint(argument)
+                                .map(|hint| self.resolve_type(&hint))
+                                .is_some_and(|hint| {
+                                    matches!(transparent_codegen_type(&hint), Type::Optional(_))
+                                });
+                            if matches!(transparent_codegen_type(param_type), Type::Optional(_))
+                                && !source_is_optional
+                                && !matches!(argument.kind(), ExprKind::Null | ExprKind::None)
+                            {
+                                self.record_owned_native_result_with(
+                                    value,
+                                    param_type.clone(),
+                                    crate::ReleasePlan::Value,
+                                );
+                            }
+                        }
                         if async_callee {
                             if let Some(argument) = args.get(index) {
                                 async_argument_cleanups.push((
@@ -9337,11 +9363,11 @@ impl<'ctx> Codegen<'ctx> {
                 if crate::methods::array_method_allocates(method) {
                     let ty = self.resolve_type(expected);
                     match transparent_codegen_type(&ty) {
-                        Type::Array(_) => {
+                        Type::Array(_) | Type::Tuple(_) => {
                             self.record_owned_native_result(result, ty);
                         }
                         Type::Optional(_)
-                            if matches!(method.as_str(), "find" | "findLast" | "avg") =>
+                            if matches!(method.as_str(), "find" | "findLast" | "avg" | "avgBy") =>
                         {
                             self.record_owned_native_result_with(
                                 result,
@@ -14609,7 +14635,7 @@ impl<'ctx> Codegen<'ctx> {
                             Type::Array(inner) => Some(Type::Array(inner)),
                             _ => None,
                         }),
-                    "filter" | "sort" | "toSorted" | "unique" | "uniqueBy" => {
+                    "filter" | "sort" | "toSorted" | "sortedBy" | "unique" | "uniqueBy" => {
                         Some(Type::Array(element))
                     }
                     // These mirror `TypeChecker`'s own return types for the
