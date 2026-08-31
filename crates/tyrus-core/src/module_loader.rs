@@ -4,6 +4,7 @@ use crate::analysis::{
 use crate::ast::*;
 use crate::env::EnvSchema;
 use crate::parser::{ParseError, Parser};
+use crate::project::{resolve_import_path_in_project, ImportMap};
 use crate::span::Span;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -2250,9 +2251,11 @@ pub fn load_program_sandboxed(
     // (`../../etc/...`) is rejected, so a compiled file cannot read arbitrary
     // paths on the machine.
     let root = project_root(&entry);
+    let imports = ImportMap::load(&root)?;
     let mut loader = ModuleLoader {
         env_schema,
         root,
+        imports,
         sandbox,
         ..ModuleLoader::default()
     };
@@ -2287,6 +2290,9 @@ struct ModuleLoader<'a> {
     /// Directory that every imported module must stay within (path traversal
     /// guard). Empty only in the `Default` used by tests that never import.
     root: PathBuf,
+    /// Aliases declared by the project's `tyrus.json`, parsed once for the
+    /// complete module graph so every import observes identical precedence.
+    imports: ImportMap,
     visiting: Vec<PathBuf>,
     items: Vec<Item>,
     next_module_id: usize,
@@ -2404,7 +2410,8 @@ impl ModuleLoader<'_> {
             return native_builtins(source)
                 .ok_or_else(|| format!("error: unsupported native module `{source}`"));
         }
-        let dependency = resolve_local_path(importer, source)?;
+        let dependency =
+            resolve_import_path_in_project(&self.root, &self.imports, importer, source)?;
         self.resolve_module(&dependency, false)
     }
 
@@ -2466,7 +2473,12 @@ impl ModuleLoader<'_> {
                     format!("error: unsupported native module `{}`", import.source)
                 })?
             } else {
-                let dependency = resolve_local_path(path, &import.source)?;
+                let dependency = resolve_import_path_in_project(
+                    &self.root,
+                    &self.imports,
+                    path,
+                    &import.source,
+                )?;
                 self.resolve_module(&dependency, false)?
             };
 
@@ -2792,27 +2804,6 @@ impl ModuleLoader<'_> {
         self.cache.insert(path.to_path_buf(), exports.clone());
         Ok(exports)
     }
-}
-
-fn resolve_local_path(importer: &Path, source: &str) -> Result<PathBuf, String> {
-    if !source.starts_with('.') {
-        return Err(format!(
-            "error: unsupported module `{source}`; use a relative path or a `tyrus:` module"
-        ));
-    }
-    let parent = importer.parent().unwrap_or_else(|| Path::new("."));
-    let mut candidate = parent.join(source);
-    if candidate.is_dir() {
-        candidate = candidate.join("index.tyr");
-    } else if candidate.extension().is_none() {
-        candidate.set_extension("tyr");
-    }
-    candidate.canonicalize().map_err(|error| {
-        format!(
-            "error: could not resolve module `{source}` from `{}`: {error}",
-            importer.display()
-        )
-    })
 }
 
 fn ensure_tyrus_source(path: &Path) -> Result<(), String> {

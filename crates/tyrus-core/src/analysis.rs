@@ -4616,6 +4616,11 @@ fn push_prototype(
 }
 
 pub fn resolve_import_path(document: &Path, source: &str) -> Option<PathBuf> {
+    if source.starts_with('#') {
+        return crate::project::resolve_import_path(document, source)
+            .ok()
+            .flatten();
+    }
     if !source.starts_with('.') {
         return None;
     }

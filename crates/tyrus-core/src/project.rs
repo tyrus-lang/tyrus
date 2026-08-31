@@ -1,7 +1,217 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
+
+#[derive(Debug, Clone, Default)]
+pub struct ImportMap {
+    exact: HashMap<String, PathBuf>,
+    patterns: Vec<(String, PathBuf)>,
+}
+
+impl ImportMap {
+    pub fn load(root: &Path) -> Result<Self, String> {
+        let config_path = root.join("tyrus.json");
+        if !config_path.is_file() {
+            return Ok(Self::default());
+        }
+        let content = fs::read_to_string(&config_path)
+            .map_err(|error| format!("could not read tyrus.json: {error}"))?;
+        let value: serde_json::Value = serde_json::from_str(&content)
+            .map_err(|error| format!("invalid tyrus.json: {error}"))?;
+        let Some(imports) = value.get("imports") else {
+            return Ok(Self::default());
+        };
+        let imports = imports
+            .as_object()
+            .ok_or_else(|| "invalid tyrus.json: `imports` must be an object".to_string())?;
+        let mut map = Self::default();
+        for (key, destination) in imports {
+            let destination = destination.as_str().ok_or_else(|| {
+                format!("invalid tyrus.json: import alias `{key}` must map to a string")
+            })?;
+            let pattern = validate_import_alias(key, destination)?;
+            let destination = PathBuf::from(destination);
+            if pattern {
+                map.patterns
+                    .push((key.trim_end_matches('*').to_string(), destination));
+            } else {
+                map.exact.insert(key.clone(), destination);
+            }
+        }
+        map.patterns
+            .sort_by(|(left, _), (right, _)| right.len().cmp(&left.len()));
+        Ok(map)
+    }
+
+    pub fn resolve(&self, root: &Path, source: &str) -> Result<Option<PathBuf>, String> {
+        let destination = if let Some(destination) = self.exact.get(source) {
+            destination.clone()
+        } else if let Some((prefix, destination)) = self
+            .patterns
+            .iter()
+            .find(|(prefix, _)| source.starts_with(prefix))
+        {
+            let capture = &source[prefix.len()..];
+            validate_alias_capture(source, capture)?;
+            let destination = destination.to_string_lossy();
+            PathBuf::from(destination.replacen('*', capture, 1))
+        } else {
+            return Ok(None);
+        };
+        resolve_project_path(root, &destination, source).map(Some)
+    }
+}
+
+pub fn find_project_root(file: &Path) -> Option<PathBuf> {
+    let mut directory = file.parent();
+    while let Some(current) = directory {
+        if current.join("tyrus.json").is_file() {
+            return Some(current.to_path_buf());
+        }
+        directory = current.parent();
+    }
+    None
+}
+
+pub fn resolve_import_path(document: &Path, source: &str) -> Result<Option<PathBuf>, String> {
+    if source.starts_with('.') {
+        let parent = document.parent().unwrap_or_else(|| Path::new("."));
+        return resolve_candidate_path(parent.join(source), source).map(Some);
+    }
+    if !source.starts_with('#') {
+        return Ok(None);
+    }
+    let Some(root) = find_project_root(document) else {
+        return Err(format!(
+            "import alias `{source}` requires a tyrus.json project manifest"
+        ));
+    };
+    let root = root.canonicalize().map_err(|error| {
+        format!(
+            "could not resolve project root `{}`: {error}",
+            root.display()
+        )
+    })?;
+    let imports = ImportMap::load(&root)?;
+    imports
+        .resolve(&root, source)?
+        .map(Some)
+        .ok_or_else(|| format!("import alias `{source}` is not defined in tyrus.json"))
+}
+
+pub fn resolve_import_path_in_project(
+    root: &Path,
+    imports: &ImportMap,
+    importer: &Path,
+    source: &str,
+) -> Result<PathBuf, String> {
+    if source.starts_with('.') {
+        return resolve_candidate_path(
+            importer
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(source),
+            source,
+        );
+    }
+    if source.starts_with('#') {
+        return imports
+            .resolve(root, source)?
+            .ok_or_else(|| format!("import alias `{source}` is not defined in tyrus.json"));
+    }
+    Err(format!(
+        "unsupported module `{source}`; use a relative path, an import alias, or a `tyrus:` module"
+    ))
+}
+
+fn validate_import_alias(key: &str, destination: &str) -> Result<bool, String> {
+    if !key.starts_with('#') || key.len() == 1 {
+        return Err(format!(
+            "invalid tyrus.json: import alias `{key}` must start with '#'"
+        ));
+    }
+    if key.contains('\\') || destination.contains('\\') {
+        return Err(format!(
+            "invalid tyrus.json: import alias `{key}` must use '/' as its path separator"
+        ));
+    }
+    let wildcard_count = key.matches('*').count();
+    let pattern = wildcard_count == 1;
+    if wildcard_count > 1 || (pattern && (!key.ends_with("/*") || key == "#*")) {
+        return Err(format!(
+            "invalid tyrus.json: import alias `{key}` has an invalid wildcard"
+        ));
+    }
+    if key
+        .split('/')
+        .any(|segment| matches!(segment, "." | "..") || segment.is_empty())
+    {
+        return Err(format!(
+            "invalid tyrus.json: import alias `{key}` has an invalid path segment"
+        ));
+    }
+    if !destination.starts_with("./") || destination.is_empty() {
+        return Err(format!(
+            "invalid tyrus.json: import alias `{key}` must use a `./` destination"
+        ));
+    }
+    let destination_wildcards = destination.matches('*').count();
+    if destination_wildcards != usize::from(pattern)
+        || (pattern && !destination.ends_with("/*"))
+        || (!pattern && destination_wildcards != 0)
+    {
+        return Err(format!(
+            "invalid tyrus.json: import alias `{key}` has an incompatible destination wildcard"
+        ));
+    }
+    if Path::new(destination).components().any(|component| {
+        matches!(
+            component,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    }) {
+        return Err(format!(
+            "invalid tyrus.json: import alias `{key}` escapes the project root"
+        ));
+    }
+    Ok(pattern)
+}
+
+fn validate_alias_capture(source: &str, capture: &str) -> Result<(), String> {
+    if capture.is_empty()
+        || Path::new(capture).components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return Err(format!("import alias `{source}` has an invalid subpath"));
+    }
+    Ok(())
+}
+
+fn resolve_project_path(root: &Path, destination: &Path, source: &str) -> Result<PathBuf, String> {
+    let candidate = resolve_candidate_path(root.join(destination), source)?;
+    if !candidate.starts_with(root) {
+        return Err(format!(
+            "import alias `{source}` resolves outside the project root"
+        ));
+    }
+    Ok(candidate)
+}
+
+fn resolve_candidate_path(mut candidate: PathBuf, source: &str) -> Result<PathBuf, String> {
+    if candidate.is_dir() {
+        candidate = candidate.join("index.tyr");
+    } else if candidate.extension().is_none() {
+        candidate.set_extension("tyr");
+    }
+    candidate
+        .canonicalize()
+        .map_err(|error| format!("could not resolve module `{source}`: {error}"))
+}
 
 #[derive(Deserialize, Serialize, Debug)]
 pub struct ProjectConfig {
@@ -278,10 +488,10 @@ mod tests {
     #[test]
     fn env_sealed_defaults_to_false_when_missing() {
         let config: ProjectConfig = serde_json::from_str(
-            r#"{
+            r##"{
                 "project": { "name": "app", "version": "0.1.0" },
                 "security": { "envFile": ".env" }
-            }"#,
+            }"##,
         )
         .unwrap();
         assert!(!config.security.unwrap().env_sealed);
@@ -290,10 +500,10 @@ mod tests {
     #[test]
     fn rejects_the_removed_build_entry_property() {
         let error = serde_json::from_str::<ProjectConfig>(
-            r#"{
+            r##"{
                 "project": { "name": "app", "version": "0.1.0" },
                 "build": { "entry": "main.tyr" }
-            }"#,
+            }"##,
         )
         .expect_err("build.entry must no longer be accepted");
         assert!(error.to_string().contains("unknown field `entry`"));
@@ -316,6 +526,91 @@ mod tests {
 
         let error = load_project(&root).expect_err("the removed manifest must be ignored");
         assert!(error.contains("tyrus.json not found"), "got: {error}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn resolves_exact_and_pattern_import_aliases_inside_the_project() {
+        let root = std::env::temp_dir().join(format!(
+            "tyrus-import-aliases-project-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src/utils")).unwrap();
+        fs::write(
+            root.join("tyrus.json"),
+            r##"{
+                "imports": {
+                    "#theme": "./src/theme.tyr",
+                    "#utils/*": "./src/utils/*"
+                }
+            }"##,
+        )
+        .unwrap();
+        fs::write(root.join("src/theme.tyr"), "export const color = `blue`;").unwrap();
+        fs::write(
+            root.join("src/utils/strings.tyr"),
+            "export const upper = `UP`;",
+        )
+        .unwrap();
+
+        let root = root.canonicalize().unwrap();
+        let imports = ImportMap::load(&root).unwrap();
+        assert_eq!(
+            imports.resolve(&root, "#theme").unwrap(),
+            Some(root.join("src/theme.tyr"))
+        );
+        assert_eq!(
+            imports.resolve(&root, "#utils/strings").unwrap(),
+            Some(root.join("src/utils/strings.tyr"))
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_import_aliases_that_can_escape_the_project() {
+        let error = validate_import_alias("#src/*", "./src/../outside/*")
+            .expect_err("parent traversal must be rejected");
+        assert!(error.contains("escapes the project root"));
+
+        let error = validate_alias_capture("#src/../../secret", "../../secret")
+            .expect_err("a captured parent path must be rejected");
+        assert!(error.contains("invalid subpath"));
+    }
+
+    #[test]
+    fn validates_alias_syntax_and_destination_wildcards() {
+        for (key, destination, expected) in [
+            ("utils/*", "./src/*", "must start with '#'"),
+            (
+                "#utils/*",
+                "./src/utils",
+                "incompatible destination wildcard",
+            ),
+            ("#utils", "./src/*", "incompatible destination wildcard"),
+            ("#utils/**", "./src/*", "invalid wildcard"),
+            ("#utils/*", ".\\src\\utils\\*", "must use '/'"),
+        ] {
+            let error = validate_import_alias(key, destination)
+                .expect_err("the invalid alias configuration must be rejected");
+            assert!(error.contains(expected), "got: {error}");
+        }
+    }
+
+    #[test]
+    fn missing_alias_reports_its_original_specifier() {
+        let root = std::env::temp_dir().join(format!(
+            "tyrus-missing-import-alias-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("tyrus.json"), "{}\n").unwrap();
+        fs::write(root.join("src/main.tyr"), "export const value: i32 = 1;").unwrap();
+
+        let error = resolve_import_path(&root.join("src/main.tyr"), "#missing/value")
+            .expect_err("an undefined alias must not fall through to another resolver");
+        assert!(error.contains("`#missing/value`"), "got: {error}");
         fs::remove_dir_all(root).unwrap();
     }
 

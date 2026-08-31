@@ -458,19 +458,41 @@ impl Backend {
                 }
                 continue;
             }
-            let Some(target) = resolve_import_path(&document_path, source) else {
-                analysis.diagnostics.push(AnalysisDiagnostic {
-                    code: "E0432".to_string(),
-                    range: import.declaration.clone(),
-                    severity: DiagnosticSeverity::Error,
-                    message: format!("unsupported module `{source}`"),
-                    related: Vec::new(),
-                    help: vec![
-                        "use a relative module path such as `./module` or a supported `tyrus:` module"
-                            .to_string(),
-                    ],
-                });
-                continue;
+            let alias_resolution = if source.starts_with('#') {
+                tyrus_core::project::resolve_import_path(&document_path, source)
+            } else {
+                Ok(resolve_import_path(&document_path, source))
+            };
+            let target = match alias_resolution {
+                Ok(Some(target)) => target,
+                Ok(None) => {
+                    analysis.diagnostics.push(AnalysisDiagnostic {
+                        code: "E0432".to_string(),
+                        range: import.declaration.clone(),
+                        severity: DiagnosticSeverity::Error,
+                        message: format!("unsupported module `{source}`"),
+                        related: Vec::new(),
+                        help: vec![
+                            "use a relative module path such as `./module`, an import alias declared in tyrus.json, or a supported `tyrus:` module"
+                                .to_string(),
+                        ],
+                    });
+                    continue;
+                }
+                Err(message) => {
+                    analysis.diagnostics.push(AnalysisDiagnostic {
+                        code: "E0432".to_string(),
+                        range: import.declaration.clone(),
+                        severity: DiagnosticSeverity::Error,
+                        message,
+                        related: Vec::new(),
+                        help: vec![
+                            "declare the alias in tyrus.json or use a relative module path such as `./module`"
+                                .to_string(),
+                        ],
+                    });
+                    continue;
+                }
             };
             let Ok(target_uri) = Url::from_file_path(&target) else {
                 continue;

@@ -71,6 +71,45 @@ fn resolves_local_and_native_named_imports() {
 }
 
 #[test]
+fn resolves_exact_and_pattern_import_aliases_from_the_project_manifest() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-module-import-aliases-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("src/utils")).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        r##"{
+            "imports": {
+                "#config": "./src/config.tyr",
+                "#utils/*": "./src/utils/*"
+            }
+        }"##,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/config.tyr"),
+        "export const port: i32 = 3000;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/utils/math.tyr"),
+        "export const add = (left: i32, right: i32): i32 => left + right;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        "import { port } from \"#config\"; import { add } from \"#utils/math\"; const total: i32 = add(port, 12);",
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    assert!(program.items.len() >= 3);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn projects_comptime_results_before_codegen_receives_the_program() {
     let root = std::env::temp_dir().join(format!(
         "tyrus-comptime-projection-test-{}",
