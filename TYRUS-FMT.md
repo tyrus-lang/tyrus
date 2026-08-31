@@ -267,9 +267,11 @@ Controls whether a top-level function declaration is forced to a `const` bound t
 
 Preferred quotation mark for string literals.
 
-| Default    | Values                   |
-|------------|--------------------------|
-| `"double"` | `"double"`, `"single"`   |
+| Default    | Values                            |
+|------------|-----------------------------------|
+| `"double"` | `"double"`, `"single"`, `"off"` |
+
+- `"off"` preserves the quotation mark and escapes already written in each string literal.
 
 ---
 

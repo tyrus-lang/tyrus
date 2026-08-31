@@ -706,6 +706,31 @@ impl Printer {
             }
             first = false;
             self.push(&member.name);
+            match &member.payload {
+                EnumPayload::Unit => {}
+                EnumPayload::Tuple(types) => {
+                    self.push("(");
+                    for (index, ty) in types.iter().enumerate() {
+                        if index > 0 {
+                            self.push(", ");
+                        }
+                        self.print_type(ty);
+                    }
+                    self.push(")");
+                }
+                EnumPayload::Struct(fields) => {
+                    self.push(" { ");
+                    for (index, field) in fields.iter().enumerate() {
+                        if index > 0 {
+                            self.push(", ");
+                        }
+                        self.push(&field.name);
+                        self.push(": ");
+                        self.print_type(&field.ty);
+                    }
+                    self.push(" }");
+                }
+            }
             if let Some(value) = &member.value {
                 self.push(" = ");
                 self.print_expr(value);
@@ -1682,7 +1707,7 @@ impl Printer {
 
     fn print_expr(&mut self, expr: &Expr) {
         match expr.kind() {
-            ExprKind::StrLit(s) => self.print_str_lit(s),
+            ExprKind::StrLit(s) => self.print_str_lit(expr, s),
             ExprKind::RegexLit { pattern, flags } => {
                 self.push("/");
                 self.push(&pattern.replace('/', "\\/"));
@@ -2157,12 +2182,45 @@ impl Printer {
                 binding,
             } => {
                 self.push(enum_name);
-                self.push("::");
+                self.push(".");
                 self.push(variant);
                 if let Some(binding) = binding {
-                    self.push("(");
-                    self.print_match_pattern(binding);
-                    self.push(")");
+                    match binding.as_ref() {
+                        MatchPattern::Tuple(elements) => {
+                            self.push("(");
+                            for (index, element) in elements.iter().enumerate() {
+                                if index > 0 {
+                                    self.push(", ");
+                                }
+                                self.print_match_pattern(element);
+                            }
+                            self.push(")");
+                        }
+                        MatchPattern::Object(fields) => {
+                            self.push(" { ");
+                            for (index, field) in fields.iter().enumerate() {
+                                if index > 0 {
+                                    self.push(", ");
+                                }
+                                self.push(&field.key);
+                                if let Some(literal) = &field.literal {
+                                    self.push(": ");
+                                    self.print_expr(literal);
+                                } else if let Some(name) = &field.binding {
+                                    if name != &field.key {
+                                        self.push(": ");
+                                        self.push(name);
+                                    }
+                                }
+                            }
+                            self.push(" }");
+                        }
+                        _ => {
+                            self.push("(");
+                            self.print_match_pattern(binding);
+                            self.push(")");
+                        }
+                    }
                 }
             }
             MatchPattern::Tuple(elements) => {
@@ -2218,10 +2276,21 @@ impl Printer {
         true
     }
 
-    fn print_str_lit(&mut self, s: &str) {
+    fn print_str_lit(&mut self, expr: &Expr, s: &str) {
+        if matches!(self.config.quote_style, crate::config::QuoteStyle::Off) {
+            if let Some(source) = self.source.get(expr.span.start..expr.span.end) {
+                if matches!(source.as_bytes().first(), Some(b'\'' | b'"'))
+                    && source.as_bytes().first() == source.as_bytes().last()
+                {
+                    let source = source.to_string();
+                    self.push(&source);
+                    return;
+                }
+            }
+        }
         let quote = match self.config.quote_style {
             crate::config::QuoteStyle::Single => '\'',
-            crate::config::QuoteStyle::Double => '"',
+            crate::config::QuoteStyle::Double | crate::config::QuoteStyle::Off => '"',
         };
         self.push(&encode_string(s, quote));
     }
@@ -3088,6 +3157,23 @@ mod tests {
     }
 
     #[test]
+    fn quote_style_off_preserves_string_delimiters_and_escapes() {
+        let source = r#"const single:string='it\'s';const double:string="say \"hi\"";"#;
+        let config = Config {
+            quote_style: crate::config::QuoteStyle::Off,
+            ..Config::default()
+        };
+        let mut parser = tyrus_core::parser::Parser::from_source(source).unwrap();
+        let program = parser.parse_program().unwrap();
+        let mut printer = Printer::new(config, source);
+        printer.print_program(&program);
+        assert_eq!(
+            printer.into_string(),
+            "const single: string = 'it\\'s';\nconst double: string = \"say \\\"hi\\\"\";\n"
+        );
+    }
+
+    #[test]
     fn formats_a_char_parameter_default_with_single_quotes() {
         let result = fmt("const pad=(fill:char=\"-\"):void=>{};");
         assert_eq!(result, "const pad = (fill: char = \'-\'): void => {};\n");
@@ -3319,6 +3405,38 @@ mod tests {
         let once = fmt("enum Flag{Enabled=true,Disabled=false}");
         let twice = fmt(&once);
         assert_eq!(once, twice);
+    }
+
+    #[test]
+    fn preserves_algebraic_enum_payloads_and_patterns() {
+        let source = r#"
+const main=():void=>{
+    const describe=(command:Command):i32=>{
+        match(command){
+            Command.Quit=>{return 0;}
+            Command.Move(x,y)=>{return x+y;}
+            Command.ChangeColor{r,g,b}=>{return (r+g+b)as i32;}
+        }
+    };
+};
+
+enum Command{Quit,Move(i32,i32),ChangeColor{r:u8,g:u8,b:u8}}
+"#;
+        let formatted = fmt(source);
+
+        assert!(formatted.contains("Move(i32, i32),"), "{formatted}");
+        assert!(
+            formatted.contains("ChangeColor { r: u8, g: u8, b: u8 },"),
+            "{formatted}"
+        );
+        assert!(formatted.contains("Command.Quit =>"), "{formatted}");
+        assert!(formatted.contains("Command.Move(x, y) =>"), "{formatted}");
+        assert!(
+            formatted.contains("Command.ChangeColor { r, g, b } =>"),
+            "{formatted}"
+        );
+        assert!(!formatted.contains("::"), "{formatted}");
+        assert_eq!(formatted, fmt(&formatted));
     }
 
     #[test]

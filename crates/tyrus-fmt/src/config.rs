@@ -22,6 +22,8 @@ pub enum TrailingComma {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum QuoteStyle {
+    /// Keep the delimiter and escapes exactly as written in the source.
+    Off,
     Single,
     #[default]
     Double,
@@ -231,5 +233,11 @@ mod tests {
     #[test]
     fn merge_rejects_invalid_config() {
         assert!(merge_config_json("{ not valid json").is_err());
+    }
+
+    #[test]
+    fn quote_style_accepts_off() {
+        let config: Config = serde_json::from_str(r#"{ "quote_style": "off" }"#).unwrap();
+        assert!(matches!(config.quote_style, QuoteStyle::Off));
     }
 }

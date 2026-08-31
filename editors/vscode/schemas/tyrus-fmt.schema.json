@@ -86,8 +86,8 @@
     "quote_style": {
       "type": "string",
       "default": "double",
-      "enum": ["double", "single"],
-      "description": "Preferred quotation mark for string literals."
+      "enum": ["double", "single", "off"],
+      "description": "Preferred quotation mark for string literals, or off to preserve the delimiter and escapes written in the source."
     },
     "remove_unused_imports": {
       "type": "boolean",

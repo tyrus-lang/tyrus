@@ -68,7 +68,7 @@ const expected = {
   quote_style: {
     type: "string",
     default: "double",
-    enum: ["double", "single"],
+    enum: ["double", "single", "off"],
   },
   remove_unused_imports: {
     type: "boolean",
