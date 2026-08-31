@@ -2845,12 +2845,27 @@ impl TypeChecker {
                 let expected_ty = (!matches!(ty, Type::Infer))
                     .then(|| self.resolve_type_annotation(ty))
                     .or(index_hint);
+                // A direct call with one declared exception effect is protected
+                // by `onfail` just as it would be by a one-arm `try`/`catch`.
+                // Register that temporary catch before checking the expression
+                // so the ordinary effect checker does not report an unhandled
+                // throw before the contextual handler has a chance to consume
+                // it.
+                let onfail_exception = onfail
+                    .as_ref()
+                    .and_then(|_| self.direct_onfail_exception(value));
+                if let Some(exception) = &onfail_exception {
+                    self.try_catch_type.push(exception.clone());
+                }
                 let actual = match expected_ty.as_ref() {
                     Some(expected) => self.check_expr_as(value, expected),
                     None => self.check_expr(value),
                 };
+                if onfail_exception.is_some() {
+                    self.try_catch_type.pop();
+                }
                 let actual = if let Some(onfail) = onfail {
-                    self.check_onfail_result(name, onfail, actual)
+                    self.check_onfail(name, onfail, actual, onfail_exception)
                 } else {
                     actual
                 };
@@ -4549,13 +4564,30 @@ impl TypeChecker {
         self.pop_scope();
     }
 
-    fn check_onfail_result(&mut self, name: &str, onfail: &OnFail, actual: ValueType) -> ValueType {
-        let ValueType::Known(Type::Result { success, error }) = actual else {
+    fn direct_onfail_exception(&self, value: &Expr) -> Option<Type> {
+        let ExprKind::FnCall { callee, .. } = value.kind() else {
+            return None;
+        };
+        let effects = self.fn_throws.get(callee)?;
+        (effects.len() == 1).then(|| effects[0].clone())
+    }
+
+    fn check_onfail(
+        &mut self,
+        name: &str,
+        onfail: &OnFail,
+        actual: ValueType,
+        exception: Option<Type>,
+    ) -> ValueType {
+        if let ValueType::Known(Type::Result { success, error }) = actual {
+            return self.check_onfail_result(name, onfail, *success, *error);
+        }
+        let Some(exception) = exception else {
             if !matches!(actual, ValueType::Error) {
                 self.error_at(
                     "E0277",
                     format!(
-                        "`onfail` requires a `Result<T, E>` initializer, found `{}`",
+                        "`onfail` requires a `Result<T, E>` initializer or a direct call with one declared `throws` type, found `{}`",
                         actual.display()
                     ),
                     onfail.span,
@@ -4564,8 +4596,26 @@ impl TypeChecker {
             return ValueType::Error;
         };
 
+        self.check_onfail_handler(name, onfail, exception.clone());
+        if !matches!(self.expected_return, Some(Type::Void)) {
+            self.check_unhandled_effect(
+                &exception,
+                "implicit error propagation from `onfail`",
+                onfail.span,
+            );
+        }
+        actual
+    }
+
+    fn check_onfail_result(
+        &mut self,
+        name: &str,
+        onfail: &OnFail,
+        success: Type,
+        error: Type,
+    ) -> ValueType {
         match self.expected_return.as_ref() {
-            Some(Type::Result { error: expected_error, .. }) if error.as_ref() == expected_error.as_ref() => {}
+            Some(Type::Result { error: expected_error, .. }) if error == **expected_error => {}
             Some(Type::Result { error: expected_error, .. }) => self.error_at(
                 "E0308",
                 format!("`onfail` handles `{error}`, but the enclosing function returns `{expected_error}` as its error type"),
@@ -4578,11 +4628,17 @@ impl TypeChecker {
             ),
         }
 
+        self.check_onfail_handler(name, onfail, error);
+
+        ValueType::Known(success)
+    }
+
+    fn check_onfail_handler(&mut self, name: &str, onfail: &OnFail, error: Type) {
         self.push_scope();
         self.declare(
             name,
             Symbol {
-                ty: ValueType::Known(*error),
+                ty: ValueType::Known(error),
                 mutable: false,
                 kind: SymbolKind::Variable,
                 used: false,
@@ -4596,8 +4652,6 @@ impl TypeChecker {
             OnFailHandler::Block(handler) => self.check_block(handler),
         }
         self.pop_scope();
-
-        ValueType::Known(*success)
     }
 
     fn check_expr(&mut self, expr: &Expr) -> ValueType {

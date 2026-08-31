@@ -189,3 +189,84 @@ function main(): void {
         "load\n41\ndefer\n42\nload\nFAILED\nerrdefer\ndefer\nFAILED\n"
     );
 }
+
+#[test]
+fn onfail_handles_a_synchronous_throwing_call_in_a_void_function() {
+    let project = ResultProject::new(
+        r#"
+function load(ok: boolean): i32 throws string {
+    console.log("load");
+    if (ok) { return 41; }
+    throw "failed".toUpperCase();
+}
+
+function work(ok: boolean): void {
+    const value = load(ok) onfail {
+        console.log(value);
+    };
+    console.log(value + 1);
+}
+
+function main(): void {
+    work(true);
+    work(false);
+    console.log("after");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "load\n42\nload\nFAILED\nafter\n"
+    );
+}
+
+#[test]
+fn onfail_rethrows_to_the_enclosing_exception_boundary() {
+    let project = ResultProject::new(
+        r#"
+function load(ok: boolean): i32 throws string {
+    if (ok) { return 7; }
+    throw "failed".toUpperCase();
+}
+
+function work(ok: boolean): i32 throws string {
+    const value = load(ok) onfail console.log(value);
+    return value;
+}
+
+function main(): void {
+    try {
+        console.log(work(true));
+        console.log(work(false));
+    } catch (error: string) {
+        console.log(error);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "7\nFAILED\nFAILED\n");
+}

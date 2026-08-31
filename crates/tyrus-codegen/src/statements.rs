@@ -162,6 +162,163 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    /// Lowers a direct synchronous call with one declared exception effect.
+    /// This is the declaration-shaped counterpart of `try { call() } catch`:
+    /// the success value is stored in the declaration's outer scope while the
+    /// catch binding exists only while the `onfail` handler runs.
+    fn emit_throwing_onfail(
+        &mut self,
+        name: &str,
+        ty: &Type,
+        value: &Expr,
+        onfail: &OnFail,
+        exception: Type,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        if !self.async_results.is_empty() {
+            return Err("error: `onfail` for async exceptions is not lowered yet".to_string());
+        }
+        let binding_ty = self.resolve_binding_type(ty, Some(value))?;
+        let binding_slot = self.entry_alloca(self.llvm_type(&binding_ty), name)?;
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let ctx_ty = self.catch_ctx_type();
+        let error_ty = self.llvm_type(&exception);
+        let error_slot = self
+            .builder
+            .build_alloca(error_ty, "onfail.throw.error")
+            .unwrap();
+        let ctx_slot = self
+            .builder
+            .build_alloca(ctx_ty, "onfail.throw.context")
+            .unwrap();
+        let owned_slot = self
+            .builder
+            .build_alloca(self.context.bool_type(), "onfail.throw.error.owned")
+            .unwrap();
+        self.builder
+            .build_store(owned_slot, self.context.bool_type().const_zero())
+            .unwrap();
+        let catch_top = self.get_or_declare_catch_top().as_pointer_value();
+        let previous = self
+            .builder
+            .build_load(ptr_ty, catch_top, "onfail.throw.previous")
+            .unwrap();
+        let previous_field = self
+            .builder
+            .build_struct_gep(ctx_ty, ctx_slot, 2, "onfail.throw.previous.field")
+            .unwrap();
+        self.builder.build_store(previous_field, previous).unwrap();
+        let error_field = self
+            .builder
+            .build_struct_gep(ctx_ty, ctx_slot, 1, "onfail.throw.error.field")
+            .unwrap();
+        self.builder.build_store(error_field, error_slot).unwrap();
+        let owned_field = self
+            .builder
+            .build_struct_gep(ctx_ty, ctx_slot, 3, "onfail.throw.owned.field")
+            .unwrap();
+        self.builder.build_store(owned_field, owned_slot).unwrap();
+        self.builder.build_store(catch_top, ctx_slot).unwrap();
+        let jump_buffer = self
+            .builder
+            .build_struct_gep(ctx_ty, ctx_slot, 0, "onfail.throw.jmp")
+            .unwrap();
+        let resumed = self
+            .builder
+            .build_call(
+                self.declare_setjmp(),
+                &[jump_buffer.into()],
+                "onfail.throw.setjmp",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let caught = self
+            .builder
+            .build_int_compare(
+                IntPredicate::NE,
+                resumed,
+                self.context.i32_type().const_zero(),
+                "onfail.throw.caught",
+            )
+            .unwrap();
+        let success_block = self
+            .context
+            .append_basic_block(fn_val, "onfail.throw.success");
+        let error_block = self
+            .context
+            .append_basic_block(fn_val, "onfail.throw.error");
+        let after_block = self
+            .context
+            .append_basic_block(fn_val, "onfail.throw.after");
+        self.builder
+            .build_conditional_branch(caught, error_block, success_block)
+            .unwrap();
+
+        self.builder.position_at_end(success_block);
+        let success = self.emit_expr_as(value, &binding_ty)?;
+        self.builder.build_store(catch_top, previous).unwrap();
+        self.builder.build_store(binding_slot, success).unwrap();
+        self.builder
+            .build_unconditional_branch(after_block)
+            .unwrap();
+
+        self.builder.position_at_end(error_block);
+        self.builder.build_store(catch_top, previous).unwrap();
+        self.push_scope();
+        let error = self.builder.build_load(error_ty, error_slot, name).unwrap();
+        let handler_slot = self.entry_alloca(error_ty, name)?;
+        self.builder.build_store(handler_slot, error).unwrap();
+        self.store_var(name, handler_slot, exception.clone());
+        let tracks_owned_error = matches!(exception, Type::Str)
+            || matches!(exception, Type::Named(ref name) if name == "Error");
+        if tracks_owned_error {
+            self.catch_error_owned_slots
+                .push((name.to_string(), owned_slot));
+        }
+        match &onfail.handler {
+            OnFailHandler::Expr(handler) => {
+                self.emit_expr_for_side_effects(handler, fn_val)?;
+                self.discard_owned_native_result();
+            }
+            OnFailHandler::Block(handler) => {
+                self.push_scope();
+                for statement in handler {
+                    if self.current_block_terminated() {
+                        break;
+                    }
+                    self.emit_stmt(statement, fn_val)?;
+                }
+                self.pop_scope();
+            }
+        }
+        if tracks_owned_error {
+            self.catch_error_owned_slots.pop();
+        }
+        if !self.current_block_terminated() {
+            let implicit_exit = if matches!(self.return_types.last(), Some(Type::Void)) {
+                if matches!(exception, Type::Str) {
+                    self.emit_conditional_catch_string_release(fn_val, owned_slot, handler_slot)?;
+                } else if matches!(exception, Type::Named(ref name) if name == "Error") {
+                    self.emit_conditional_catch_error_release(fn_val, owned_slot, handler_slot)?;
+                }
+                Stmt::synthetic(StmtKind::Return(None))
+            } else {
+                Stmt::synthetic(StmtKind::Throw(Expr::synthetic(ExprKind::Ident(
+                    name.to_string(),
+                ))))
+            };
+            self.emit_stmt_kind(&implicit_exit, fn_val)?;
+        }
+        self.pop_scope();
+
+        self.builder.position_at_end(after_block);
+        self.store_var(name, binding_slot, binding_ty);
+        Ok(())
+    }
+
     fn emit_stmt_kind(&mut self, stmt: &Stmt, fn_val: FunctionValue<'ctx>) -> Result<(), String> {
         match stmt.kind() {
             StmtKind::Defer { kind, body, .. } => {
@@ -185,7 +342,22 @@ impl<'ctx> Codegen<'ctx> {
                 onfail,
             } => {
                 if let (Some(value), Some(onfail)) = (value, onfail) {
-                    return self.emit_result_onfail(*mutable, name, ty, value, onfail, fn_val);
+                    if matches!(
+                        self.expr_type_hint(value).map(|ty| self.resolve_type(&ty)),
+                        Some(Type::Result { .. })
+                    ) {
+                        return self.emit_result_onfail(*mutable, name, ty, value, onfail, fn_val);
+                    }
+                    let exception = match value.kind() {
+                        ExprKind::FnCall { callee, .. } => self
+                            .fn_throws
+                            .get(callee)
+                            .filter(|effects| effects.len() == 1)
+                            .map(|effects| effects[0].clone()),
+                        _ => None,
+                    }
+                    .ok_or("internal: unsupported `onfail` source reached code generation")?;
+                    return self.emit_throwing_onfail(name, ty, value, onfail, exception, fn_val);
                 }
                 // The analysis answered for this declaration before anything
                 // was emitted; the flag carries the answer to the array literal
