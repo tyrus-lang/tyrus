@@ -9,7 +9,9 @@ destination="${install_dir}/tyrus"
 runtime_dir="${TYRUS_RUNTIME_DIR:-${cargo_home}/lib/tyrus}"
 runtime_destination="${runtime_dir}/libtyrus_runtime.a"
 lto_runtime_destination="${runtime_dir}/libtyrus_runtime_lto.a"
+system_runtime_destination="${runtime_dir}/libtyrus_runtime_system.a"
 lto_target_dir="${project_dir}/target/tyrus-lto"
+system_runtime_target_dir="${project_dir}/target/tyrus-system-runtime"
 
 cd "${project_dir}"
 
@@ -46,6 +48,14 @@ RUSTFLAGS="${RUSTFLAGS:-} -Clinker-plugin-lto" \
     CARGO_TARGET_DIR="${lto_target_dir}" \
     cargo build --release --package tyrus-runtime
 
+# Sanitizer runtimes interpose libc allocation functions. mimalloc initializes
+# through those same functions, before AddressSanitizer has finished installing
+# its interceptors, so linking it into an instrumented generated program can
+# crash during process startup. Keep a separately built system-allocator
+# staticlib next to the normal runtime for example and external sanitizer runs.
+CARGO_TARGET_DIR="${system_runtime_target_dir}" \
+    cargo rustc --release --package tyrus-runtime --features system-allocator --crate-type staticlib
+
 echo "==> Updating ${destination}"
 mkdir -p "${install_dir}"
 mkdir -p "${runtime_dir}"
@@ -67,6 +77,13 @@ lto_runtime_temporary="$(mktemp "${runtime_dir}/.libtyrus_runtime_lto.XXXXXX")"
 trap 'rm -f "${lto_runtime_temporary}"' EXIT
 install -m 644 "${lto_target_dir}/release/libtyrus_runtime.a" "${lto_runtime_temporary}"
 mv -f "${lto_runtime_temporary}" "${lto_runtime_destination}"
+trap - EXIT
+
+echo "==> Updating ${system_runtime_destination}"
+system_runtime_temporary="$(mktemp "${runtime_dir}/.libtyrus_runtime_system.XXXXXX")"
+trap 'rm -f "${system_runtime_temporary}"' EXIT
+install -m 644 "${system_runtime_target_dir}/release/libtyrus_runtime.a" "${system_runtime_temporary}"
+mv -f "${system_runtime_temporary}" "${system_runtime_destination}"
 trap - EXIT
 
 echo "==> tyrus updated successfully"
