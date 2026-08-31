@@ -1,6 +1,7 @@
 use super::*;
 use crate::backend::{
-    is_entry_point_uri, is_lint_owned_analysis_diagnostic, InitializationOptions,
+    attach_import_alias_related_information, import_source_range, is_entry_point_uri,
+    is_lint_owned_analysis_diagnostic, InitializationOptions,
 };
 use crate::server::{
     inferred_type_inlay_hint, is_valid_inlay_argument_range, quick_fix_code_lenses,
@@ -1405,6 +1406,55 @@ fn diagnostics_include_related_information() {
     assert_eq!(related.len(), 1);
     assert_eq!(related[0].location.uri, uri);
     assert!(related[0].message.contains("value moved here"));
+}
+
+#[test]
+fn import_alias_diagnostics_point_to_the_module_specifier_and_manifest_entry() {
+    let source = "import { value } from \"#missing/value\";\n";
+    let declaration_start = source.find("value").unwrap();
+    let range = import_source_range(
+        source,
+        &(declaration_start..declaration_start + 5),
+        "#missing/value",
+    )
+    .expect("the import source literal must have a precise range");
+    assert_eq!(&source[range.clone()], "\"#missing/value\"");
+
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-lsp-import-alias-related-test-{}",
+        std::process::id()
+    ));
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        root.join("tyrus.json"),
+        r##"{ "imports": { "#missing/value": "./src/value.tyr" } }"##,
+    )
+    .unwrap();
+    let uri = Url::from_file_path(src.join("main.tyr")).unwrap();
+    let analysis = AnalysisDiagnostic {
+        code: "E0432".to_string(),
+        range,
+        severity: DiagnosticSeverity::Error,
+        message: "import alias `#missing/value` is not defined in tyrus.json".to_string(),
+        related: Vec::new(),
+        help: Vec::new(),
+    };
+    let mut diagnostic = diagnostic_to_lsp(&uri, source, &analysis);
+    attach_import_alias_related_information(&mut diagnostic, &uri, source, &analysis);
+    let related = diagnostic
+        .related_information
+        .expect("manifest entry related info");
+    assert_eq!(related.len(), 1);
+    assert_eq!(
+        related[0].location.uri,
+        Url::from_file_path(root.join("tyrus.json")).unwrap()
+    );
+    assert_eq!(
+        related[0].message,
+        "import alias `#missing/value` is declared here"
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

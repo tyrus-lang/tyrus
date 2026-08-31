@@ -37,6 +37,8 @@ The import side has the matching forms. A default import binds the source module
 
 <!-- @include: ../.fragments/docs/syntax/module-imports.md -->
 
+`tyrus.json` can declare static internal aliases in its `imports` object. Keys begin with `#`; exact keys resolve one module, while a terminal `*` captures a subpath. Alias destinations must stay inside the project root. Exact aliases take precedence over patterns, and longer pattern prefixes take precedence over shorter ones. Aliases are expanded once at compile time and never resolve packages, URLs, or runtime values.
+
 A namespace is resolved at compile time: `math.add(1, 2)` becomes a direct call to that module's function, and no namespace value exists at runtime. Naming a member the module does not export is a compile error that names both the module and the member.
 
 A module can also forward another module's exports without binding them locally.

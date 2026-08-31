@@ -3365,6 +3365,24 @@ export * from "./extra";                       // forward every named export
 
 Imports are resolved recursively at compile time. Circular imports, duplicate names and imports of non-exported symbols are compilation errors. Native standard-library modules use the `tyrus:` prefix. External packages are not supported yet.
 
+Projects can also declare static internal aliases in `tyrus.json` under `imports`:
+
+```json
+{
+  "imports": {
+    "#config": "./src/config.tyr",
+    "#utils/*": "./src/utils/*"
+  }
+}
+```
+
+```typescript
+import { settings } from "#config";
+import { formatDate } from "#utils/dates";
+```
+
+Each alias begins with `#`. Exact aliases resolve one module; a terminal `*` captures a subpath. Destinations are local to the project root, exact aliases win over patterns, and longer pattern prefixes win over shorter ones. Aliases expand once at compile time and do not resolve packages, URLs, or runtime values.
+
 ### Error handling
 
 tyrus uses TypeScript's `throw` / `try` / `catch` / `finally` syntax. Error propagation is **stack-unwinding-free**: the compiler converts each `try` block into a stack-allocated flag and value slot checked after the body exits, so the happy path carries zero overhead.

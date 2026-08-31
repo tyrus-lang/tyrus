@@ -1,5 +1,7 @@
-use serde::{Deserialize, Serialize};
+use serde::de::{MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
+use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -7,6 +9,50 @@ use std::path::{Component, Path, PathBuf};
 pub struct ImportMap {
     exact: HashMap<String, PathBuf>,
     patterns: Vec<(String, PathBuf)>,
+}
+
+#[derive(Deserialize)]
+struct ImportManifest {
+    #[serde(default)]
+    imports: Option<ImportEntries>,
+}
+
+struct ImportEntries(Vec<(String, String)>);
+
+impl<'de> Deserialize<'de> for ImportEntries {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct ImportEntriesVisitor;
+
+        impl<'de> Visitor<'de> for ImportEntriesVisitor {
+            type Value = ImportEntries;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an object mapping import aliases to string destinations")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut entries = Vec::new();
+                let mut seen = std::collections::HashSet::new();
+                while let Some((key, destination)) = map.next_entry::<String, String>()? {
+                    if !seen.insert(key.clone()) {
+                        return Err(serde::de::Error::custom(format!(
+                            "duplicate import alias `{key}`"
+                        )));
+                    }
+                    entries.push((key, destination));
+                }
+                Ok(ImportEntries(entries))
+            }
+        }
+
+        deserializer.deserialize_map(ImportEntriesVisitor)
+    }
 }
 
 impl ImportMap {
@@ -17,26 +63,20 @@ impl ImportMap {
         }
         let content = fs::read_to_string(&config_path)
             .map_err(|error| format!("could not read tyrus.json: {error}"))?;
-        let value: serde_json::Value = serde_json::from_str(&content)
+        let manifest: ImportManifest = serde_json::from_str(&content)
             .map_err(|error| format!("invalid tyrus.json: {error}"))?;
-        let Some(imports) = value.get("imports") else {
+        let Some(imports) = manifest.imports else {
             return Ok(Self::default());
         };
-        let imports = imports
-            .as_object()
-            .ok_or_else(|| "invalid tyrus.json: `imports` must be an object".to_string())?;
         let mut map = Self::default();
-        for (key, destination) in imports {
-            let destination = destination.as_str().ok_or_else(|| {
-                format!("invalid tyrus.json: import alias `{key}` must map to a string")
-            })?;
-            let pattern = validate_import_alias(key, destination)?;
+        for (key, destination) in imports.0 {
+            let pattern = validate_import_alias(&key, &destination)?;
             let destination = PathBuf::from(destination);
             if pattern {
                 map.patterns
                     .push((key.trim_end_matches('*').to_string(), destination));
             } else {
-                map.exact.insert(key.clone(), destination);
+                map.exact.insert(key, destination);
             }
         }
         map.patterns
@@ -611,6 +651,31 @@ mod tests {
         let error = resolve_import_path(&root.join("src/main.tyr"), "#missing/value")
             .expect_err("an undefined alias must not fall through to another resolver");
         assert!(error.contains("`#missing/value`"), "got: {error}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rejects_duplicate_aliases_and_accepts_a_manifest_without_imports() {
+        let root = std::env::temp_dir().join(format!(
+            "tyrus-import-alias-manifest-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        fs::write(root.join("tyrus.json"), "{}\n").unwrap();
+        assert!(ImportMap::load(&root).unwrap().exact.is_empty());
+
+        fs::write(
+            root.join("tyrus.json"),
+            r##"{ "imports": { "#same": "./src/a.tyr", "#same": "./src/b.tyr" } }"##,
+        )
+        .unwrap();
+        let error = ImportMap::load(&root).expect_err("duplicate aliases must be rejected");
+        assert!(
+            error.contains("duplicate import alias `#same`"),
+            "got: {error}"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

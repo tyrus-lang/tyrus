@@ -110,6 +110,53 @@ fn resolves_exact_and_pattern_import_aliases_from_the_project_manifest() {
 }
 
 #[test]
+fn import_aliases_report_missing_modules_exports_and_cycles() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-module-import-alias-errors-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        r##"{
+            "imports": {
+                "#missing": "./src/missing.tyr",
+                "#module": "./src/module.tyr",
+                "#first": "./src/first.tyr",
+                "#second": "./src/second.tyr"
+            }
+        }"##,
+    )
+    .unwrap();
+
+    let entry = root.join("main.tyr");
+    fs::write(&entry, "import { value } from \"#missing\";").unwrap();
+    let error = load_program(&entry, None).expect_err("the missing alias target must fail");
+    assert!(error.contains("#missing"), "got: {error}");
+
+    fs::write(root.join("src/module.tyr"), "export const other: i32 = 1;").unwrap();
+    fs::write(&entry, "import { value } from \"#module\";").unwrap();
+    let error = load_program(&entry, None).expect_err("a missing export must fail");
+    assert!(error.contains("does not export `value`"), "got: {error}");
+
+    fs::write(
+        root.join("src/first.tyr"),
+        "import { second } from \"#second\"; export const first: i32 = second;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/second.tyr"),
+        "import { first } from \"#first\"; export const second: i32 = first;",
+    )
+    .unwrap();
+    fs::write(&entry, "import { first } from \"#first\";").unwrap();
+    let error = load_program(&entry, None).expect_err("an alias cycle must fail");
+    assert!(error.contains("circular module import"), "got: {error}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn projects_comptime_results_before_codegen_receives_the_program() {
     let root = std::env::temp_dir().join(format!(
         "tyrus-comptime-projection-test-{}",

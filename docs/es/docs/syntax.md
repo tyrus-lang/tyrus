@@ -37,6 +37,8 @@ El lado de la importación tiene las formas correspondientes. Una importación d
 
 <!-- @include: ../../.fragments/docs/syntax/module-imports.md -->
 
+`tyrus.json` puede declarar alias internos estáticos en el objeto `imports`. Las claves comienzan con `#`; las claves exactas resuelven un módulo, mientras que un `*` terminal captura una subruta. Los destinos de los alias deben permanecer dentro de la raíz del proyecto. Los alias exactos tienen precedencia sobre los patrones, y los prefijos de patrón más largos tienen precedencia sobre los más cortos. Los alias se expanden una vez en tiempo de compilación y nunca resuelven paquetes, URL ni valores de runtime.
+
 Un namespace se resuelve en tiempo de compilación: `math.add(1, 2)` se convierte en una llamada directa a la función de ese módulo, y ningún valor de namespace existe en runtime. Nombrar un miembro que el módulo no exporta es un error de compilación, y el mensaje nombra tanto el módulo como el miembro.
 
 Un módulo también puede reenviar las exportaciones de otro módulo sin vincularlas localmente.

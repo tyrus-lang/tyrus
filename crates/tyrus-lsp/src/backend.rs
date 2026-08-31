@@ -6,6 +6,72 @@ use tyrus_core::ast::StmtKind;
 use tyrus_core::doc_comments::DocComment;
 use tyrus_core::span::Span;
 
+pub(super) fn import_source_range(
+    source_text: &str,
+    declaration: &std::ops::Range<usize>,
+    module: &str,
+) -> Option<std::ops::Range<usize>> {
+    let tokens = tyrus_core::lexer::lex_spanned(source_text).ok()?;
+    let declaration_token = tokens
+        .iter()
+        .position(|(_, range)| range.start <= declaration.start && declaration.start < range.end)?;
+    tokens[declaration_token..]
+        .iter()
+        .take_while(|(token, _)| !matches!(token, tyrus_core::lexer::Token::Semicolon))
+        .find_map(|(token, range)| match token {
+            tyrus_core::lexer::Token::StringLit(value) if value == module => Some(range.clone()),
+            _ => None,
+        })
+}
+
+pub(super) fn attach_import_alias_related_information(
+    diagnostic: &mut Diagnostic,
+    uri: &Url,
+    source_text: &str,
+    analysis_diagnostic: &AnalysisDiagnostic,
+) {
+    if analysis_diagnostic.code != "E0432" {
+        return;
+    }
+    let Some(specifier) = source_text
+        .get(analysis_diagnostic.range.clone())
+        .and_then(|value| value.strip_prefix('"'))
+        .and_then(|value| value.strip_suffix('"'))
+        .filter(|value| value.starts_with('#'))
+    else {
+        return;
+    };
+    let Ok(document) = uri.to_file_path() else {
+        return;
+    };
+    let Some(root) = tyrus_core::project::find_project_root(&document) else {
+        return;
+    };
+    let config_path = root.join("tyrus.json");
+    let Ok(config_source) = fs::read_to_string(&config_path) else {
+        return;
+    };
+    let Ok(key) = serde_json::to_string(specifier) else {
+        return;
+    };
+    let Some(start) = config_source.find(&key).map(|offset| offset + 1) else {
+        return;
+    };
+    let Ok(config_uri) = Url::from_file_path(config_path) else {
+        return;
+    };
+    diagnostic
+        .related_information
+        .get_or_insert_with(Vec::new)
+        .push(DiagnosticRelatedInformation {
+            location: Location {
+                uri: config_uri,
+                range: byte_range_to_lsp(&config_source, start..start + specifier.len()),
+            },
+            message: format!("import alias `{specifier}` is declared here"),
+        });
+}
+
 fn function_throws_from_source(source: &str, name: &str) -> Option<Vec<Type>> {
     let program = tyrus_core::parser::Parser::from_source(source)
         .ok()?
@@ -279,7 +345,9 @@ impl Backend {
             import_type_aliases,
             import_enums,
             import_throws,
-        ) = self.add_import_diagnostics(uri, &mut analysis).await;
+        ) = self
+            .add_import_diagnostics(uri, source, &mut analysis)
+            .await;
         if !import_types.is_empty()
             || !import_interfaces.is_empty()
             || !import_behaviors.is_empty()
@@ -320,7 +388,16 @@ impl Backend {
             .diagnostics
             .iter()
             .filter(|diagnostic| !is_lint_owned_analysis_diagnostic(diagnostic))
-            .map(|diagnostic| diagnostic_to_lsp(&uri, source, diagnostic))
+            .map(|diagnostic| {
+                let mut lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+                attach_import_alias_related_information(
+                    &mut lsp_diagnostic,
+                    &uri,
+                    source,
+                    diagnostic,
+                );
+                lsp_diagnostic
+            })
             .collect::<Vec<_>>();
         let lint_config = self.lint_config_for(&uri).await;
         diagnostics.extend(
@@ -365,6 +442,7 @@ impl Backend {
     pub(super) async fn add_import_diagnostics(
         &self,
         uri: &Url,
+        source_text: &str,
         analysis: &mut DocumentAnalysis,
     ) -> (
         HashMap<String, Type>,
@@ -398,6 +476,8 @@ impl Backend {
             let Some(source) = import.import_source.as_deref() else {
                 continue;
             };
+            let import_range = import_source_range(source_text, &import.declaration, source)
+                .unwrap_or_else(|| import.declaration.clone());
             let imported = import.imported_name.as_deref().unwrap_or(&import.name);
             if source.starts_with("tyrus:") {
                 if let Some(ty) = native_import_type(source, imported) {
@@ -449,7 +529,7 @@ impl Backend {
                 } else {
                     analysis.diagnostics.push(AnalysisDiagnostic {
                         code: "E0432".to_string(),
-                        range: import.declaration.clone(),
+                        range: import_range.clone(),
                         severity: DiagnosticSeverity::Error,
                         message: format!("module `{source}` does not export `{imported}`"),
                         related: Vec::new(),
@@ -468,7 +548,7 @@ impl Backend {
                 Ok(None) => {
                     analysis.diagnostics.push(AnalysisDiagnostic {
                         code: "E0432".to_string(),
-                        range: import.declaration.clone(),
+                        range: import_range.clone(),
                         severity: DiagnosticSeverity::Error,
                         message: format!("unsupported module `{source}`"),
                         related: Vec::new(),
@@ -482,7 +562,7 @@ impl Backend {
                 Err(message) => {
                     analysis.diagnostics.push(AnalysisDiagnostic {
                         code: "E0432".to_string(),
-                        range: import.declaration.clone(),
+                        range: import_range.clone(),
                         severity: DiagnosticSeverity::Error,
                         message,
                         related: Vec::new(),
@@ -500,7 +580,7 @@ impl Backend {
             let Some(target_source) = self.source(&target_uri).await else {
                 analysis.diagnostics.push(AnalysisDiagnostic {
                     code: "E0583".to_string(),
-                    range: import.declaration.clone(),
+                    range: import_range.clone(),
                     severity: DiagnosticSeverity::Error,
                     message: format!("cannot resolve module `{source}`"),
                     related: Vec::new(),

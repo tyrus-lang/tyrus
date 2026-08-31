@@ -572,8 +572,9 @@ impl LanguageServer for Backend {
             return Ok(None);
         }
         let mut analysis = analyze(&source);
-        let (_, _, import_behaviors, _, _, _) =
-            self.add_import_diagnostics(&uri, &mut analysis).await;
+        let (_, _, import_behaviors, _, _, _) = self
+            .add_import_diagnostics(&uri, &source, &mut analysis)
+            .await;
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
         if let Some(items) = validator_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
