@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use tyrus_codegen as codegen;
-use tyrus_core::{env as tyrus_env, module_loader, project};
+use tyrus_core::{diagnostics, env as tyrus_env, module_loader, project};
 
 mod compile;
 mod repl;
@@ -43,6 +43,8 @@ Usage:
                            Lint source files in the project
                            --init adds any missing rules to tyrus-lint.json (keeps existing)
                            --default resets tyrus-lint.json to default severities
+   tyrus explain <error-code>
+                           Explain a public compiler diagnostic code such as E0308
     tyrus repl                 Start an interactive REPL session
    tyrus lsp                 Start the Language Server over stdio
   tyrus --version, -v       Print version
@@ -160,6 +162,7 @@ fn main() {
             let args: Vec<String> = args.iter().skip(2).cloned().collect();
             cmd_lint(&dir, &args);
         }
+        Some("explain") => cmd_explain(args.get(2).map(String::as_str)),
         Some("repl") => repl::run(),
         Some("lsp") => tyrus_lsp::run(),
         Some("--version") | Some("-v") => {
@@ -171,6 +174,25 @@ fn main() {
             process::exit(1);
         }
     }
+}
+
+fn cmd_explain(argument: Option<&str>) {
+    let Some(code) = argument else {
+        eprintln!("error: missing error code\nUsage: tyrus explain <error-code>");
+        process::exit(1);
+    };
+    let Some(diagnostic) = diagnostics::find(code) else {
+        eprintln!("error: unknown public compiler diagnostic `{code}`");
+        process::exit(1);
+    };
+
+    println!("{}: {}", diagnostic.code, diagnostic.title);
+    println!("  Category: {}", diagnostic.category.label());
+    println!("  Status: {}", diagnostic.status.label());
+    println!(
+        "  Documentation: https://tyruslang.org/language/errors#{}",
+        diagnostic.documentation_anchor
+    );
 }
 
 fn cmd_info(dir: &Path) {

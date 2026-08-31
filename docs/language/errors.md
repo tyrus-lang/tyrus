@@ -86,3 +86,9 @@ Runtime validation failures call the runtime validation panic helper, print the 
 ## Editor Diagnostics
 
 VS Code, Neovim, Zed, and IntelliJ/WebStorm integrations should all receive diagnostics from `tyrus lsp`. Editor-specific clients should not reimplement type rules.
+
+## Error Codes
+
+The table lists every public `E####` compiler diagnostic. Use `tyrus explain <code>` for a concise terminal reference; diagnostic messages, labels, and available Quick Fixes remain context-dependent.
+
+<!-- @include: ../.fragments/language/errors/error-codes.md -->

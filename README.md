@@ -596,10 +596,14 @@ tyrus build [--rotate-seal-key]
 tyrus run [<path>] [--rotate-seal-key]
                    # compile and run src/main.tyr, or a standalone source file
 tyrus fmt [--check] # format source files (use --check to verify without writing)
+tyrus explain <error-code>
+                   # explain a public compiler diagnostic, such as E0308
 tyrus lsp           # start the Language Server over stdio (used by editors)
 tyrus --version     # print compiler version
 tyrus --help        # print usage
 ```
+
+Public compiler diagnostics use stable `E####` codes. Run `tyrus explain <error-code>` for a terminal reference, or see [Errors and Diagnostics](docs/language/errors.md#error-codes) for the complete generated table.
 
 ### `tyrus fmt`
 

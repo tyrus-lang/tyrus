@@ -86,3 +86,9 @@ Falhas de validação em runtime chamam o helper de panic de validação do runt
 ## Diagnósticos no editor
 
 VS Code, Neovim, Zed e IntelliJ/WebStorm devem receber diagnósticos de `tyrus lsp`. Clientes específicos de editor não devem reimplementar regras de tipo.
+
+## Códigos de erro
+
+A tabela lista todos os diagnósticos públicos do compilador no formato `E####`. Use `tyrus explain <código>` para uma referência concisa no terminal; mensagens, labels e Quick Fixes disponíveis continuam dependentes do contexto.
+
+<!-- @include: ../../.fragments/language/errors/error-codes.md -->

@@ -6,12 +6,103 @@
 //!   cargo run -p xtask            # write generated artifacts
 //!   cargo run -p xtask -- --check # verify; exit non-zero if any drifted
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn editors_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../editors")
+}
+
+fn docs_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../docs")
+}
+
+fn workspace_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+fn collect_rust_files(dir: &std::path::Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    for entry in
+        fs::read_dir(dir).map_err(|error| format!("could not read {}: {error}", dir.display()))?
+    {
+        let entry = entry.map_err(|error| format!("could not read directory entry: {error}"))?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rust_files(&path, files)?;
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn public_error_code_literals(source: &str) -> BTreeSet<String> {
+    let bytes = source.as_bytes();
+    let mut codes = BTreeSet::new();
+    for index in 0..bytes.len().saturating_sub(4) {
+        if bytes[index] == b'E' && bytes[index + 1..index + 5].iter().all(u8::is_ascii_digit) {
+            codes.insert(source[index..index + 5].to_string());
+        }
+    }
+    codes
+}
+
+/// Rejects a new public-looking compiler code unless it is first registered in
+/// `tyrus_core::diagnostics`. The registry itself is excluded because its unit
+/// tests intentionally probe unknown codes.
+fn verify_public_diagnostic_codes() -> Result<(), String> {
+    let root = workspace_dir();
+    let source_roots = [
+        root.join("src"),
+        root.join("crates/tyrus-core/src"),
+        root.join("crates/tyrus-lint/src"),
+        root.join("crates/tyrus-lsp/src"),
+    ];
+    let mut files = Vec::new();
+    for source_root in source_roots {
+        collect_rust_files(&source_root, &mut files)?;
+    }
+
+    let diagnostics_dir = root.join("crates/tyrus-core/src/diagnostics");
+    let mut unregistered = BTreeSet::new();
+    for path in files {
+        if path.starts_with(&diagnostics_dir) {
+            continue;
+        }
+        let source = fs::read_to_string(&path)
+            .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+        for code in public_error_code_literals(&source) {
+            if tyrus_core::diagnostics::find(&code).is_none() {
+                unregistered.insert(code);
+            }
+        }
+    }
+
+    if unregistered.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "public E#### diagnostics missing from crates/tyrus-core/src/diagnostics/codes.rs: {}",
+            unregistered.into_iter().collect::<Vec<_>>().join(", ")
+        ))
+    }
+}
+
+fn render_error_codes() -> String {
+    let mut output = String::from(
+        "<!-- GENERATED from crates/tyrus-core/src/diagnostics/codes.rs by `cargo run -p xtask` - do not edit. -->\n\n| Code | Title | Category |\n| --- | --- | --- |\n",
+    );
+    for diagnostic in tyrus_core::diagnostics::codes() {
+        output.push_str(&format!(
+            "| `{}` | {} | {} |\n",
+            diagnostic.code,
+            diagnostic.title,
+            diagnostic.category.label(),
+        ));
+    }
+    output
 }
 
 /// The `match` regex (as it appears inside the JSON string) for the reserved
@@ -467,6 +558,7 @@ fn render_kate_syntax() -> String {
 
 /// Every generated artifact as `(path, desired content)`.
 fn artifacts() -> Result<Vec<(PathBuf, String)>, String> {
+    verify_public_diagnostic_codes()?;
     let grammar_path = editors_dir().join("vscode/syntaxes/tyrus.tmLanguage.json");
     let grammar = fs::read_to_string(&grammar_path)
         .map_err(|error| format!("could not read {}: {error}", grammar_path.display()))?;
@@ -485,6 +577,10 @@ fn artifacts() -> Result<Vec<(PathBuf, String)>, String> {
             render_intellij_grammar()?,
         ),
         (editors_dir().join("kate/tyrus.xml"), render_kate_syntax()),
+        (
+            docs_dir().join(".fragments/language/errors/error-codes.md"),
+            render_error_codes(),
+        ),
     ])
 }
 

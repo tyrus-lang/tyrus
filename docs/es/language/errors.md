@@ -86,3 +86,9 @@ Las fallas de validación en runtime llaman al helper de panic de validación de
 ## Diagnósticos en el editor
 
 VS Code, Neovim, Zed e IntelliJ/WebStorm deben recibir diagnósticos desde `tyrus lsp`. Los clientes específicos de editor no deben reimplementar reglas de tipo.
+
+## Códigos de error
+
+La tabla lista todos los diagnósticos públicos del compilador con el formato `E####`. Usa `tyrus explain <código>` para una referencia concisa en la terminal; los mensajes, labels y Quick Fixes disponibles siguen dependiendo del contexto.
+
+<!-- @include: ../../.fragments/language/errors/error-codes.md -->

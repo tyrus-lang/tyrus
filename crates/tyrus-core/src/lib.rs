@@ -35,6 +35,7 @@ pub mod comptime;
 pub mod crypto;
 pub mod ctfe;
 pub mod definite_assignment;
+pub mod diagnostics;
 pub mod doc_comments;
 pub mod encoding;
 pub mod env;
