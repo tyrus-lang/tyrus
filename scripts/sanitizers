@@ -14,6 +14,7 @@
 #   TYRUS_SANITIZER_TOOLCHAIN  Rust toolchain (default: nightly)
 #   TYRUS_SANITIZER_TARGET     Rust target (default: host target)
 #   TYRUS_SANITIZER_TARGET_DIR Cargo target directory (default: target/sanitizers)
+#   TYRUS_SANITIZER_TEST_STACK Test worker stack in bytes (default: 8388608)
 
 set -euo pipefail
 
@@ -22,6 +23,11 @@ cd "${project_dir}"
 
 toolchain="${TYRUS_SANITIZER_TOOLCHAIN:-nightly}"
 target_dir="${TYRUS_SANITIZER_TARGET_DIR:-${project_dir}/target/sanitizers}"
+test_stack_size="${TYRUS_SANITIZER_TEST_STACK:-8388608}"
+if [[ ! ${test_stack_size} =~ ^[1-9][0-9]*$ ]]; then
+    echo "TYRUS_SANITIZER_TEST_STACK must be a positive integer byte count." >&2
+    exit 2
+fi
 run_stamp="$(date -u +%Y%m%d-%H%M%S)"
 report_dir="${target_dir}/reports/${run_stamp}-$$"
 mkdir -p "${report_dir}"
@@ -71,6 +77,7 @@ echo "    target:    ${target}"
 echo "    directory: ${target_dir}"
 echo "    reports:   ${report_dir}"
 echo "    threads:   1 for in-process JIT tests; parallel elsewhere"
+echo "    JIT stack: ${test_stack_size} bytes per test worker"
 
 test_scope=(--workspace)
 for arg in "$@"; do
@@ -130,10 +137,10 @@ if [[ $# -eq 0 ]]; then
 
     # `tyrus-codegen` runs LLVM JIT compilation inside the test process. ASan
     # substantially enlarges those recursive compiler frames, and libtest's
-    # parallel workers can exhaust a worker stack nondeterministically even
-    # though every test passes in isolation. Keep the entire package serial,
+    # default 2 MiB worker stack can overflow even without recursive source
+    # input. Keep the entire package serial and provide explicit ASan headroom,
     # matching the in-process JIT policy announced above.
-    RUST_TEST_THREADS=1 "${sanitizer_cargo[@]}" --package tyrus-codegen
+    RUST_MIN_STACK="${test_stack_size}" RUST_TEST_THREADS=1 "${sanitizer_cargo[@]}" --package tyrus-codegen
 
     integration_targets=()
     for test_file in tests/*.rs; do
@@ -147,5 +154,5 @@ if [[ $# -eq 0 ]]; then
 
     "${sanitizer_runtime_cargo[@]}" --workspace --exclude tyrus --exclude tyrus-codegen
 else
-    RUST_TEST_THREADS=1 "${sanitizer_runtime_cargo[@]}" "${test_scope[@]}" "$@"
+    RUST_MIN_STACK="${test_stack_size}" RUST_TEST_THREADS=1 "${sanitizer_runtime_cargo[@]}" "${test_scope[@]}" "$@"
 fi

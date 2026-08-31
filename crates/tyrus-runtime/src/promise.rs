@@ -626,14 +626,26 @@ pub unsafe extern "C" fn tyrus_promise_free(promise: *mut TyrusPromise) {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
     use std::thread;
 
-    static DROPS: AtomicUsize = AtomicUsize::new(0);
+    struct DropTrackedI32 {
+        value: i32,
+        drops: Arc<AtomicUsize>,
+    }
+
+    fn drop_tracked_i32(value: i32, drops: &Arc<AtomicUsize>) -> *mut c_void {
+        Box::into_raw(Box::new(DropTrackedI32 {
+            value,
+            drops: Arc::clone(drops),
+        }))
+        .cast()
+    }
 
     unsafe extern "C" fn count_drop(value: *mut c_void) {
         if !value.is_null() {
-            drop(Box::from_raw(value as *mut i32));
-            DROPS.fetch_add(1, Ordering::SeqCst);
+            let value = Box::from_raw(value.cast::<DropTrackedI32>());
+            value.drops.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -655,8 +667,8 @@ mod tests {
 
     #[test]
     fn resolved_promise_exposes_value_and_frees_payload() {
-        DROPS.store(0, Ordering::SeqCst);
-        let value = Box::into_raw(Box::new(42_i32)) as *mut c_void;
+        let drops = Arc::new(AtomicUsize::new(0));
+        let value = drop_tracked_i32(42, &drops);
         let promise = tyrus_promise_resolve(value, Some(count_drop));
         unsafe {
             assert_eq!(tyrus_promise_state(promise), TYRUS_PROMISE_FULFILLED);
@@ -664,30 +676,31 @@ mod tests {
             assert_eq!(tyrus_promise_await(promise), value);
             tyrus_promise_free(promise);
         }
-        assert_eq!(DROPS.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
     }
 
     #[test]
     fn fulfilled_payload_can_be_taken_exactly_once() {
-        DROPS.store(0, Ordering::SeqCst);
-        let value = Box::into_raw(Box::new(42_i32)) as *mut c_void;
+        let drops = Arc::new(AtomicUsize::new(0));
+        let value = drop_tracked_i32(42, &drops);
         let promise = tyrus_promise_resolve(value, Some(count_drop));
         unsafe {
             let taken = tyrus_promise_take_value(promise);
-            assert_eq!(*(taken as *const i32), 42);
+            assert_eq!((*taken.cast::<DropTrackedI32>()).value, 42);
             assert!(tyrus_promise_take_value(promise).is_null());
             tyrus_promise_free(promise);
-            assert_eq!(DROPS.load(Ordering::SeqCst), 0);
-            drop(Box::from_raw(taken as *mut i32));
+            assert_eq!(drops.load(Ordering::SeqCst), 0);
+            drop(Box::from_raw(taken.cast::<DropTrackedI32>()));
         }
+        assert_eq!(drops.load(Ordering::SeqCst), 0);
     }
 
     #[test]
     fn pending_promise_can_be_fulfilled_once() {
-        DROPS.store(0, Ordering::SeqCst);
+        let drops = Arc::new(AtomicUsize::new(0));
         let promise = tyrus_promise_pending();
-        let first = Box::into_raw(Box::new(1_i32)) as *mut c_void;
-        let second = Box::into_raw(Box::new(2_i32)) as *mut c_void;
+        let first = drop_tracked_i32(1, &drops);
+        let second = drop_tracked_i32(2, &drops);
         unsafe {
             assert_eq!(tyrus_promise_state(promise), TYRUS_PROMISE_PENDING);
             assert_eq!(tyrus_promise_fulfill(promise, first, Some(count_drop)), 1);
@@ -697,7 +710,7 @@ mod tests {
             tyrus_promise_free(promise);
             count_drop(second);
         }
-        assert_eq!(DROPS.load(Ordering::SeqCst), 2);
+        assert_eq!(drops.load(Ordering::SeqCst), 2);
     }
 
     #[test]
