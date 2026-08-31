@@ -35,7 +35,7 @@ description: Complete tyrus-fmt command and configuration reference.
 | `object_expand` | `"simple"` | `"simple"`, `"expand-all"` | Controls when object literals expand to multiple lines. |
 | `pipeline_chain_layout` | `"line-by-line"` | `"line-by-line"`, `"inline"` | Controls layout for chains that use more than one `|>`. |
 | `prefer_arrow_function` | `false` | `true`, `false` | Forces every top-level function declaration to the arrow form (`true`), or leaves each one in whichever form it was written, mixing `function` and arrow freely (`false`). |
-| `quote_style` | `"double"` | `"double"`, `"single"` | Selects preferred string literal quotes. |
+| `quote_style` | `"double"` | `"double"`, `"single"`, `"off"` | Selects preferred string literal quotes or preserves each literal's original quotes and escapes. |
 | `remove_unused_imports` | `true` | `true`, `false` | Removes unused import specifiers or entire unused import declarations. |
 | `trailing_comma` | `"es5"` | `"es5"`, `"all"`, `"none"` | Controls trailing commas in multi-line arrays and objects. |
 
@@ -115,7 +115,7 @@ Forces every top-level function declaration to the arrow form or preserves the o
 
 ## `quote_style`
 
-Selects preferred string literal quotes.
+Selects preferred string literal quotes. With `"off"`, the formatter preserves the original quotes and escapes of every string literal.
 
 <!-- @include: ../.fragments/tooling/formatter-quote-style.md -->
 

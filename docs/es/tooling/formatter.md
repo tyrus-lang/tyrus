@@ -35,7 +35,7 @@ description: Referencia completa de comandos y configuración de tyrus-fmt.
 | `object_expand` | `"simple"` | `"simple"`, `"expand-all"` | Controla cuándo los objetos literales se expanden a varias líneas. |
 | `pipeline_chain_layout` | `"line-by-line"` | `"line-by-line"`, `"inline"` | Controla el layout de chains con más de un `|>`. |
 | `prefer_arrow_function` | `false` | `true`, `false` | Fuerza toda declaración de función de nivel superior a la forma arrow (`true`), o mantiene cada una en la forma en que fue escrita, mezclando `function` y arrow libremente (`false`). |
-| `quote_style` | `"double"` | `"double"`, `"single"` | Selecciona comillas preferidas para strings. |
+| `quote_style` | `"double"` | `"double"`, `"single"`, `"off"` | Selecciona comillas preferidas para strings o preserva las comillas y escapes originales de cada literal. |
 | `remove_unused_imports` | `true` | `true`, `false` | Elimina specifiers de import no usados o declaraciones completas de import no usado. |
 | `trailing_comma` | `"es5"` | `"es5"`, `"all"`, `"none"` | Controla comas finales en arrays y objetos multi-line. |
 
@@ -115,7 +115,7 @@ Fuerza toda declaración de función de nivel superior a la forma arrow o preser
 
 ## `quote_style`
 
-Selecciona comillas preferidas para strings.
+Selecciona comillas preferidas para strings. Con `"off"`, el formateador preserva las comillas y escapes originales de cada literal de cadena.
 
 <!-- @include: ../../.fragments/tooling/formatter-quote-style.md -->
 

@@ -11,7 +11,7 @@ description: String literals, template literals, interpolation, multiline text, 
 
 <!-- @include: ../.fragments/language/strings/quoted-strings.md -->
 
-The formatter normalizes quotes according to `quote_style`.
+The formatter normalizes quotes according to `quote_style`, unless it is set to `"off"`, which preserves the original quotes and escapes of every string literal.
 
 ## Multiline Strings
 

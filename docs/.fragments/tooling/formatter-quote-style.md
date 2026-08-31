@@ -14,4 +14,11 @@ const name = "Alice";
 const name = 'Alice';
 ```
 
-The formatter converts string literals to the configured quote style.
+```json
+{ "quote_style": "off" }
+```
+
+```tyrus
+const name = 'Alice';
+const greeting = "Hello";
+```

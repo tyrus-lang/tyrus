@@ -11,7 +11,7 @@ description: Literales de cadena, template literals, interpolación, texto multi
 
 <!-- @include: ../../.fragments/language/strings/quoted-strings.md -->
 
-El formateador normaliza las comillas según `quote_style`.
+El formateador normaliza las comillas según `quote_style`, salvo cuando se configura como `"off"`, que preserva las comillas y escapes originales de cada literal de cadena.
 
 ## Cadenas multilínea
 
