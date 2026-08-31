@@ -139,3 +139,53 @@ function main(): void {
     );
     assert_eq!(String::from_utf8_lossy(&run.stdout), "42\nfailed\n");
 }
+
+#[test]
+fn onfail_handles_a_result_error_then_propagates_it_implicitly() {
+    let project = ResultProject::new(
+        r#"
+function load(ok: boolean): Result<i32, string> {
+    console.log("load");
+    if (ok) { return Ok(41); }
+    return Err("failed".toUpperCase());
+}
+
+function work(ok: boolean): Result<i32, string> {
+    defer console.log("defer");
+    errdefer console.log("errdefer");
+    const result = load(ok) onfail {
+        console.log(result);
+    };
+    console.log(result);
+    return Ok(result + 1);
+}
+
+function main(): void {
+    match (work(true)) {
+        Ok(value) => { console.log(value); }
+        Err(error) => { console.log(error); }
+    }
+    match (work(false)) {
+        Ok(value) => { console.log(value); }
+        Err(error) => { console.log(error); }
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "load\n41\ndefer\n42\nload\nFAILED\nerrdefer\ndefer\nFAILED\n"
+    );
+}

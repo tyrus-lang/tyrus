@@ -1,8 +1,7 @@
 //! Statement, loop, assignment, and conditional emission.
 
 use super::*;
-use tyrus_core::ast::ExprKind;
-use tyrus_core::ast::StmtKind;
+use tyrus_core::ast::{Expr, ExprKind, OnFail, OnFailHandler, Stmt, StmtKind};
 use tyrus_core::type_checker::TupleSequence;
 
 /// What an uncaught throw is able to say about the value leaving the program.
@@ -58,6 +57,111 @@ impl<'ctx> Codegen<'ctx> {
         result
     }
 
+    /// Lowers a `Result<T, E>` declaration with an `onfail` handler. The
+    /// protected expression is emitted once, then its tag selects either the
+    /// success binding or the contextual error binding. The error path is
+    /// terminal: after the handler it propagates `Err(error)` through the
+    /// ordinary return emitter so defers, errdefers, finally blocks, and
+    /// ownership cleanup keep their normal semantics.
+    fn emit_result_onfail(
+        &mut self,
+        _mutable: bool,
+        name: &str,
+        ty: &Type,
+        value: &Expr,
+        onfail: &OnFail,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let source_ty = self
+            .expr_type_hint(value)
+            .map(|ty| self.resolve_type(&ty))
+            .ok_or("internal: cannot determine the Result type used by `onfail`")?;
+        let Type::Result { success, error } = source_ty.clone() else {
+            return Err("internal: non-Result `onfail` reached code generation".to_string());
+        };
+        // The protected initializer has type `Result<T, E>`, whereas the
+        // declaration itself binds `T`. Ordinary inference would retain the
+        // initializer type here, so infer from the already-resolved success
+        // payload instead.
+        let success_ty = if matches!(ty, Type::Infer) {
+            success.as_ref().clone()
+        } else {
+            self.resolve_binding_type(ty, Some(value))?
+        };
+        let variants = vec![success.as_ref().clone(), error.as_ref().clone()];
+        let result = self.emit_expr_as(value, &source_ty)?;
+        let result_slot =
+            self.native_value_slot(self.llvm_type(&source_ty), result, "onfail.result")?;
+        let tag = self.load_union_tag(&variants, result_slot)?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: `onfail` outside a function")?;
+        let success_block = self.context.append_basic_block(function, "onfail.success");
+        let error_block = self.context.append_basic_block(function, "onfail.error");
+        let is_success = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                tag,
+                self.context.i8_type().const_zero(),
+                "onfail.is_success",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(is_success, success_block, error_block)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(error_block);
+        self.push_scope();
+        let error_value =
+            self.load_union_payload(&variants, result_slot, error.as_ref(), "onfail.error.value")?;
+        let error_slot = self.entry_alloca(self.llvm_type(error.as_ref()), name)?;
+        self.builder.build_store(error_slot, error_value).unwrap();
+        self.store_var(name, error_slot, error.as_ref().clone());
+        match &onfail.handler {
+            OnFailHandler::Expr(handler) => {
+                self.emit_expr_for_side_effects(handler, fn_val)?;
+                self.discard_owned_native_result();
+            }
+            OnFailHandler::Block(handler) => {
+                self.push_scope();
+                for statement in handler {
+                    if self.current_block_terminated() {
+                        break;
+                    }
+                    self.emit_stmt(statement, fn_val)?;
+                }
+                self.pop_scope();
+            }
+        }
+        if !self.current_block_terminated() {
+            let implicit_error_return =
+                Stmt::synthetic(StmtKind::Return(Some(Expr::synthetic(ExprKind::FnCall {
+                    callee: "Err".to_string(),
+                    type_args: Vec::new(),
+                    args: vec![Expr::synthetic(ExprKind::Ident(name.to_string()))],
+                }))));
+            self.emit_stmt_kind(&implicit_error_return, fn_val)?;
+        }
+        self.pop_scope();
+
+        self.builder.position_at_end(success_block);
+        let success_value = self.load_union_payload(
+            &variants,
+            result_slot,
+            success.as_ref(),
+            "onfail.success.value",
+        )?;
+        let success_slot = self.entry_alloca(self.llvm_type(&success_ty), name)?;
+        self.builder
+            .build_store(success_slot, success_value)
+            .unwrap();
+        self.store_var(name, success_slot, success_ty);
+        Ok(())
+    }
+
     fn emit_stmt_kind(&mut self, stmt: &Stmt, fn_val: FunctionValue<'ctx>) -> Result<(), String> {
         match stmt.kind() {
             StmtKind::Defer { kind, body, .. } => {
@@ -80,8 +184,8 @@ impl<'ctx> Codegen<'ctx> {
                 value,
                 onfail,
             } => {
-                if onfail.is_some() {
-                    return Err("`onfail` has not been lowered yet".to_string());
+                if let (Some(value), Some(onfail)) = (value, onfail) {
+                    return self.emit_result_onfail(*mutable, name, ty, value, onfail, fn_val);
                 }
                 // The analysis answered for this declaration before anything
                 // was emitted; the flag carries the answer to the array literal
