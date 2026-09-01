@@ -17823,8 +17823,21 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
     ) -> Result<(), String> {
         let ty = self.resolve_type(ty);
+        // `Result<T, E>` has exactly the same runtime representation and
+        // ownership rules as the equivalent two-variant union. Keep the
+        // public type intact for LLVM layout queries, but dispatch cloning
+        // through the union walker so an owned payload receives its own
+        // reference instead of being shallow-copied into the destination.
+        let result_union = match transparent_codegen_type(&ty) {
+            Type::Result { success, error } => Some(Type::Union(vec![
+                success.as_ref().clone(),
+                error.as_ref().clone(),
+            ])),
+            _ => None,
+        };
+        let clone_ty = result_union.as_ref().unwrap_or(&ty);
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        match transparent_codegen_type(&ty) {
+        match transparent_codegen_type(clone_ty) {
             Type::Named(name) if name == "DigestStream" => {
                 self.builder.build_store(destination, value).unwrap();
             }
@@ -18843,8 +18856,20 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
     ) -> Result<(), String> {
         let ty = self.resolve_type(ty);
+        // `Result<T, E>` uses the tagged-union layout. Dispatch its drop glue
+        // through the same variant walker so only the active payload is
+        // released. Without this normalization, deep cleanup treated Result
+        // as an unknown aggregate and silently left its payload untouched.
+        let result_union = match transparent_codegen_type(&ty) {
+            Type::Result { success, error } => Some(Type::Union(vec![
+                success.as_ref().clone(),
+                error.as_ref().clone(),
+            ])),
+            _ => None,
+        };
+        let drop_ty = result_union.as_ref().unwrap_or(&ty);
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        match transparent_codegen_type(&ty) {
+        match transparent_codegen_type(drop_ty) {
             Type::Named(name) if name == "DigestStream" => {
                 let value = self
                     .builder

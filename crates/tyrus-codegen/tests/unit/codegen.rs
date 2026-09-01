@@ -6242,6 +6242,37 @@ fn emits_non_copy_result_payload_storage() {
 }
 
 #[test]
+fn result_with_owned_payload_uses_union_clone_and_drop_glue() {
+    let ir = compile_to_ir(
+        r#"
+            function load(): Result<i32, string> {
+                return Err("failed".toUpperCase());
+            }
+
+            function main(): void {
+                match (load()) {
+                    Ok(value) => { console.log(value); }
+                    Err(error) => { console.log(error); }
+                }
+            }
+        "#,
+        "result_owned_payload_glue",
+    );
+    assert!(
+        ir.contains("async.union.clone.variant"),
+        "Result cloning must walk its active tagged-union payload:\n{ir}"
+    );
+    assert!(
+        ir.contains("@tyrus_string_share"),
+        "Result cloning must retain an owned string payload:\n{ir}"
+    );
+    assert!(
+        ir.contains("drop.union.variant"),
+        "Result cleanup must drop its active tagged-union payload:\n{ir}"
+    );
+}
+
+#[test]
 fn emits_transparent_primitive_borrows() {
     let source = r#"
         const increment = (value: &i32): i32 => value + 1;

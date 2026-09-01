@@ -90,6 +90,11 @@ impl<'ctx> Codegen<'ctx> {
         };
         let variants = vec![success.as_ref().clone(), error.as_ref().clone()];
         let result = self.emit_expr_as(value, &source_ty)?;
+        // The Result temporary owns whichever payload its tag selects. The
+        // `onfail` branch moves that ownership either into the propagated
+        // error or into the success binding, so consume the aggregate's
+        // pending plan before ordinary return cleanup can release it.
+        let result_release = self.take_owned_native_result(result);
         let result_slot =
             self.native_value_slot(self.llvm_type(&source_ty), result, "onfail.result")?;
         let tag = self.load_union_tag(&variants, result_slot)?;
@@ -120,6 +125,11 @@ impl<'ctx> Codegen<'ctx> {
         let error_slot = self.entry_alloca(self.llvm_type(error.as_ref()), name)?;
         self.builder.build_store(error_slot, error_value).unwrap();
         self.store_var(name, error_slot, error.as_ref().clone());
+        if self.async_owned_value_supported(error.as_ref()) {
+            if let Some(plan) = result_release.clone() {
+                self.mark_owned_synchronous_value_with(name, plan);
+            }
+        }
         match &onfail.handler {
             OnFailHandler::Expr(handler) => {
                 self.emit_expr_for_side_effects(handler, fn_val)?;
@@ -162,6 +172,11 @@ impl<'ctx> Codegen<'ctx> {
             .build_store(success_slot, success_value)
             .unwrap();
         self.store_var(name, success_slot, success_ty);
+        if self.async_owned_value_supported(success.as_ref()) {
+            if let Some(plan) = result_release {
+                self.mark_owned_synchronous_value_with(name, plan);
+            }
+        }
         Ok(())
     }
 
@@ -297,9 +312,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.pop_scope();
             }
         }
-        if tracks_owned_error {
-            self.catch_error_owned_slots.pop();
-        }
         if !self.current_block_terminated() {
             let implicit_exit = if matches!(self.return_types.last(), Some(Type::Void)) {
                 if matches!(exception, Type::Str) {
@@ -314,6 +326,9 @@ impl<'ctx> Codegen<'ctx> {
                 ))))
             };
             self.emit_stmt_kind(&implicit_exit, fn_val)?;
+        }
+        if tracks_owned_error {
+            self.catch_error_owned_slots.pop();
         }
         self.pop_scope();
 
@@ -1259,12 +1274,20 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             StmtKind::Return(expr) => {
-                let transferred_local = expr.as_ref().and_then(|expression| {
-                    let ExprKind::Ident(name) = expression.kind() else {
-                        return None;
-                    };
-                    Some(name.as_str())
-                });
+                let transferred_local =
+                    expr.as_ref()
+                        .and_then(|expression| match expression.kind() {
+                            ExprKind::Ident(name) => Some(name.as_str()),
+                            ExprKind::FnCall { callee, args, .. }
+                                if matches!(callee.as_str(), "Ok" | "Err") && args.len() == 1 =>
+                            {
+                                let ExprKind::Ident(name) = args[0].kind() else {
+                                    return None;
+                                };
+                                Some(name.as_str())
+                            }
+                            _ => None,
+                        });
                 if let Some(completion) = self.async_finally_completion_scopes.last().cloned() {
                     match (expr.as_ref(), completion.return_slot.as_ref()) {
                         (Some(value), Some((slot, expected))) => {
@@ -2108,11 +2131,27 @@ impl<'ctx> Codegen<'ctx> {
 
                 let subject = self.emit_expr(expr)?;
                 // The `match` subject has the same contract as a `switch`
-                // subject: owned temporaries inside it are released here, while
-                // a possibly-owned string subject (compared through a pointer
-                // across the arms) is forgotten so it outlives the comparisons.
-                self.forget_owned_native_result(subject);
+                // subject: nested temporaries are released here, while an
+                // owned subject itself must outlive every comparison and arm.
+                // Move its release plan into a synthetic lexical binding so
+                // ordinary scope cleanup releases it both at `match.end` and
+                // on an early return/throw from an arm. Merely forgetting the
+                // pending entry kept the value alive but leaked it afterward.
+                let subject_release = self.take_owned_native_result(subject);
                 self.discard_owned_native_result();
+                self.push_scope();
+                if let Some(plan) = subject_release {
+                    const MATCH_SUBJECT: &str = "<match subject>";
+                    let subject_slot =
+                        self.entry_alloca(self.llvm_type(&subject_type), "match.owned.subject")?;
+                    self.builder
+                        .build_store(subject_slot, subject)
+                        .map_err(|error| error.to_string())?;
+                    self.store_var(MATCH_SUBJECT, subject_slot, subject_type.clone());
+                    if let Some(scope) = self.owned_native_vars.last_mut() {
+                        scope.insert(MATCH_SUBJECT.to_string(), plan);
+                    }
+                }
 
                 let end_block = self.context.append_basic_block(fn_val, "match.end");
                 let parent = self.builder.get_insert_block().unwrap();
@@ -2441,6 +2480,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
 
                 self.builder.position_at_end(end_block);
+                self.pop_scope();
                 Ok(())
             }
         }
