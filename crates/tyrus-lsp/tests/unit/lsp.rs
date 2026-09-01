@@ -2474,7 +2474,7 @@ fn completes_console_methods_as_statement_snippets() {
 #[test]
 fn completes_array_methods() {
     let items = array_completion_items();
-    assert_eq!(items.len(), 39);
+    assert_eq!(items.len(), 42);
     let push = items.iter().find(|item| item.label == "push").unwrap();
     assert_eq!(push.kind, Some(CompletionItemKind::METHOD));
     assert_eq!(push.insert_text.as_deref(), Some("push(${1:item})"));
@@ -2484,6 +2484,21 @@ fn completes_array_methods() {
         let expected = format!("{removal}()");
         assert_eq!(item.insert_text.as_deref(), Some(expected.as_str()));
     }
+    let random = items.iter().find(|item| item.label == "random").unwrap();
+    assert_eq!(random.detail.as_deref(), Some("() => T?"));
+    assert_eq!(random.insert_text.as_deref(), Some("random()"));
+    let shuffle = items.iter().find(|item| item.label == "shuffle").unwrap();
+    assert_eq!(shuffle.detail.as_deref(), Some("() => T[]"));
+    assert_eq!(shuffle.insert_text.as_deref(), Some("shuffle()"));
+    let sample = items.iter().find(|item| item.label == "sample").unwrap();
+    assert_eq!(
+        sample.detail.as_deref(),
+        Some("(count: usize, options?: { repeat?: boolean }) => T[]")
+    );
+    assert_eq!(
+        sample.insert_text.as_deref(),
+        Some("sample(${1:count}, ${2:options})")
+    );
     let map = items.iter().find(|item| item.label == "map").unwrap();
     assert!(map.detail.as_deref().unwrap().contains("<U>"));
     assert_eq!(map.insert_text.as_deref(), Some("map(${1:callback})"));

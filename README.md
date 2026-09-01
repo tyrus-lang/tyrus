@@ -2820,6 +2820,9 @@ statuses.push(202);
 const successful: boolean = statuses.includes(200);
 const page: i32[] = statuses.slice(0, 2);
 const immutableReverse: i32[] = statuses.toReversed();
+const selected: i32? = statuses.random();
+const shuffled: i32[] = statuses.shuffle();
+const sample: i32[] = statuses.sample(2, { repeat: true });
 
 const words: string[] = ["native", "Rust", "arrays"];
 console.log(words.join(" "));
@@ -2907,7 +2910,7 @@ The check for `PRIMES[2]` is dropped, and an index past the end is a compile err
 
 Indexing with a `Range` is sugar for `.slice()`: `statuses[0..2]` is `statuses.slice(0, 2)`, `statuses[0..=1]` is inclusive of index `1`, and every open-ended form works too, `statuses[1..]`, `statuses[..1]`, `statuses[..=1]`, and the full-range `statuses[..]`. Like `.slice()` itself, this always copies into a new array, tyrus arrays have no zero-copy borrowed-slice representation yet.
 
-The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `first`, `last`, `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `rotate`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `splitAt`, `count`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `partition`, `windows`, `scan`, `cartesianProduct`, `transpose`, `unique`, `uniqueBy`, `groupBy`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sum`, `product`, `avg`, `sort`, `toSorted`, `sortBy`, `sortedBy`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
+The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `first`, `last`, `random`, `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `rotate`, `shuffle`, `sample`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `splitAt`, `count`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `partition`, `windows`, `scan`, `cartesianProduct`, `transpose`, `unique`, `uniqueBy`, `groupBy`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sum`, `product`, `avg`, `sort`, `toSorted`, `sortBy`, `sortedBy`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
 
 #### Array utility benchmarks
 
@@ -2989,6 +2992,8 @@ const expanded: i32[] = values.flatMap(value => [value, value * 10]);
 Callbacks execute synchronously through a typed native closure ABI. Callback indexes are `usize`. Temporary callback environments are released when the method finishes, while closure values supplied through variables retain ownership of their environments. `reduce` and `reduceRight` reject an empty array without an initial value at runtime. `find` and `findLast` return `T?`; index variants return `-1` as `i64` when no element matches.
 
 `sort` mutates a `let` array, while `toSorted` returns a copy. Default sorting supports native numeric, boolean, and string arrays; other element types require a comparator. `flat` accepts a non-negative integer literal depth so its native result type is known at compile time. This is an intentional difference from JavaScript's dynamically typed depth expressions.
+
+`random()` returns a uniformly selected `T?` and produces absence for an empty array. `shuffle()` returns a new uniformly shuffled copy. `sample(count, options?)` returns a new uniformly selected array and requires `1 <= count <= length`; `{ repeat: true }` permits repeated source positions but does not guarantee them.
 
 `length` follows the TypeScript API. `capacity` is a read-only tyrus extension that exposes the reserved native storage used by the Rust-backed array. The internal data pointer is deliberately not accessible from safe tyrus code.
 

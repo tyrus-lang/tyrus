@@ -2070,6 +2070,13 @@ pub(super) fn array_completion_items() -> Vec<CompletionItem> {
             &["condition"][..],
         ),
         ("at", "(index: i64) => T?", &["index"][..]),
+        ("random", "() => T?", &[][..]),
+        ("shuffle", "() => T[]", &[][..]),
+        (
+            "sample",
+            "(count: usize, options?: { repeat?: boolean }) => T[]",
+            &["count", "options"][..],
+        ),
         ("keys", "() => usize[]", &[][..]),
         ("values", "() => T[]", &[][..]),
         ("entries", "() => [usize, T][]", &[][..]),

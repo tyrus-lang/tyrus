@@ -50,7 +50,7 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 | Janelas e Matrizes | [`windows()`](#windows), [`scan()`](#scan), [`cartesianProduct()`](#cartesianproduct), [`transpose()`](#transpose) |
 | Deduplicação e Agrupamento | [`unique()`](#unique), [`uniqueBy()`](#uniqueby), [`groupBy()`](#groupby) |
 | Busca & Teste | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
-| Flatten & Reordenação | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`sortBy()`](#sortby), [`sortedBy()`](#sortedby), [`reverse()`](#reverse), [`rotate()`](#rotate), [`toReversed()`](#toreversed) |
+| Flatten & Reordenação | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`sortBy()`](#sortby), [`sortedBy()`](#sortedby), [`reverse()`](#reverse), [`rotate()`](#rotate), [`toReversed()`](#toreversed), [`random()`](#random), [`shuffle()`](#shuffle), [`sample()`](#sample) |
 | Fatiamento | [`slice()`](#slice), [`splitAt()`](#splitat) |
 | Agregação | [`sum()`](#sum), [`product()`](#product), [`avg()`](#avg), [`sumBy()`](#sumby), [`avgBy()`](#avgby), [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
 | Mutação | [`splice()`](#splice), [`fill()`](#fill), [`copyWithin()`](#copywithin) |
@@ -399,6 +399,104 @@ Retorna uma nova cópia com ordem invertida sem modificar o original.
 <SignatureBlock>toReversed(): T[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-toReversed.md -->
+
+#### `random()`
+
+Retorna um `T` selecionado uniformemente. Um array vazio aborta em runtime.
+
+<SignatureBlock>random(): T</SignatureBlock>
+
+```tyrus
+const fruits = ["grape", "banana", "orange", "strawberry"];
+const chosen = fruits.random();
+print(chosen); // "orange"
+```
+
+::: danger error
+```tyrus
+const fruits: string[] = [];
+const chosen = fruits.random(); // [!code error]
+```
+
+```text
+error[E0606]: array.random requires at least 1 element(s), found 0
+ --> src/main.tyr:2:16
+  |
+2 | const chosen = fruits.random();
+  |                ^^^^^^ array.random requires a non-empty array
+```
+:::
+
+#### `shuffle()`
+
+Retorna um novo array embaralhado uniformemente sem modificar o receptor. Arrays com menos de dois elementos abortam em runtime.
+
+<SignatureBlock>shuffle(): T[]</SignatureBlock>
+
+```tyrus
+const fruits = ["grape", "banana", "orange", "strawberry"];
+const shuffled = fruits.shuffle();
+print(shuffled); // ["banana", "strawberry", "grape", "orange"]
+```
+
+::: danger error
+```tyrus
+const value = [1];
+const shuffled = value.shuffle(); // [!code error]
+```
+
+```text
+error[E0606]: array.shuffle requires at least 2 element(s), found 1
+ --> src/main.tyr:2:18
+  |
+2 | const shuffled = value.shuffle();
+  |                  ^^^^^ array.shuffle requires at least two elements
+```
+:::
+
+#### `sample()`
+
+Retorna um novo array com `count` elementos selecionados uniformemente. `count` deve estar entre `1` e o tamanho do receptor, inclusive. Sem opções, posições de origem não se repetem. `{ repeat: true }` permite repetições de posições, mas não as garante.
+
+<SignatureBlock>sample(count: usize, options?: { repeat?: boolean }): T[]</SignatureBlock>
+
+```tyrus
+const teams = ["Arsenal", "Barcelona", "Bayern Munich", "Inter Milan"];
+const distinct = teams.sample(2);
+const independent = teams.sample(2, { repeat: true });
+print(distinct); // ["Bayern Munich", "Barcelona"]
+print(independent); // ["Inter Milan", "Inter Milan"]
+```
+
+::: danger error
+```tyrus
+const teams = ["Arsenal", "Barcelona", "Bayern Munich"];
+const none = teams.sample(0); // [!code error]
+```
+
+```text
+error[E0606]: sample count 0 is out of bounds: valid counts are 1 to 3 (length 3)
+ --> src/main.tyr:2:27
+  |
+2 | const none = teams.sample(0);
+  |                           ^ sample count must be at least 1
+```
+:::
+
+::: danger error
+```tyrus
+const teams = ["Arsenal", "Barcelona", "Bayern Munich"];
+const tooMany = teams.sample(4); // [!code error]
+```
+
+```text
+error[E0606]: sample count 4 is out of bounds: valid counts are 1 to 3 (length 3)
+ --> src/main.tyr:2:30
+  |
+2 | const tooMany = teams.sample(4);
+  |                              ^ sample count exceeds the array length
+```
+:::
 
 ### Fatiamento
 

@@ -1,7 +1,7 @@
 //! Native array storage and C ABI operations.
 
 use super::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use tyrus_string::TyrusString;
 
 extern "C" {
@@ -234,6 +234,39 @@ unsafe fn ensure_array_capacity(
     array.data = data;
     array.capacity = capacity;
     Ok(())
+}
+
+#[cfg(feature = "os-entropy")]
+fn random_array_index(upper: usize) -> usize {
+    rand::random_range(0..upper)
+}
+
+#[cfg(not(feature = "os-entropy"))]
+fn random_array_index(upper: usize) -> usize {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static STATE: AtomicU64 = AtomicU64::new(0xA409_3822_299F_31D0);
+    let upper = upper as u64;
+    let threshold = u64::MAX - u64::MAX % upper;
+    loop {
+        let mut current = STATE.load(Ordering::Relaxed);
+        loop {
+            let mut next = current;
+            next ^= next << 13;
+            next ^= next >> 7;
+            next ^= next << 17;
+            if let Err(observed) =
+                STATE.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                current = observed;
+                continue;
+            }
+            if next < threshold {
+                return (next % upper) as usize;
+            }
+            break;
+        }
+    }
 }
 
 #[no_mangle]
@@ -762,6 +795,110 @@ pub unsafe extern "C" fn tyrus_array_slice(
 ) -> i32 {
     let element_size = element_size as usize;
     copy_array_range(array, start, end, element_size, output)
+}
+
+/// Return a uniformly distributed valid array index, or -1 for an empty array.
+#[no_mangle]
+pub extern "C" fn tyrus_array_random_index(length: i64) -> i64 {
+    let Ok(length) = usize::try_from(length) else {
+        return -1;
+    };
+    if length == 0 {
+        return -1;
+    }
+    random_array_index(length) as i64
+}
+
+/// Copy `source` into `output` and apply Fisher-Yates to the copy.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_shuffle(
+    source: *const TyrusArray,
+    element_size: u64,
+    output: *mut TyrusArray,
+) -> i32 {
+    let element_size = element_size as usize;
+    if source.as_ref().is_none_or(|source| source.length < 2) {
+        return -1;
+    }
+    if element_size == 0 || copy_array_range(source, 0, i64::MAX, element_size, output) != 0 {
+        return -1;
+    }
+    let Some(output) = output.as_mut() else {
+        return -1;
+    };
+    let mut temporary = vec![0_u8; element_size];
+    for index in (1..output.length).rev() {
+        let selected = random_array_index(index + 1);
+        if selected == index {
+            continue;
+        }
+        let left = output.data.cast::<u8>().add(index * element_size);
+        let right = output.data.cast::<u8>().add(selected * element_size);
+        std::ptr::copy_nonoverlapping(left, temporary.as_mut_ptr(), element_size);
+        std::ptr::copy_nonoverlapping(right, left, element_size);
+        std::ptr::copy_nonoverlapping(temporary.as_ptr(), right, element_size);
+    }
+    0
+}
+
+/// Copy a uniformly selected sample from `source` into `output`.
+///
+/// `repeat` permits repeated source positions. Without it, a sparse partial
+/// Fisher-Yates mapping selects each source position at most once.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_sample(
+    source: *const TyrusArray,
+    count: i64,
+    repeat: i32,
+    element_size: u64,
+    output: *mut TyrusArray,
+) -> i32 {
+    let element_size = element_size as usize;
+    let (Some(source), Some(output), Ok(count)) =
+        (source.as_ref(), output.as_mut(), usize::try_from(count))
+    else {
+        return -1;
+    };
+    *output = TyrusArray {
+        data: std::ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    if count == 0
+        || count > source.length
+        || element_size == 0
+        || validate_array(source, element_size).is_err()
+    {
+        return -1;
+    }
+    let Some(bytes) = count.checked_mul(element_size) else {
+        return -1;
+    };
+    let data = malloc(bytes).cast::<u8>();
+    if data.is_null() {
+        return -1;
+    }
+    let mut remapped = HashMap::with_capacity(count.saturating_mul(2));
+    for index in 0..count {
+        let source_index = if repeat != 0 {
+            random_array_index(source.length)
+        } else {
+            let selected = index + random_array_index(source.length - index);
+            let chosen = *remapped.get(&selected).unwrap_or(&selected);
+            let replacement = *remapped.get(&index).unwrap_or(&index);
+            remapped.insert(selected, replacement);
+            chosen
+        };
+        std::ptr::copy_nonoverlapping(
+            source.data.cast::<u8>().add(source_index * element_size),
+            data.add(index * element_size),
+            element_size,
+        );
+    }
+    output.data = data.cast();
+    output.length = count;
+    output.capacity = count;
+    0
 }
 
 /// `array.slice(start, end)` (and the shared `toReversed`/`values` path) for a
@@ -1406,6 +1543,78 @@ pub unsafe extern "C" fn tyrus_array_join(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn random_array_helpers_preserve_membership_and_validate_sample_bounds() {
+        let values = [1_i32, 2, 3, 4];
+        let input = TyrusArray {
+            data: values.as_ptr() as *mut u8,
+            length: values.len(),
+            capacity: values.len(),
+        };
+        let mut shuffled = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut sampled = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut invalid = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        unsafe {
+            assert_eq!(
+                tyrus_array_shuffle(&input, std::mem::size_of::<i32>() as u64, &mut shuffled),
+                0
+            );
+            let shuffled_values =
+                std::slice::from_raw_parts(shuffled.data.cast::<i32>(), shuffled.length);
+            let mut sorted = shuffled_values.to_vec();
+            sorted.sort_unstable();
+            assert_eq!(sorted, values);
+            assert_eq!(
+                tyrus_array_sample(
+                    &input,
+                    3,
+                    0,
+                    std::mem::size_of::<i32>() as u64,
+                    &mut sampled
+                ),
+                0
+            );
+            let sampled_values =
+                std::slice::from_raw_parts(sampled.data.cast::<i32>(), sampled.length);
+            assert_eq!(sampled_values.len(), 3);
+            assert!(sampled_values.iter().all(|value| values.contains(value)));
+            assert_eq!(
+                tyrus_array_sample(
+                    &input,
+                    0,
+                    0,
+                    std::mem::size_of::<i32>() as u64,
+                    &mut invalid
+                ),
+                -1
+            );
+            assert_eq!(
+                tyrus_array_sample(
+                    &input,
+                    5,
+                    1,
+                    std::mem::size_of::<i32>() as u64,
+                    &mut invalid
+                ),
+                -1
+            );
+            free(shuffled.data.cast());
+            free(sampled.data.cast());
+        }
+    }
 
     #[test]
     fn unique_values_preserves_first_occurrences_and_order() {

@@ -10474,6 +10474,7 @@ impl TypeChecker {
                 "push" | "unshift" => (0, usize::MAX, Type::Usize, true),
                 "pop" | "shift" => (0, 0, Type::Optional(Box::new(element.clone())), true),
                 "first" | "last" => (0, 0, Type::Optional(Box::new(element.clone())), false),
+                "random" => (0, 0, element.clone(), false),
                 "sum" | "product" => {
                     if !is_numeric_type(element) {
                         self.error(
@@ -10518,6 +10519,8 @@ impl TypeChecker {
                 "fill" => (1, 3, Type::Array(Box::new(element.clone())), true),
                 "copyWithin" => (2, 3, Type::Array(Box::new(element.clone())), true),
                 "toReversed" => (0, 0, Type::Array(Box::new(element.clone())), false),
+                "shuffle" => (0, 0, Type::Array(Box::new(element.clone())), false),
+                "sample" => (1, 2, Type::Array(Box::new(element.clone())), false),
                 "with" => (2, 2, Type::Array(Box::new(element.clone())), false),
                 "splitAt" => (
                     1,
@@ -10591,6 +10594,15 @@ impl TypeChecker {
                     "at" | "copyWithin" | "rotate" => Some(Type::I64),
                     "concat" => None,
                     "with" => (index == 1).then(|| element.clone()),
+                    "sample" if index == 0 => Some(Type::Usize),
+                    "sample" => Some(Type::Object(vec![Field {
+                        name: "repeat".to_string(),
+                        ty: Type::Bool,
+                        readonly: false,
+                        optional: true,
+                        decorators: Vec::new(),
+                        span: Span::DUMMY,
+                    }])),
                     "join" => Some(Type::Str),
                     _ => None,
                 };
@@ -10610,6 +10622,16 @@ impl TypeChecker {
             if method == "splitAt" {
                 if let Some(len) = self.known_array_len(object, &object_ty) {
                     self.check_split_at_bounds(&args[0], len);
+                }
+            }
+            if method == "sample" {
+                if let Some(len) = self.known_array_len(object, &object_ty) {
+                    self.check_sample_bounds(&args[0], len);
+                }
+            }
+            if matches!(method, "random" | "shuffle") {
+                if let Some(len) = self.known_array_len(object, &object_ty) {
+                    self.check_random_array_minimum_length(method, object, len);
                 }
             }
             return optional_value_type(ValueType::Known(return_type), optional_receiver);
@@ -12700,6 +12722,34 @@ impl TypeChecker {
             "E0606",
             format!("splitAt index {value} is out of bounds: valid indices are 0 to {len} (length {len})"),
             index.span,
+        );
+    }
+
+    fn check_sample_bounds(&mut self, count: &Expr, len: usize) {
+        let ExprKind::IntLit(value) = count.kind() else {
+            return;
+        };
+        if *value > 0 && (*value as usize) <= len {
+            return;
+        }
+        self.error_at(
+            "E0606",
+            format!(
+                "sample count {value} is out of bounds: valid counts are 1 to {len} (length {len})"
+            ),
+            count.span,
+        );
+    }
+
+    fn check_random_array_minimum_length(&mut self, method: &str, receiver: &Expr, len: usize) {
+        let minimum = if method == "shuffle" { 2 } else { 1 };
+        if len >= minimum {
+            return;
+        }
+        self.error_at(
+            "E0606",
+            format!("array.{method} requires at least {minimum} element(s), found {len}"),
+            receiver.span,
         );
     }
 
@@ -19831,7 +19881,8 @@ pub fn is_array_mutating_method(method: &str) -> bool {
 
 /// Methods that return a new array of the same length as the receiver, letting a
 /// known length propagate to the binding they initialize.
-const LENGTH_PRESERVING_RESULT_METHODS: &[&str] = &["toReversed", "toSorted", "with", "map"];
+const LENGTH_PRESERVING_RESULT_METHODS: &[&str] =
+    &["toReversed", "toSorted", "with", "map", "shuffle"];
 
 /// How a mutating method changes the receiver's length:
 /// `Some(delta)` for a known change (`push` grows by its argument count, `pop`

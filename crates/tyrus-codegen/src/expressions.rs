@@ -14689,7 +14689,7 @@ impl<'ctx> Codegen<'ctx> {
                     "includes" => Some(Type::Bool),
                     "count" => Some(Type::Usize),
                     "reverse" | "slice" | "concat" | "fill" | "copyWithin" | "toReversed"
-                    | "with" | "values" => Some(Type::Array(element)),
+                    | "shuffle" | "sample" | "with" | "values" => Some(Type::Array(element)),
                     "splitAt" => Some(Type::Tuple(vec![
                         Type::Array(element.clone()),
                         Type::Array(element),
@@ -14702,6 +14702,7 @@ impl<'ctx> Codegen<'ctx> {
                     ])))),
                     "join" => Some(Type::Str),
                     "first" | "last" => Some(Type::Optional(element)),
+                    "random" => Some(*element),
                     "sum" | "product" => Some(*element),
                     "avg" => Some(Type::Optional(Box::new(
                         if matches!(transparent_codegen_type(element.as_ref()), Type::F128) {

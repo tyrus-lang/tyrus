@@ -7824,6 +7824,9 @@ fn emits_native_typescript_array_methods() {
             values.copyWithin(1, 2, 3);
             const reversed: i32[] = values.toReversed();
             const replaced: i32[] = values.with(0, 9);
+            const random: i32? = values.random();
+            const shuffled: i32[] = values.shuffle();
+            const sample: i32[] = values.sample(2, { repeat: true });
             const words: string[] = ["tyrus", "arrays"];
             console.log(words.join(" "));
         };
@@ -7864,6 +7867,9 @@ fn emits_native_typescript_array_methods() {
         "tyrus_array_fill",
         "tyrus_array_copy_within",
         "tyrus_array_with",
+        "tyrus_array_random_index",
+        "tyrus_array_shuffle",
+        "tyrus_array_sample",
         "tyrus_array_join",
     ] {
         assert!(ir.contains(symbol), "missing native call `{symbol}`");

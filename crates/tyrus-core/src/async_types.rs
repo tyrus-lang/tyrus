@@ -77,6 +77,8 @@ pub fn owned_copy_array_frame_method(method: &str) -> bool {
             | "slice"
             | "concat"
             | "toReversed"
+            | "shuffle"
+            | "sample"
             | "with"
             | "values"
             | "keys"
@@ -90,7 +92,15 @@ pub fn owned_copy_array_frame_method(method: &str) -> bool {
 pub fn owned_string_array_frame_method(method: &str) -> bool {
     matches!(
         method,
-        "split" | "splice" | "slice" | "concat" | "toReversed" | "with" | "values"
+        "split"
+            | "splice"
+            | "slice"
+            | "concat"
+            | "toReversed"
+            | "shuffle"
+            | "sample"
+            | "with"
+            | "values"
     )
 }
 
