@@ -8237,6 +8237,20 @@ impl<'ctx> Codegen<'ctx> {
                     self.push_scope();
                     let error_cleanup =
                         self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
+                    // A direct async catch binding owns the clone materialized
+                    // by `emit_async_error_binding`. If the catch rethrows that
+                    // binding, transfer the clone to the next catch or rejected
+                    // Promise instead of losing its ownership provenance when
+                    // the block terminates.
+                    let error_owned = self
+                        .builder
+                        .build_alloca(self.context.bool_type(), "async.catch.error.owned")
+                        .unwrap();
+                    self.builder
+                        .build_store(error_owned, self.context.bool_type().const_int(1, false))
+                        .unwrap();
+                    self.catch_error_owned_slots
+                        .push((catch_binding.clone(), error_owned));
                     self.builder
                         .build_call(promise_free, &[dependency.into()], "")
                         .unwrap();
@@ -8252,6 +8266,7 @@ impl<'ctx> Codegen<'ctx> {
                     if !self.current_block_terminated() {
                         self.emit_async_error_cleanup(&error_cleanup);
                     }
+                    self.catch_error_owned_slots.pop();
                     self.pop_scope();
                     if !finally_body.is_empty() {
                         self.finally_scopes.pop();
