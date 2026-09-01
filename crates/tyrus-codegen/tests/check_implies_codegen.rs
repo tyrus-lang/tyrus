@@ -165,8 +165,10 @@ fn ordinary_programs_hold_the_invariant() {
                 interface Form { name: string; email?: string; phone?: string; }
                 type ValidForm = AtLeastOne<Form, "email" | "phone">;
                 const main = (): void => {
-                    const form: ValidForm = { name: "Ada", email: "ada@example.com" };
-                    console.log(form.name);
+                    const byEmail: ValidForm = { name: "Ada", email: "ada@example.com" };
+                    const byBoth: ValidForm = { name: "Grace", email: "grace@example.com", phone: "555-0100" };
+                    console.log(byEmail.name);
+                    console.log(byBoth.name);
                 };
             "#,
         ),

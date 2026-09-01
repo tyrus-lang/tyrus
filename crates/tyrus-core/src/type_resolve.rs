@@ -914,30 +914,11 @@ impl GenericDefs {
         let Some(fields) = self.object_fields(&args[0], diags) else {
             return self.utility_non_object("AtLeastOne", &args[0], diags);
         };
-        let Some(keys) = literal_key_names(&args[1]) else {
-            diags.push(ResolveDiag {
-                code: "utility-key-not-literal",
-                message: "the keys of `AtLeastOne` must be string literal types".to_string(),
-                subject: None,
-            });
+        let Some(keys) = self.projection_keys("AtLeastOne", &args[1], &fields, diags) else {
             return Type::Unknown;
         };
-        let selected = fields
-            .iter()
-            .filter(|field| keys.contains(&field.name))
-            .map(|field| field.name.clone())
-            .collect::<Vec<_>>();
-        if selected.is_empty() {
-            diags.push(ResolveDiag {
-                code: "utility-unknown-key",
-                message: "`AtLeastOne` requires at least one key from the source type".to_string(),
-                subject: None,
-            });
-            return Type::Unknown;
-        }
         Type::Union(
-            selected
-                .iter()
+            keys.iter()
                 .map(|required| {
                     Type::Object(
                         fields

@@ -579,6 +579,32 @@ fn at_least_one_rejects_an_object_without_a_selected_field() {
     assert!(codes.contains(&"E0308"), "got {codes:?}");
 }
 
+#[test]
+fn rejects_at_least_one_with_an_unknown_selected_key() {
+    let codes = error_codes(
+        "interface Form { email?: string; phone?: string; } type ValidForm = AtLeastOne<Form, \"email\" | \"missing\">; const valid: ValidForm = { email: \"ada@example.com\" };",
+    );
+    assert!(codes.contains(&"utility-unknown-key"), "got {codes:?}");
+}
+
+#[test]
+fn rejects_at_least_one_with_non_literal_or_non_object_arguments() {
+    let non_literal = error_codes(
+        "interface Form { email?: string; } type ValidForm = AtLeastOne<Form, string>; const valid: ValidForm = { email: \"ada@example.com\" };",
+    );
+    assert!(
+        non_literal.contains(&"utility-key-not-literal"),
+        "got {non_literal:?}"
+    );
+
+    let non_object =
+        error_codes("type Invalid = AtLeastOne<i32, \"email\">; const value: Invalid = 1;");
+    assert!(
+        non_object.contains(&"utility-non-object"),
+        "got {non_object:?}"
+    );
+}
+
 fn error_codes_with_env(env_source: &str, source: &str) -> Vec<&'static str> {
     let (vars, diagnostics) = tyrus_core::env::parse_env_source(env_source);
     assert!(

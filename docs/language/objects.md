@@ -262,7 +262,7 @@ Makes specific optional fields required. A noop if the field is already required
 
 #### `AtLeastOne<T, K>`
 
-Makes all specified fields optional but requires at least one of them to be present.
+Makes all specified fields optional but requires at least one of them to be present. Every key in `K` must be a property of `T`.
 
 <SignatureBlock>AtLeastOne&lt;T, K extends keyof T&gt; = { [P in keyof T]: P extends K ? T[P]? : T[P] }</SignatureBlock>
 

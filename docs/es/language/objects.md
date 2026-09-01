@@ -262,7 +262,7 @@ Vuelve campos específicos obligatorios. Es un noop si el campo ya es obligatori
 
 #### `AtLeastOne<T, K>`
 
-Vuelve todos los campos especificados opcionales pero requiere que al menos uno de ellos esté presente.
+Vuelve todos los campos especificados opcionales pero requiere que al menos uno de ellos esté presente. Cada clave de `K` debe ser una propiedad de `T`.
 
 <SignatureBlock>AtLeastOne&lt;T, K extends keyof T&gt; = { [P in keyof T]: P extends K ? T[P]? : T[P] }</SignatureBlock>
 

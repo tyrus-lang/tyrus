@@ -2838,6 +2838,12 @@ fn accepts_at_least_one_when_a_selected_field_is_present() {
             type ValidForm = AtLeastOne<Form, "email" | "phone">;
             const byEmail: ValidForm = { name: "Ada", email: "ada@example.com" };
             const byPhone: ValidForm = { name: "Grace", phone: "555-0100" };
+            const byBoth: ValidForm = { name: "Lin", email: "lin@example.com", phone: "555-0101" };
+            type RequiredEmail = AtLeastOne<Form, "email">;
+            const singleSelected: RequiredEmail = { name: "Mina", email: "mina@example.com" };
+            interface Search { status?: string; start?: string; category?: string; }
+            type PeriodSearch = AtLeastOne<Search, "status" | "start">;
+            const partialSelection: PeriodSearch = { category: "news", status: "active" };
         "#,
     );
 }

@@ -262,7 +262,7 @@ Torna campos específicos obrigatórios. É um noop se o campo já for obrigató
 
 #### `AtLeastOne<T, K>`
 
-Torna todos os campos especificados opcionais mas exige que pelo menos um deles esteja presente.
+Torna todos os campos especificados opcionais mas exige que pelo menos um deles esteja presente. Cada chave em `K` deve ser uma propriedade de `T`.
 
 <SignatureBlock>AtLeastOne&lt;T, K extends keyof T&gt; = { [P in keyof T]: P extends K ? T[P]? : T[P] }</SignatureBlock>
 
