@@ -155,6 +155,23 @@ Optional types compose with collections and function returns:
 
 The payload types must be exact, and optional payloads such as `Result<User?, string>` are rejected. `Result<void, E>` returns success with `Ok()`. A bare return is rejected with a Quick Fix to use `Ok()`; a bare `return value;` is rejected with a Quick Fix that wraps the value in the only matching constructor, or offers both constructors when both payload types match. A result is narrowed with explicit `Ok(binding)` and `Err(binding)` match patterns, and both variants are required unless an explicit `_` arm covers the remaining case. `Ok()` is available when the success payload is `void`. The `?` operator is the explicit alternative when the error should be propagated to the caller.
 
+## Inline failure handling
+
+`onfail` is a terminal guard attached to a simple `const` or `let` initializer. It handles `Result<T, E>`, a direct call with one declared `throws E` effect, or an awaited rejection. The declared name is the error inside the handler and the success value after it. A handler either returns `Err(name)`, returns from a `void` function, or propagates the allowed exception automatically; it never continues with a replacement value.
+
+```tyrus
+function render(): Result<void, string> {
+    const result = loadUser() onfail {
+        console.error(result);
+    };
+
+    console.log(result.name);
+    return Ok();
+}
+```
+
+Use `try`/`catch` for multiple protected operations, recovery with a replacement value, or a `finally` block. An enclosing `finally` still runs exactly once when an `onfail` handler exits.
+
 ## Object Types
 
 <!-- @include: ../.fragments/language/types/object-types.md -->

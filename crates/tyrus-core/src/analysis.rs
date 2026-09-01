@@ -492,6 +492,41 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             throws: import_throws,
         },
     );
+    // `onfail` reuses the declaration name as a contextual error binding only
+    // inside its handler. Represent it as a narrower synthetic symbol so every
+    // LSP feature continues to resolve through this shared analysis.
+    for binding in &check_result.onfail_bindings {
+        let range = binding.span.to_range();
+        symbols.push(Symbol {
+            name: binding.name.clone(),
+            ty: binding.ty.to_string(),
+            semantic_type: Some(binding.ty.clone()),
+            parameters: Vec::new(),
+            kind: SymbolKind::Variable,
+            declaration: range.clone(),
+            scope: range,
+            exported: false,
+            import_source: None,
+            imported_name: None,
+            documentation: None,
+        });
+    }
+    // The contextual symbols above are discovered by semantic analysis, after
+    // the first syntactic resolution pass. Resolve references again so handler
+    // references select the narrower error binding.
+    for reference in &mut references {
+        reference.definition = symbols
+            .iter()
+            .filter(|symbol| {
+                symbol.name == reference.name
+                    && symbol.scope.start <= reference.range.start
+                    && reference.range.start <= symbol.scope.end
+                    && (symbol.declaration.start <= reference.range.start
+                        || matches!(symbol.kind, SymbolKind::Function | SymbolKind::Import))
+            })
+            .max_by_key(|symbol| (symbol.scope.start, symbol.declaration.start))
+            .map(|symbol| symbol.declaration.clone());
+    }
     for symbol in symbols
         .iter_mut()
         .filter(|symbol| matches!(symbol.kind, SymbolKind::Function | SymbolKind::Variable))

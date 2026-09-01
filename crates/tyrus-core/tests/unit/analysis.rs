@@ -2,6 +2,48 @@ use super::*;
 use crate::span::Span;
 
 #[test]
+fn onfail_binding_uses_the_error_type_only_inside_its_handler() {
+    let source = "function load(ok: boolean): Result<i32, string> { if (ok) { return Ok(1); } return Err(\"failed\"); }\nfunction render(): Result<void, string> { const result = load(false) onfail { console.error(result); }; console.log(result); return Ok(); }\n";
+    let analysis = analyze(source);
+    let result_symbols = analysis
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.name == "result")
+        .collect::<Vec<_>>();
+    assert_eq!(result_symbols.len(), 2);
+    assert!(result_symbols.iter().any(|symbol| symbol.ty == "i32"));
+    assert!(result_symbols.iter().any(|symbol| symbol.ty == "string"));
+
+    let references = analysis
+        .references
+        .iter()
+        .filter(|reference| reference.name == "result")
+        .collect::<Vec<_>>();
+    assert_eq!(references.len(), 2);
+    let handler = references
+        .iter()
+        .find(|reference| {
+            source[reference.range.clone()].starts_with("result")
+                && reference.range.start < source.rfind("console.log(result)").unwrap()
+        })
+        .unwrap();
+    let after_handler = references
+        .iter()
+        .find(|reference| reference.range.start > source.rfind("console.log(result)").unwrap())
+        .unwrap();
+    let handler_symbol = result_symbols
+        .iter()
+        .find(|symbol| symbol.declaration == handler.definition.clone().unwrap())
+        .unwrap();
+    let success_symbol = result_symbols
+        .iter()
+        .find(|symbol| symbol.declaration == after_handler.definition.clone().unwrap())
+        .unwrap();
+    assert_eq!(handler_symbol.ty, "string");
+    assert_eq!(success_symbol.ty, "i32");
+}
+
+#[test]
 fn comptime_invalid_target_points_to_the_call_and_relates_the_wrapper() {
     let source = "function runtime(value: i32): i32 { return value; }\nconst result: i32 = comptime(runtime(21));\n";
     let analysis = analyze(source);

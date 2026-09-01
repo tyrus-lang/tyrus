@@ -148,6 +148,9 @@ impl<'ctx> Codegen<'ctx> {
         self.pop_scope();
 
         self.builder.position_at_end(success_block);
+        if matches!(success_ty, Type::Void) {
+            return Ok(());
+        }
         let success_value = self.load_union_payload(
             &variants,
             result_slot,

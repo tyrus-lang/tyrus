@@ -66,6 +66,7 @@ pub struct CheckResult {
     pub diagnostics: Vec<CheckDiagnostic>,
     pub expressions: Vec<InferredExpression>,
     pub contextual_parameters: Vec<InferredParameter>,
+    pub onfail_bindings: Vec<InferredOnFailBinding>,
     pub resolved_symbols: HashMap<String, Type>,
 }
 
@@ -83,6 +84,13 @@ pub struct ImportedProgramSymbols<'a> {
 pub struct InferredParameter {
     pub name: String,
     pub ty: Type,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct InferredOnFailBinding {
+    pub name: String,
+    pub ty: Type,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -317,6 +325,7 @@ pub struct TypeChecker {
     inferred_returns: Vec<Vec<ValueType>>,
     expressions: Vec<InferredExpression>,
     contextual_parameters: Vec<InferredParameter>,
+    onfail_bindings: Vec<InferredOnFailBinding>,
     interfaces: HashMap<String, Vec<crate::ast::Field>>,
     type_aliases: HashMap<String, Type>,
     /// Generic type definitions (interfaces/aliases), for resolving generic
@@ -445,6 +454,7 @@ impl TypeChecker {
             inferred_returns: Vec::new(),
             expressions: Vec::new(),
             contextual_parameters: Vec::new(),
+            onfail_bindings: Vec::new(),
             interfaces,
             type_aliases: HashMap::new(),
             generic_defs: crate::type_resolve::GenericDefs::default(),
@@ -1115,6 +1125,7 @@ impl TypeChecker {
             diagnostics: self.diagnostics,
             expressions: self.expressions,
             contextual_parameters: self.contextual_parameters,
+            onfail_bindings: self.onfail_bindings,
             resolved_symbols,
         }
     }
@@ -4637,6 +4648,11 @@ impl TypeChecker {
     }
 
     fn check_onfail_handler(&mut self, name: &str, onfail: &OnFail, error: Type) {
+        self.onfail_bindings.push(InferredOnFailBinding {
+            name: name.to_string(),
+            ty: error.clone(),
+            span: onfail.span,
+        });
         self.push_scope();
         self.declare(
             name,
