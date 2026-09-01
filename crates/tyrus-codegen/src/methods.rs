@@ -9,6 +9,44 @@ enum ConsoleOutput {
     Stderr,
 }
 
+pub(super) fn static_object_projection_keys(
+    argument: &Expr,
+    type_hint: Option<Type>,
+) -> Option<Vec<String>> {
+    if let ExprKind::ArrayLit(elements) = argument.kind() {
+        return elements
+            .iter()
+            .map(|element| match element.kind() {
+                ExprKind::StrLit(value) => Some(value.clone()),
+                _ => None,
+            })
+            .collect();
+    }
+    static_object_projection_key_type_names(type_hint.as_ref()?)
+}
+
+fn static_object_projection_key_type_names(ty: &Type) -> Option<Vec<String>> {
+    match transparent_codegen_type(ty) {
+        Type::Array(element) => static_object_projection_string_literal_names(element),
+        _ => None,
+    }
+}
+
+fn static_object_projection_string_literal_names(ty: &Type) -> Option<Vec<String>> {
+    match transparent_codegen_type(ty) {
+        Type::Never => Some(Vec::new()),
+        Type::Lit(expression) => match expression.kind() {
+            ExprKind::StrLit(value) => Some(vec![value.clone()]),
+            _ => None,
+        },
+        Type::Union(variants) => variants.iter().try_fold(Vec::new(), |mut names, variant| {
+            names.extend(static_object_projection_string_literal_names(variant)?);
+            Some(names)
+        }),
+        _ => None,
+    }
+}
+
 /// A piece of a print line prepared by `Codegen::collect_print_pieces`:
 /// either a folded run of static text, or an already-evaluated argument
 /// value still waiting to be printed.
@@ -639,6 +677,12 @@ impl<'ctx> Codegen<'ctx> {
                 args: call_args,
             });
             return self.emit_expr(&call);
+        }
+
+        if matches!(method, "pick" | "omit") {
+            if let Some(result) = self.emit_object_projection_method(object, method, args)? {
+                return Ok(result);
+            }
         }
 
         // The `char` methods: case mapping and the Unicode predicates.
@@ -1368,6 +1412,89 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         Err(format!("error: unknown method call `{object:?}.{method}`"))
+    }
+
+    /// Lowers a checked `pick()`/`omit()` call to fixed struct offsets. The
+    /// keys are compile-time strings, so neither operation needs a runtime
+    /// field table or a string comparison.
+    fn emit_object_projection_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        let Some(source_type) = self.expr_type_hint(object) else {
+            return Ok(None);
+        };
+        let Some(source_fields) = self.declared_fields(&source_type) else {
+            return Ok(None);
+        };
+        let Some(keys) = args.first().and_then(|argument| {
+            static_object_projection_keys(argument, self.expr_type_hint(argument))
+        }) else {
+            return Err(format!(
+                "internal: checked object `{method}` projection has no static keys"
+            ));
+        };
+        let target_fields = source_fields
+            .iter()
+            .filter(|field| {
+                let selected = keys.iter().any(|key| key == &field.name);
+                if method == "pick" {
+                    selected
+                } else {
+                    !selected
+                }
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let target_type = Type::Object(target_fields.clone());
+        let target_llvm_type = self.llvm_type(&target_type).into_struct_type();
+        let target_slot = self.entry_alloca(target_llvm_type, "object.projection")?;
+        let source = self.emit_expr(object)?.into_struct_value();
+
+        for target_field in &target_fields {
+            let source_index = self
+                .struct_field_index(&source_type, &target_field.name)
+                .ok_or_else(|| {
+                    format!(
+                        "internal: object projection source has no field `{}`",
+                        target_field.name
+                    )
+                })?;
+            let target_index = self
+                .struct_field_index(&target_type, &target_field.name)
+                .ok_or_else(|| {
+                    format!(
+                        "internal: object projection target has no field `{}`",
+                        target_field.name
+                    )
+                })?;
+            let field_type = self.resolve_type(&field_storage_type(target_field));
+            let field_value = self
+                .builder
+                .build_extract_value(source, source_index, "object.projection.field")
+                .map_err(|error| error.to_string())?;
+            let field_slot = self
+                .builder
+                .build_struct_gep(
+                    target_llvm_type,
+                    target_slot,
+                    target_index,
+                    "object.projection.field.slot",
+                )
+                .map_err(|error| error.to_string())?;
+            self.emit_async_clone_value_into(field_slot, field_value, &field_type)?;
+        }
+
+        let result = self
+            .builder
+            .build_load(target_llvm_type, target_slot, "object.projection.result")
+            .map_err(|error| error.to_string())?;
+        if self.async_owned_value_supported(&target_type) {
+            self.record_owned_native_result(result, target_type);
+        }
+        Ok(Some(result))
     }
 
     /// The extension method `object.method(...)` dispatches to, resolved

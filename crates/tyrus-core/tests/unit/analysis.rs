@@ -249,6 +249,33 @@ fn invalid_token_diagnostic_uses_lexer_range() {
 }
 
 #[test]
+fn object_projection_method_diagnostics_use_key_and_argument_ranges() {
+    let unknown_key_source = r#"
+        interface User { name: string; }
+        const run = (user: User): void => { user.pick(["missing"]); };
+    "#;
+    let analysis = analyze(unknown_key_source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0609")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(&unknown_key_source[diagnostic.range.clone()], "\"missing\"");
+
+    let dynamic_keys_source = r#"
+        interface User { name: string; }
+        const run = (user: User, keys: string[]): void => { user.omit(keys); };
+    "#;
+    let analysis = analyze(dynamic_keys_source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(&dynamic_keys_source[diagnostic.range.clone()], "keys");
+}
+
+#[test]
 fn caught_object_update_validation_has_no_unhandled_effect() {
     let source = r#"
         interface Input { @minLength(3) name: string; @email() email: string; }

@@ -73,7 +73,7 @@ For object shapes, `type` and `interface` are equivalent in native layout. A `ty
 
 | Category | Utilities |
 | --- | --- |
-| Object transformation | [`Partial<T>`](#partial-t), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t), [`DeepPartial<T>`](#deeppartial-t) |
+| Object transformation | [`Partial<T>`](#partial-t), [`Optional<T, K>`](#optional-t-k), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t), [`DeepPartial<T>`](#deeppartial-t) |
 | Key selection | [`Pick<T, K>`](#pick-t-k), [`Omit<T, K>`](#omit-t-k) |
 | Type-based selection | [`PickByType<T, Type>`](#pickbytype-t-type), [`OmitByType<T, Type>`](#omitbytype-t-type) |
 | Key renaming | [`CamelCaseKeys<T>`](#camelcasekeys-t), [`SnakeCaseKeys<T>`](#snakecasekeys-t) |
@@ -97,6 +97,14 @@ Makes every field optional, the caller can provide any subset.
 ::: danger error
 <!-- @include: ../.fragments/language/objects/type-utilities/partial-error.md -->
 :::
+
+#### `Optional<T, K>`
+
+Keeps every field and makes only the selected keys optional. The existing one-argument form, `Optional<T>`, remains the spelling for `T?`.
+
+<SignatureBlock>Optional&lt;T, K extends keyof T&gt; = { [P in keyof T]: P extends K ? T[P]? : T[P] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/optional.md -->
 
 #### `Required<T>`
 
@@ -143,6 +151,12 @@ Removes a subset of fields by key, the result has everything except the listed k
 <SignatureBlock>Omit&lt;T, K extends keyof T&gt; = { [P in Exclude&lt;keyof T, K&gt;]: T[P] }</SignatureBlock>
 
 <!-- @include: ../.fragments/language/objects/type-utilities/omit.md -->
+
+### Value projections
+
+`value.pick(keys)` and `value.omit(keys)` create a new object with the selected or remaining fields. Keys must be known at compile time, either in an array literal or in a variable with a finite literal-key type. The receiver is not mutated, field order follows the source type, and there is no runtime key lookup.
+
+<!-- @include: ../.fragments/language/objects/type-utilities/optional.md -->
 
 ### Type-based selection
 

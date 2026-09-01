@@ -92,3 +92,46 @@ function main(): void {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn object_pick_and_omit_build_independent_structures() {
+    let root = project_root("object-pick-omit");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"interface User {
+    name: string;
+    age: i32;
+    nickname?: string;
+    tags: string[];
+}
+
+type PublicKey = "name" | "nickname" | "tags";
+
+function main(): void {
+    let user: User = { name: "Ada", age: 36, tags: ["compiler"] };
+    const publicKeys: PublicKey[] = ["name", "nickname", "tags"];
+    const picked = user.pick(publicKeys);
+    const omitted = user.omit(["age"]);
+    const empty = user.pick([]);
+    const chained = user.pick(["name", "nickname"]).omit(["nickname"]);
+
+    user.age = 37;
+    console.log(user.age, picked.name, picked.nickname ?? "missing", picked.tags[0]);
+    console.log(omitted.name, omitted.tags[0]);
+    console.log(chained.name);
+}
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "object-pick-omit");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "37 Ada missing compiler\nAda compiler\nAda\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}

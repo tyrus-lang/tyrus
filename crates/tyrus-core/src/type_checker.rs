@@ -11,6 +11,7 @@ use crate::async_types::{
 };
 use crate::borrow_checker::closure_capture_names;
 use crate::span::Span;
+use crate::type_resolve::{project_object_fields, ObjectProjectionMode};
 use crate::validators::{
     regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
     validate_literal_value, validator_display, ValidatorDiagnosticSeverity,
@@ -135,6 +136,12 @@ struct ExtensionMethod {
     name: String,
     params: Vec<Param>,
     ret_type: Type,
+}
+
+#[derive(Debug, Clone)]
+struct StaticProjectionKey {
+    name: String,
+    span: Span,
 }
 
 fn specialize_extension_receiver(params: &[Param], target: &Type) -> Vec<Param> {
@@ -9854,6 +9861,126 @@ impl TypeChecker {
         }
     }
 
+    fn check_object_projection_method(
+        &mut self,
+        object: &Expr,
+        receiver_ty: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let fields = match transparent_type(receiver_ty) {
+            Type::Object(fields) => Some(fields.clone()),
+            Type::Named(name) => self.interfaces.get(name).cloned(),
+            _ => None,
+        };
+        let Some(fields) = fields else {
+            self.error_at(
+                "E0599",
+                format!(
+                    "no method named `{method}` for type `{receiver_ty}`; `{method}` requires an object receiver"
+                ),
+                object.span,
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        };
+        if args.len() != 1 {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects 1 argument (an array of static field names), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        }
+        let Some(keys) = self.static_object_projection_keys(&args[0], method) else {
+            return ValueType::Error;
+        };
+        let mut valid = true;
+        for key in &keys {
+            if !fields.iter().any(|field| field.name == key.name) {
+                self.error_at(
+                    "E0609",
+                    format!(
+                        "no field `{}` on `{receiver_ty}`; `{method}` only accepts fields of its receiver",
+                        key.name
+                    ),
+                    key.span,
+                );
+                valid = false;
+            }
+        }
+        if !valid {
+            return ValueType::Error;
+        }
+        let mode = if method == "pick" {
+            ObjectProjectionMode::Pick
+        } else {
+            ObjectProjectionMode::Omit
+        };
+        ValueType::Known(Type::Object(project_object_fields(
+            fields,
+            keys.into_iter().map(|key| key.name),
+            mode,
+        )))
+    }
+
+    fn static_object_projection_keys(
+        &mut self,
+        argument: &Expr,
+        method: &str,
+    ) -> Option<Vec<StaticProjectionKey>> {
+        if let ExprKind::ArrayLit(elements) = argument.kind() {
+            let mut keys = Vec::with_capacity(elements.len());
+            let mut valid = true;
+            for element in elements {
+                self.check_expr(element);
+                if let ExprKind::StrLit(name) = element.kind() {
+                    keys.push(StaticProjectionKey {
+                        name: name.clone(),
+                        span: element.span,
+                    });
+                } else {
+                    self.error_at(
+                        "E0308",
+                        format!("`{method}` requires string literal field names"),
+                        element.span,
+                    );
+                    valid = false;
+                }
+            }
+            return valid.then_some(keys);
+        }
+
+        let argument_ty = self.check_expr(argument);
+        let Some(names) = static_object_projection_key_names(&argument_ty) else {
+            self.error_at(
+                "E0308",
+                format!(
+                    "`{method}` requires an array whose element type is a finite union of string literal field names"
+                ),
+                argument.span,
+            );
+            return None;
+        };
+        Some(
+            names
+                .into_iter()
+                .map(|name| StaticProjectionKey {
+                    name,
+                    span: argument.span,
+                })
+                .collect(),
+        )
+    }
+
     fn check_method_call(
         &mut self,
         object: &Expr,
@@ -10177,6 +10304,20 @@ impl TypeChecker {
                     optional_receiver,
                 );
             }
+        }
+        if matches!(method, "pick" | "omit") {
+            let result = match &object_ty {
+                ValueType::Known(receiver_ty) => {
+                    self.check_object_projection_method(object, receiver_ty, method, args)
+                }
+                _ => {
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    ValueType::Error
+                }
+            };
+            return optional_value_type(result, optional_receiver);
         }
         if let ValueType::Known(ty) = &object_ty {
             if let Some(payload) = promise_payload(ty) {
@@ -19111,6 +19252,33 @@ fn concrete_value_type(value: &ValueType) -> Option<Type> {
         | ValueType::Error
         | ValueType::Object(_)
         | ValueType::Union(_) => None,
+    }
+}
+
+fn static_object_projection_key_names(value: &ValueType) -> Option<Vec<String>> {
+    let ValueType::Known(ty) = value else {
+        return None;
+    };
+    let element = match transparent_type(ty) {
+        Type::Array(element) => element.as_ref(),
+        _ => return None,
+    };
+    static_string_literal_type_names(element)
+}
+
+fn static_string_literal_type_names(ty: &Type) -> Option<Vec<String>> {
+    match transparent_type(ty) {
+        Type::Never => Some(Vec::new()),
+        Type::Lit(expr) => match expr.kind() {
+            ExprKind::StrLit(name) => Some(vec![name.clone()]),
+            _ => None,
+        },
+        Type::Union(variants) => variants
+            .iter()
+            .map(static_string_literal_type_names)
+            .collect::<Option<Vec<_>>>()
+            .map(|names| names.into_iter().flatten().collect()),
+        _ => None,
     }
 }
 

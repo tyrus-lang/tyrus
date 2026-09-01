@@ -73,7 +73,7 @@ Para formas de objeto, `type` e `interface` son equivalentes en layout nativo. U
 
 | Categoría | Utilities |
 | --- | --- |
-| Transformación de objeto | [`Partial<T>`](#partial-t), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t), [`DeepPartial<T>`](#deeppartial-t) |
+| Transformación de objeto | [`Partial<T>`](#partial-t), [`Optional<T, K>`](#optional-t-k), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t), [`DeepPartial<T>`](#deeppartial-t) |
 | Selección de claves | [`Pick<T, K>`](#pick-t-k), [`Omit<T, K>`](#omit-t-k) |
 | Selección por tipo | [`PickByType<T, Type>`](#pickbytype-t-type), [`OmitByType<T, Type>`](#omitbytype-t-type) |
 | Renombrado de claves | [`CamelCaseKeys<T>`](#camelcasekeys-t), [`SnakeCaseKeys<T>`](#snakecasekeys-t) |
@@ -97,6 +97,14 @@ Vuelve todo campo opcional, quien llama puede proporcionar cualquier subconjunto
 ::: danger error
 <!-- @include: ../../.fragments/language/objects/type-utilities/partial-error.md -->
 :::
+
+#### `Optional<T, K>`
+
+Mantiene todos los campos y vuelve opcionales solo las claves seleccionadas. La forma existente de un argumento, `Optional<T>`, sigue siendo la sintaxis de `T?`.
+
+<SignatureBlock>Optional&lt;T, K extends keyof T&gt; = { [P in keyof T]: P extends K ? T[P]? : T[P] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/optional.md -->
 
 #### `Required<T>`
 
@@ -143,6 +151,12 @@ Elimina un subconjunto de campos por clave, el resultado tiene todo excepto las 
 <SignatureBlock>Omit&lt;T, K extends keyof T&gt; = { [P in Exclude&lt;keyof T, K&gt;]: T[P] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/omit.md -->
+
+### Proyecciones de valor
+
+`value.pick(keys)` y `value.omit(keys)` crean un objeto nuevo con los campos seleccionados o restantes. Las claves deben conocerse durante la compilación, en un array literal o en una variable con tipo finito de claves literales. El receptor no se muta, el orden de los campos sigue el tipo de origen y no hay búsqueda de claves en runtime.
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/optional.md -->
 
 ### Selección por tipo
 

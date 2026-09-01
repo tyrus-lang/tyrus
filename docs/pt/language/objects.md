@@ -73,7 +73,7 @@ Para formatos de objeto, `type` e `interface` são equivalentes no layout nativo
 
 | Categoria | Utilities |
 | --- | --- |
-| Transformação de objeto | [`Partial<T>`](#partial-t), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t), [`DeepPartial<T>`](#deeppartial-t) |
+| Transformação de objeto | [`Partial<T>`](#partial-t), [`Optional<T, K>`](#optional-t-k), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t), [`DeepPartial<T>`](#deeppartial-t) |
 | Seleção de chaves | [`Pick<T, K>`](#pick-t-k), [`Omit<T, K>`](#omit-t-k) |
 | Seleção por tipo | [`PickByType<T, Type>`](#pickbytype-t-type), [`OmitByType<T, Type>`](#omitbytype-t-type) |
 | Renomeação de chaves | [`CamelCaseKeys<T>`](#camelcasekeys-t), [`SnakeCaseKeys<T>`](#snakecasekeys-t) |
@@ -97,6 +97,14 @@ Torna todo campo opcional, quem chama pode fornecer qualquer subconjunto.
 ::: danger error
 <!-- @include: ../../.fragments/language/objects/type-utilities/partial-error.md -->
 :::
+
+#### `Optional<T, K>`
+
+Mantém todos os campos e torna opcionais somente as chaves selecionadas. A forma existente com um argumento, `Optional<T>`, continua sendo a grafia de `T?`.
+
+<SignatureBlock>Optional&lt;T, K extends keyof T&gt; = { [P in keyof T]: P extends K ? T[P]? : T[P] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/optional.md -->
 
 #### `Required<T>`
 
@@ -143,6 +151,12 @@ Remove um subconjunto de campos por chave, o resultado tem tudo exceto as chaves
 <SignatureBlock>Omit&lt;T, K extends keyof T&gt; = { [P in Exclude&lt;keyof T, K&gt;]: T[P] }</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/omit.md -->
+
+### Projeções de valor
+
+`value.pick(keys)` e `value.omit(keys)` criam um novo objeto com os campos selecionados ou restantes. As chaves precisam ser conhecidas em compilação, em um array literal ou em uma variável com tipo finito de chaves literais. O receptor não é mutado, a ordem dos campos segue o tipo de origem e não há busca de chave em runtime.
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/optional.md -->
 
 ### Seleção por tipo
 

@@ -372,9 +372,24 @@ pub(super) fn member_completion_items_with_behaviors(
         .find(|symbol| symbol.name == receiver)
         .and_then(|symbol| symbol.semantic_type.clone())
         .or(declared_type);
-    let mut items = receiver_type
+    let object_fields = receiver_type
         .as_ref()
-        .and_then(member_completion_items_for_type)
+        .and_then(|ty| object_fields_for_type(analysis, ty))
+        .or_else(|| {
+            let prefix = source.get(..offset)?.trim_end();
+            let prefix = prefix
+                .strip_suffix("?.")
+                .or_else(|| prefix.strip_suffix('.'))?;
+            object_fields_for_receiver(&analyze(prefix), &receiver)
+        });
+    let mut items = object_fields
+        .as_ref()
+        .map(|fields| object_member_completion_items(fields))
+        .or_else(|| {
+            receiver_type
+                .as_ref()
+                .and_then(member_completion_items_for_type)
+        })
         .unwrap_or_default();
     if let Some(behavior_items) =
         behavior_member_completion_items(source, offset, &receiver_type, import_behaviors)
@@ -594,6 +609,7 @@ pub(super) fn console_completion_items() -> Vec<CompletionItem> {
 
 pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<CompletionItem>> {
     match ty {
+        Type::Object(fields) => Some(object_member_completion_items(fields)),
         Type::Named(name) if name == "HttpRouter" => Some(http_router_completion_items()),
         Type::Array(_) => Some(array_completion_items()),
         // A tuple reaches the array surface, minus the methods that would grow or
@@ -672,6 +688,165 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         }
         _ => None,
     }
+}
+
+pub(super) fn object_fields_for_receiver(
+    analysis: &DocumentAnalysis,
+    receiver: &str,
+) -> Option<Vec<Field>> {
+    let ty = analysis.symbol_named(receiver)?.semantic_type.as_ref()?;
+    object_fields_for_type(analysis, ty)
+}
+
+fn object_fields_for_type(analysis: &DocumentAnalysis, ty: &Type) -> Option<Vec<Field>> {
+    match ty {
+        Type::Object(fields) => Some(fields.clone()),
+        Type::Readonly(inner) => object_fields_for_type(analysis, inner),
+        Type::Named(name) => analysis
+            .symbol_named(name)
+            .and_then(|symbol| symbol.semantic_type.as_ref())
+            .and_then(|target| match target {
+                Type::Named(target_name) if target_name == name => None,
+                target => object_fields_for_type(analysis, target),
+            }),
+        _ => None,
+    }
+}
+
+/// Members of a structural object. Fields come directly from the resolved
+/// shape, while `pick()` and `omit()` are the two static projection operations
+/// available to every projectable object.
+pub(super) fn object_member_completion_items(fields: &[Field]) -> Vec<CompletionItem> {
+    let mut items = fields
+        .iter()
+        .map(|field| {
+            let optional = if field.optional { "?" } else { "" };
+            let readonly = if field.readonly { "readonly " } else { "" };
+            CompletionItem {
+                label: field.name.clone(),
+                kind: Some(CompletionItemKind::FIELD),
+                detail: Some(format!("{readonly}{}{optional}", field.ty)),
+                sort_text: Some(format!("0_field_{}", field.name)),
+                ..CompletionItem::default()
+            }
+        })
+        .collect::<Vec<_>>();
+    let keys = fields
+        .iter()
+        .map(|field| format!("\"{}\"", field.name))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    for (method, description) in [
+        (
+            "pick",
+            "Returns a new structural object containing only the selected static keys.",
+        ),
+        (
+            "omit",
+            "Returns a new structural object without the selected static keys.",
+        ),
+    ] {
+        items.push(CompletionItem {
+            label: method.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(format!("(keys: ({keys})[]) => object")),
+            documentation: Some(Documentation::String(description.to_string())),
+            insert_text: Some(format!(
+                "{method}([${{1:\"{}\"}}])",
+                fields.first().map_or("key", |field| field.name.as_str())
+            )),
+            insert_text_format: Some(InsertTextFormat::SNIPPET),
+            sort_text: Some(format!("1_object_projection_{method}")),
+            ..CompletionItem::default()
+        });
+    }
+    items
+}
+
+/// The direct receiver of a `receiver.pick([…])` or `receiver.omit([…])`
+/// key-list while the cursor is still inside that list. This intentionally
+/// recognizes only a simple identifier receiver: more elaborate expressions
+/// are still type checked, but should not make completion guess a receiver.
+pub(super) fn object_projection_key_completion_receiver(
+    source: &str,
+    offset: usize,
+) -> Option<String> {
+    let prefix = source.get(..offset)?;
+    for method in ["pick", "omit"] {
+        let marker = format!(".{method}([");
+        let Some((receiver, argument)) = prefix.rsplit_once(&marker) else {
+            continue;
+        };
+        if argument.contains("])") {
+            continue;
+        }
+        let receiver = receiver.trim_end();
+        let start = receiver
+            .char_indices()
+            .rev()
+            .find(|(_, character)| !character.is_ascii_alphanumeric() && *character != '_')
+            .map_or(0, |(index, character)| index + character.len_utf8());
+        let receiver = &receiver[start..];
+        if !receiver.is_empty() {
+            return Some(receiver.to_string());
+        }
+    }
+    None
+}
+
+/// The source object of the key argument currently being written in
+/// `Pick<T, K>`, `Omit<T, K>`, or `Optional<T, K>`. Like value projection
+/// completion, this deliberately handles the direct named form only.
+pub(super) fn object_projection_type_key_completion_receiver(
+    source: &str,
+    offset: usize,
+) -> Option<String> {
+    let prefix = source.get(..offset)?;
+    for utility in ["Pick", "Omit", "Optional"] {
+        let marker = format!("{utility}<");
+        let Some((_, arguments)) = prefix.rsplit_once(&marker) else {
+            continue;
+        };
+        if arguments.contains('>') {
+            continue;
+        }
+        let Some((source_type, _)) = arguments.split_once(',') else {
+            continue;
+        };
+        let source_type = source_type.trim();
+        if !source_type.is_empty()
+            && source_type
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '_')
+        {
+            return Some(source_type.to_string());
+        }
+    }
+    None
+}
+
+pub(super) fn object_projection_key_completion_items(
+    fields: &[Field],
+    quoted: bool,
+) -> Vec<CompletionItem> {
+    fields
+        .iter()
+        .map(|field| CompletionItem {
+            label: field.name.clone(),
+            kind: Some(CompletionItemKind::PROPERTY),
+            detail: Some(field.ty.to_string()),
+            documentation: Some(Documentation::String(
+                "Static key for object projection.".to_string(),
+            )),
+            insert_text: Some(if quoted {
+                field.name.clone()
+            } else {
+                format!("\"{}\"", field.name)
+            }),
+            sort_text: Some(format!("0_projection_key_{}", field.name)),
+            ..CompletionItem::default()
+        })
+        .collect()
 }
 
 pub(super) fn promise_completion_items(payload: &Type) -> Vec<CompletionItem> {

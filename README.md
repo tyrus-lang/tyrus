@@ -2007,6 +2007,7 @@ The type system is structural and resolved entirely by the compiler. These are t
 | `keyof T` | Get the property names of an object type as a union of string literals. | `keyof User` is `"name" \| "age"`. |
 | Literal unions (`"a" \| "b"`) | Restrict a value to a fixed set of literals. | `const c: "a" \| "b" = "a";`. |
 | `Partial<T>` | Make every field of `T` optional. | `type Patch = Partial<User>;`. |
+| `Optional<T, K>` | Make only the selected fields optional. `Optional<T>` remains equivalent to `T?`. | `type Update = Optional<User, "name" \| "email">;`. |
 | `Required<T>` | Make every field of `T` required (remove `?`). | `type Full = Required<Patch>;`. |
 | `Readonly<T>` | Make every field of `T` read-only. | `type Frozen = Readonly<User>;`. |
 | `Pick<T, K>` | Keep only the chosen keys of `T`. | `Pick<User, "name">`. `K` is a key or union of literal keys. |
@@ -2049,6 +2050,7 @@ type UserKey = keyof User; // "name" | "age"
 const key: UserKey = "name";
 
 type Patch = Partial<User>;         // every field optional
+type Update = Optional<User, "name">; // only `name` optional
 type NameOnly = Pick<User, "name">; // only the chosen keys
 type WithoutAge = Omit<User, "age">;
 
@@ -2058,6 +2060,26 @@ type Args = Parameters<Handler>;    // [i32]
 type Level = "low" | "medium" | "high";
 type Safe = Exclude<Level, "low">;  // "medium" | "high"
 type IsText<T> = T extends string ? boolean : i32; // conditional + infer engine
+```
+
+`pick()` and `omit()` are the value-level counterparts of `Pick` and `Omit`. They accept only statically known keys, return a new structural object, and never mutate the receiver. Use an array literal or a variable whose type is a finite union of literal keys; the projected field order remains the source type's declaration order and no runtime key lookup is performed:
+
+```tyrus
+interface User {
+    id: i32;
+    name: string;
+    email?: string;
+    password: string;
+}
+
+type PublicKey = "id" | "name";
+const user: User = { id: 1, name: "Ada", password: "secret" };
+const keys: PublicKey[] = ["id", "name"];
+const publicUser = user.pick(keys);
+const storedUser = user.omit(["password"]);
+
+console.log(publicUser.name);
+console.log(storedUser.id);
 ```
 
 #### Dynamic maps, `Record<string, T>`

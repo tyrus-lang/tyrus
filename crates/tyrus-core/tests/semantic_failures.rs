@@ -818,6 +818,62 @@ fn rejects_pick_of_unknown_key() {
 }
 
 #[test]
+fn rejects_invalid_selective_optional_types() {
+    let unknown_key = error_codes(
+        "interface User { name: string; }\ntype Bad = Optional<User, \"missing\">;\nconst run = (u: Bad): void => { console.log(u); };",
+    );
+    assert!(
+        unknown_key.contains(&"utility-unknown-key"),
+        "got {unknown_key:?}"
+    );
+
+    let non_literal_key = error_codes(
+        "interface User { name: string; }\ntype Bad = Optional<User, string>;\nconst run = (u: Bad): void => { console.log(u); };",
+    );
+    assert!(
+        non_literal_key.contains(&"utility-key-not-literal"),
+        "got {non_literal_key:?}"
+    );
+
+    let non_object = error_codes(
+        "type Bad = Optional<i32, \"name\">;\nconst run = (u: Bad): void => { console.log(u); };",
+    );
+    assert!(
+        non_object.contains(&"utility-non-object"),
+        "got {non_object:?}"
+    );
+}
+
+#[test]
+fn rejects_invalid_object_pick_and_omit_methods() {
+    let unknown_key = error_codes(
+        "interface User { name: string; }\nconst run = (user: User): void => { user.pick([\"missing\"]); };",
+    );
+    assert!(unknown_key.contains(&"E0609"), "got {unknown_key:?}");
+
+    let excluded_field = error_codes(
+        "interface User { id: i32; email: string; }\nconst run = (user: User): void => { const summary = user.pick([\"id\"]); console.log(summary.email); };",
+    );
+    assert!(excluded_field.contains(&"E0609"), "got {excluded_field:?}");
+
+    let dynamic_keys = error_codes(
+        "interface User { name: string; }\nconst run = (user: User, keys: string[]): void => { user.omit(keys); };",
+    );
+    assert!(dynamic_keys.contains(&"E0308"), "got {dynamic_keys:?}");
+
+    let non_literal_key = error_codes(
+        "interface User { name: string; }\nconst run = (user: User, key: string): void => { user.pick([key]); };",
+    );
+    assert!(
+        non_literal_key.contains(&"E0308"),
+        "got {non_literal_key:?}"
+    );
+
+    let non_object = error_codes("const run = (count: i32): void => { count.pick([\"value\"]); };");
+    assert!(non_object.contains(&"E0599"), "got {non_object:?}");
+}
+
+#[test]
 fn rejects_wrong_map_value_type() {
     // Assigning a string into a `Record<string, i32>` is a type error.
     let codes = error_codes(

@@ -14049,6 +14049,30 @@ impl<'ctx> Codegen<'ctx> {
                     Type::Optional(inner) => (*inner, true),
                     other => (other, false),
                 };
+                if matches!(method.as_str(), "pick" | "omit") {
+                    if let (Some(fields), Some(keys)) = (
+                        self.declared_fields(&object_type),
+                        args.first().and_then(|argument| {
+                            crate::methods::static_object_projection_keys(
+                                argument,
+                                self.expr_type_hint(argument),
+                            )
+                        }),
+                    ) {
+                        let fields = fields
+                            .into_iter()
+                            .filter(|field| {
+                                let selected = keys.iter().any(|key| key == &field.name);
+                                if method == "pick" {
+                                    selected
+                                } else {
+                                    !selected
+                                }
+                            })
+                            .collect();
+                        return Some(Type::Object(fields));
+                    }
+                }
                 if let Type::Apply {
                     name,
                     args: type_args,

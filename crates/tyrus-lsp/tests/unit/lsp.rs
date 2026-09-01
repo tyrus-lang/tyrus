@@ -1272,6 +1272,95 @@ fn object_field_items_skip_existing_keys() {
 }
 
 #[test]
+fn structural_object_completion_exposes_fields_and_projection_methods() {
+    let source = "interface Account { readonly id: i32; nickname?: string; }";
+    let analysis = analyze(source);
+    let fields = match analysis
+        .symbol_named("Account")
+        .unwrap()
+        .semantic_type
+        .as_ref()
+    {
+        Some(Type::Object(fields)) => fields.clone(),
+        other => panic!("expected object type, got {other:?}"),
+    };
+    let items = member_completion_items_for_type(&Type::Object(fields)).unwrap();
+    let id = items.iter().find(|item| item.label == "id").unwrap();
+    assert_eq!(id.kind, Some(CompletionItemKind::FIELD));
+    assert_eq!(id.detail.as_deref(), Some("readonly i32"));
+    let nickname = items.iter().find(|item| item.label == "nickname").unwrap();
+    assert_eq!(nickname.detail.as_deref(), Some("string?"));
+    for method in ["pick", "omit"] {
+        let item = items.iter().find(|item| item.label == method).unwrap();
+        assert_eq!(item.kind, Some(CompletionItemKind::METHOD));
+        assert!(item.detail.as_deref().unwrap().contains("\"id\""));
+        assert_eq!(item.insert_text_format, Some(InsertTextFormat::SNIPPET));
+    }
+
+    let source = "interface Account { id: i32; nickname?: string; }\nconst account: Account = { id: 1 };\naccount.";
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+    assert!(items.iter().any(|item| item.label == "id"));
+    assert!(items.iter().any(|item| item.label == "pick"));
+}
+
+#[test]
+fn object_projection_key_completion_recognizes_only_a_direct_receiver() {
+    use crate::completion::{
+        object_projection_key_completion_receiver, object_projection_type_key_completion_receiver,
+    };
+
+    assert_eq!(
+        object_projection_key_completion_receiver("account.pick([\"", "account.pick([\"".len()),
+        Some("account".to_string())
+    );
+    assert_eq!(
+        object_projection_key_completion_receiver("account.omit([", "account.omit([".len()),
+        Some("account".to_string())
+    );
+    assert!(object_projection_key_completion_receiver(
+        "account.pick([\"id\"])",
+        "account.pick([\"id\"])".len()
+    )
+    .is_none());
+    assert!(object_projection_key_completion_receiver(
+        "makeAccount().pick([",
+        "makeAccount().pick([".len()
+    )
+    .is_none());
+    assert_eq!(
+        object_projection_type_key_completion_receiver(
+            "type Public = Pick<Account, \"",
+            "type Public = Pick<Account, \"".len()
+        ),
+        Some("Account".to_string())
+    );
+    assert_eq!(
+        object_projection_type_key_completion_receiver(
+            "type Stored = Optional<Account, ",
+            "type Stored = Optional<Account, ".len()
+        ),
+        Some("Account".to_string())
+    );
+}
+
+#[test]
+fn object_projection_diagnostic_keeps_the_key_range_in_lsp() {
+    let source = "interface Account { id: i32; }\nconst run = (account: Account): void => { account.pick([\"missing\"]); };\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0609")
+        .expect("missing projection key diagnostic");
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    assert_eq!(lsp.range.start.line, 1);
+    assert_eq!(lsp.range.start.character, 56);
+    assert_eq!(lsp.range.end.character, 65);
+}
+
+#[test]
 fn interface_object_snippet_fills_fields() {
     let source = r#"export interface Account {
     id: i32;

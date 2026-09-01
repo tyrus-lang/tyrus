@@ -6355,6 +6355,39 @@ fn emits_optional_object_fields_and_object_updates() {
 }
 
 #[test]
+fn emits_static_object_pick_and_omit_projections() {
+    let ir = compile_to_ir(
+        r#"
+            interface User {
+                name: string;
+                age: i32;
+                nickname?: string;
+            }
+
+            function main(): void {
+                const user: User = { name: "Ada", age: 36 };
+                const picked = user.pick(["name", "nickname"]);
+                const omitted = user.omit(["age"]);
+                console.log(picked.name, omitted.name);
+            }
+        "#,
+        "object_pick_omit_projection",
+    );
+    assert!(
+        ir.contains("object.projection.field"),
+        "missing projection loads:\n{ir}"
+    );
+    assert!(
+        ir.contains("object.projection.field.slot"),
+        "missing projection stores:\n{ir}"
+    );
+    assert!(
+        !ir.contains("object.projection.key"),
+        "static projection must not materialize keys at runtime:\n{ir}"
+    );
+}
+
+#[test]
 fn emits_runtime_string_for_template_literal() {
     let source = r#"
         const greet = (name: string): void => {

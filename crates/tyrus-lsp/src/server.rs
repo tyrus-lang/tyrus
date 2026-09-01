@@ -587,6 +587,23 @@ impl LanguageServer for Backend {
         if let Some(items) = figlet_font_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
+        if let Some(receiver) = object_projection_key_completion_receiver(&source, offset) {
+            if let Some(fields) = object_fields_for_receiver(&analysis, &receiver) {
+                return Ok(Some(CompletionResponse::Array(
+                    object_projection_key_completion_items(
+                        &fields,
+                        in_string_literal(&source, offset),
+                    ),
+                )));
+            }
+        }
+        if let Some(receiver) = object_projection_type_key_completion_receiver(&source, offset) {
+            if let Some(fields) = object_fields_for_receiver(&analysis, &receiver) {
+                return Ok(Some(CompletionResponse::Array(
+                    object_projection_key_completion_items(&fields, true),
+                )));
+            }
+        }
         // Inside any other string literal, suggest nothing (avoids flooding the
         // string with symbol completions when `"` triggers completion).
         if in_string_literal(&source, offset) {

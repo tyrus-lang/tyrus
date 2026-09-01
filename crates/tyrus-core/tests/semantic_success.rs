@@ -1635,16 +1635,52 @@ fn accepts_structural_utility_types() {
             type UserUpdate = Partial<User>;
             type NameOnly = Pick<User, "name">;
             type NoEmail = Omit<User, "email">;
+            type CredentialsUpdate = Optional<User, "email">;
+            type Unchanged = Optional<User, never>;
+            type AllOptional = Optional<User, keyof User>;
+            type NameUpdate = Optional<Pick<User, "name" | "age">, "name">;
             type Flags = Record<"active" | "admin", boolean>;
+            const applyCredentials = (update: CredentialsUpdate): CredentialsUpdate => update;
             const run = (): void => {
                 const patch: UserUpdate = { name: "Ada" };
                 const n: NameOnly = { name: "Linus" };
                 const u: NoEmail = { name: "Grace", age: 40 };
+                const credentials: CredentialsUpdate = { name: "Edsger", age: 54 };
+                const unchanged: Unchanged = { name: "Margaret", age: 38, email: "m@example.com" };
+                const all: AllOptional = {};
+                const nameUpdate: NameUpdate = { age: 31 };
+                const applied: CredentialsUpdate = applyCredentials(credentials);
                 const f: Flags = { active: true, admin: false };
                 console.log(patch.name ?? "none");
                 console.log(n.name);
                 console.log(u.age);
+                console.log(credentials.email ?? "none");
+                console.log(unchanged.email);
+                console.log(all.name ?? "none");
+                console.log(nameUpdate.age);
+                console.log(applied.name);
                 console.log(f.active);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_static_object_pick_and_omit_methods() {
+    assert_well_typed(
+        r#"
+            interface User { id: i32; name: string; email: string; password: string; }
+            type PublicKeys = "id" | "name";
+            const run = (user: User): void => {
+                const publicUser = user.pick(["id", "name"]);
+                const keys: PublicKeys[] = ["id", "name"];
+                const fromKeys = user.pick(keys);
+                const stored = user.omit(["password"]);
+                const copied = user.omit([]);
+                console.log(publicUser.id);
+                console.log(fromKeys.name);
+                console.log(stored.email);
+                console.log(copied.password);
             };
         "#,
     );

@@ -242,6 +242,7 @@ impl GenericDefs {
             "Readonly" => return self.map_fields(name, &args, diags, Modifier::Readonly),
             "Pick" => return self.pick_omit(name, &args, diags, true),
             "Omit" => return self.pick_omit(name, &args, diags, false),
+            "Optional" if args.len() == 2 => return self.optional_fields(&args, diags),
             "Record" => return self.record(&args, diags),
             "Exclude" => return self.exclude_extract(name, &args, diags, false),
             "Extract" => return self.exclude_extract(name, &args, diags, true),
@@ -369,7 +370,7 @@ impl GenericDefs {
                 diags.push(ResolveDiag {
                     code: "generic-arity",
                     message: format!(
-                        "type `Optional` expects 1 type argument(s), but {} were provided",
+                        "type `Optional` expects 1 or 2 type argument(s), but {} were provided",
                         args.len()
                     ),
                     subject: Some(name.to_string()),
@@ -536,13 +537,15 @@ impl GenericDefs {
         let Some(fields) = self.object_fields(&args[0], diags) else {
             return self.utility_non_object(name, &args[0], diags);
         };
+        if matches!(modifier, Modifier::Optional) {
+            return Type::Object(
+                ObjectProjection::all_fields(fields, ObjectProjectionMode::Optional).apply(),
+            );
+        }
         let mut fields: Vec<_> = fields
             .into_iter()
             .map(|field| match modifier {
-                Modifier::Optional => Field {
-                    optional: true,
-                    ..field
-                },
+                Modifier::Optional => unreachable!("optional fields are projected above"),
                 Modifier::Required => Field {
                     optional: false,
                     ..field
@@ -666,15 +669,53 @@ impl GenericDefs {
         let Some(fields) = self.object_fields(&args[0], diags) else {
             return self.utility_non_object(name, &args[0], diags);
         };
-        let Some(keys) = literal_key_names(&args[1]) else {
+        let Some(keys) = self.projection_keys(name, &args[1], &fields, diags) else {
+            return Type::Unknown;
+        };
+        let mode = if keep {
+            ObjectProjectionMode::Pick
+        } else {
+            ObjectProjectionMode::Omit
+        };
+        Type::Object(ObjectProjection::new(fields, keys, mode).apply())
+    }
+
+    /// `Optional<T, K>` makes only the keys in `K` optional.
+    ///
+    /// The one-argument `Optional<T>` constructor remains the spelling of
+    /// `T?`, so this mapped-type form is selected only when two arguments are
+    /// present.
+    fn optional_fields(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
+        debug_assert_eq!(args.len(), 2);
+        let Some(fields) = self.object_fields(&args[0], diags) else {
+            return self.utility_non_object("Optional", &args[0], diags);
+        };
+        let Some(keys) = self.projection_keys("Optional", &args[1], &fields, diags) else {
+            return Type::Unknown;
+        };
+        Type::Object(ObjectProjection::new(fields, keys, ObjectProjectionMode::Optional).apply())
+    }
+
+    /// Resolves and validates the finite key set shared by object projections.
+    ///
+    /// Keeping this before lowering the projection means every current and
+    /// future projection form reports the same key diagnostics against the
+    /// original source fields.
+    fn projection_keys(
+        &self,
+        name: &str,
+        key_type: &Type,
+        fields: &[Field],
+        diags: &mut Vec<ResolveDiag>,
+    ) -> Option<Vec<String>> {
+        let Some(keys) = literal_key_names(key_type) else {
             diags.push(ResolveDiag {
                 code: "utility-key-not-literal",
                 message: format!("the keys of `{name}` must be string literal types"),
                 subject: None,
             });
-            return Type::Unknown;
+            return None;
         };
-        // Every named key of `Pick`/`Omit` must exist on the source type.
         for key in &keys {
             if !fields.iter().any(|field| &field.name == key) {
                 diags.push(ResolveDiag {
@@ -684,11 +725,7 @@ impl GenericDefs {
                 });
             }
         }
-        let fields = fields
-            .into_iter()
-            .filter(|field| keys.contains(&field.name) == keep)
-            .collect();
-        Type::Object(fields)
+        Some(keys)
     }
 
     /// `PickByType<T, Type>` keeps the fields whose type matches `Type`.
@@ -1265,7 +1302,83 @@ enum Modifier {
     Readonly,
 }
 
-/// The literal string keys of a key type: a single `"a"` or a union `"a" | "b"`.
+/// The canonical structural projection used by object utility types.
+///
+/// The projection owns the source fields and normalizes keys into a set, so
+/// `Pick`, `Omit`, `Partial`, and the future selective `Optional<T, K>` all
+/// preserve declaration order and handle duplicate keys identically.
+struct ObjectProjection {
+    source_fields: Vec<Field>,
+    keys: HashSet<String>,
+    mode: ObjectProjectionMode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ObjectProjectionMode {
+    Pick,
+    Omit,
+    Optional,
+}
+
+impl ObjectProjection {
+    fn new(
+        source_fields: Vec<Field>,
+        keys: impl IntoIterator<Item = String>,
+        mode: ObjectProjectionMode,
+    ) -> Self {
+        Self {
+            source_fields,
+            keys: keys.into_iter().collect(),
+            mode,
+        }
+    }
+
+    fn all_fields(source_fields: Vec<Field>, mode: ObjectProjectionMode) -> Self {
+        let keys = source_fields
+            .iter()
+            .map(|field| field.name.clone())
+            .collect::<Vec<_>>();
+        Self::new(source_fields, keys, mode)
+    }
+
+    fn apply(self) -> Vec<Field> {
+        match self.mode {
+            ObjectProjectionMode::Pick => self
+                .source_fields
+                .into_iter()
+                .filter(|field| self.keys.contains(&field.name))
+                .collect(),
+            ObjectProjectionMode::Omit => self
+                .source_fields
+                .into_iter()
+                .filter(|field| !self.keys.contains(&field.name))
+                .collect(),
+            ObjectProjectionMode::Optional => self
+                .source_fields
+                .into_iter()
+                .map(|field| Field {
+                    optional: field.optional || self.keys.contains(&field.name),
+                    ..field
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Applies a normalized object projection while preserving source field order.
+///
+/// The type resolver and type checker share this operation so type utility
+/// aliases and object instance methods always expose the same projected shape.
+pub(crate) fn project_object_fields(
+    source_fields: Vec<Field>,
+    keys: impl IntoIterator<Item = String>,
+    mode: ObjectProjectionMode,
+) -> Vec<Field> {
+    ObjectProjection::new(source_fields, keys, mode).apply()
+}
+
+/// The literal string keys of a key type: a single `"a"`, a union `"a" | "b"`,
+/// or `never` as the empty set.
 /// `None` when any member is not a string literal (e.g. `string`).
 fn literal_key_names(ty: &Type) -> Option<Vec<String>> {
     fn one(ty: &Type) -> Option<String> {
@@ -1281,6 +1394,7 @@ fn literal_key_names(ty: &Type) -> Option<Vec<String>> {
         }
     }
     match ty {
+        Type::Never => Some(Vec::new()),
         Type::Union(variants) => variants.iter().map(one).collect(),
         other => one(other).map(|name| vec![name]),
     }
@@ -2208,6 +2322,30 @@ mod tests {
             fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
             ["name"]
         );
+        // Optional<User, "name"> -> only name becomes optional.
+        let Type::Object(fields) = resolve_ok(&defs, &apply("Optional", vec![user(), lit("name")]))
+        else {
+            panic!()
+        };
+        assert_eq!(
+            fields
+                .iter()
+                .map(|field| (field.name.as_str(), field.optional))
+                .collect::<Vec<_>>(),
+            [("name", true), ("age", true)]
+        );
+        // Optional<User, never> -> preserve the source fields unchanged.
+        let Type::Object(fields) = resolve_ok(&defs, &apply("Optional", vec![user(), Type::Never]))
+        else {
+            panic!()
+        };
+        assert_eq!(
+            fields
+                .iter()
+                .map(|field| (field.name.as_str(), field.optional))
+                .collect::<Vec<_>>(),
+            [("name", false), ("age", true)]
+        );
         // Record<"a" | "b", i32> -> { a: i32; b: i32 }.
         let keys = Type::Union(vec![lit("a"), lit("b")]);
         let Type::Object(fields) = resolve_ok(&defs, &apply("Record", vec![keys, Type::I32]))
@@ -2216,6 +2354,76 @@ mod tests {
         };
         assert_eq!(fields.len(), 2);
         assert!(fields.iter().all(|f| f.ty == Type::I32));
+    }
+
+    #[test]
+    fn canonical_object_projection_preserves_order_and_normalizes_keys() {
+        let (defs, _) = defs("interface User { id: i32; name: string; email?: string; }");
+        let fields = defs.interface_fields("User", &mut Vec::new()).unwrap();
+
+        let picked = ObjectProjection::new(
+            fields.clone(),
+            vec!["name".into(), "id".into(), "name".into()],
+            ObjectProjectionMode::Pick,
+        )
+        .apply();
+        assert_eq!(
+            picked
+                .iter()
+                .map(|field| field.name.as_str())
+                .collect::<Vec<_>>(),
+            ["id", "name"]
+        );
+
+        let omitted = ObjectProjection::new(
+            fields.clone(),
+            vec!["name".into(), "name".into()],
+            ObjectProjectionMode::Omit,
+        )
+        .apply();
+        assert_eq!(
+            omitted
+                .iter()
+                .map(|field| field.name.as_str())
+                .collect::<Vec<_>>(),
+            ["id", "email"]
+        );
+
+        let optional = ObjectProjection::new(
+            fields,
+            vec!["id".into(), "email".into(), "id".into()],
+            ObjectProjectionMode::Optional,
+        )
+        .apply();
+        assert_eq!(
+            optional
+                .iter()
+                .map(|field| (field.name.as_str(), field.optional))
+                .collect::<Vec<_>>(),
+            [("id", true), ("name", false), ("email", true)]
+        );
+    }
+
+    #[test]
+    fn composes_key_projections_in_declaration_order() {
+        let (defs, _) = defs("interface User { id: i32; name: string; email: string; }");
+        let apply = |name: &str, args: Vec<Type>| Type::Apply {
+            name: name.into(),
+            args,
+        };
+        let lit = |name: &str| Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(name.into()))));
+        let source = apply("Omit", vec![Type::Named("User".into()), lit("name")]);
+        let Type::Object(fields) = resolve_ok(&defs, &apply("Pick", vec![source, lit("email")]))
+        else {
+            panic!()
+        };
+        assert_eq!(
+            fields
+                .iter()
+                .map(|field| field.name.as_str())
+                .collect::<Vec<_>>(),
+            ["email"]
+        );
     }
 
     #[test]
@@ -2252,6 +2460,20 @@ mod tests {
         let mut diags = Vec::new();
         defs.resolve(&apply("Partial", vec![Type::I32]), &mut diags);
         assert!(diags.iter().any(|d| d.code == "utility-non-object"));
+        // Selective Optional of a non-object.
+        let mut diags = Vec::new();
+        defs.resolve(&apply("Optional", vec![Type::I32, lit("name")]), &mut diags);
+        assert!(diags.iter().any(|d| d.code == "utility-non-object"));
+        // Optional accepts one legacy argument or two projection arguments.
+        let mut diags = Vec::new();
+        defs.resolve(
+            &apply(
+                "Optional",
+                vec![Type::Named("User".into()), lit("name"), lit("age")],
+            ),
+            &mut diags,
+        );
+        assert!(diags.iter().any(|d| d.code == "generic-arity"));
     }
 
     #[test]
