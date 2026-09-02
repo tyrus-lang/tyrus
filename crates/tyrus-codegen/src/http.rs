@@ -1698,7 +1698,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(body)
     }
 
-    fn emit_http_json_builder_add(
+    pub(super) fn emit_http_json_builder_add(
         &self,
         builder: PointerValue<'ctx>,
         field: &str,

@@ -69,6 +69,9 @@ pub struct BorrowChecker {
     errors: Vec<String>,
     warnings: Vec<String>,
     external_names: HashSet<String>,
+    /// Interfaces declared in this module. Their `fromJson` automatic method is
+    /// a type-level call, so its receiver is not an ordinary lexical variable.
+    data_interface_names: HashSet<String>,
     /// Prefixes whose names are all externally provided (namespace imports).
     external_prefixes: Vec<String>,
     /// Local names imported for native operations that consume their argument.
@@ -97,6 +100,7 @@ impl BorrowChecker {
             errors: vec![],
             warnings: vec![],
             external_names: HashSet::new(),
+            data_interface_names: HashSet::new(),
             external_prefixes: Vec::new(),
             consuming_imports: HashSet::new(),
             replacing_imports: HashSet::new(),
@@ -826,6 +830,13 @@ impl BorrowChecker {
     // ── Public API ────────────────────────────────────────────────────────────
 
     pub fn check_program(&mut self, program: &Program) -> Vec<String> {
+        self.data_interface_names
+            .extend(program.items.iter().filter_map(|item| {
+                let Item::InterfaceDecl { name, .. } = item else {
+                    return None;
+                };
+                Some(name.clone())
+            }));
         self.consuming_imports.extend(
             program
                 .imports
@@ -1803,7 +1814,9 @@ impl BorrowChecker {
                         method.as_str(),
                         "exit" | "cwd" | "uptime" | "memoryUsage" | "cpuUsage"
                     ) && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "process")
-                        && self.lookup("process").is_none());
+                        && self.lookup("process").is_none())
+                    || (method == "fromJson"
+                        && matches!(object.as_ref().kind(), ExprKind::Ident(name) if self.data_interface_names.contains(name)));
                 if !builtin_namespace {
                     self.check_expr_read(object);
                 }

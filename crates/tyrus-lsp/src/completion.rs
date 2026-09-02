@@ -367,6 +367,9 @@ pub(super) fn member_completion_items_with_behaviors(
     {
         return Some(promise_static_completion_items());
     }
+    if let Some(items) = automatic_data_static_completion_items(source, offset, &receiver) {
+        return Some(items);
+    }
     let receiver_type = analysis
         .symbols
         .iter()
@@ -403,6 +406,63 @@ pub(super) fn member_completion_items_with_behaviors(
         }
     }
     Some(items)
+}
+
+fn automatic_data_static_completion_items(
+    source: &str,
+    offset: usize,
+    receiver: &str,
+) -> Option<Vec<CompletionItem>> {
+    let prefix = source.get(..offset)?.trim_end();
+    let parse_source = prefix
+        .strip_suffix("?.")
+        .or_else(|| prefix.strip_suffix('.'))
+        .unwrap_or(prefix);
+    let Ok(mut parser) = Parser::from_source(parse_source) else {
+        return None;
+    };
+    let Ok(program) = parser.parse_program() else {
+        return None;
+    };
+    let mut interfaces = HashMap::new();
+    let mut data_interfaces = HashSet::new();
+    for item in &program.items {
+        let Item::InterfaceDecl {
+            name,
+            fields,
+            from_type_alias,
+            ..
+        } = item
+        else {
+            continue;
+        };
+        if !from_type_alias {
+            data_interfaces.insert(name.clone());
+            interfaces.insert(name.clone(), fields.clone());
+        }
+    }
+    if !data_interfaces.contains(receiver) {
+        return None;
+    }
+    let ty = Type::Named(receiver.to_string());
+    if !tyrus_core::automatic_data_methods::supports_json(&ty, &interfaces, &data_interfaces) {
+        return Some(Vec::new());
+    }
+    Some(vec![CompletionItem {
+        label: "fromJson".to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(format!(
+            "({receiver}) fromJson(text: string): Result<{receiver}, JsonError>"
+        )),
+        documentation: Some(Documentation::String(
+            "Automatic data method: validates JSON and decodes a new value of this interface."
+                .to_string(),
+        )),
+        insert_text: Some("fromJson(${1:text})".to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some("2_automatic_fromJson".to_string()),
+        ..CompletionItem::default()
+    }])
 }
 
 fn automatic_data_method_completion_items(
@@ -465,6 +525,14 @@ fn automatic_data_method_completion_items(
             "equals",
             &format!("equals(other: {receiver}): boolean"),
             "Compares this value structurally with another value of the same type.",
+        ));
+    }
+    if tyrus_core::automatic_data_methods::supports_json(&ty, &interfaces, &data_interfaces) {
+        items.push(automatic_data_method_completion(
+            receiver,
+            "toJson",
+            "toJson(options?: { pretty: boolean }): string",
+            "Encodes this value as canonical JSON, with optional four-space indentation.",
         ));
     }
     items
@@ -3257,6 +3325,22 @@ mod tests {
         // Not an enum: falls through to the regular (empty) member list.
         let items = member_completion_items(source, offset, &analysis).unwrap();
         assert!(items.is_empty());
+    }
+
+    #[test]
+    fn member_completion_offers_static_json_decoding_for_data_interfaces() {
+        let source = "interface User { name: string; }\nUser.\n";
+        let offset = source.find("User.\n").unwrap() + "User.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        let method = items
+            .iter()
+            .find(|item| item.label == "fromJson")
+            .expect("fromJson should be offered for data interfaces");
+        assert_eq!(
+            method.detail.as_deref(),
+            Some("(User) fromJson(text: string): Result<User, JsonError>")
+        );
     }
 
     #[test]

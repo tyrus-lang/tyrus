@@ -10001,6 +10001,20 @@ impl TypeChecker {
         args: &[Expr],
         optional: bool,
     ) -> ValueType {
+        if !optional {
+            if let ExprKind::Ident(type_name) = object.kind() {
+                if self.data_interfaces.contains(type_name) {
+                    if let Some(result) = self.check_automatic_data_static_method(
+                        type_name,
+                        method,
+                        method_span.unwrap_or(object.span),
+                        args,
+                    ) {
+                        return result;
+                    }
+                }
+            }
+        }
         // Enum variant constructor: `EnumName.Variant(args)` or `EnumName.Variant`.
         if !optional {
             if let ExprKind::Ident(type_name) = object.kind() {
@@ -16055,6 +16069,13 @@ impl TypeChecker {
                     &self.data_interfaces,
                 )
             }
+            crate::automatic_data_methods::AutomaticDataMethod::JsonEncode => {
+                crate::automatic_data_methods::supports_json(
+                    &Type::Named(name.clone()),
+                    &self.interfaces,
+                    &self.data_interfaces,
+                )
+            }
             _ => return None,
         };
         if !supported {
@@ -16071,11 +16092,17 @@ impl TypeChecker {
             }
             return Some(ValueType::Error);
         }
-        let expected_args = usize::from(matches!(
-            automatic,
-            crate::automatic_data_methods::AutomaticDataMethod::Eq
-        ));
-        if args.len() != expected_args {
+        let valid_arity = match automatic {
+            crate::automatic_data_methods::AutomaticDataMethod::Eq => args.len() == 1,
+            crate::automatic_data_methods::AutomaticDataMethod::JsonEncode => args.len() <= 1,
+            _ => args.is_empty(),
+        };
+        if !valid_arity {
+            let expected_args = match automatic {
+                crate::automatic_data_methods::AutomaticDataMethod::JsonEncode => "0 or 1",
+                crate::automatic_data_methods::AutomaticDataMethod::Eq => "1",
+                _ => "0",
+            };
             self.error_at(
                 "E0061",
                 format!(
@@ -16092,13 +16119,82 @@ impl TypeChecker {
                 crate::automatic_data_methods::AutomaticDataMethod::Eq
             ) {
                 self.require_assignable(&Type::Named(name.clone()), &actual, method, "E0308");
+            } else if matches!(
+                automatic,
+                crate::automatic_data_methods::AutomaticDataMethod::JsonEncode
+            ) {
+                self.require_assignable(
+                    &Type::Object(vec![Field {
+                        name: "pretty".to_string(),
+                        ty: Type::Bool,
+                        readonly: false,
+                        optional: true,
+                        decorators: Vec::new(),
+                        span: Span::DUMMY,
+                    }]),
+                    &actual,
+                    method,
+                    "E0308",
+                );
             }
         }
         Some(ValueType::Known(match automatic {
             crate::automatic_data_methods::AutomaticDataMethod::Copy => Type::Named(name.clone()),
             crate::automatic_data_methods::AutomaticDataMethod::Eq => Type::Bool,
             crate::automatic_data_methods::AutomaticDataMethod::Debug => Type::Str,
+            crate::automatic_data_methods::AutomaticDataMethod::JsonEncode => Type::Str,
             _ => unreachable!("only Phase 2 automatic methods reach this branch"),
+        }))
+    }
+
+    fn check_automatic_data_static_method(
+        &mut self,
+        type_name: &str,
+        method: &str,
+        method_span: Span,
+        args: &[Expr],
+    ) -> Option<ValueType> {
+        let automatic = crate::automatic_data_methods::AutomaticDataMethod::static_method(method)?;
+        if !matches!(
+            automatic,
+            crate::automatic_data_methods::AutomaticDataMethod::JsonDecode
+        ) {
+            return None;
+        }
+        let supported = crate::automatic_data_methods::supports_json(
+            &Type::Named(type_name.to_string()),
+            &self.interfaces,
+            &self.data_interfaces,
+        );
+        if !supported {
+            self.error_at_with_help(
+                "E0277",
+                format!(
+                    "automatic data method `{method}` is not supported by interface `{type_name}`"
+                ),
+                method_span,
+                vec![format!(
+                    "use a behavior interface or a supported JSON field type for `{type_name}`"
+                )],
+            );
+        }
+        if args.len() != 1 {
+            self.error_at(
+                "E0061",
+                format!(
+                    "automatic data method `{type_name}.{method}` expects 1 argument, but {} were provided",
+                    args.len()
+                ),
+                method_span,
+            );
+        }
+        for argument in args {
+            let actual = self.check_expr(argument);
+            self.require_assignable(&Type::Str, &actual, method, "E0308");
+        }
+        Some(ValueType::Known(Type::Result {
+            success: Box::new(Type::Named(type_name.to_string())),
+            error: Box::new(Type::Named("JsonError".to_string())),
         }))
     }
 

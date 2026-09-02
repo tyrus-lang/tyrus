@@ -120,6 +120,72 @@ pub fn supports_eq(
     supports_eq_inner(ty, interfaces, data_interfaces, &mut HashSet::new())
 }
 
+/// Whether a type can be encoded and decoded by the automatic JSON methods.
+///
+/// JSON has a narrower domain than debug output: values must have a stable JSON
+/// representation and decoding must be able to recreate their ownership-safe
+/// native layout without falling back to a lossy string conversion.
+pub fn supports_json(
+    ty: &Type,
+    interfaces: &HashMap<String, Vec<Field>>,
+    data_interfaces: &HashSet<String>,
+) -> bool {
+    let Type::Named(name) = ty else {
+        return false;
+    };
+    if !data_interfaces.contains(name) {
+        return false;
+    }
+    let mut visiting = HashSet::new();
+    supports_json_named(name, interfaces, data_interfaces, &mut visiting)
+}
+
+fn supports_json_named(
+    name: &str,
+    interfaces: &HashMap<String, Vec<Field>>,
+    data_interfaces: &HashSet<String>,
+    visiting: &mut HashSet<String>,
+) -> bool {
+    if !data_interfaces.contains(name) || !visiting.insert(name.to_string()) {
+        return false;
+    }
+    let supported = interfaces.get(name).is_some_and(|fields| {
+        fields.iter().all(|field| {
+            supports_json_inner(&field.ty, interfaces, data_interfaces, visiting, false)
+        })
+    });
+    visiting.remove(name);
+    supported
+}
+
+fn supports_json_inner(
+    ty: &Type,
+    interfaces: &HashMap<String, Vec<Field>>,
+    data_interfaces: &HashSet<String>,
+    visiting: &mut HashSet<String>,
+    inside_array: bool,
+) -> bool {
+    match ty {
+        Type::Optional(inner) if !inside_array => {
+            supports_json_inner(inner, interfaces, data_interfaces, visiting, false)
+        }
+        Type::Array(inner) if !inside_array => {
+            supports_json_inner(inner, interfaces, data_interfaces, visiting, true)
+        }
+        Type::Named(name) => supports_json_named(name, interfaces, data_interfaces, visiting),
+        Type::Str
+        | Type::Bool
+        | Type::I32
+        | Type::I64
+        | Type::U32
+        | Type::U64
+        | Type::F32
+        | Type::F64
+        | Type::Decimal => true,
+        _ => false,
+    }
+}
+
 fn supports_eq_inner(
     ty: &Type,
     interfaces: &HashMap<String, Vec<Field>>,

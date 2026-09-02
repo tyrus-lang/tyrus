@@ -1811,6 +1811,95 @@ fn accepts_automatic_debug_for_decimal_fields() {
 }
 
 #[test]
+fn accepts_automatic_json_encoding_for_data_interfaces() {
+    assert_well_typed(
+        r#"
+            interface User { name: string; age: i32; active: boolean; }
+            const run = (): void => {
+                const user: User = { name: "Ada", age: 30, active: true };
+                const json: string = user.toJson();
+                console.log(json);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_pretty_automatic_json_encoding_for_data_interfaces() {
+    assert_well_typed(
+        r#"
+            interface User { name: string; }
+            const run = (): void => {
+                const user: User = { name: "Ada" };
+                const json: string = user.toJson({ pretty: true });
+                console.log(json);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_automatic_json_decoding_for_data_interfaces() {
+    assert_well_typed(
+        r#"
+            interface User { name: string; age: i32; active: boolean; }
+
+            const main = (): void => {
+                const result: Result<User, JsonError> = User.fromJson("{\\\"name\\\":\\\"Ada\\\",\\\"age\\\":37,\\\"active\\\":true}");
+                if (result) {
+                    const user: User = result;
+                    console.log(user.name);
+                }
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_automatic_json_for_optional_fields() {
+    assert_well_typed(
+        r#"
+            interface User { name: string; nickname?: string; }
+
+            const main = (): void => {
+                const user: User = { name: "Ada" };
+                const encoded: string = user.toJson();
+                const decoded: Result<User, JsonError> = User.fromJson(encoded);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_automatic_json_for_arrays_and_nested_data_interfaces() {
+    assert_well_typed(
+        r#"
+            interface Address { city: string; }
+            interface User { address: Address; scores: i32[]; }
+            const main = (): void => {
+                const user: User = { address: { city: "Ada" }, scores: [10, 20] };
+                const encoded: string = user.toJson();
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_automatic_json_for_arrays_of_data_interfaces() {
+    assert_well_typed(
+        r#"
+            interface Address { city: string; }
+            interface Directory { entries: Address[]; }
+            const main = (): void => {
+                const directory: Directory = { entries: [{ city: "Ada" }] };
+                const encoded: string = directory.toJson();
+                const decoded: Result<Directory, JsonError> = Directory.fromJson(encoded);
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_automatic_debug_with_nested_structural_objects() {
     assert_well_typed(
         r#"

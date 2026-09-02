@@ -1138,6 +1138,11 @@ impl Backend {
         {
             return Some(signature);
         }
+        if let Some(signature) = receiver
+            .and_then(|receiver| automatic_data_static_call_signature(analysis, receiver, callee))
+        {
+            return Some(signature);
+        }
         if analysis.symbol_named(callee).is_none() {
             if let Some(signature) = global_builtin_call_signature(callee) {
                 return Some(signature);
@@ -1284,6 +1289,10 @@ pub(super) fn automatic_data_call_signature(
     let (parameters, detail) = match method {
         "copy" => (Vec::new(), format!("() => {name}")),
         "toString" => (Vec::new(), "() => string".to_string()),
+        "toJson" => (
+            vec!["options?: { pretty: boolean }".to_string()],
+            "(options?: { pretty: boolean }) => string".to_string(),
+        ),
         "equals" => (
             vec!["other".to_string()],
             format!("(other: {name}) => boolean"),
@@ -1293,6 +1302,26 @@ pub(super) fn automatic_data_call_signature(
     Some(CallSignature {
         parameters,
         detail: Some(detail),
+    })
+}
+
+fn automatic_data_static_call_signature(
+    analysis: &DocumentAnalysis,
+    receiver: &str,
+    method: &str,
+) -> Option<CallSignature> {
+    if method != "fromJson"
+        || !analysis.symbols.iter().any(|symbol| {
+            symbol.name == receiver
+                && symbol.kind == SymbolKind::Interface
+                && matches!(symbol.semantic_type, Some(Type::Object(_)))
+        })
+    {
+        return None;
+    }
+    Some(CallSignature {
+        parameters: vec!["text".to_string()],
+        detail: Some(format!("(text: string) => Result<{receiver}, JsonError>")),
     })
 }
 
@@ -1637,6 +1666,11 @@ mod tests {
             automatic_data_call_signature(&receiver, "equals")
                 .and_then(|signature| signature.detail),
             Some("(other: User) => boolean".to_string())
+        );
+        assert_eq!(
+            automatic_data_call_signature(&receiver, "toJson")
+                .and_then(|signature| signature.detail),
+            Some("(options?: { pretty: boolean }) => string".to_string())
         );
     }
 }

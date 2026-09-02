@@ -1780,6 +1780,20 @@ fn rejects_result_match_that_omits_err() {
 }
 
 #[test]
+fn rejects_a_non_object_json_format_option() {
+    let codes = error_codes(
+        r#"
+            interface User { name: string; }
+            const main = (): void => {
+                const user: User = { name: "Ada" };
+                const json = user.toJson(true);
+            };
+        "#,
+    );
+    assert!(codes.contains(&"E0308"), "got: {codes:?}");
+}
+
+#[test]
 fn count_value_form_rejects_a_mismatched_element_type() {
     let source = r#"const main = (): void => { const words: string[] = ["hello", "world"]; const bad = words.count(42); console.log(bad); };"#;
     let tokens = tyrus_core::lexer::lex(source).unwrap();

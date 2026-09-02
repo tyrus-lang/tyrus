@@ -997,6 +997,14 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
             ],
         ),
         (
+            "JsonError".to_string(),
+            vec![
+                readonly_field("code", Type::Str),
+                readonly_field("message", Type::Str),
+                readonly_field("path", Type::Str),
+            ],
+        ),
+        (
             "MemoryInfo".to_string(),
             vec![readonly_field("rss", Type::U64)],
         ),

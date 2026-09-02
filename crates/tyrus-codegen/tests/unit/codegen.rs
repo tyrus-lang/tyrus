@@ -165,6 +165,168 @@ fn emits_automatic_equality_for_decimal_fields() {
 }
 
 #[test]
+fn emits_automatic_json_for_data_interfaces() {
+    let ir = compile_to_ir(
+        r#"
+            interface User { name: string; age: i32; active: boolean; }
+            function main(): void {
+                const user: User = { name: "Ada", age: 30, active: true };
+                console.log(user.toJson());
+            }
+        "#,
+        "automatic_json",
+    );
+    assert!(
+        ir.contains("tyrus_json_builder_finish"),
+        "toJson must finish a JSON builder:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_pretty_automatic_json_for_data_interfaces() {
+    let ir = compile_to_ir(
+        r#"
+            interface User { name: string; }
+            function main(): void {
+                const user: User = { name: "Ada" };
+                console.log(user.toJson({ pretty: true }));
+            }
+        "#,
+        "automatic_json_pretty",
+    );
+    assert!(
+        ir.contains("tyrus_json_builder_finish_pretty"),
+        "toJson({{ pretty: true }}) must finish a pretty JSON builder:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_automatic_json_decoding_for_data_interfaces() {
+    let ir = compile_to_ir(
+        r#"
+            interface User { name: string; age: i32; active: boolean; }
+            function main(): void {
+                const result = User.fromJson("{\\\"name\\\":\\\"Ada\\\",\\\"age\\\":37,\\\"active\\\":true}");
+                if (result) {
+                    const user: User = result;
+                    console.log(user.name);
+                }
+            }
+        "#,
+        "automatic_json_decode",
+    );
+    assert!(
+        ir.contains("tyrus_json_document_parse"),
+        "fromJson must parse a JSON document:\n{ir}"
+    );
+    assert!(
+        ir.contains("ERR_JSON_MISSING_FIELD"),
+        "fromJson must preserve a stable missing-field error code:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_automatic_json_for_optional_fields() {
+    let ir = compile_to_ir(
+        r#"
+            interface User { name: string; nickname?: string; }
+            function main(): void {
+                const user: User = { name: "Ada" };
+                const text = user.toJson();
+                const decoded = User.fromJson(text);
+                if (decoded) {
+                    const restored: User = decoded;
+                    console.log(restored.name);
+                }
+            }
+        "#,
+        "automatic_json_optional",
+    );
+    assert!(
+        ir.contains("automatic.json.optional"),
+        "optional fields must be omitted when empty and restored as absent:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_automatic_json_for_arrays_and_nested_data_interfaces() {
+    let ir = compile_to_ir(
+        r#"
+            interface Address { city: string; }
+            interface User { address: Address; scores: i32[]; }
+            function main(): void {
+                const user: User = { address: { city: "Ada" }, scores: [10, 20] };
+                console.log(user.toJson());
+            }
+        "#,
+        "automatic_json_arrays",
+    );
+    assert!(
+        ir.contains("tyrus_json_array_builder_finish") && ir.contains("tyrus_json_builder_add_raw"),
+        "toJson must serialize arrays and nested objects as JSON values:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_automatic_json_decoding_for_scalar_arrays() {
+    let ir = compile_to_ir(
+        r#"
+            interface Scores { values: i32[]; }
+            function main(): void {
+                const decoded = Scores.fromJson("{\\\"values\\\":[1,2,3]}");
+                if (decoded) {
+                    const scores: Scores = decoded;
+                    console.log(scores.values.length);
+                }
+            }
+        "#,
+        "automatic_json_decode_arrays",
+    );
+    assert!(
+        ir.contains("tyrus_json_document_get_array") && ir.contains("tyrus_json_array_get_i32"),
+        "fromJson must decode scalar arrays through checked runtime handles:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_automatic_json_decoding_for_nested_data_interfaces() {
+    let ir = compile_to_ir(
+        r#"
+            interface Address { city: string; }
+            interface User { address: Address; }
+            function main(): void {
+                const decoded = User.fromJson("{\\\"address\\\":{\\\"city\\\":\\\"Ada\\\"}}");
+                if (decoded) { const user: User = decoded; console.log(user.address.city); }
+            }
+        "#,
+        "automatic_json_decode_nested",
+    );
+    assert!(
+        ir.contains("tyrus_json_document_get_raw"),
+        "fromJson must recursively decode nested data interfaces:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_automatic_json_decoding_for_arrays_of_data_interfaces() {
+    let ir = compile_to_ir(
+        r#"
+            interface Address { city: string; }
+            interface Directory { entries: Address[]; }
+            function main(): void {
+                const decoded = Directory.fromJson("{\"entries\":[{\"city\":\"Ada\"}]} ");
+                if (decoded) { const directory: Directory = decoded; console.log(directory.entries[0].city); }
+            }
+        "#,
+        "automatic_json_decode_nested_arrays",
+    );
+    assert!(
+        ir.contains("tyrus_json_array_get_raw") && ir.contains("automatic.json.array.nested"),
+        "fromJson must recursively decode data interfaces inside arrays:\n{ir}"
+    );
+}
+
+#[test]
 fn emits_automatic_debug_for_nested_structural_objects() {
     let ir = compile_to_ir(
         r#"

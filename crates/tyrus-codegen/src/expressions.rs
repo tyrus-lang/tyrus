@@ -15012,6 +15012,22 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         match value.kind() {
+            ExprKind::MethodCall { object, method, .. } if method == "toJson" => self
+                .expr_type_hint(object)
+                .filter(|ty| matches!(transparent_codegen_type(ty), Type::Named(name) if self.declared_interfaces.contains_key(name)))
+                .map(|_| Type::Str),
+            ExprKind::MethodCall { object, method, .. }
+                if method == "fromJson"
+                    && matches!(object.kind(), ExprKind::Ident(name) if self.declared_interfaces.contains_key(name)) =>
+            {
+                let ExprKind::Ident(name) = object.kind() else {
+                    unreachable!("the guard requires an interface identifier");
+                };
+                Some(Type::Result {
+                    success: Box::new(Type::Named(name.clone())),
+                    error: Box::new(Type::Named("JsonError".to_string())),
+                })
+            }
             ExprKind::ObjectLit(fields) => {
                 let mut inferred = Vec::with_capacity(fields.len());
                 for (name, field_value) in fields {

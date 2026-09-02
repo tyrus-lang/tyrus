@@ -1005,16 +1005,30 @@ fn automatic_data_hover_at(
         .iter()
         .filter(|call| call.range.contains(&offset))
         .min_by_key(|call| call.range.end - call.range.start)?;
-    let automatic =
-        tyrus_core::automatic_data_methods::AutomaticDataMethod::instance(&call.callee)?;
     let receiver = call.receiver.as_deref()?;
-    let Type::Named(type_name) = analysis
-        .symbols
-        .iter()
-        .find(|symbol| symbol.name == receiver)
-        .and_then(|symbol| symbol.semantic_type.as_ref())?
-    else {
-        return None;
+    let automatic = tyrus_core::automatic_data_methods::AutomaticDataMethod::instance(&call.callee);
+    let (automatic, type_name) = if let Some(automatic) = automatic {
+        let Type::Named(type_name) = analysis
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == receiver)
+            .and_then(|symbol| symbol.semantic_type.as_ref())?
+        else {
+            return None;
+        };
+        (automatic, type_name.clone())
+    } else {
+        let automatic =
+            tyrus_core::automatic_data_methods::AutomaticDataMethod::static_method(&call.callee)?;
+        let is_data_interface = analysis.symbols.iter().any(|symbol| {
+            symbol.name == receiver
+                && symbol.kind == SymbolKind::Interface
+                && matches!(symbol.semantic_type, Some(Type::Object(_)))
+        });
+        if !is_data_interface {
+            return None;
+        }
+        (automatic, receiver.to_string())
     };
     let marker = format!(".{}", automatic.name());
     let method_start = source[call.range.clone()].find(&marker)? + call.range.start + 1;
@@ -1035,7 +1049,14 @@ fn automatic_data_hover_at(
             format!("{type_name} equals(other: {type_name}): boolean"),
             "Compares eligible fields structurally.",
         ),
-        _ => return None,
+        tyrus_core::automatic_data_methods::AutomaticDataMethod::JsonEncode => (
+            format!("{type_name} toJson(options?: {{ pretty: boolean }}): string"),
+            "Encodes this value as canonical JSON. Use `pretty: true` for four-space indentation.",
+        ),
+        tyrus_core::automatic_data_methods::AutomaticDataMethod::JsonDecode => (
+            format!("{type_name}.fromJson(text: string): Result<{type_name}, JsonError>"),
+            "Validates JSON and decodes a new value of this interface.",
+        ),
     };
     Some((
         range,
@@ -1053,12 +1074,23 @@ mod automatic_data_hover_tests {
         let source = r#"
             interface User { name: string; }
             const user: User = { name: "Ada" };
-            user.equals(user);
+            user.toJson();
         "#;
-        let offset = source.find("equals").unwrap();
+        let offset = source.find("toJson").unwrap();
         let (_, markdown) = automatic_data_hover_at(source, &analyze(source), offset).unwrap();
-        assert!(markdown.contains("User equals(other: User): boolean"));
+        assert!(markdown.contains("User toJson(options?: { pretty: boolean }): string"));
         assert!(!markdown.contains("Self"));
+    }
+
+    #[test]
+    fn exposes_static_json_decoding_signature() {
+        let source = r#"
+            interface User { name: string; }
+            User.fromJson("{\"name\":\"Ada\"}");
+        "#;
+        let offset = source.find("fromJson").unwrap();
+        let (_, markdown) = automatic_data_hover_at(source, &analyze(source), offset).unwrap();
+        assert!(markdown.contains("User.fromJson(text: string): Result<User, JsonError>"));
     }
 }
 

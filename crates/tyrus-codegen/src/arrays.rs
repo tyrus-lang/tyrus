@@ -279,7 +279,7 @@ impl<'ctx> Codegen<'ctx> {
     /// A null pointer is the honest empty buffer: `realloc(NULL, n)` is defined
     /// to be `malloc(n)`, which is exactly what growing an empty array should
     /// do, and `free(NULL)` is a no-op.
-    fn emit_array_buffer(
+    pub(super) fn emit_array_buffer(
         &mut self,
         element_size: IntValue<'ctx>,
         length: IntValue<'ctx>,
