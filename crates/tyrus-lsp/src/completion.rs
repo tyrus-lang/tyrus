@@ -1,6 +1,7 @@
 //! Completion items, snippets, and member completion helpers.
 
 use super::*;
+use std::collections::HashSet;
 use tyrus_core::ast::{Expr, ExprKind, ValidatorDecorator};
 use tyrus_core::doc_comments::{
     declaration_doc_anchor, doc_comment_before_decl, extract_doc_comments,
@@ -396,7 +397,100 @@ pub(super) fn member_completion_items_with_behaviors(
     {
         items.extend(behavior_items);
     }
+    for automatic in automatic_data_method_completion_items(source, offset, &receiver_type) {
+        if !items.iter().any(|item| item.label == automatic.label) {
+            items.push(automatic);
+        }
+    }
     Some(items)
+}
+
+fn automatic_data_method_completion_items(
+    source: &str,
+    offset: usize,
+    receiver_type: &Option<Type>,
+) -> Vec<CompletionItem> {
+    let Some(Type::Named(receiver)) = receiver_type else {
+        return Vec::new();
+    };
+    let prefix = source.get(..offset).unwrap_or(source).trim_end();
+    let parse_source = prefix
+        .strip_suffix("?.")
+        .or_else(|| prefix.strip_suffix('.'))
+        .unwrap_or(prefix);
+    let Ok(mut parser) = Parser::from_source(parse_source) else {
+        return Vec::new();
+    };
+    let Ok(program) = parser.parse_program() else {
+        return Vec::new();
+    };
+    let mut interfaces = HashMap::new();
+    let mut data_interfaces = HashSet::new();
+    for item in &program.items {
+        let Item::InterfaceDecl {
+            name,
+            fields,
+            from_type_alias,
+            ..
+        } = item
+        else {
+            continue;
+        };
+        if !from_type_alias {
+            data_interfaces.insert(name.clone());
+            interfaces.insert(name.clone(), fields.clone());
+        }
+    }
+    let ty = Type::Named(receiver.clone());
+    let mut items = Vec::new();
+    if tyrus_core::automatic_data_methods::supports_copy(&ty, &interfaces, &data_interfaces) {
+        items.push(automatic_data_method_completion(
+            receiver,
+            "copy",
+            &format!("copy(): {receiver}"),
+            "Returns an independent structural copy of this value.",
+        ));
+    }
+    if tyrus_core::automatic_data_methods::supports_debug(&ty, &interfaces, &data_interfaces) {
+        items.push(automatic_data_method_completion(
+            receiver,
+            "toString",
+            "toString(): string",
+            "Returns a readable representation of this value.",
+        ));
+    }
+    if tyrus_core::automatic_data_methods::supports_eq(&ty, &interfaces, &data_interfaces) {
+        items.push(automatic_data_method_completion(
+            receiver,
+            "equals",
+            &format!("equals(other: {receiver}): boolean"),
+            "Compares this value structurally with another value of the same type.",
+        ));
+    }
+    items
+}
+
+fn automatic_data_method_completion(
+    receiver: &str,
+    name: &str,
+    signature: &str,
+    documentation: &str,
+) -> CompletionItem {
+    CompletionItem {
+        label: name.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(format!("({receiver}) {signature}")),
+        documentation: Some(Documentation::String(format!(
+            "Automatic data method: {documentation}"
+        ))),
+        insert_text: Some(match name {
+            "equals" => "equals(${1:other})".to_string(),
+            _ => format!("{name}()"),
+        }),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("2_automatic_{name}")),
+        ..CompletionItem::default()
+    }
 }
 
 fn behavior_member_completion_items(
@@ -3200,6 +3294,30 @@ mod tests {
             .detail
             .as_deref()
             .is_some_and(|detail| detail.contains("isAdult(): boolean")));
+    }
+
+    #[test]
+    fn member_completion_offers_automatic_debug_for_data_interfaces() {
+        let source = r#"
+            interface User { name: string; age: i32; }
+            const user: User = { name: "Ada", age: 30 };
+            user.
+        "#;
+        let offset = source.rfind("user.").unwrap() + "user.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        let method = items
+            .iter()
+            .find(|item| item.label == "toString")
+            .expect("automatic debug method should be offered");
+        assert_eq!(method.kind, Some(CompletionItemKind::METHOD));
+        assert_eq!(method.detail.as_deref(), Some("(User) toString(): string"));
+        assert!(items
+            .iter()
+            .any(|item| item.detail.as_deref() == Some("(User) copy(): User")));
+        assert!(items
+            .iter()
+            .any(|item| item.detail.as_deref() == Some("(User) equals(other: User): boolean")));
     }
 
     #[test]

@@ -13354,6 +13354,16 @@ impl<'ctx> Codegen<'ctx> {
             if let Some(ty) = self.extension_method_return_type(object, method) {
                 return Some(ty);
             }
+            if let Some((automatic, receiver)) = self.automatic_data_method_for(object, method) {
+                return match automatic {
+                    tyrus_core::automatic_data_methods::AutomaticDataMethod::Copy => Some(receiver),
+                    tyrus_core::automatic_data_methods::AutomaticDataMethod::Eq => Some(Type::Bool),
+                    tyrus_core::automatic_data_methods::AutomaticDataMethod::Debug => {
+                        Some(Type::Str)
+                    }
+                    _ => None,
+                };
+            }
         }
         match expr.kind() {
             ExprKind::ObjectLit(_) => None,

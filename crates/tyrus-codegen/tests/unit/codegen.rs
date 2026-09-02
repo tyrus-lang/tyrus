@@ -58,6 +58,215 @@ fn emits_length_guard_before_array_match_element_accesses() {
 }
 
 #[test]
+fn emits_automatic_copy_and_structural_equality_for_data_interfaces() {
+    let ir = compile_to_ir(
+        r#"
+            interface User {
+                name: string;
+                age: i32;
+            }
+            function main(): void {
+                const user: User = { name: "Ada", age: 30 };
+                const copied: User = user.copy();
+                console.log(user.equals(copied));
+            }
+        "#,
+        "automatic_data_methods",
+    );
+    assert!(
+        ir.contains("async.payload.string.clone"),
+        "copy must clone owned string fields:\n{ir}"
+    );
+    assert!(
+        ir.contains("validator.unique_eq_field"),
+        "equals must compare every stored field:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_automatic_equality_for_optional_fields() {
+    let ir = compile_to_ir(
+        r#"
+            interface User { name: string; nickname?: string; }
+            function main(): void {
+                const first: User = { name: "Ada" };
+                const second: User = { name: "Ada" };
+                console.log(first.equals(second));
+            }
+        "#,
+        "automatic_equality_optional",
+    );
+    assert!(
+        ir.contains("optional.eq.both_present"),
+        "equals must compare present optional payloads:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_automatic_debug_for_data_interfaces() {
+    let ir = compile_to_ir(
+        r#"
+            interface User {
+                name: string;
+                age: i32;
+            }
+            function main(): void {
+                const user: User = { name: "Ada", age: 30 };
+                console.log(user.toString());
+            }
+        "#,
+        "automatic_debug",
+    );
+    assert!(
+        ir.contains("automatic.debug"),
+        "toString must join field names and field values:\n{ir}"
+    );
+    assert!(
+        ir.contains("tyrus_string_escape_debug"),
+        "toString must escape string fields:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_automatic_debug_for_decimal_fields() {
+    let ir = compile_to_ir(
+        r#"
+            interface Balance { amount: decimal; }
+            function main(): void {
+                const balance: Balance = { amount: 12.50d };
+                console.log(balance.toString());
+            }
+        "#,
+        "automatic_debug_decimal",
+    );
+    assert!(
+        ir.contains("tyrus_decimal_to_string"),
+        "toString must format decimal fields through the runtime:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_automatic_equality_for_decimal_fields() {
+    let ir = compile_to_ir(
+        r#"
+            interface Balance { amount: decimal; }
+            function main(): void {
+                const first: Balance = { amount: 12.50d };
+                const second: Balance = { amount: 12.5d };
+                console.log(first.equals(second));
+            }
+        "#,
+        "automatic_equality_decimal",
+    );
+    assert!(
+        ir.contains("tyrus_decimal_compare"),
+        "equals must compare decimal fields by numeric value:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_automatic_debug_for_nested_structural_objects() {
+    let ir = compile_to_ir(
+        r#"
+            interface User {
+                address: { city: string; zip: i32; };
+            }
+            function main(): void {
+                const user: User = { address: { city: "São Paulo", zip: 1000 } };
+                console.log(user.toString());
+            }
+        "#,
+        "automatic_debug_structural",
+    );
+    assert!(
+        ir.matches("automatic.debug.field").count() >= 3,
+        "toString must visit outer and nested object fields:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_automatic_debug_for_optional_fields() {
+    let ir = compile_to_ir(
+        r#"
+            interface User {
+                name: string;
+                email?: string;
+            }
+            function main(): void {
+                const user: User = { name: "Ada" };
+                console.log(user.toString());
+            }
+        "#,
+        "automatic_debug_optional",
+    );
+    assert!(
+        ir.contains("automatic.debug.optional.is_present"),
+        "toString must branch on optional fields:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_automatic_debug_for_array_fields() {
+    let ir = compile_to_ir(
+        r#"
+            interface Report {
+                title: string;
+                scores: i32[];
+            }
+            function main(): void {
+                const report: Report = { title: "result", scores: [7, 9, 10] };
+                console.log(report.toString());
+            }
+        "#,
+        "automatic_debug_array",
+    );
+    assert!(
+        ir.contains("automatic.debug.array.has_element"),
+        "toString must walk every array element:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_automatic_debug_for_union_fields() {
+    let ir = compile_to_ir(
+        r#"
+            interface Event {
+                detail: string | i32;
+            }
+            function main(): void {
+                const event: Event = { detail: "ready" };
+                console.log(event.toString());
+            }
+        "#,
+        "automatic_debug_union",
+    );
+    assert!(
+        ir.contains("automatic.debug.union.is.0"),
+        "toString must dispatch on the active union variant:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_automatic_debug_for_tuple_fields() {
+    let ir = compile_to_ir(
+        r#"
+            interface Point {
+                coordinate: [i32, i32];
+            }
+            function main(): void {
+                const point: Point = { coordinate: [10, 20] };
+                console.log(point.toString());
+            }
+        "#,
+        "automatic_debug_tuple",
+    );
+    assert!(
+        ir.contains("automatic.debug.tuple.element"),
+        "toString must visit every tuple element:\n{ir}"
+    );
+}
+
+#[test]
 fn emits_string_literal_comparison_for_array_match_patterns() {
     let ir = compile_to_ir(
         r#"

@@ -334,6 +334,9 @@ pub struct TypeChecker {
     contextual_parameters: Vec<InferredParameter>,
     onfail_bindings: Vec<InferredOnFailBinding>,
     interfaces: HashMap<String, Vec<crate::ast::Field>>,
+    /// Nominal data interfaces declared by user modules. Native interfaces and
+    /// aliases do not receive automatic data methods.
+    data_interfaces: HashSet<String>,
     type_aliases: HashMap<String, Type>,
     /// Generic type definitions (interfaces/aliases), for resolving generic
     /// applications and `keyof` in type positions.
@@ -463,6 +466,7 @@ impl TypeChecker {
             contextual_parameters: Vec::new(),
             onfail_bindings: Vec::new(),
             interfaces,
+            data_interfaces: HashSet::new(),
             type_aliases: HashMap::new(),
             generic_defs: crate::type_resolve::GenericDefs::default(),
             type_param_constraints: Vec::new(),
@@ -703,6 +707,9 @@ impl TypeChecker {
             self.interfaces
                 .entry(name.clone())
                 .or_insert_with(|| fields.clone());
+            if !crate::builtin_interfaces::builtin_interfaces().contains_key(name) {
+                self.data_interfaces.insert(name.clone());
+            }
         }
         let mut behavior_targets: HashMap<String, Vec<Type>> = HashMap::new();
         for (name, behavior) in import_behaviors {
@@ -844,6 +851,7 @@ impl TypeChecker {
                     name,
                     fields,
                     type_params,
+                    from_type_alias,
                     ..
                 } => {
                     self.validate_field_decorators(fields);
@@ -873,6 +881,9 @@ impl TypeChecker {
                             format!("interface `{name}` is declared more than once"),
                             Some(name),
                         );
+                    }
+                    if !from_type_alias {
+                        self.data_interfaces.insert(name.clone());
                     }
                 }
                 Item::TypeAlias { .. } => {}
@@ -10305,6 +10316,14 @@ impl TypeChecker {
                 );
             }
         }
+        if let Some(result) = self.check_automatic_data_method(
+            &object_ty,
+            method,
+            method_span.unwrap_or(object.span),
+            args,
+        ) {
+            return optional_value_type(result, optional_receiver);
+        }
         if matches!(method, "pick" | "omit") {
             let result = match &object_ty {
                 ValueType::Known(receiver_ty) => {
@@ -15996,6 +16015,91 @@ impl TypeChecker {
             },
             _ => true,
         }
+    }
+
+    /// Resolves the Phase 2 automatic data methods after explicit extension
+    /// methods, so user-provided behavior always keeps precedence.
+    fn check_automatic_data_method(
+        &mut self,
+        receiver: &ValueType,
+        method: &str,
+        method_span: Span,
+        args: &[Expr],
+    ) -> Option<ValueType> {
+        let automatic = crate::automatic_data_methods::AutomaticDataMethod::instance(method)?;
+        let ValueType::Known(Type::Named(name)) = receiver else {
+            return None;
+        };
+        if !self.data_interfaces.contains(name) {
+            return None;
+        }
+        let supported = match automatic {
+            crate::automatic_data_methods::AutomaticDataMethod::Copy => {
+                crate::automatic_data_methods::supports_copy(
+                    &Type::Named(name.clone()),
+                    &self.interfaces,
+                    &self.data_interfaces,
+                )
+            }
+            crate::automatic_data_methods::AutomaticDataMethod::Eq => {
+                crate::automatic_data_methods::supports_eq(
+                    &Type::Named(name.clone()),
+                    &self.interfaces,
+                    &self.data_interfaces,
+                )
+            }
+            crate::automatic_data_methods::AutomaticDataMethod::Debug => {
+                crate::automatic_data_methods::supports_debug(
+                    &Type::Named(name.clone()),
+                    &self.interfaces,
+                    &self.data_interfaces,
+                )
+            }
+            _ => return None,
+        };
+        if !supported {
+            self.error_at_with_help(
+                "E0277",
+                format!("automatic data method `{method}` is not supported by interface `{name}`"),
+                method_span,
+                vec![format!(
+                    "use a behavior interface to provide `{method}` for `{name}` explicitly"
+                )],
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return Some(ValueType::Error);
+        }
+        let expected_args = usize::from(matches!(
+            automatic,
+            crate::automatic_data_methods::AutomaticDataMethod::Eq
+        ));
+        if args.len() != expected_args {
+            self.error_at(
+                "E0061",
+                format!(
+                    "automatic data method `{method}` expects {expected_args} argument(s), but {} were provided",
+                    args.len()
+                ),
+                method_span,
+            );
+        }
+        for arg in args {
+            let actual = self.check_expr(arg);
+            if matches!(
+                automatic,
+                crate::automatic_data_methods::AutomaticDataMethod::Eq
+            ) {
+                self.require_assignable(&Type::Named(name.clone()), &actual, method, "E0308");
+            }
+        }
+        Some(ValueType::Known(match automatic {
+            crate::automatic_data_methods::AutomaticDataMethod::Copy => Type::Named(name.clone()),
+            crate::automatic_data_methods::AutomaticDataMethod::Eq => Type::Bool,
+            crate::automatic_data_methods::AutomaticDataMethod::Debug => Type::Str,
+            _ => unreachable!("only Phase 2 automatic methods reach this branch"),
+        }))
     }
 
     fn push_validator_diagnostic(&mut self, diagnostic: crate::validators::ValidatorDiagnostic) {

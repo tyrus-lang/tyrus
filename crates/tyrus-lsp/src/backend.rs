@@ -1132,6 +1132,12 @@ impl Backend {
         {
             return Some(signature);
         }
+        if let Some(signature) = receiver
+            .and_then(|receiver| receiver_semantic_type(analysis, receiver))
+            .and_then(|ty| automatic_data_call_signature(&ty, callee))
+        {
+            return Some(signature);
+        }
         if analysis.symbol_named(callee).is_none() {
             if let Some(signature) = global_builtin_call_signature(callee) {
                 return Some(signature);
@@ -1264,6 +1270,28 @@ pub(super) fn tasks_instance_call_signature(
         .detail?;
     Some(CallSignature {
         parameters: signature_parameter_names(&detail),
+        detail: Some(detail),
+    })
+}
+
+pub(super) fn automatic_data_call_signature(
+    receiver: &Type,
+    method: &str,
+) -> Option<CallSignature> {
+    let Type::Named(name) = receiver else {
+        return None;
+    };
+    let (parameters, detail) = match method {
+        "copy" => (Vec::new(), format!("() => {name}")),
+        "toString" => (Vec::new(), "() => string".to_string()),
+        "equals" => (
+            vec!["other".to_string()],
+            format!("(other: {name}) => boolean"),
+        ),
+        _ => return None,
+    };
+    Some(CallSignature {
+        parameters,
         detail: Some(detail),
     })
 }
@@ -1591,4 +1619,24 @@ pub(super) fn is_lint_owned_analysis_diagnostic(diagnostic: &AnalysisDiagnostic)
             && diagnostic
                 .message
                 .contains("declared but never assigned a value"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::automatic_data_call_signature;
+    use tyrus_core::ast::Type;
+
+    #[test]
+    fn automatic_data_signatures_use_the_concrete_receiver_type() {
+        let receiver = Type::Named("User".to_string());
+        assert_eq!(
+            automatic_data_call_signature(&receiver, "copy").and_then(|signature| signature.detail),
+            Some("() => User".to_string())
+        );
+        assert_eq!(
+            automatic_data_call_signature(&receiver, "equals")
+                .and_then(|signature| signature.detail),
+            Some("(other: User) => boolean".to_string())
+        );
+    }
 }

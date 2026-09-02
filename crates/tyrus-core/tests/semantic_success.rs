@@ -1747,6 +1747,152 @@ fn accepts_primitive_string_conversions_and_parsing() {
 }
 
 #[test]
+fn accepts_automatic_copy_and_equality_for_named_data_interfaces() {
+    assert_well_typed(
+        r#"
+            interface User {
+                name: string;
+                age: i32;
+            }
+            const run = (): void => {
+                const user: User = { name: "Ada", age: 30 };
+                const copied: User = user.copy();
+                const same: boolean = user.equals(copied);
+                console.log(same);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_automatic_equality_for_optional_fields() {
+    assert_well_typed(
+        r#"
+            interface User { name: string; nickname?: string; }
+            const run = (): void => {
+                const first: User = { name: "Ada" };
+                const second: User = { name: "Ada" };
+                const same: boolean = first.equals(second);
+                console.log(same);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_automatic_debug_for_named_data_interfaces() {
+    assert_well_typed(
+        r#"
+            interface User {
+                name: string;
+                age: i32;
+            }
+            const run = (): void => {
+                const user: User = { name: "Ada", age: 30 };
+                const text: string = user.toString();
+                console.log(text);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_automatic_debug_for_decimal_fields() {
+    assert_well_typed(
+        r#"
+            interface Balance { amount: decimal; }
+            const run = (): void => {
+                const balance: Balance = { amount: 12.50d };
+                const text: string = balance.toString();
+                console.log(text);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_automatic_debug_with_nested_structural_objects() {
+    assert_well_typed(
+        r#"
+            interface User {
+                address: { city: string; zip: i32; };
+            }
+            const run = (): void => {
+                const user: User = { address: { city: "São Paulo", zip: 1000 } };
+                const text: string = user.toString();
+                console.log(text);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_automatic_debug_with_optional_fields() {
+    assert_well_typed(
+        r#"
+            interface User {
+                name: string;
+                email?: string;
+            }
+            const run = (): void => {
+                const user: User = { name: "Ada" };
+                const text: string = user.toString();
+                console.log(text);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_automatic_debug_with_array_fields() {
+    assert_well_typed(
+        r#"
+            interface Report {
+                title: string;
+                scores: i32[];
+            }
+            const run = (): void => {
+                const report: Report = { title: "result", scores: [7, 9, 10] };
+                const text: string = report.toString();
+                console.log(text);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_automatic_debug_with_union_fields() {
+    assert_well_typed(
+        r#"
+            interface Event {
+                detail: string | i32;
+            }
+            const run = (): void => {
+                const event: Event = { detail: "ready" };
+                const text: string = event.toString();
+                console.log(text);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_automatic_debug_with_tuple_fields() {
+    assert_well_typed(
+        r#"
+            interface Point {
+                coordinate: [i32, i32];
+            }
+            const run = (): void => {
+                const point: Point = { coordinate: [10, 20] };
+                const text: string = point.toString();
+                console.log(text);
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_new_array_methods() {
     assert_well_typed(
         r#"

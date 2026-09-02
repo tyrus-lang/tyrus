@@ -305,6 +305,15 @@ fn escape_html_escapes_special_characters() {
 }
 
 #[test]
+fn escape_debug_uses_backslash_escapes() {
+    assert_eq!(
+        escape_debug("quoted \"text\"\\line\nnext\tcell"),
+        "quoted \\\"text\\\"\\\\line\\nnext\\tcell"
+    );
+    assert_eq!(escape_debug("\u{1}"), "\\u{1}");
+}
+
+#[test]
 fn url_encode_decodes_roundtrip() {
     let original = "TitenQ & cia";
     let encoded = url_encode(original);

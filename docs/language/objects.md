@@ -13,6 +13,20 @@ Tyrus uses TypeScript-style object syntax, but named interfaces and object alias
 
 `readonly` prevents field reassignment. Optional fields read as `T?` and must be handled with narrowing or `??`. Object literals are checked for missing, extra and incorrectly typed fields. Object spread creates immutable updates with the same interface layout as the source object. When a field's value is a local variable with the same name, write the name once, `{ active }` is shorthand for `{ active: active }`, and mixes freely with explicit `key: value` fields and with a spread update.
 
+## Automatic Data Methods
+
+Every named data interface receives automatic data methods without annotations or declarations: `copy(): Type`, `equals(other: Type): boolean`, and `toString(): string`. They are regular instance calls, with the concrete interface name in every signature. A behavior interface can define a method with the same name and takes precedence over the automatic method.
+
+`copy()` creates an independent structural copy. `equals()` compares fields structurally, including absent and present optional fields; arrays are not eligible because their equality is by address. Its argument must have the same nominal interface type, so an interface with matching fields is rejected instead of comparing as `false`. `toString()` produces a readable representation, retains declared field order, quotes and escapes strings, renders absent optional fields as `None`, and recursively renders nested objects, tuples, arrays, unions, and decimal values.
+
+<!-- @include: ../.fragments/language/objects/automatic-data-methods.md -->
+
+An interface with matching fields still cannot be passed to `equals()` when it has a different name:
+
+::: danger error
+<!-- @include: ../.fragments/language/objects/automatic-data-methods-equals-error.md -->
+:::
+
 ## Behavior Interfaces with `at`
 
 Behavior interfaces attach executable methods to one or more receiver types with `at`. The receiver is an explicit first parameter, so the method remains ordinary and its call-site syntax is `value.method()`. When its annotation is omitted for multiple targets, the compiler specializes and checks the implementation separately for every target. A behavior interface contains methods or shorthand bindings, not data fields.

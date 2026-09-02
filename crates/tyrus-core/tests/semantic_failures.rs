@@ -1120,6 +1120,14 @@ fn nominal_interface_mismatch_explains_and_stays_e0308() {
 }
 
 #[test]
+fn rejects_automatic_equality_for_a_matching_but_different_interface() {
+    let codes = error_codes(
+        "interface User { name: string; } interface OtherUser { name: string; } const run = (): void => { const user: User = { name: \"Ada\" }; const other: OtherUser = { name: \"Ada\" }; console.log(user.equals(other)); };",
+    );
+    assert!(codes.contains(&"E0308"), "unexpected codes: {codes:?}");
+}
+
+#[test]
 fn interface_extends_still_requires_inherited_fields() {
     // Omitting an inherited field is rejected like any missing field.
     let codes = error_codes(

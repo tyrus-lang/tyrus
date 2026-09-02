@@ -4,6 +4,32 @@ use std::ffi::c_int;
 use tyrus_decimal::{Decimal as CoreDecimal, DecimalError};
 use tyrus_string::TyrusString;
 
+fn decimal_text(mut coefficient: i128, mut exponent: i32) -> String {
+    if coefficient == 0 {
+        return "0".to_string();
+    }
+    while coefficient % 10 == 0 {
+        coefficient /= 10;
+        exponent = exponent.saturating_add(1);
+    }
+    let sign = if coefficient < 0 { "-" } else { "" };
+    let digits = coefficient.unsigned_abs().to_string();
+    if exponent >= 0 {
+        return format!("{sign}{digits}{}", "0".repeat(exponent as usize));
+    }
+    let scale = -(i64::from(exponent));
+    if scale >= digits.len() as i64 {
+        format!(
+            "{sign}0.{}{}",
+            "0".repeat((scale as usize).saturating_sub(digits.len())),
+            digits
+        )
+    } else {
+        let point = digits.len() - scale as usize;
+        format!("{sign}{}.{}", &digits[..point], &digits[point..])
+    }
+}
+
 /// Emit `bytes` on the descriptor generated code named: 1 for the program's
 /// output, 2 for its diagnostics.
 ///
@@ -83,6 +109,11 @@ pub extern "C" fn tyrus_decimal_print(mut coefficient: i128, mut exponent: i32, 
         write_decimal_bytes(fd, b".");
         write_decimal_bytes(fd, &text[point..digits]);
     }
+}
+
+#[no_mangle]
+pub extern "C" fn tyrus_decimal_to_string(coefficient: i128, exponent: i32) -> TyrusString {
+    crate::strings::alloc_string(&decimal_text(coefficient, exponent))
 }
 
 fn decimal_value_overflow() -> ! {
@@ -259,6 +290,14 @@ mod tests {
         assert_eq!(rendered_decimal(1, -3), "0.001");
         assert_eq!(rendered_decimal(-1230, -2), "-12.3");
         assert_eq!(rendered_decimal(12, 3), "12000");
+    }
+
+    #[test]
+    fn decimal_text_matches_the_canonical_print_representation() {
+        assert_eq!(decimal_text(100, -2), "1");
+        assert_eq!(decimal_text(1, -3), "0.001");
+        assert_eq!(decimal_text(-1230, -2), "-12.3");
+        assert_eq!(decimal_text(5, 2), "500");
     }
 
     #[test]

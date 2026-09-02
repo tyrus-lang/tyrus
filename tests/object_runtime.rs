@@ -135,3 +135,39 @@ function main(): void {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn automatic_data_methods_copy_compare_and_render_nested_values() {
+    let root = project_root("automatic-data-methods");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"interface Account {
+    owner: string;
+    nickname?: string;
+    balance: decimal;
+}
+
+function main(): void {
+    const first: Account = { owner: "Ada", balance: 12.50d };
+    const copied: Account = first.copy();
+    const different: Account = { owner: "Ada", nickname: "A", balance: 12.5d };
+
+    console.log(first.equals(copied));
+    console.log(first.equals(different));
+    console.log(first.toString());
+}
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "automatic-data-methods");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "true\nfalse\n{ owner: \"Ada\", nickname: None, balance: 12.5 }\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}

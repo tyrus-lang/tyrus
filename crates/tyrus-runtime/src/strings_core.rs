@@ -469,6 +469,30 @@ pub(crate) fn escape_html(text: &str) -> String {
     result
 }
 
+/// Escapes a string for the automatic data formatter.
+///
+/// This is a diagnostic representation, not JSON: it uses quoted text and
+/// familiar backslash escapes without promising a stable serialization format.
+pub(crate) fn escape_debug(text: &str) -> String {
+    let mut result = String::with_capacity(text.len() + text.len() / 8);
+    for character in text.chars() {
+        match character {
+            '\\' => result.push_str("\\\\"),
+            '"' => result.push_str("\\\""),
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            '\t' => result.push_str("\\t"),
+            character if character.is_control() => {
+                use core::fmt::Write;
+                write!(result, "\\u{{{:x}}}", character as u32)
+                    .expect("writing to String cannot fail");
+            }
+            character => result.push(character),
+        }
+    }
+    result
+}
+
 /// `string.urlEncode()` — percent-encode for use as a URL query parameter.
 ///
 /// Encodes all characters except unreserved characters (letters, digits, `-`,

@@ -13,6 +13,20 @@ Tyrus usa sintaxis de objeto estilo TypeScript, pero interfaces nombradas y alia
 
 `readonly` impide reasignar el campo. Los campos opcionales se leen como `T?` y deben tratarse con narrowing o `??`. Los literales de objeto se comprueban para campos ausentes, extra y con tipo incorrecto. Object spread crea updates inmutables con el mismo layout de interface del objeto fuente. Cuando el valor de un campo es una variable local con el mismo nombre, escribe el nombre una sola vez, `{ active }` es azúcar sintáctico para `{ active: active }`, y se combina libremente con campos explícitos `key: value` y con un spread update.
 
+## Métodos automáticos de datos
+
+Cada interface de datos nombrada recibe métodos automáticos de datos sin anotaciones ni declaraciones: `copy(): Type`, `equals(other: Type): boolean` y `toString(): string`. Son llamadas de instancia ordinarias, con el nombre concreto de la interface en cada firma. Una interface de comportamiento puede definir un método con el mismo nombre y tiene precedencia sobre el método automático.
+
+`copy()` crea una copia estructural independiente. `equals()` compara los campos estructuralmente, incluidos los campos opcionales ausentes y presentes; los arrays no son elegibles porque su igualdad es por dirección. Su argumento debe tener la misma interface nominal, por lo que una interface con campos coincidentes se rechaza en lugar de compararse como `false`. `toString()` produce una representación legible, conserva el orden declarado de los campos, entrecomilla y escapa strings, muestra los campos opcionales ausentes como `None` y renderiza recursivamente objetos anidados, tuplas, arrays, unions y valores `decimal`.
+
+<!-- @include: ../../.fragments/language/objects/automatic-data-methods.md -->
+
+Una interface con campos coincidentes todavía no puede pasarse a `equals()` cuando tiene otro nombre:
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/automatic-data-methods-equals-error.md -->
+:::
+
 ## Interfaces de comportamiento con `at`
 
 Las interfaces de comportamiento adjuntan métodos ejecutables a uno o más tipos receptores mediante `at`. El receptor es el primer parámetro explícito, así que el método sigue siendo ordinario y la llamada usa la sintaxis `value.method()`. Cuando se omite su anotación para múltiples objetivos, el compilador especializa y comprueba la implementación por separado para cada objetivo. Una interface de comportamiento contiene métodos o shorthand bindings, no campos de datos.

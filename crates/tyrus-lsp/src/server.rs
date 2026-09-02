@@ -266,6 +266,15 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, range)),
             }));
         }
+        if let Some((range, markdown)) = automatic_data_hover_at(&source, &analysis, offset) {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }),
+                range: Some(byte_range_to_lsp(&source, range)),
+            }));
+        }
         if analysis.symbol_at(offset).is_none() {
             if let Some((range, markdown)) = global_builtin_hover_at(&source, offset) {
                 return Ok(Some(Hover {
@@ -983,6 +992,73 @@ impl LanguageServer for Backend {
             result_id: None,
             data: encode_semantic_tokens(&source, entries),
         })))
+    }
+}
+
+fn automatic_data_hover_at(
+    source: &str,
+    analysis: &DocumentAnalysis,
+    offset: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
+    let call = analysis
+        .call_sites
+        .iter()
+        .filter(|call| call.range.contains(&offset))
+        .min_by_key(|call| call.range.end - call.range.start)?;
+    let automatic =
+        tyrus_core::automatic_data_methods::AutomaticDataMethod::instance(&call.callee)?;
+    let receiver = call.receiver.as_deref()?;
+    let Type::Named(type_name) = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == receiver)
+        .and_then(|symbol| symbol.semantic_type.as_ref())?
+    else {
+        return None;
+    };
+    let marker = format!(".{}", automatic.name());
+    let method_start = source[call.range.clone()].find(&marker)? + call.range.start + 1;
+    let range = method_start..method_start + automatic.name().len();
+    if !range.contains(&offset) {
+        return None;
+    }
+    let (signature, description) = match automatic {
+        tyrus_core::automatic_data_methods::AutomaticDataMethod::Copy => (
+            format!("{type_name} copy(): {type_name}"),
+            "Creates an independent structural copy.",
+        ),
+        tyrus_core::automatic_data_methods::AutomaticDataMethod::Debug => (
+            format!("{type_name} toString(): string"),
+            "Returns a readable structural representation.",
+        ),
+        tyrus_core::automatic_data_methods::AutomaticDataMethod::Eq => (
+            format!("{type_name} equals(other: {type_name}): boolean"),
+            "Compares eligible fields structurally.",
+        ),
+        _ => return None,
+    };
+    Some((
+        range,
+        format!("```tyrus\n{signature}\n```\n\nAutomatic data method. {description}"),
+    ))
+}
+
+#[cfg(test)]
+mod automatic_data_hover_tests {
+    use super::automatic_data_hover_at;
+    use tyrus_core::analysis::analyze;
+
+    #[test]
+    fn exposes_concrete_data_method_signatures() {
+        let source = r#"
+            interface User { name: string; }
+            const user: User = { name: "Ada" };
+            user.equals(user);
+        "#;
+        let offset = source.find("equals").unwrap();
+        let (_, markdown) = automatic_data_hover_at(source, &analyze(source), offset).unwrap();
+        assert!(markdown.contains("User equals(other: User): boolean"));
+        assert!(!markdown.contains("Self"));
     }
 }
 

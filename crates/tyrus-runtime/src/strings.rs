@@ -1072,6 +1072,14 @@ pub unsafe extern "C" fn tyrus_string_escape_html(s: TyrusString) -> TyrusString
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_string_escape_debug(s: TyrusString) -> TyrusString {
+    let Ok(text) = text(&s) else {
+        return TyrusString::null();
+    };
+    alloc_string(&core::escape_debug(text))
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_string_url_encode(s: TyrusString) -> TyrusString {
     let Ok(text) = text(&s) else {
         return TyrusString::null();

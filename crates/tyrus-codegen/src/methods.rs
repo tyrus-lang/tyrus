@@ -679,6 +679,37 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_expr(&call);
         }
 
+        if let Some((automatic, receiver)) = self.automatic_data_method_for(object, method) {
+            match automatic {
+                tyrus_core::automatic_data_methods::AutomaticDataMethod::Copy => {
+                    let value = self.emit_expr_as(object, &receiver)?;
+                    let slot = self
+                        .builder
+                        .build_alloca(self.llvm_type(&receiver), "automatic.copy.result")
+                        .map_err(|error| error.to_string())?;
+                    self.emit_async_clone_value_into(slot, value, &receiver)?;
+                    return self
+                        .builder
+                        .build_load(self.llvm_type(&receiver), slot, "automatic.copy.value")
+                        .map_err(|error| error.to_string());
+                }
+                tyrus_core::automatic_data_methods::AutomaticDataMethod::Eq => {
+                    let left = self.emit_expr_as(object, &receiver)?;
+                    let right = self.emit_expr_as(&args[0], &receiver)?;
+                    return Ok(self
+                        .emit_structural_equality(left, right, &receiver)?
+                        .into());
+                }
+                tyrus_core::automatic_data_methods::AutomaticDataMethod::Debug => {
+                    let value = self.emit_expr_as(object, &receiver)?;
+                    let result = self.emit_automatic_debug(value, &receiver)?;
+                    self.record_owned_native_result(result.into(), Type::Str);
+                    return Ok(result.into());
+                }
+                _ => {}
+            }
+        }
+
         if matches!(method, "pick" | "omit") {
             if let Some(result) = self.emit_object_projection_method(object, method, args)? {
                 return Ok(result);
@@ -1511,6 +1542,529 @@ impl<'ctx> Codegen<'ctx> {
         self.extension_methods.iter().rev().find(|extension| {
             extension.name == method && self.resolve_type(&extension.target) == object_type
         })
+    }
+
+    /// Resolves a Phase 2 automatic method for a user-declared nominal data
+    /// interface. Explicit extension methods are selected first by the caller.
+    pub(super) fn automatic_data_method_for(
+        &self,
+        object: &Expr,
+        method: &str,
+    ) -> Option<(
+        tyrus_core::automatic_data_methods::AutomaticDataMethod,
+        Type,
+    )> {
+        let automatic = tyrus_core::automatic_data_methods::AutomaticDataMethod::instance(method)?;
+        if !matches!(
+            automatic,
+            tyrus_core::automatic_data_methods::AutomaticDataMethod::Copy
+                | tyrus_core::automatic_data_methods::AutomaticDataMethod::Debug
+                | tyrus_core::automatic_data_methods::AutomaticDataMethod::Eq
+        ) {
+            return None;
+        }
+        let receiver = self.resolve_type(&self.expr_type_hint(object)?);
+        let Type::Named(name) = &receiver else {
+            return None;
+        };
+        self.declared_interfaces
+            .contains_key(name)
+            .then_some((automatic, receiver))
+    }
+
+    fn emit_automatic_debug(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> Result<StructValue<'ctx>, String> {
+        let resolved = self.resolve_type(ty);
+        let fields = match transparent_codegen_type(&resolved) {
+            Type::Named(name) => self.declared_fields_with_index(&resolved).ok_or_else(|| {
+                format!("internal: automatic debug cannot find interface `{name}`")
+            })?,
+            Type::Object(fields) => fields
+                .iter()
+                .enumerate()
+                .map(|(index, field)| (index as u32, field.clone()))
+                .collect(),
+            _ => {
+                return Err(format!(
+                    "internal: automatic debug needs an object value, found `{ty}`"
+                ));
+            }
+        };
+        let object = value.into_struct_value();
+        let mut pieces = vec![self.const_string("{ ")];
+        let mut temporary_values = Vec::new();
+        for (position, (index, field)) in fields.iter().enumerate() {
+            if position > 0 {
+                pieces.push(self.const_string(", "));
+            }
+            pieces.push(self.const_string(&format!("{}: ", field.name)));
+            let field_value = self
+                .builder
+                .build_extract_value(object, *index, "automatic.debug.field")
+                .map_err(|error| error.to_string())?;
+            let field_ty = self.resolve_type(&field_storage_type(field));
+            let (rendered, is_temporary) =
+                self.emit_automatic_debug_value(field_value, &field_ty)?;
+            pieces.push(rendered);
+            if is_temporary {
+                temporary_values.push(rendered);
+            }
+        }
+        pieces.push(self.const_string(" }"));
+        let result = self.emit_string_join(&pieces, "automatic.debug")?;
+        for temporary in temporary_values {
+            self.emit_string_release(temporary)?;
+        }
+        Ok(result)
+    }
+
+    fn emit_automatic_debug_value(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> Result<(StructValue<'ctx>, bool), String> {
+        if matches!(transparent_codegen_type(ty), Type::Str) {
+            return self.emit_automatic_debug_string(value.into_struct_value());
+        }
+        if matches!(transparent_codegen_type(ty), Type::Decimal) {
+            let value = value.into_struct_value();
+            let coefficient = self
+                .builder
+                .build_extract_value(value, 0, "automatic.debug.decimal.coefficient")
+                .map_err(|error| error.to_string())?;
+            let exponent = self
+                .builder
+                .build_extract_value(value, 1, "automatic.debug.decimal.exponent")
+                .map_err(|error| error.to_string())?;
+            let format = self.declare_libc_fn(
+                "tyrus_decimal_to_string",
+                &[
+                    self.context.i128_type().into(),
+                    self.context.i32_type().into(),
+                ],
+                Some(self.string_abi_type()),
+            );
+            let rendered = self
+                .builder
+                .build_call(
+                    format,
+                    &[coefficient.into(), exponent.into()],
+                    "automatic.debug.decimal",
+                )
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or("internal: decimal formatter did not return a string")?
+                .into_struct_value();
+            return Ok((rendered, true));
+        }
+        if let Type::Optional(inner) = transparent_codegen_type(ty) {
+            return self.emit_automatic_optional_debug(value, inner);
+        }
+        if let Type::Array(element) = transparent_codegen_type(ty) {
+            return self
+                .emit_automatic_array_debug(value, element)
+                .map(|text| (text, true));
+        }
+        if let Type::Union(variants) = transparent_codegen_type(ty) {
+            return self
+                .emit_automatic_union_debug(value, variants)
+                .map(|text| (text, true));
+        }
+        if let Type::Tuple(elements) = transparent_codegen_type(ty) {
+            return self
+                .emit_automatic_tuple_debug(value, elements)
+                .map(|text| (text, true));
+        }
+        if matches!(
+            transparent_codegen_type(ty),
+            Type::Named(_) | Type::Object(_)
+        ) {
+            return self
+                .emit_automatic_debug(value, ty)
+                .map(|text| (text, true));
+        }
+        let rendered = self.emit_template_value_string(value, Some(ty))?;
+        Ok((rendered, !matches!(transparent_codegen_type(ty), Type::Str)))
+    }
+
+    fn emit_automatic_debug_string(
+        &mut self,
+        value: StructValue<'ctx>,
+    ) -> Result<(StructValue<'ctx>, bool), String> {
+        let escape = self.declare_libc_fn(
+            "tyrus_string_escape_debug",
+            &[self.string_abi_type()],
+            Some(self.string_abi_type()),
+        );
+        let escaped = self
+            .builder
+            .build_call(escape, &[value.into()], "automatic.debug.string.escape")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: automatic debug string escape returned no value")?
+            .into_struct_value();
+        let result = self.emit_string_join(
+            &[self.const_string("\""), escaped, self.const_string("\"")],
+            "automatic.debug.string",
+        )?;
+        self.emit_string_release(escaped)?;
+        Ok((result, true))
+    }
+
+    fn emit_automatic_optional_debug(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        inner: &Type,
+    ) -> Result<(StructValue<'ctx>, bool), String> {
+        let pointer = value.into_pointer_value();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: automatic optional debug outside a function")?;
+        let present = self
+            .context
+            .append_basic_block(function, "automatic.debug.optional.present");
+        let absent = self
+            .context
+            .append_basic_block(function, "automatic.debug.optional.absent");
+        let merge = self
+            .context
+            .append_basic_block(function, "automatic.debug.optional.merge");
+        let is_present = self
+            .builder
+            .build_is_not_null(pointer, "automatic.debug.optional.is_present")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(is_present, present, absent)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(present);
+        let present_value = self
+            .builder
+            .build_load(
+                self.llvm_type(inner),
+                pointer,
+                "automatic.debug.optional.value",
+            )
+            .map_err(|error| error.to_string())?;
+        let (rendered, temporary) = self.emit_automatic_debug_value(present_value, inner)?;
+        let present_text =
+            self.emit_string_clone(rendered, "automatic.debug.optional.present.clone")?;
+        if temporary {
+            self.emit_string_release(rendered)?;
+        }
+        let present_block = self.builder.get_insert_block().unwrap();
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(absent);
+        let absent_text = self.emit_string_clone(
+            self.const_string("None"),
+            "automatic.debug.optional.absent.clone",
+        )?;
+        let absent_block = self.builder.get_insert_block().unwrap();
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(merge);
+        let result = self
+            .builder
+            .build_phi(self.string_type(), "automatic.debug.optional.result")
+            .map_err(|error| error.to_string())?;
+        result.add_incoming(&[(&present_text, present_block), (&absent_text, absent_block)]);
+        Ok((result.as_basic_value().into_struct_value(), true))
+    }
+
+    fn emit_automatic_array_debug(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        element: &Type,
+    ) -> Result<StructValue<'ctx>, String> {
+        let array = value.into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(array, 0, "automatic.debug.array.data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let length = self
+            .builder
+            .build_extract_value(array, 1, "automatic.debug.array.length")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: automatic array debug outside a function")?;
+        let index = self
+            .builder
+            .build_alloca(self.context.i64_type(), "automatic.debug.array.index")
+            .map_err(|error| error.to_string())?;
+        let text = self
+            .builder
+            .build_alloca(self.string_type(), "automatic.debug.array.text")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(index, self.context.i64_type().const_zero())
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(text, self.const_string("["))
+            .map_err(|error| error.to_string())?;
+
+        let condition = self
+            .context
+            .append_basic_block(function, "automatic.debug.array.condition");
+        let body = self
+            .context
+            .append_basic_block(function, "automatic.debug.array.body");
+        let done = self
+            .context
+            .append_basic_block(function, "automatic.debug.array.done");
+        self.builder
+            .build_unconditional_branch(condition)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(condition);
+        let current_index = self
+            .builder
+            .build_load(
+                self.context.i64_type(),
+                index,
+                "automatic.debug.array.index.current",
+            )
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let has_element = self
+            .builder
+            .build_int_compare(
+                IntPredicate::ULT,
+                current_index,
+                length,
+                "automatic.debug.array.has_element",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(has_element, body, done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(body);
+        let current_text = self
+            .builder
+            .build_load(
+                self.string_type(),
+                text,
+                "automatic.debug.array.text.current",
+            )
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let element_slot = unsafe {
+            self.builder
+                .build_gep(
+                    self.llvm_type(element),
+                    data,
+                    &[current_index],
+                    "automatic.debug.array.element",
+                )
+                .map_err(|error| error.to_string())?
+        };
+        let element_value = self
+            .builder
+            .build_load(
+                self.llvm_type(element),
+                element_slot,
+                "automatic.debug.array.element.value",
+            )
+            .map_err(|error| error.to_string())?;
+        let (rendered, temporary) = self.emit_automatic_debug_value(element_value, element)?;
+        let is_first = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                current_index,
+                self.context.i64_type().const_zero(),
+                "automatic.debug.array.is_first",
+            )
+            .map_err(|error| error.to_string())?;
+        let separator = self
+            .builder
+            .build_select(
+                is_first,
+                self.const_string(""),
+                self.const_string(", "),
+                "automatic.debug.array.separator",
+            )
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let next_text = self.emit_string_join(
+            &[current_text, separator, rendered],
+            "automatic.debug.array.join",
+        )?;
+        self.emit_string_release(current_text)?;
+        if temporary {
+            self.emit_string_release(rendered)?;
+        }
+        self.builder
+            .build_store(text, next_text)
+            .map_err(|error| error.to_string())?;
+        let next_index = self
+            .builder
+            .build_int_add(
+                current_index,
+                self.context.i64_type().const_int(1, false),
+                "automatic.debug.array.index.next",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(index, next_index)
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_unconditional_branch(condition)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(done);
+        let current_text = self
+            .builder
+            .build_load(self.string_type(), text, "automatic.debug.array.text.done")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let result = self.emit_string_join(
+            &[current_text, self.const_string("]")],
+            "automatic.debug.array.end",
+        )?;
+        self.emit_string_release(current_text)?;
+        Ok(result)
+    }
+
+    fn emit_automatic_union_debug(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        variants: &[Type],
+    ) -> Result<StructValue<'ctx>, String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: automatic union debug outside a function")?;
+        let slot = self
+            .builder
+            .build_alloca(self.union_llvm_type(variants), "automatic.debug.union")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(slot, value)
+            .map_err(|error| error.to_string())?;
+        let tag = self.load_union_tag(variants, slot)?;
+        let merge = self
+            .context
+            .append_basic_block(function, "automatic.debug.union.merge");
+        let mut arms = Vec::with_capacity(variants.len() + 1);
+        let mut next_test = self
+            .context
+            .append_basic_block(function, "automatic.debug.union.test.0");
+        self.builder
+            .build_unconditional_branch(next_test)
+            .map_err(|error| error.to_string())?;
+
+        for (index, variant) in variants.iter().enumerate() {
+            let render = self
+                .context
+                .append_basic_block(function, &format!("automatic.debug.union.render.{index}"));
+            let miss = if index + 1 == variants.len() {
+                self.context
+                    .append_basic_block(function, "automatic.debug.union.unreachable")
+            } else {
+                self.context.append_basic_block(
+                    function,
+                    &format!("automatic.debug.union.test.{}", index + 1),
+                )
+            };
+            self.builder.position_at_end(next_test);
+            let matches = self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    self.context.i8_type().const_int(index as u64, false),
+                    &format!("automatic.debug.union.is.{index}"),
+                )
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_conditional_branch(matches, render, miss)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(render);
+            let payload = self.load_union_payload(
+                variants,
+                slot,
+                variant,
+                &format!("automatic.debug.union.value.{index}"),
+            )?;
+            let (rendered, temporary) = self.emit_automatic_debug_value(payload, variant)?;
+            let text = self.emit_string_clone(rendered, "automatic.debug.union.clone")?;
+            if temporary {
+                self.emit_string_release(rendered)?;
+            }
+            let incoming = self.builder.get_insert_block().unwrap();
+            self.builder
+                .build_unconditional_branch(merge)
+                .map_err(|error| error.to_string())?;
+            arms.push((text, incoming));
+            next_test = miss;
+        }
+
+        self.builder.position_at_end(next_test);
+        let fallback = self.const_string("None");
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+        arms.push((fallback.into(), next_test));
+
+        self.builder.position_at_end(merge);
+        let result = self
+            .builder
+            .build_phi(self.string_type(), "automatic.debug.union.result")
+            .map_err(|error| error.to_string())?;
+        for (text, block) in &arms {
+            result.add_incoming(&[(text as &dyn inkwell::values::BasicValue, *block)]);
+        }
+        Ok(result.as_basic_value().into_struct_value())
+    }
+
+    fn emit_automatic_tuple_debug(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        elements: &[Type],
+    ) -> Result<StructValue<'ctx>, String> {
+        let tuple = value.into_struct_value();
+        let mut pieces = vec![self.const_string("[")];
+        let mut temporary_values = Vec::new();
+        for (index, element) in elements.iter().enumerate() {
+            if index > 0 {
+                pieces.push(self.const_string(", "));
+            }
+            let element_value = self
+                .builder
+                .build_extract_value(tuple, index as u32, "automatic.debug.tuple.element")
+                .map_err(|error| error.to_string())?;
+            let (rendered, temporary) = self.emit_automatic_debug_value(element_value, element)?;
+            pieces.push(rendered);
+            if temporary {
+                temporary_values.push(rendered);
+            }
+        }
+        pieces.push(self.const_string("]"));
+        let result = self.emit_string_join(&pieces, "automatic.debug.tuple")?;
+        for temporary in temporary_values {
+            self.emit_string_release(temporary)?;
+        }
+        Ok(result)
     }
 
     /// The result type of an extension method call. Dispatch lowers the call to

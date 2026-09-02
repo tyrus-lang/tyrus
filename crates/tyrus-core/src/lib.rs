@@ -26,6 +26,7 @@ pub mod analysis;
 pub mod ast;
 pub mod async_shapes;
 pub mod async_types;
+pub mod automatic_data_methods;
 pub mod borrow_checker;
 pub mod bounds_check;
 pub mod builtin_interfaces;

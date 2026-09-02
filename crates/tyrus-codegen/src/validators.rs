@@ -1960,7 +1960,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap())
     }
 
-    fn emit_structural_equality(
+    pub(super) fn emit_structural_equality(
         &self,
         left: BasicValueEnum<'ctx>,
         right: BasicValueEnum<'ctx>,
@@ -2001,6 +2001,8 @@ impl<'ctx> Codegen<'ctx> {
                 right.into_struct_value(),
                 "validator.unique_eq_string",
             ),
+            Type::Decimal => self.emit_decimal_structural_equality(left, right),
+            Type::Optional(inner) => self.emit_optional_structural_equality(left, right, inner)?,
             Type::Tuple(elements) => {
                 self.emit_structural_field_equality(left, right, elements, "tuple")?
             }
@@ -2023,6 +2025,143 @@ impl<'ctx> Codegen<'ctx> {
             }
         };
         Ok(equal)
+    }
+
+    fn emit_decimal_structural_equality(
+        &self,
+        left: BasicValueEnum<'ctx>,
+        right: BasicValueEnum<'ctx>,
+    ) -> IntValue<'ctx> {
+        let decimal = self.llvm_type(&Type::Decimal);
+        let left_slot = self
+            .builder
+            .build_alloca(decimal, "validator.unique_decimal_left")
+            .expect("decimal equality allocation is always emittable");
+        let right_slot = self
+            .builder
+            .build_alloca(decimal, "validator.unique_decimal_right")
+            .expect("decimal equality allocation is always emittable");
+        self.builder.build_store(left_slot, left).unwrap();
+        self.builder.build_store(right_slot, right).unwrap();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let compare = self.declare_libc_fn(
+            "tyrus_decimal_compare",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let comparison = self
+            .builder
+            .build_call(
+                compare,
+                &[left_slot.into(), right_slot.into()],
+                "validator.unique_decimal_compare",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        self.builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                comparison,
+                self.context.i32_type().const_zero(),
+                "validator.unique_eq_decimal",
+            )
+            .unwrap()
+    }
+
+    fn emit_optional_structural_equality(
+        &self,
+        left: BasicValueEnum<'ctx>,
+        right: BasicValueEnum<'ctx>,
+        inner: &Type,
+    ) -> Result<IntValue<'ctx>, String> {
+        let left = left.into_pointer_value();
+        let right = right.into_pointer_value();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: optional equality outside a function")?;
+        let both_absent = self
+            .context
+            .append_basic_block(function, "optional.eq.both_absent");
+        let one_absent = self
+            .context
+            .append_basic_block(function, "optional.eq.one_absent");
+        let both_present = self
+            .context
+            .append_basic_block(function, "optional.eq.both_present");
+        let merge = self
+            .context
+            .append_basic_block(function, "optional.eq.merge");
+        let left_absent = self
+            .builder
+            .build_is_null(left, "optional.eq.left_absent")
+            .map_err(|error| error.to_string())?;
+        let right_absent = self
+            .builder
+            .build_is_null(right, "optional.eq.right_absent")
+            .map_err(|error| error.to_string())?;
+        let both_are_absent = self
+            .builder
+            .build_and(left_absent, right_absent, "optional.eq.both_are_absent")
+            .map_err(|error| error.to_string())?;
+        let either_absent = self
+            .builder
+            .build_or(left_absent, right_absent, "optional.eq.either_absent")
+            .map_err(|error| error.to_string())?;
+        let after_both_absent = self
+            .context
+            .append_basic_block(function, "optional.eq.after_both_absent");
+        self.builder
+            .build_conditional_branch(both_are_absent, both_absent, after_both_absent)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(after_both_absent);
+        self.builder
+            .build_conditional_branch(either_absent, one_absent, both_present)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(both_absent);
+        let absent_block = self.builder.get_insert_block().unwrap();
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(one_absent);
+        let one_absent_block = self.builder.get_insert_block().unwrap();
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(both_present);
+        let left_value = self
+            .builder
+            .build_load(self.llvm_type(inner), left, "optional.eq.left_value")
+            .map_err(|error| error.to_string())?;
+        let right_value = self
+            .builder
+            .build_load(self.llvm_type(inner), right, "optional.eq.right_value")
+            .map_err(|error| error.to_string())?;
+        let present_equal = self.emit_structural_equality(left_value, right_value, inner)?;
+        let present_block = self.builder.get_insert_block().unwrap();
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(merge);
+        let result = self
+            .builder
+            .build_phi(self.context.bool_type(), "optional.eq.result")
+            .map_err(|error| error.to_string())?;
+        result.add_incoming(&[
+            (&self.context.bool_type().const_int(1, false), absent_block),
+            (&self.context.bool_type().const_zero(), one_absent_block),
+            (&present_equal, present_block),
+        ]);
+        Ok(result.as_basic_value().into_int_value())
     }
 
     fn emit_structural_field_equality(
