@@ -329,7 +329,7 @@ function main(): void {{
     assert_eq!(
         body.as_deref(),
         Some(
-            r#"{"amount":2.5,"count":77,"flag":true,"id":900000000001,"label":"edge","ok":false,"small":251}"#
+            r#"{"amount": 2.5,"count": 77,"flag": true,"id": 900000000001,"label": "edge","ok": false,"small": 251}"#
         ),
         "unexpected response body\nstderr:\n{}",
         String::from_utf8_lossy(&server_output.stderr)

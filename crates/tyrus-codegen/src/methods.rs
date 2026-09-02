@@ -694,10 +694,12 @@ impl<'ctx> Codegen<'ctx> {
                         .build_alloca(self.llvm_type(&receiver), "automatic.copy.result")
                         .map_err(|error| error.to_string())?;
                     self.emit_async_clone_value_into(slot, value, &receiver)?;
-                    return self
+                    let copied = self
                         .builder
                         .build_load(self.llvm_type(&receiver), slot, "automatic.copy.value")
-                        .map_err(|error| error.to_string());
+                        .map_err(|error| error.to_string())?;
+                    self.record_owned_native_result(copied, receiver);
+                    return Ok(copied);
                 }
                 tyrus_core::automatic_data_methods::AutomaticDataMethod::Eq => {
                     let left = self.emit_expr_as(object, &receiver)?;
