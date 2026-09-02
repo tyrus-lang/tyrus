@@ -15,17 +15,43 @@ Tyrus uses TypeScript-style object syntax, but named interfaces and object alias
 
 ## Automatic Data Methods
 
-Every named data interface receives automatic data methods without annotations or declarations: `copy(): Type`, `equals(other: Type): boolean`, `toString(): string`, `toJson(options?: { pretty: boolean }): string`, and `Type.fromJson(text: string): Result<Type, JsonError>`. The first four are regular instance calls, and `fromJson` is a static call on the concrete interface name. A behavior interface can define an instance method with the same name and takes precedence over the automatic method.
+Every named data interface receives automatic data methods without annotations or declarations. The first four are regular instance calls, and `fromJson` is a static call on the concrete interface name. A behavior interface can define an instance method with the same name and takes precedence over the automatic method.
 
-`copy()` creates an independent structural copy. `equals()` compares fields structurally, including absent and present optional fields; arrays are not eligible because their equality is by address. Its argument must have the same nominal interface type, so an interface with matching fields is rejected instead of comparing as `false`. `toString()` produces a readable representation, retains declared field order, quotes and escapes strings, renders absent optional fields as `None`, and recursively renders nested objects, tuples, arrays, unions, and decimal values. `toJson()` emits canonical JSON in declared field order with a space after each colon; pass `{ pretty: true }` for multi-line JSON with four-space indentation. `fromJson()` validates syntax, fields, types and numeric ranges, returning `JsonError` with stable `code`, readable `message`, and field `path` instead of throwing.
+### `copy()`
 
-<!-- @include: ../.fragments/language/objects/automatic-data-methods.md -->
+Creates an independent structural copy.
+
+<!-- @include: ../.fragments/language/objects/automatic-data-copy.md -->
+
+### `equals(other: Type)`
+
+Compares eligible fields structurally, including absent and present optional fields. Arrays are not eligible because their equality is by address. The argument must have the same nominal interface type.
+
+<!-- @include: ../.fragments/language/objects/automatic-data-equals.md -->
 
 An interface with matching fields still cannot be passed to `equals()` when it has a different name:
 
 ::: danger error
 <!-- @include: ../.fragments/language/objects/automatic-data-methods-equals-error.md -->
 :::
+
+### `toString()`
+
+Produces a readable representation in declared field order, quotes and escapes strings, renders absent optional fields as `None`, and recursively renders nested values.
+
+<!-- @include: ../.fragments/language/objects/automatic-data-to-string.md -->
+
+### `toJson(options?: { pretty: boolean })`
+
+Encodes canonical JSON in declared field order with a space after each colon. Pass `{ pretty: true }` for multi-line JSON with four-space indentation.
+
+<!-- @include: ../.fragments/language/objects/automatic-data-to-json.md -->
+
+### `Type.fromJson(text: string)`
+
+Validates syntax, fields, types and numeric ranges, returning `JsonError` with stable `code`, readable `message`, and field `path` instead of throwing.
+
+<!-- @include: ../.fragments/language/objects/automatic-data-from-json.md -->
 
 ## Behavior Interfaces with `at`
 

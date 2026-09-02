@@ -15,17 +15,43 @@ Tyrus usa sintaxe de objeto no estilo TypeScript, mas interfaces nomeadas e alia
 
 ## Métodos automáticos de dados
 
-Toda interface de dados nomeada recebe métodos automáticos de dados sem anotações nem declarações: `copy(): Type`, `equals(other: Type): boolean`, `toString(): string`, `toJson(options?: { pretty: boolean }): string` e `Type.fromJson(text: string): Result<Type, JsonError>`. Os quatro primeiros são chamadas de instância comuns, e `fromJson` é uma chamada estática no nome concreto da interface. Uma interface de comportamento pode definir um método de instância com o mesmo nome e tem precedência sobre o método automático.
+Toda interface de dados nomeada recebe métodos automáticos de dados sem anotações nem declarações. Os quatro primeiros são chamadas de instância comuns, e `fromJson` é uma chamada estática no nome concreto da interface. Uma interface de comportamento pode definir um método de instância com o mesmo nome e tem precedência sobre o método automático.
 
-`copy()` cria uma cópia estrutural independente. `equals()` compara os campos estruturalmente, inclusive campos opcionais ausentes e presentes; arrays não são elegíveis porque sua igualdade é por endereço. Seu argumento precisa ter a mesma interface nominal, então uma interface com campos correspondentes é rejeitada em vez de ser comparada como `false`. `toString()` produz uma representação legível, mantém a ordem declarada dos campos, coloca aspas e escapes nas strings, mostra campos opcionais ausentes como `None` e renderiza recursivamente objetos aninhados, tuplas, arrays, unions e valores `decimal`. `toJson()` emite JSON canônico na ordem declarada, com espaço após cada dois-pontos; passe `{ pretty: true }` para JSON em múltiplas linhas com indentação de quatro espaços. `fromJson()` valida sintaxe, campos, tipos e faixas numéricas, retornando `JsonError` com `code` estável, `message` legível e `path` do campo em vez de lançar.
+### `copy()`
 
-<!-- @include: ../../.fragments/language/objects/automatic-data-methods.md -->
+Cria uma cópia estrutural independente.
+
+<!-- @include: ../../.fragments/language/objects/automatic-data-copy.md -->
+
+### `equals(other: Type)`
+
+Compara campos elegíveis estruturalmente, inclusive campos opcionais ausentes e presentes. Arrays não são elegíveis porque sua igualdade é por endereço. O argumento precisa ter a mesma interface nominal.
+
+<!-- @include: ../../.fragments/language/objects/automatic-data-equals.md -->
 
 Uma interface com campos correspondentes ainda não pode ser passada para `equals()` quando tiver outro nome:
 
 ::: danger error
 <!-- @include: ../../.fragments/language/objects/automatic-data-methods-equals-error.md -->
 :::
+
+### `toString()`
+
+Produz uma representação legível na ordem declarada dos campos, coloca aspas e escapes nas strings, mostra campos opcionais ausentes como `None` e renderiza valores aninhados recursivamente.
+
+<!-- @include: ../../.fragments/language/objects/automatic-data-to-string.md -->
+
+### `toJson(options?: { pretty: boolean })`
+
+Emite JSON canônico na ordem declarada, com espaço após cada dois-pontos. Passe `{ pretty: true }` para JSON em múltiplas linhas com indentação de quatro espaços.
+
+<!-- @include: ../../.fragments/language/objects/automatic-data-to-json.md -->
+
+### `Type.fromJson(text: string)`
+
+Valida sintaxe, campos, tipos e faixas numéricas, retornando `JsonError` com `code` estável, `message` legível e `path` do campo em vez de lançar.
+
+<!-- @include: ../../.fragments/language/objects/automatic-data-from-json.md -->
 
 ## Interfaces de comportamento com `at`
 
