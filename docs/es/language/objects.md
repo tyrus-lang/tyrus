@@ -51,7 +51,16 @@ Emite JSON canónico en el orden declarado, con un espacio después de cada dos 
 
 Valida sintaxis, campos, tipos y rangos numéricos, y devuelve `JsonError` con `code` estable, `message` legible y `path` de campo en lugar de lanzar.
 
+<!-- @include: ../../.fragments/language/objects/json-error.md -->
+
 <!-- @include: ../../.fragments/language/objects/automatic-data-from-json.md -->
+
+Usa `onfail` para imprimir un `JsonError` y terminar la función `void` actual cuando falle la decodificación:
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/automatic-data-from-json-onfail.md -->
+:::
+
 
 ## Interfaces de comportamiento con `at`
 

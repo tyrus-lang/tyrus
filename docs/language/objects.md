@@ -51,7 +51,16 @@ Encodes canonical JSON in declared field order with a space after each colon. Pa
 
 Validates syntax, fields, types and numeric ranges, returning `JsonError` with stable `code`, readable `message`, and field `path` instead of throwing.
 
+<!-- @include: ../.fragments/language/objects/json-error.md -->
+
 <!-- @include: ../.fragments/language/objects/automatic-data-from-json.md -->
+
+Use `onfail` to print a `JsonError` and stop the current `void` function when decoding fails:
+
+::: danger error
+<!-- @include: ../.fragments/language/objects/automatic-data-from-json-onfail.md -->
+:::
+
 
 ## Behavior Interfaces with `at`
 
