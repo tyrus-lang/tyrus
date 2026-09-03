@@ -281,6 +281,9 @@ export interface TagRequest {{
 export interface TagResponse {{
     count: usize;
     weight: decimal;
+    tags: string[];
+    weights: decimal[];
+    notice?: string[];
 }}
 
 type EmptyRequest = {{ }};
@@ -301,6 +304,8 @@ export const tagHandler = (request: {{ body: TagRequest }}, reply: HttpReply<Tag
     reply.status(HttpStatus.Ok).send({{
         count: request.body.tags.length,
         weight: request.body.weights[1],
+        tags: request.body.tags,
+        weights: request.body.weights,
     }});
 }};
 
@@ -363,7 +368,9 @@ function main(): void {{
     );
     assert_eq!(
         tag_body.as_deref(),
-        Some(r#"{"count": 3,"weight": 25e-1}"#),
+        Some(
+            r#"{"count": 3,"tags": ["first","second","third"],"weight": 25e-1,"weights": [125e-2,25e-1]}"#
+        ),
         "unexpected array response body\nstderr:\n{}",
         String::from_utf8_lossy(&server_output.stderr)
     );

@@ -12493,7 +12493,7 @@ impl TypeChecker {
         };
         fields
             .iter()
-            .all(|field| is_supported_http_scalar_type(&field.ty))
+            .all(|field| is_supported_http_response_field_type(&field.ty))
     }
 
     fn require_assignable_on_declaration(
@@ -17662,6 +17662,13 @@ fn native_optional_trailing_param_count(callee: &str) -> usize {
 }
 
 fn is_supported_http_request_field_type(ty: &Type) -> bool {
+    match transparent_type(ty) {
+        Type::Array(element) => is_supported_http_scalar_type(element),
+        _ => is_supported_http_scalar_type(ty),
+    }
+}
+
+fn is_supported_http_response_field_type(ty: &Type) -> bool {
     match transparent_type(ty) {
         Type::Array(element) => is_supported_http_scalar_type(element),
         _ => is_supported_http_scalar_type(ty),

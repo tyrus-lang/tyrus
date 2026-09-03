@@ -8020,13 +8020,14 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
             nickname?: string;
             adult: boolean;
             amount: decimal;
+            tags: string[];
         }
         type CreateUserRouteRequest = {
             body: CreateUserRequest;
         };
         enum HttpStatus { Created = 201 }
         const createUser = (request: CreateUserRouteRequest, reply: HttpReply<UserResponse>): void => {
-            reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true, amount: request.body.amount });
+            reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true, amount: request.body.amount, tags: request.body.tags });
         };
         const app: HttpRouter = __tyrus_http_createRouter();
         app.post("/users", {
@@ -8057,6 +8058,9 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
     assert!(ir.contains("@tyrus_json_document_get_array"));
     assert!(ir.contains("@tyrus_json_array_get_string"));
     assert!(ir.contains("@tyrus_json_array_free"));
+    assert!(ir.contains("@tyrus_json_array_builder_new"));
+    assert!(ir.contains("@tyrus_json_builder_add_raw"));
+    assert!(ir.contains("http.json.add.array"));
     assert!(ir.contains("@tyrus_json_document_has_only_fields"));
     assert!(ir.contains("@tyrus_json_document_free"));
     assert!(ir.contains("http.json.known_fields.valid"));

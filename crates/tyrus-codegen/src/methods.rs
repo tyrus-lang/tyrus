@@ -1786,7 +1786,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn emit_automatic_json_array_encode(
+    pub(super) fn emit_automatic_json_array_encode(
         &mut self,
         array: StructValue<'ctx>,
         element: &Type,
@@ -1944,7 +1944,7 @@ impl<'ctx> Codegen<'ctx> {
                     .into(),
                 self.context.i64_type().into(),
             ),
-            Type::I64 => (
+            Type::I64 | Type::Isize => (
                 "tyrus_json_array_builder_add_i64",
                 value.into_int_value().into(),
                 self.context.i64_type().into(),
@@ -1961,7 +1961,7 @@ impl<'ctx> Codegen<'ctx> {
                     .into(),
                 self.context.i64_type().into(),
             ),
-            Type::U64 => (
+            Type::U64 | Type::Usize => (
                 "tyrus_json_array_builder_add_u64",
                 value.into_int_value().into(),
                 self.context.i64_type().into(),

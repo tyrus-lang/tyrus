@@ -1805,7 +1805,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn emit_http_optional_json_builder_add(
-        &self,
+        &mut self,
         builder: PointerValue<'ctx>,
         field: &str,
         value: BasicValueEnum<'ctx>,
@@ -1853,7 +1853,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn emit_http_json_builder_add(
-        &self,
+        &mut self,
         builder: PointerValue<'ctx>,
         field: &str,
         value: BasicValueEnum<'ctx>,
@@ -1863,6 +1863,27 @@ impl<'ctx> Codegen<'ctx> {
         let key = self
             .const_string_abi(field, "http.json.key")
             .into_struct_value();
+        if let Type::Array(element) = transparent_codegen_type(ty) {
+            let text = self.emit_automatic_json_array_encode(value.into_struct_value(), element)?;
+            let add = self.declare_libc_fn(
+                "tyrus_json_builder_add_raw",
+                &[
+                    pointer.into(),
+                    self.string_abi_type(),
+                    self.string_abi_type(),
+                ],
+                Some(self.context.i32_type().into()),
+            );
+            self.builder
+                .build_call(
+                    add,
+                    &[builder.into(), key.into(), text.into()],
+                    "http.json.add.array",
+                )
+                .map_err(|error| error.to_string())?;
+            self.emit_string_release(text)?;
+            return Ok(());
+        }
         let (runtime, value): (&str, BasicMetadataValueEnum<'ctx>) =
             match transparent_codegen_type(ty) {
                 Type::Str => (
