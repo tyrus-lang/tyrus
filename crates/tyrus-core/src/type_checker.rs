@@ -19265,7 +19265,6 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "Range"
             | "Error"
             | "AggregateError"
-            | "HttpReply"
             | "__HttpReplyStatus"
             | "DigestStream"
     )

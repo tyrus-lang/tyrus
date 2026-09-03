@@ -812,7 +812,7 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: "HttpReply".to_string(),
                 ty: Type::Named("HttpReply".to_string()),
-                interface_fields: None,
+                interface_fields: Some(Vec::new()),
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,

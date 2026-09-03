@@ -12,7 +12,7 @@ Controllers podem retornar `void` ou `Promise<void>`. Controllers assíncronos i
 ## Uso
 
 ```tyrus
-import { HttpStatus } from "tyrus:http";
+import { HttpReply, HttpStatus } from "tyrus:http";
 
 interface UserResponse {
     id: i64;
@@ -29,7 +29,7 @@ export function showUser(reply: HttpReply<UserResponse>): void {
 Os schemas de resposta de erro pertencem à aplicação. Um service deve retornar dados de domínio ou lançar um erro de domínio; um controller ou futura fronteira de erros o mapeia para um status HTTP e este corpo de resposta declarado.
 
 ```tyrus
-import { HttpStatus } from "tyrus:http";
+import { HttpReply, HttpStatus } from "tyrus:http";
 
 interface ApiError {
     message: string;

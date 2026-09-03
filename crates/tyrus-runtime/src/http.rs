@@ -262,6 +262,7 @@ async fn invoke(
     pre_handlers: Vec<HttpPreHandler>,
     request: Request,
 ) -> Response<Body> {
+    let is_head = request.method() == Method::HEAD;
     let peer = request
         .extensions()
         .get::<axum::extract::ConnectInfo<SocketAddr>>()
@@ -269,7 +270,7 @@ async fn invoke(
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     if let Some(rate_limiter) = rate_limiter {
         if let Err(retry_after) = rate_limiter.allow(peer) {
-            return rate_limited_response(retry_after);
+            return omit_body_for_head(rate_limited_response(retry_after), is_head);
         }
     }
     let method = request.method().to_string();
@@ -282,7 +283,7 @@ async fn invoke(
     let body = match to_bytes(request.into_body(), effective_body_limit(body_limit)).await {
         Ok(body) => body,
         Err(_) => {
-            return Response::builder()
+            let response = Response::builder()
                 .status(StatusCode::PAYLOAD_TOO_LARGE)
                 .header("content-type", "application/json; charset=utf-8")
                 .body(Body::from(http_error_json(
@@ -291,6 +292,7 @@ async fn invoke(
                     "Request body is too large",
                 )))
                 .unwrap();
+            return omit_body_for_head(response, is_head);
         }
     };
     let mut response = Box::new(HttpResponse {
@@ -334,7 +336,7 @@ async fn invoke(
             };
             let produced = unsafe { pre_handler(&request, &mut pre_response) };
             if produced != 0 {
-                return finalize_response(pre_response);
+                return finalize_response(pre_response, is_head);
             }
         }
         (unsafe { handler(&request, response.as_mut()) }) as usize
@@ -349,9 +351,12 @@ async fn invoke(
             Ok(state) => state,
             Err(error) => {
                 unsafe { tyrus_promise_free(promise) };
-                return internal_server_error_response(&format!(
-                    "async handler wait task failed: {error}"
-                ));
+                return omit_body_for_head(
+                    internal_server_error_response(&format!(
+                        "async handler wait task failed: {error}"
+                    )),
+                    is_head,
+                );
             }
         };
         if state != TYRUS_PROMISE_FULFILLED {
@@ -364,16 +369,16 @@ async fn invoke(
                 }
             };
             unsafe { tyrus_promise_free(promise) };
-            return internal_server_error_response(&reason);
+            return omit_body_for_head(internal_server_error_response(&reason), is_head);
         }
         unsafe { tyrus_promise_free(promise) };
     }
-    finalize_response(*response)
+    finalize_response(*response, is_head)
 }
 
 /// Serializes a handler/preHandler-filled [`HttpResponse`] into the outgoing HTTP
 /// response, validating the status and appending any `set-cookie` metadata.
-fn finalize_response(response: HttpResponse) -> Response<Body> {
+fn finalize_response(response: HttpResponse, is_head: bool) -> Response<Body> {
     // Both fields are read into owned values *before* either is released:
     // `text` hands back a borrow into the value's own buffer, which must not
     // outlive it.
@@ -395,14 +400,22 @@ fn finalize_response(response: HttpResponse) -> Response<Body> {
     unsafe { response.cookies.release() };
 
     let Ok(body) = body else {
-        return internal_server_error_response("handler returned an invalid body");
+        return omit_body_for_head(
+            internal_server_error_response("handler returned an invalid body"),
+            is_head,
+        );
     };
     let status = match u16::try_from(response.status)
         .ok()
         .and_then(|status| StatusCode::from_u16(status).ok())
     {
         Some(status) => status,
-        None => return internal_server_error_response("handler returned an invalid status"),
+        None => {
+            return omit_body_for_head(
+                internal_server_error_response("handler returned an invalid status"),
+                is_head,
+            );
+        }
     };
     let bodyless = http_status_forbids_body(status);
     let mut builder = Response::builder().status(status);
@@ -410,7 +423,7 @@ fn finalize_response(response: HttpResponse) -> Response<Body> {
         builder = builder.header("content-type", "application/json; charset=utf-8");
     }
     let mut response = builder
-        .body(if bodyless {
+        .body(if bodyless || is_head {
             Body::empty()
         } else {
             Body::from(body)
@@ -420,6 +433,16 @@ fn finalize_response(response: HttpResponse) -> Response<Body> {
         response.headers_mut().append("set-cookie", cookie);
     }
     response
+}
+
+/// HEAD preserves the equivalent response status and headers, but never sends
+/// a message body. Apply this to early errors as well as normal responses.
+fn omit_body_for_head(response: Response<Body>, is_head: bool) -> Response<Body> {
+    if !is_head {
+        return response;
+    }
+    let (parts, _) = response.into_parts();
+    Response::from_parts(parts, Body::empty())
 }
 
 /// RFC-defined status classes whose responses never carry a message body.

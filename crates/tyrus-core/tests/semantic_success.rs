@@ -418,6 +418,7 @@ fn accepts_http_router_configuration() {
     assert_well_typed(
         r#"
             interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; }
+            interface HttpReply<T> {}
             interface HttpRouter {}
             interface HealthRequest {}
             interface HealthResponse {
@@ -465,6 +466,7 @@ fn accepts_http_route_pre_handlers() {
         r#"
             interface HttpRequest { method: string; path: string; body: string; params: string; query: string; headers: string; cookies: string; }
             interface HttpResponse { status: i32; body: string; cookies: string; }
+            interface HttpReply<T> {}
             interface HttpRouter {}
             interface HealthResponse { status: string; }
             enum HttpStatus { Ok = 200 }
@@ -489,6 +491,8 @@ fn accepts_http_route_pre_handlers() {
 fn accepts_named_and_inferred_inline_async_http_reply_handlers() {
     assert_well_typed(
         r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
             interface HealthResponse {
                 status: string;
             }
@@ -517,6 +521,8 @@ fn accepts_named_and_inferred_inline_async_http_reply_handlers() {
 fn accepts_http_router_schema_handlers() {
     assert_well_typed(
         r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
             interface CreateUserRequest {
                 @notEmpty()
                 name: string;
@@ -550,6 +556,8 @@ fn accepts_http_router_schema_handlers() {
 fn accepts_http_router_inferred_route_request_handlers() {
     assert_well_typed(
         r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
             interface CreateUserBody {
                 name: string;
             }
@@ -588,6 +596,8 @@ fn accepts_http_router_inferred_route_request_handlers() {
 fn accepts_http_reply_status_send_handlers() {
     assert_well_typed(
         r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
             enum HttpStatus { Ok = 200, Created = 201, NoContent = 204 }
             interface CreateUserBody {
                 name: string;
@@ -625,6 +635,8 @@ fn accepts_http_reply_status_send_handlers() {
 fn accepts_http_reply_cookie_metadata_before_status_send() {
     assert_well_typed(
         r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
             enum HttpStatus { Ok = 200 }
             interface UserResponse {
                 id: string;
@@ -648,6 +660,8 @@ fn accepts_http_reply_cookie_metadata_before_status_send() {
 fn accepts_application_error_reply_paths() {
     assert_well_typed(
         r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
             enum HttpStatus { Ok = 200, NotFound = 404, Conflict = 409 }
             interface UserResponse {
                 id: string;
@@ -680,6 +694,8 @@ fn accepts_application_error_reply_paths() {
 fn accepts_http_reply_branch_flow_handlers() {
     assert_well_typed(
         r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
             enum HttpStatus { Ok = 200, NotFound = 404 }
             interface UserResponse {
                 id: string;

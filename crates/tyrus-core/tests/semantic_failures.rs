@@ -362,11 +362,11 @@ fn rejects_semantically_invalid_programs() {
             "http-response-already-sent",
         ),
         (
-            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } async function handler(request: {}, reply: HttpReply<Response>): Promise<void> { await Promise.resolve(); } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: handler });",
+            "interface HttpReply<T> {} enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } async function handler(request: {}, reply: HttpReply<Response>): Promise<void> { await Promise.resolve(); } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: handler });",
             "http-missing-response",
         ),
         (
-            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } async function handler(request: {}, reply: HttpReply<Response>): Promise<void> { reply.status(HttpStatus.Ok).send({ ok: true }); await Promise.resolve(); reply.status(HttpStatus.Ok).send({ ok: false }); } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: handler });",
+            "interface HttpReply<T> {} enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } async function handler(request: {}, reply: HttpReply<Response>): Promise<void> { reply.status(HttpStatus.Ok).send({ ok: true }); await Promise.resolve(); reply.status(HttpStatus.Ok).send({ ok: false }); } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: handler });",
             "http-response-already-sent",
         ),
         (

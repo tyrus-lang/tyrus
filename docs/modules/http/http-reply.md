@@ -12,7 +12,7 @@ Controllers may return `void` or `Promise<void>`. Async inline controllers infer
 ## Usage
 
 ```tyrus
-import { HttpStatus } from "tyrus:http";
+import { HttpReply, HttpStatus } from "tyrus:http";
 
 interface UserResponse {
     id: i64;
@@ -29,7 +29,7 @@ export function showUser(reply: HttpReply<UserResponse>): void {
 Error response schemas belong to the application. A service should return domain data or throw a domain error; a controller or future error boundary maps it to an HTTP status and this declared response body.
 
 ```tyrus
-import { HttpStatus } from "tyrus:http";
+import { HttpReply, HttpStatus } from "tyrus:http";
 
 interface ApiError {
     message: string;

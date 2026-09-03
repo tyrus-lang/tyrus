@@ -540,6 +540,107 @@ async fn exposes_route_request_parts_as_json() {
 }
 
 #[tokio::test]
+async fn head_response_preserves_headers_without_a_body() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/health");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                route.borrow(),
+                Some(health_handler),
+                -1,
+                -1,
+                -1,
+                std::ptr::null(),
+                0
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method(Method::HEAD)
+                .uri("/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get("content-type").unwrap(),
+        "application/json; charset=utf-8"
+    );
+    assert!(to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap()
+        .is_empty());
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn head_rate_limit_error_preserves_headers_without_a_body() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/limited");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                route.borrow(),
+                Some(health_handler),
+                -1,
+                1,
+                60_000,
+                std::ptr::null(),
+                0
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/limited")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method(Method::HEAD)
+                .uri("/limited")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers().get("retry-after").unwrap(), "60");
+    assert_eq!(
+        response.headers().get("content-type").unwrap(),
+        "application/json; charset=utf-8"
+    );
+    assert!(to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap()
+        .is_empty());
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+#[tokio::test]
 async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
     let router = tyrus_http_router_new();
     let route = TyrusString::literal("/cookies");

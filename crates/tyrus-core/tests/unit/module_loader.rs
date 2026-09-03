@@ -653,6 +653,36 @@ fn requires_native_http_router_import_for_type_annotations() {
 }
 
 #[test]
+fn requires_native_http_reply_import_for_type_annotations() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-reply-import-required-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { createRouter, HttpRouter, HttpStatus } from "tyrus:http";
+            interface HealthResponse { status: string; }
+            const handler = (request: {}, reply: HttpReply<HealthResponse>): void => {
+                reply.status(HttpStatus.Ok).send({ status: "ok" });
+            };
+            const app: HttpRouter = createRouter();
+            app.get("/health", { response: { 200: HealthResponse }, handler });
+        "#,
+    )
+    .unwrap();
+
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(
+        error.contains("cannot find type `HttpReply` in this scope"),
+        "unexpected diagnostics: {error}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn resolves_native_http_contract_type_imports() {
     let root = std::env::temp_dir().join(format!(
         "tyrus-http-contract-imports-test-{}",
