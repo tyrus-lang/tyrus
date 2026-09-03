@@ -11113,6 +11113,9 @@ impl TypeChecker {
                     self.require_assignable(expected, &actual, method, "E0308");
                 }
             }
+            if method == "cors" {
+                self.check_http_credentialed_wildcard_cors(args.first());
+            }
             return ValueType::Known(Type::Void);
         }
         if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "FSWatcher") {
@@ -14568,6 +14571,42 @@ impl TypeChecker {
             }
         }
         merge_http_reply_flow_paths(paths)
+    }
+
+    /// A credentialed CORS response must name its allowed origins. Browsers do
+    /// not permit `Access-Control-Allow-Origin: *` with credentials, and
+    /// accepting it here would defer a deterministic configuration error to
+    /// server startup.
+    fn check_http_credentialed_wildcard_cors(&mut self, options: Option<&Expr>) {
+        let Some(Expr {
+            kind: ExprKind::ObjectLit(fields),
+            ..
+        }) = options
+        else {
+            return;
+        };
+        let credentials_enabled = fields.iter().any(|(name, value)| {
+            name == "credentials" && matches!(value.kind(), ExprKind::BoolLit(true))
+        });
+        if !credentials_enabled {
+            return;
+        }
+        let Some((_, origins)) = fields.iter().find(|(name, _)| name == "origin") else {
+            return;
+        };
+        let ExprKind::ArrayLit(origins) = origins.kind() else {
+            return;
+        };
+        for origin in origins {
+            if matches!(origin.kind(), ExprKind::StrLit(value) if value == "*") {
+                self.error_at_with_help(
+                    "E2742",
+                    "CORS origin `*` cannot be used when `credentials` is `true`".to_string(),
+                    origin.span,
+                    vec!["replace `*` with one or more explicit origins, or set `credentials` to `false`".to_string()],
+                );
+            }
+        }
     }
 
     fn check_http_reply_method(

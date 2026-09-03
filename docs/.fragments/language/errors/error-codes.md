@@ -74,3 +74,4 @@
 | `E2542` | Invalid interface implementation | Type checking |
 | `E2543` | Invalid type alias | Type checking |
 | `E2741` | Missing required object property | Type checking |
+| `E2742` | Unsafe CORS credential configuration | Validation |

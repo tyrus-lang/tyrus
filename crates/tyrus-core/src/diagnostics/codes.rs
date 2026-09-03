@@ -165,6 +165,7 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E2542", "Invalid interface implementation", Type),
     diagnostic!("E2543", "Invalid type alias", Type),
     diagnostic!("E2741", "Missing required object property", Type),
+    diagnostic!("E2742", "Unsafe CORS credential configuration", Validation),
 ];
 
 pub fn codes() -> &'static [DiagnosticCode] {

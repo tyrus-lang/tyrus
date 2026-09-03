@@ -9,7 +9,7 @@ description: Use raw tyrus:http request, response, and CORS contracts.
 
 `HttpRequest` exposes the request method, path, and raw string channels `body`, `params`, `query`, `headers`, and `cookies`. `HttpResponse` has `status`, `body`, and `cookies` string fields. It is intended for a pre-handler that must stop a request before the controller runs.
 
-`CorsOptions` is complete when present: `origin`, `methods`, `allowedHeaders`, `exposedHeaders`, `credentials`, and `maxAge` are all required.
+`CorsOptions` is complete when present: `origin`, `methods`, `allowedHeaders`, `exposedHeaders`, `credentials`, and `maxAge` are all required. When `credentials` is `true`, `origin` must contain explicit origins and cannot contain `"*"`.
 
 ```tyrus
 import { CorsOptions, createRouter, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";

@@ -44,6 +44,21 @@ fn accepts_well_typed_program() {
 }
 
 #[test]
+fn credentialed_wildcard_cors_anchors_the_wildcard_with_actionable_help() {
+    let source = "interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; }\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.cors({ origin: [\"*\"], methods: [\"GET\"], allowedHeaders: [], exposedHeaders: [], credentials: true, maxAge: 0 });";
+    let diagnostic = spanned_diagnostics(source)
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E2742")
+        .expect("expected credentialed wildcard CORS diagnostic");
+    let wildcard = source.rfind("\"*\"").expect("wildcard origin is present");
+    assert_eq!(diagnostic.span, Some(Span::new(wildcard, wildcard + 3)));
+    assert_eq!(
+        diagnostic.help,
+        vec!["replace `*` with one or more explicit origins, or set `credentials` to `false`"]
+    );
+}
+
+#[test]
 fn onfail_binds_result_error_only_inside_its_handler() {
     let source = r#"
         interface User { name: string; }

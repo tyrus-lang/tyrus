@@ -9,7 +9,7 @@ description: Use los contratos sin procesar de solicitud, respuesta y CORS de ty
 
 `HttpRequest` expone el método de solicitud, la ruta y los canales string sin procesar `body`, `params`, `query`, `headers` y `cookies`. `HttpResponse` tiene el campo numérico `status` y los campos string `body` y `cookies`. Está destinado a un pre-handler que debe detener una solicitud antes de que se ejecute el controller.
 
-`CorsOptions` está completo cuando está presente: `origin`, `methods`, `allowedHeaders`, `exposedHeaders`, `credentials` y `maxAge` son obligatorios.
+`CorsOptions` está completo cuando está presente: `origin`, `methods`, `allowedHeaders`, `exposedHeaders`, `credentials` y `maxAge` son obligatorios. Cuando `credentials` es `true`, `origin` debe contener orígenes explícitos y no puede contener `"*"`.
 
 ```tyrus
 import { CorsOptions, createRouter, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";

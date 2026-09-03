@@ -9,7 +9,7 @@ description: Use os contratos brutos de requisição, resposta e CORS de tyrus:h
 
 `HttpRequest` expõe o método, o caminho e os canais string brutos `body`, `params`, `query`, `headers` e `cookies`. `HttpResponse` possui o campo numérico `status` e os campos string `body` e `cookies`. Ele é destinado a um pré-handler que precisa interromper uma requisição antes de o controller executar.
 
-`CorsOptions` é completo quando presente: `origin`, `methods`, `allowedHeaders`, `exposedHeaders`, `credentials` e `maxAge` são todos obrigatórios.
+`CorsOptions` é completo quando presente: `origin`, `methods`, `allowedHeaders`, `exposedHeaders`, `credentials` e `maxAge` são todos obrigatórios. Quando `credentials` é `true`, `origin` deve conter origens explícitas e não pode conter `"*"`.
 
 ```tyrus
 import { CorsOptions, createRouter, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";

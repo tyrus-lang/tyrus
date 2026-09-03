@@ -369,6 +369,28 @@ fn undeclared_initializer_identifier_publishes_its_own_lsp_range() {
 }
 
 #[test]
+fn credentialed_wildcard_cors_publishes_the_wildcard_range_to_lsp() {
+    let source = "interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; }\ninterface HttpRouter {}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.cors({ origin: [\"*\"], methods: [\"GET\"], allowedHeaders: [], exposedHeaders: [], credentials: true, maxAge: 0 });\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E2742")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let wildcard = source.rfind("\"*\"").expect("wildcard origin is present");
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, wildcard..wildcard + "\"*\"".len())
+    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("explicit origins")));
+}
+
+#[test]
 fn array_match_subject_diagnostic_publishes_the_pattern_range_to_lsp() {
     let source = "const value: i32 = 1;\nmatch (value) {\n    [] => { return; }\n}\n";
     let analysis = analyze(source);

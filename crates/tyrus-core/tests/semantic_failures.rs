@@ -362,6 +362,10 @@ fn rejects_semantically_invalid_programs() {
             "E0599",
         ),
         (
+            "interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.cors({ origin: ['*'], methods: ['GET'], allowedHeaders: [], exposedHeaders: [], credentials: true, maxAge: 0 });",
+            "E2742",
+        ),
+        (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { const ok: boolean = true; } });",
             "http-missing-response",
         ),
