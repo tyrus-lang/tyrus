@@ -5,7 +5,7 @@ description: Crea un router HTTP mediante tyrus:http.
 
 # createRouter
 
-`createRouter` crea un router HTTP nativo. Las rutas se declaran con un objeto de ruta: `response` mapea cada status code a la interface que describe su payload, y `handler` recibe `(request, reply)`. Todo status que un handler envía debe estar declarado en `response`, así que `reply.status(...).send(...)` se valida contra el schema. Los schemas de respuesta pueden usar campos escalares opcionales; un campo ausente se omite del objeto JSON. Los schemas de solicitud siguen siendo estrictos en esta versión, por lo que sus campos deben ser obligatorios.
+`createRouter` crea un router HTTP nativo. Las rutas se declaran con un objeto de ruta: `response` mapea cada status code a la interface que describe su payload, y `handler` recibe `(request, reply)`. Todo status que un handler envía debe estar declarado en `response`, así que `reply.status(...).send(...)` se valida contra el schema. Los schemas de respuesta pueden usar campos escalares opcionales; un campo ausente se omite del objeto JSON. Los schemas de solicitud siguen siendo estrictos en esta versión, por lo que sus campos deben ser obligatorios y cada parte de la solicitud rechaza propiedades que no están declaradas por su schema.
 
 <SignatureBlock>createRouter(): HttpRouter</SignatureBlock>
 

@@ -328,6 +328,29 @@ pub unsafe extern "C" fn tyrus_json_document_unknown_field(
         .unwrap_or_else(TyrusString::null)
 }
 
+/// Checks a parsed JSON object against the comma-separated field names emitted
+/// by the compiler without allocating an unexpected field name.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_json_document_has_only_fields(
+    document: *const TyrusJsonDocument,
+    known_fields: TyrusString,
+) -> bool {
+    let Some(document) = document.as_ref() else {
+        return false;
+    };
+    let Ok(known_fields) = text(&known_fields) else {
+        return false;
+    };
+    let known = known_fields
+        .split(',')
+        .filter(|field| !field.is_empty())
+        .collect::<std::collections::HashSet<_>>();
+    document
+        .object
+        .keys()
+        .all(|field| known.contains(field.as_str()))
+}
+
 unsafe fn document_field_value<'a>(
     document: *const TyrusJsonDocument,
     key: TyrusString,
@@ -1163,6 +1186,39 @@ mod tests {
             assert_eq!(unexpected.as_str(), "extra");
             unexpected.release();
             tyrus_json_document_free(document);
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_fields_at_the_json_object_boundary() {
+        let mut status = -1;
+        unsafe {
+            let valid =
+                tyrus_json_document_parse(TyrusString::literal(r#"{"name":"Ada"}"#), &mut status);
+            assert_eq!(status, JSON_OK);
+            assert!(tyrus_json_document_has_only_fields(
+                valid,
+                TyrusString::literal("name")
+            ));
+            tyrus_json_document_free(valid);
+
+            let unexpected = tyrus_json_document_parse(
+                TyrusString::literal(r#"{"name":"Ada","admin":true}"#),
+                &mut status,
+            );
+            assert_eq!(status, JSON_OK);
+            assert!(!tyrus_json_document_has_only_fields(
+                unexpected,
+                TyrusString::literal("name")
+            ));
+            tyrus_json_document_free(unexpected);
+
+            let invalid = tyrus_json_document_parse(TyrusString::literal("[]"), &mut status);
+            assert!(invalid.is_null());
+            assert!(!tyrus_json_document_has_only_fields(
+                invalid,
+                TyrusString::literal("name")
+            ));
         }
     }
 

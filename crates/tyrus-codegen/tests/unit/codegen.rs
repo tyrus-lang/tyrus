@@ -8049,9 +8049,13 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
 
     assert!(ir.contains("@__tyrus_http_callback_createUser"));
-    assert!(ir.contains("@tyrus_json_get_string"));
-    assert!(ir.contains("@tyrus_json_get_i64"));
-    assert!(ir.contains("@tyrus_json_get_decimal"));
+    assert!(ir.contains("@tyrus_json_document_parse"));
+    assert!(ir.contains("@tyrus_json_document_get_string"));
+    assert!(ir.contains("@tyrus_json_document_get_i32"));
+    assert!(ir.contains("@tyrus_json_document_get_decimal"));
+    assert!(ir.contains("@tyrus_json_document_has_only_fields"));
+    assert!(ir.contains("@tyrus_json_document_free"));
+    assert!(ir.contains("http.json.known_fields.valid"));
     assert!(ir.contains("@tyrus_validate_CreateUserRequest_ok"));
     assert!(ir.contains("@tyrus_validate_UserResponse_ok"));
     assert!(ir.contains("@tyrus_json_builder_add_string"));

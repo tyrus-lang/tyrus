@@ -1414,12 +1414,75 @@ impl<'ctx> Codegen<'ctx> {
         let fields = self
             .declared_fields_with_index(&schema_type)
             .ok_or_else(|| format!("error: unknown HTTP request schema `{name}`"))?;
-        let mut result = self.llvm_type(&schema_type).into_struct_type().get_undef();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let status_slot = self.entry_alloca(self.context.i32_type(), "http.json.status")?;
+        let parse = self.declare_libc_fn(
+            "tyrus_json_document_parse",
+            &[self.string_abi_type(), pointer.into()],
+            Some(pointer.into()),
+        );
+        let document = self
+            .builder
+            .build_call(
+                parse,
+                &[body.into(), status_slot.into()],
+                "http.json.document",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: HTTP JSON document parser did not return a handle")?
+            .into_pointer_value();
+        let parsed = self
+            .builder
+            .build_is_not_null(document, "http.json.parsed")
+            .map_err(|error| error.to_string())?;
+        self.emit_http_validation_response_if_invalid(
+            parsed,
+            response_pointer,
+            400,
+            "Invalid request body",
+        );
+        let known_fields = fields
+            .iter()
+            .map(|(_, field)| field.name.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        let known_fields = self.const_string_abi(&known_fields, "http.json.known_fields");
+        let only_known_fields = self.declare_libc_fn(
+            "tyrus_json_document_has_only_fields",
+            &[pointer.into(), self.string_abi_type()],
+            Some(self.context.bool_type().into()),
+        );
+        let known = self
+            .builder
+            .build_call(
+                only_known_fields,
+                &[document.into(), known_fields.into()],
+                "http.json.known_fields.valid",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: HTTP JSON known-fields checker did not return a value")?
+            .into_int_value();
+        self.emit_http_json_document_validation_response_if_invalid(
+            known,
+            response_pointer,
+            document,
+        );
+        let result_slot = self.entry_alloca(self.llvm_type(&schema_type), "http.json.result")?;
+        self.builder
+            .build_store(result_slot, self.llvm_type(&schema_type).const_zero())
+            .map_err(|error| error.to_string())?;
+        let mut result = self.llvm_type(&schema_type).into_struct_type().const_zero();
         for (index, field) in &fields {
             let storage_type = field_storage_type(field);
             let value = self.emit_http_json_field(
-                body,
+                document,
                 response_pointer,
+                result_slot,
+                &schema_type,
                 &field.name,
                 &storage_type,
                 field.optional,
@@ -1429,14 +1492,26 @@ impl<'ctx> Codegen<'ctx> {
                 .build_insert_value(result, value, *index, &field.name)
                 .map_err(|error| error.to_string())?
                 .into_struct_value();
+            self.builder
+                .build_store(result_slot, result)
+                .map_err(|error| error.to_string())?;
         }
-        Ok(result)
+        let free = self.declare_libc_fn("tyrus_json_document_free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[document.into()], "http.json.document.free")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_load(self.llvm_type(&schema_type), result_slot, "http.json.value")
+            .map_err(|error| error.to_string())
+            .map(|value| value.into_struct_value())
     }
 
     fn emit_http_json_field(
         &mut self,
-        body: StructValue<'ctx>,
+        document: PointerValue<'ctx>,
         response_pointer: PointerValue<'ctx>,
+        result_slot: PointerValue<'ctx>,
+        schema_type: &Type,
         field: &str,
         ty: &Type,
         optional: bool,
@@ -1458,47 +1533,31 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
         let runtime = match transparent_codegen_type(ty) {
-            Type::Str => "tyrus_json_get_string",
-            Type::Bool => "tyrus_json_get_bool",
-            Type::F32 | Type::F64 => "tyrus_json_get_f64",
-            Type::Decimal => "tyrus_json_get_decimal",
-            Type::I32 | Type::I64 | Type::Isize => "tyrus_json_get_i64",
-            Type::U32 | Type::U64 | Type::Usize => "tyrus_json_get_u64",
+            Type::Str => "tyrus_json_document_get_string",
+            Type::Bool => "tyrus_json_document_get_bool",
+            Type::F32 => "tyrus_json_document_get_f32",
+            Type::F64 => "tyrus_json_document_get_f64",
+            Type::Decimal => "tyrus_json_document_get_decimal",
+            Type::I32 => "tyrus_json_document_get_i32",
+            Type::I64 | Type::Isize => "tyrus_json_document_get_i64",
+            Type::U32 => "tyrus_json_document_get_u32",
+            Type::U64 | Type::Usize => "tyrus_json_document_get_u64",
             other => {
                 return Err(format!(
                     "error: HTTP JSON schema field `{field}` uses unsupported type `{other}`"
                 ));
             }
         };
-        let uses_direct_out = matches!(
-            transparent_codegen_type(ty),
-            Type::Str | Type::Bool | Type::F64 | Type::I64 | Type::U64 | Type::Decimal
-        );
-        let raw_out = if uses_direct_out {
-            out
-        } else {
-            let raw_ty: BasicTypeEnum<'ctx> = match transparent_codegen_type(ty) {
-                Type::F32 => self.context.f64_type().into(),
-                Type::I32 | Type::Isize => self.context.i64_type().into(),
-                Type::U32 | Type::Usize => self.context.i64_type().into(),
-                _ => llvm_type,
-            };
-            self.builder.build_alloca(raw_ty, "http.json.raw").unwrap()
-        };
         let function = self.declare_libc_fn(
             runtime,
-            &[
-                self.string_abi_type(),
-                self.string_abi_type(),
-                pointer.into(),
-            ],
+            &[pointer.into(), self.string_abi_type(), pointer.into()],
             Some(i32_type.into()),
         );
         let status = self
             .builder
             .build_call(
                 function,
-                &[body.into(), key.into(), raw_out.into()],
+                &[document.into(), key.into(), out.into()],
                 "http.json.status",
             )
             .map_err(|error| error.to_string())?
@@ -1506,106 +1565,26 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_int_value();
-        self.emit_http_json_status_check(status, response_pointer);
-        if !uses_direct_out {
-            let raw_value = self
-                .builder
-                .build_load(
-                    match transparent_codegen_type(ty) {
-                        Type::F32 => self.context.f64_type().into(),
-                        Type::I32 | Type::Isize | Type::U32 | Type::Usize => {
-                            self.context.i64_type().into()
-                        }
-                        _ => llvm_type,
-                    },
-                    raw_out,
-                    "http.json.raw.value",
-                )
-                .map_err(|error| error.to_string())?;
-            match transparent_codegen_type(ty) {
-                Type::I32 => {
-                    let raw = raw_value.into_int_value();
-                    let min = self.context.i64_type().const_int(i32::MIN as u64, true);
-                    let max = self.context.i64_type().const_int(i32::MAX as u64, true);
-                    let below = self
-                        .builder
-                        .build_int_compare(IntPredicate::SLT, raw, min, "http.json.i32.min")
-                        .unwrap();
-                    let above = self
-                        .builder
-                        .build_int_compare(IntPredicate::SGT, raw, max, "http.json.i32.max")
-                        .unwrap();
-                    let invalid = self
-                        .builder
-                        .build_or(below, above, "http.json.i32.range")
-                        .unwrap();
-                    let valid = self
-                        .builder
-                        .build_not(invalid, "http.json.i32.valid")
-                        .unwrap();
-                    self.emit_http_validation_response_if_invalid(
-                        valid,
-                        response_pointer,
-                        400,
-                        "Invalid request body",
-                    );
-                }
-                Type::U32 => {
-                    let raw = raw_value.into_int_value();
-                    let max = self.context.i64_type().const_int(u32::MAX as u64, false);
-                    let invalid = self
-                        .builder
-                        .build_int_compare(IntPredicate::UGT, raw, max, "http.json.u32.range")
-                        .unwrap();
-                    let valid = self
-                        .builder
-                        .build_not(invalid, "http.json.u32.valid")
-                        .unwrap();
-                    self.emit_http_validation_response_if_invalid(
-                        valid,
-                        response_pointer,
-                        400,
-                        "Invalid request body",
-                    );
-                }
-                _ => {}
-            }
-            let converted = match transparent_codegen_type(ty) {
-                Type::F32 => self
-                    .builder
-                    .build_float_cast(
-                        raw_value.into_float_value(),
-                        self.context.f32_type(),
-                        "http.json.f32",
-                    )
-                    .map_err(|error| error.to_string())?
-                    .into(),
-                Type::I32 | Type::U32 => self
-                    .builder
-                    .build_int_truncate(
-                        raw_value.into_int_value(),
-                        self.context.i32_type(),
-                        "http.json.i32",
-                    )
-                    .map_err(|error| error.to_string())?
-                    .into(),
-                Type::Isize | Type::Usize => raw_value,
-                _ => raw_value,
-            };
-            self.builder
-                .build_store(out, converted)
-                .map_err(|error| error.to_string())?;
-        }
+        self.emit_http_json_status_check(
+            status,
+            response_pointer,
+            document,
+            result_slot,
+            schema_type,
+        )?;
         self.builder
             .build_load(llvm_type, out, "http.json.value")
             .map_err(|error| error.to_string())
     }
 
     fn emit_http_json_status_check(
-        &self,
+        &mut self,
         status: IntValue<'ctx>,
         response_pointer: PointerValue<'ctx>,
-    ) {
+        document: PointerValue<'ctx>,
+        result_slot: PointerValue<'ctx>,
+        schema_type: &Type,
+    ) -> Result<(), String> {
         let current_function = self
             .builder
             .get_insert_block()
@@ -1632,6 +1611,75 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         self.builder.position_at_end(invalid_bb);
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let result = self
+            .builder
+            .build_load(
+                self.llvm_type(schema_type),
+                result_slot,
+                "http.json.failed.value",
+            )
+            .map_err(|error| error.to_string())?;
+        self.emit_owned_native_release(result, schema_type, &ReleasePlan::Deep);
+        let free = self.declare_libc_fn("tyrus_json_document_free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[document.into()], "http.json.document.free.invalid")
+            .map_err(|error| error.to_string())?;
+        let function = self.declare_libc_fn(
+            "tyrus_http_set_validation_error",
+            &[
+                pointer.into(),
+                self.context.i32_type().into(),
+                self.string_abi_type(),
+            ],
+            None,
+        );
+        let message = self
+            .const_string_abi("Invalid request body", "http.json.invalid.message")
+            .into_struct_value();
+        self.builder
+            .build_call(
+                function,
+                &[
+                    response_pointer.into(),
+                    self.context.i32_type().const_int(400, false).into(),
+                    message.into(),
+                ],
+                "http.json.invalid.response",
+            )
+            .unwrap();
+        self.builder
+            .build_return(Some(&pointer.const_null()))
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(ok_bb);
+        Ok(())
+    }
+
+    fn emit_http_json_document_validation_response_if_invalid(
+        &mut self,
+        valid: IntValue<'ctx>,
+        response_pointer: PointerValue<'ctx>,
+        document: PointerValue<'ctx>,
+    ) {
+        let current_function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("HTTP JSON validation response emitted outside function");
+        let invalid_bb = self
+            .context
+            .append_basic_block(current_function, "http.json.document.invalid");
+        let ok_bb = self
+            .context
+            .append_basic_block(current_function, "http.json.document.ok");
+        self.builder
+            .build_conditional_branch(valid, ok_bb, invalid_bb)
+            .unwrap();
+        self.builder.position_at_end(invalid_bb);
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let free = self.declare_libc_fn("tyrus_json_document_free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[document.into()], "http.json.document.free.unknown")
+            .unwrap();
         let function = self.declare_libc_fn(
             "tyrus_http_set_validation_error",
             &[
