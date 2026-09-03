@@ -455,7 +455,6 @@ fn accepts_http_router_configuration() {
             app.connect("/health", { response: { 200: HealthResponse }, handler: health });
             app.query("/health", { response: { 200: HealthResponse }, handler: health });
             app.trace("/health", { response: { 200: HealthResponse }, handler: health });
-            app.all("/all", { response: { 200: HealthResponse }, handler: health });
             app.listen(3000);
         "#,
     );
@@ -626,6 +625,28 @@ fn accepts_http_reply_status_send_handlers() {
                 response: { 204: void },
                 handler: (request, reply) => {
                     reply.status(HttpStatus.NoContent).send();
+                }
+            });
+        "#,
+    );
+}
+
+#[test]
+fn accepts_optional_scalar_http_response_fields() {
+    assert_well_typed(
+        r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
+            enum HttpStatus { Ok = 200 }
+            interface UserResponse {
+                id: string;
+                nickname?: string;
+            }
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.get("/users/1", {
+                response: { 200: UserResponse },
+                handler: (request, reply) => {
+                    reply.status(HttpStatus.Ok).send({ id: "user-1" });
                 }
             });
         "#,

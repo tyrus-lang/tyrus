@@ -2332,11 +2332,6 @@ pub(super) fn http_router_completion_items() -> Vec<CompletionItem> {
             "(path: string, options: HttpRouteOptions) => void",
             &["path", "options"][..],
         ),
-        (
-            "all",
-            "(path: string, options: HttpRouteOptions) => void",
-            &["path", "options"][..],
-        ),
         ("cors", "(options: CorsOptions) => void", &["options"][..]),
         ("listen", "(port: i32) => void", &["port"][..]),
     ]

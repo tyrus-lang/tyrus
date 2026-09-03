@@ -2558,7 +2558,7 @@ fn completes_http_router_methods() {
         Some("app")
     );
     let items = http_router_completion_items();
-    assert_eq!(items.len(), 13);
+    assert_eq!(items.len(), 12);
     let get = items.iter().find(|item| item.label == "get").unwrap();
     assert_eq!(get.kind, Some(CompletionItemKind::METHOD));
     assert_eq!(

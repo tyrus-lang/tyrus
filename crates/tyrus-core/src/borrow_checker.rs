@@ -2248,7 +2248,6 @@ impl BorrowChecker {
                 | "connect"
                 | "query"
                 | "trace"
-                | "all"
         ) {
             return false;
         }

@@ -650,67 +650,6 @@ route_function!(tyrus_http_router_query, query_method());
 route_function!(tyrus_http_router_trace, Method::TRACE);
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_http_router_all(
-    router: *mut HttpRouter,
-    path: TyrusString,
-    handler: Option<HttpHandler>,
-    body_limit: i64,
-    rate_limit_max: i64,
-    rate_limit_window_millis: i64,
-    pre_handlers: *const HttpPreHandler,
-    pre_handlers_len: usize,
-) -> i32 {
-    let (Some(router), Some(handler), Ok(path)) = (router.as_mut(), handler, text(&path)) else {
-        return -1;
-    };
-    if !path.starts_with('/') {
-        eprintln!("error: HTTP route `{path}` must start with `/`");
-        return -1;
-    }
-    let current = std::mem::take(&mut router.router);
-    let route_params = std::sync::Arc::new(RouteParams::parse(&path));
-    let rate_limiter = (rate_limit_max >= 0 && rate_limit_window_millis >= 0)
-        .then(|| RateLimiter::new(rate_limit_max, rate_limit_window_millis));
-    let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
-    let axum_path = axum_route_path(&path);
-    router.router = current.route(
-        &axum_path,
-        any({
-            let route_params = route_params.clone();
-            let rate_limiter = rate_limiter.clone();
-            let pre_handlers = pre_handlers.clone();
-            move |request| {
-                invoke(
-                    handler,
-                    route_params.clone(),
-                    body_limit,
-                    rate_limiter.clone(),
-                    pre_handlers.clone(),
-                    request,
-                )
-            }
-        })
-        .fallback(move |request: Request| {
-            let route_params = route_params.clone();
-            let rate_limiter = rate_limiter.clone();
-            let pre_handlers = pre_handlers.clone();
-            async move {
-                invoke(
-                    handler,
-                    route_params,
-                    body_limit,
-                    rate_limiter,
-                    pre_handlers,
-                    request,
-                )
-                .await
-            }
-        }),
-    );
-    0
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_fallback(
     router: *mut HttpRouter,
     handler: Option<HttpHandler>,

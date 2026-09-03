@@ -261,7 +261,7 @@ fn every_field_survives_an_http_round_trip() {
     fs::write(
         root.join("src/main.tyr"),
         format!(
-            r#"import {{ createRouter, HttpReply, HttpStatus }} from "tyrus:http";
+            r#"import {{ createRouter, HttpReply, HttpRouter, HttpStatus }} from "tyrus:http";
 
 export interface Padded {{
     flag: boolean;

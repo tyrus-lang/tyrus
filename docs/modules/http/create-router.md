@@ -5,13 +5,13 @@ description: Create an HTTP router through tyrus:http.
 
 # createRouter
 
-`createRouter` creates a native HTTP router. Routes are declared with a route object: `response` maps each status code to the interface that describes its payload, and `handler` receives `(request, reply)`. Every status a handler sends must be declared in `response`, so `reply.status(...).send(...)` is validated against the schema.
+`createRouter` creates a native HTTP router. Routes are declared with a route object: `response` maps each status code to the interface that describes its payload, and `handler` receives `(request, reply)`. Every status a handler sends must be declared in `response`, so `reply.status(...).send(...)` is validated against the schema. Response schemas may use optional scalar fields; an absent field is omitted from the JSON object. Request schemas remain strict in this version, so their fields must be required.
 
 <SignatureBlock>createRouter(): HttpRouter</SignatureBlock>
 
 ## HttpRouter
 
-`HttpRouter` is the native router value returned by `createRouter()`. It owns route registration and exposes the HTTP method functions (`get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `query`, `trace`, and `all`), `fallback`, `cors`, and `listen`. A `HEAD` request preserves the response status and headers but never transfers a body.
+`HttpRouter` is the native router value returned by `createRouter()`. It owns route registration and exposes the HTTP method functions (`get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `query`, and `trace`), `fallback`, `cors`, and `listen`. A `HEAD` request preserves the response status and headers but never transfers a body.
 
 
 

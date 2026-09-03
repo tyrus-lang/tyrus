@@ -297,27 +297,6 @@ pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
 
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_http_router_all(
-    _router: *mut HttpRouter,
-    _path: TyrusString,
-    _handler: Option<HttpHandler>,
-    _body_limit: i64,
-    _rate_limit_max: i64,
-    _rate_limit_window_millis: i64,
-    _pre_handlers: *const HttpPreHandler,
-    _pre_handlers_len: usize,
-) -> i32 {
-    // SAFETY: the message is a static C string literal.
-    unsafe {
-        tyrus_panic(
-            c"tyrus runtime error: `all` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
-                .as_ptr(),
-        )
-    }
-}
-
-/// Unavailable in the sandbox - see the module docs.
-#[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_cors(
     router: *mut HttpRouter,
     options: *const CorsOptions,

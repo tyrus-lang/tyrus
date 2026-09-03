@@ -6,24 +6,6 @@ use tyrus_core::ast::ExprKind;
 use tyrus_core::span::Span;
 
 #[derive(Debug, Clone)]
-struct HttpSchemaHandler {
-    request: HttpHandlerRequest,
-}
-
-#[derive(Debug, Clone)]
-enum HttpHandlerRequest {
-    Raw,
-    Schema { source: String, schema: String },
-    Declarative(Type),
-}
-
-#[derive(Debug, Clone)]
-enum HttpHandlerResponse {
-    Return { schema: String, status: u16 },
-    Reply { is_async: bool },
-}
-
-#[derive(Debug, Clone)]
 struct HttpRouteSchema {
     part: String,
     schema: String,
@@ -36,14 +18,6 @@ struct HttpRouteContract {
 }
 
 impl HttpRouteContract {
-    fn status_for_response(&self, response: &str) -> Option<u16> {
-        self.responses
-            .iter()
-            .find(|(_, schema)| matches!(schema, Type::Named(schema) if schema == response))
-            .map(|(status, _)| *status)
-            .or_else(|| self.responses.first().map(|(status, _)| *status))
-    }
-
     fn request_type(&self) -> Type {
         Type::Object(
             self.request_schemas
@@ -676,7 +650,7 @@ impl<'ctx> Codegen<'ctx> {
 
         let (path, handler_index, symbol) = match method {
             "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "connect"
-            | "query" | "trace" | "all" => (
+            | "query" | "trace" => (
                 Some(self.emit_expr(&args[0])?.into_struct_value()),
                 1,
                 format!("tyrus_http_router_{method}"),
@@ -1233,7 +1207,7 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(wrapper) = self.module.get_function(&wrapper_name) {
             return Ok(wrapper);
         }
-        let schema = self.http_schema_handler_from_signature(params, ret, contract)?;
+        let is_async = self.http_reply_handler_is_async(params, ret)?;
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let function_type = pointer.fn_type(&[pointer.into(), pointer.into()], false);
         let wrapper = self.module.add_function(&wrapper_name, function_type, None);
@@ -1247,228 +1221,44 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_load(raw_request_type, request_pointer, "request")
             .unwrap();
-        let request = match &schema.request {
-            HttpHandlerRequest::Raw => raw_request,
-            HttpHandlerRequest::Schema { source, schema } => {
-                let raw_request = raw_request.into_struct_value();
-                let body = self.http_raw_request_source(raw_request, source)?;
-                let request =
-                    self.emit_http_schema_request_from_json(schema, body, response_pointer)?;
-                let validator = self.ensure_named_object_validation_predicate_function(schema)?;
-                let valid = self
-                    .builder
-                    .build_call(validator, &[request.into()], "http.request.valid")
-                    .map_err(|error| error.to_string())?
-                    .try_as_basic_value()
-                    .basic()
-                    .ok_or_else(|| {
-                        "internal: HTTP request validator did not return a value".to_string()
-                    })?
-                    .into_int_value();
-                self.emit_http_validation_response_if_invalid(
-                    valid,
-                    response_pointer,
-                    400,
-                    "Invalid request body",
-                );
-                request.into()
-            }
-            HttpHandlerRequest::Declarative(request_ty) => {
-                let raw_request = raw_request.into_struct_value();
-                self.emit_http_declarative_request(request_ty, raw_request, response_pointer)?
-                    .into()
-            }
-        };
-        let response_mode = self.http_handler_response_from_signature(params, ret, contract)?;
-        if let HttpHandlerResponse::Reply { is_async } = response_mode {
-            let result = self
-                .builder
-                .build_call(
-                    handler,
-                    &[request.into(), response_pointer.into()],
-                    "response",
-                )
-                .unwrap();
-            let promise = if is_async {
-                result
-                    .try_as_basic_value()
-                    .basic()
-                    .ok_or_else(|| {
-                        "internal: async HTTP handler did not return a Promise".to_string()
-                    })?
-                    .into_pointer_value()
-            } else {
-                pointer.const_null()
-            };
-            self.builder.build_return(Some(&promise)).unwrap();
-            if let Some(block) = previous_block {
-                self.builder.position_at_end(block);
-            }
-            return Ok(wrapper);
-        }
-        let response = self
+        let request = self
+            .emit_http_declarative_request(
+                &contract.request_type(),
+                raw_request.into_struct_value(),
+                response_pointer,
+            )?
+            .into();
+        let result = self
             .builder
-            .build_call(handler, &[request.into()], "response")
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .ok_or_else(|| "error: HTTP handler must return HttpResponse".to_string())?;
-        let response = if let HttpHandlerResponse::Return { schema, status } = response_mode {
-            if schema == "HttpResponse" {
-                response
-            } else {
-                let response = response.into_struct_value();
-                let validator = self.ensure_named_object_validation_predicate_function(&schema)?;
-                let valid = self
-                    .builder
-                    .build_call(validator, &[response.into()], "http.response.valid")
-                    .map_err(|error| error.to_string())?
-                    .try_as_basic_value()
-                    .basic()
-                    .ok_or_else(|| {
-                        "internal: HTTP response validator did not return a value".to_string()
-                    })?
-                    .into_int_value();
-                self.emit_http_validation_response_if_invalid(
-                    valid,
-                    response_pointer,
-                    500,
-                    "Invalid response body",
-                );
-                let body = self.emit_http_schema_response_json(&schema, response)?;
-                let http_response_type = self
-                    .llvm_type(&Type::Named("HttpResponse".to_string()))
-                    .into_struct_type();
-                let mut http_response = http_response_type.get_undef();
-                http_response = self
-                    .builder
-                    .build_insert_value(
-                        http_response,
-                        self.context.i32_type().const_int(status as u64, false),
-                        0,
-                        "http.response.status",
-                    )
-                    .map_err(|error| error.to_string())?
-                    .into_struct_value();
-                self.builder
-                    .build_insert_value(http_response, body, 1, "http.response.body")
-                    .map_err(|error| error.to_string())?
-                    .into_struct_value();
-                self.builder
-                    .build_insert_value(
-                        http_response,
-                        self.context
-                            .ptr_type(inkwell::AddressSpace::default())
-                            .const_null(),
-                        2,
-                        "http.response.cookies",
-                    )
-                    .map_err(|error| error.to_string())?
-                    .into_struct_value()
-                    .into()
-            }
+            .build_call(handler, &[request, response_pointer.into()], "response")
+            .unwrap();
+        let promise = if is_async {
+            result
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| "internal: async HTTP handler did not return a Promise".to_string())?
+                .into_pointer_value()
         } else {
-            unreachable!("reply response mode handled before return response emission")
+            pointer.const_null()
         };
-        self.builder
-            .build_store(response_pointer, response)
-            .unwrap();
-        self.builder
-            .build_return(Some(&pointer.const_null()))
-            .unwrap();
+        self.builder.build_return(Some(&promise)).unwrap();
         if let Some(block) = previous_block {
             self.builder.position_at_end(block);
         }
         Ok(wrapper)
     }
 
-    fn http_schema_handler_from_signature(
-        &self,
-        params: &[Type],
-        ret: &Type,
-        contract: &HttpRouteContract,
-    ) -> Result<HttpSchemaHandler, String> {
-        let request_param = params.first().ok_or_else(|| {
-            "error: HTTP handler must accept at least one request parameter".to_string()
-        })?;
-        let Type::Ref(request) = request_param else {
-            if params.len() != 1 && params.len() != 2 {
-                return Err(
-                    "error: HTTP handler must accept a request parameter and optional reply parameter".to_string(),
-                );
-            }
-            if params.len() == 2
-                && (matches!(transparent_codegen_type(ret), Type::Void)
-                    || promise_payload_type(ret).is_some_and(|payload| {
-                        matches!(transparent_codegen_type(payload), Type::Void)
-                    }))
-            {
-                return Ok(HttpSchemaHandler {
-                    request: HttpHandlerRequest::Declarative(contract.request_type()),
-                });
-            }
-            return self.http_schema_handler_for_declarative_signature(ret, contract);
-        };
-        let Type::Named(request) = transparent_codegen_type(request.as_ref()) else {
-            return Err("error: HTTP handler request schema must be a named interface".to_string());
-        };
-        let Type::Named(_response) = transparent_codegen_type(ret) else {
-            return Err(
-                "error: HTTP handler response schema must be a named interface".to_string(),
-            );
-        };
-        Ok(HttpSchemaHandler {
-            request: if request == "HttpRequest" {
-                HttpHandlerRequest::Raw
-            } else {
-                HttpHandlerRequest::Schema {
-                    source: "body".to_string(),
-                    schema: request.to_string(),
-                }
-            },
-        })
-    }
-
-    fn http_schema_handler_for_declarative_signature(
-        &self,
-        ret: &Type,
-        contract: &HttpRouteContract,
-    ) -> Result<HttpSchemaHandler, String> {
-        let Type::Named(_response) = transparent_codegen_type(ret) else {
-            return Err(
-                "error: HTTP route handler response schema must be a named interface before HttpReply is implemented"
-                    .to_string(),
-            );
-        };
-        Ok(HttpSchemaHandler {
-            request: HttpHandlerRequest::Declarative(contract.request_type()),
-        })
-    }
-
-    fn http_handler_response_from_signature(
-        &self,
-        params: &[Type],
-        ret: &Type,
-        contract: &HttpRouteContract,
-    ) -> Result<HttpHandlerResponse, String> {
+    fn http_reply_handler_is_async(&self, params: &[Type], ret: &Type) -> Result<bool, String> {
         if params.len() == 2 && matches!(transparent_codegen_type(ret), Type::Void) {
-            return Ok(HttpHandlerResponse::Reply { is_async: false });
+            return Ok(false);
         }
         if params.len() == 2
             && promise_payload_type(ret)
                 .is_some_and(|payload| matches!(transparent_codegen_type(payload), Type::Void))
         {
-            return Ok(HttpHandlerResponse::Reply { is_async: true });
+            return Ok(true);
         }
-        let Type::Named(response) = transparent_codegen_type(ret) else {
-            return Err(
-                "error: HTTP handler response schema must be a named interface".to_string(),
-            );
-        };
-        Ok(HttpHandlerResponse::Return {
-            schema: response.to_string(),
-            status: contract.status_for_response(response).unwrap_or(200),
-        })
+        Err("error: HTTP route handler must accept `(request, reply)` and return `void` or `Promise<void>`".to_string())
     }
 
     fn emit_http_validation_response_if_invalid(
@@ -1894,17 +1684,15 @@ impl<'ctx> Codegen<'ctx> {
             .into_pointer_value();
         for (index, field) in &fields {
             let storage_type = field_storage_type(field);
-            if matches!(transparent_codegen_type(&storage_type), Type::Optional(_)) {
-                return Err(format!(
-                    "error: HTTP response schema field `{}` cannot be optional yet",
-                    field.name
-                ));
-            }
             let field_value = self
                 .builder
                 .build_extract_value(value, *index, &field.name)
                 .map_err(|error| error.to_string())?;
-            self.emit_http_json_builder_add(builder, &field.name, field_value, &storage_type)?;
+            if let Type::Optional(inner) = transparent_codegen_type(&storage_type) {
+                self.emit_http_optional_json_builder_add(builder, &field.name, field_value, inner)?;
+            } else {
+                self.emit_http_json_builder_add(builder, &field.name, field_value, &storage_type)?;
+            }
         }
         let finish = self.declare_libc_fn(
             "tyrus_json_builder_finish",
@@ -1942,6 +1730,54 @@ impl<'ctx> Codegen<'ctx> {
         );
         let _ = i32_type;
         Ok(body)
+    }
+
+    fn emit_http_optional_json_builder_add(
+        &self,
+        builder: PointerValue<'ctx>,
+        field: &str,
+        value: BasicValueEnum<'ctx>,
+        inner: &Type,
+    ) -> Result<(), String> {
+        let current_function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: HTTP optional response field emitted outside function")?;
+        let present = self
+            .context
+            .append_basic_block(current_function, "http.json.optional.present");
+        let absent = self
+            .context
+            .append_basic_block(current_function, "http.json.optional.absent");
+        let next = self
+            .context
+            .append_basic_block(current_function, "http.json.optional.next");
+        let pointer = value.into_pointer_value();
+        let is_present = self
+            .builder
+            .build_is_not_null(pointer, "http.json.optional.is_present")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(is_present, present, absent)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(present);
+        let present_value = self
+            .builder
+            .build_load(self.llvm_type(inner), pointer, "http.json.optional.value")
+            .map_err(|error| error.to_string())?;
+        self.emit_http_json_builder_add(builder, field, present_value, inner)?;
+        self.builder
+            .build_unconditional_branch(next)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(absent);
+        self.builder
+            .build_unconditional_branch(next)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(next);
+        Ok(())
     }
 
     pub(super) fn emit_http_json_builder_add(

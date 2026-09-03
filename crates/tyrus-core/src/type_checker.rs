@@ -11073,7 +11073,6 @@ impl TypeChecker {
                     | "connect"
                     | "query"
                     | "trace"
-                    | "all"
             );
             if is_route {
                 self.check_http_route_options(method, args);
@@ -11139,7 +11138,6 @@ impl TypeChecker {
                                 | "connect"
                                 | "query"
                                 | "trace"
-                                | "all"
                                 | "fallback"
                         )
                         && self.is_legacy_http_schema_handler(&actual)
@@ -12476,15 +12474,28 @@ impl TypeChecker {
             return false;
         };
         (request_name == "HttpRequest" || self.is_supported_http_schema(request_name))
-            && (response_name == "HttpResponse" || self.is_supported_http_schema(response_name))
+            && (response_name == "HttpResponse"
+                || self.is_supported_http_response_schema(response_name))
     }
 
     fn is_supported_http_schema(&self, name: &str) -> bool {
+        self.is_supported_http_schema_with_optional_fields(name, false)
+    }
+
+    fn is_supported_http_response_schema(&self, name: &str) -> bool {
+        self.is_supported_http_schema_with_optional_fields(name, true)
+    }
+
+    fn is_supported_http_schema_with_optional_fields(
+        &self,
+        name: &str,
+        optional_fields: bool,
+    ) -> bool {
         let Some(fields) = self.interfaces.get(name) else {
             return false;
         };
         fields.iter().all(|field| {
-            !field.optional
+            (optional_fields || !field.optional)
                 && matches!(
                     transparent_type(&field.ty),
                     Type::Str
@@ -15000,7 +15011,12 @@ impl TypeChecker {
             );
             return None;
         };
-        if !self.is_supported_http_schema(name) {
+        let supported = if field == "response" {
+            self.is_supported_http_response_schema(name)
+        } else {
+            self.is_supported_http_schema(name)
+        };
+        if !supported {
             self.error(
                 "E0308",
                 format!("HTTP route `{field}` schema `{name}` is not a supported interface"),
