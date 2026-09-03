@@ -8011,6 +8011,7 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
             @min(18)
             age: i32;
             amount: decimal;
+            tags: string[];
         }
         interface UserResponse {
             @notEmpty()
@@ -8053,6 +8054,9 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
     assert!(ir.contains("@tyrus_json_document_get_string"));
     assert!(ir.contains("@tyrus_json_document_get_i32"));
     assert!(ir.contains("@tyrus_json_document_get_decimal"));
+    assert!(ir.contains("@tyrus_json_document_get_array"));
+    assert!(ir.contains("@tyrus_json_array_get_string"));
+    assert!(ir.contains("@tyrus_json_array_free"));
     assert!(ir.contains("@tyrus_json_document_has_only_fields"));
     assert!(ir.contains("@tyrus_json_document_free"));
     assert!(ir.contains("http.json.known_fields.valid"));

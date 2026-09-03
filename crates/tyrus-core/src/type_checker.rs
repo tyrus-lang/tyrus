@@ -12479,37 +12479,21 @@ impl TypeChecker {
     }
 
     fn is_supported_http_schema(&self, name: &str) -> bool {
-        self.is_supported_http_schema_with_optional_fields(name, false)
-    }
-
-    fn is_supported_http_response_schema(&self, name: &str) -> bool {
-        self.is_supported_http_schema_with_optional_fields(name, true)
-    }
-
-    fn is_supported_http_schema_with_optional_fields(
-        &self,
-        name: &str,
-        optional_fields: bool,
-    ) -> bool {
         let Some(fields) = self.interfaces.get(name) else {
             return false;
         };
-        fields.iter().all(|field| {
-            (optional_fields || !field.optional)
-                && matches!(
-                    transparent_type(&field.ty),
-                    Type::Str
-                        | Type::Bool
-                        | Type::F32
-                        | Type::F64
-                        | Type::I32
-                        | Type::I64
-                        | Type::Isize
-                        | Type::U32
-                        | Type::U64
-                        | Type::Usize
-                )
-        })
+        fields
+            .iter()
+            .all(|field| !field.optional && is_supported_http_request_field_type(&field.ty))
+    }
+
+    fn is_supported_http_response_schema(&self, name: &str) -> bool {
+        let Some(fields) = self.interfaces.get(name) else {
+            return false;
+        };
+        fields
+            .iter()
+            .all(|field| is_supported_http_scalar_type(&field.ty))
     }
 
     fn require_assignable_on_declaration(
@@ -17675,6 +17659,30 @@ fn native_optional_trailing_param_count(callee: &str) -> usize {
         | "__tyrus_net_traceroute" => 1,
         _ => 0,
     }
+}
+
+fn is_supported_http_request_field_type(ty: &Type) -> bool {
+    match transparent_type(ty) {
+        Type::Array(element) => is_supported_http_scalar_type(element),
+        _ => is_supported_http_scalar_type(ty),
+    }
+}
+
+fn is_supported_http_scalar_type(ty: &Type) -> bool {
+    matches!(
+        transparent_type(ty),
+        Type::Str
+            | Type::Bool
+            | Type::F32
+            | Type::F64
+            | Type::Decimal
+            | Type::I32
+            | Type::I64
+            | Type::Isize
+            | Type::U32
+            | Type::U64
+            | Type::Usize
+    )
 }
 
 fn transparent_type(ty: &Type) -> &Type {

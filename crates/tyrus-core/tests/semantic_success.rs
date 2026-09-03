@@ -528,6 +528,8 @@ fn accepts_http_router_schema_handlers() {
                 name: string;
                 @min(18)
                 age: i32;
+                tags: string[];
+                weights: decimal[];
             }
             interface UserResponse {
                 @notEmpty()
@@ -540,6 +542,7 @@ fn accepts_http_router_schema_handlers() {
             };
             enum HttpStatus { Created = 201 }
             const createUser = (request: CreateUserRouteRequest, reply: HttpReply<UserResponse>): void => {
+                console.log(request.body.tags.length);
                 reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true });
             };
             const app: HttpRouter = __tyrus_http_createRouter();

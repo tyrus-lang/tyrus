@@ -2633,7 +2633,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok((out, status.as_basic_value().into_int_value()))
     }
 
-    fn emit_automatic_json_array_field(
+    pub(super) fn emit_automatic_json_array_field(
         &mut self,
         document: PointerValue<'ctx>,
         field: &str,
@@ -2904,9 +2904,9 @@ impl<'ctx> Codegen<'ctx> {
                 Type::Str => "tyrus_json_array_get_string",
                 Type::Bool => "tyrus_json_array_get_bool",
                 Type::I32 => "tyrus_json_array_get_i32",
-                Type::I64 => "tyrus_json_array_get_i64",
+                Type::I64 | Type::Isize => "tyrus_json_array_get_i64",
                 Type::U32 => "tyrus_json_array_get_u32",
-                Type::U64 => "tyrus_json_array_get_u64",
+                Type::U64 | Type::Usize => "tyrus_json_array_get_u64",
                 Type::F32 => "tyrus_json_array_get_f32",
                 Type::F64 => "tyrus_json_array_get_f64",
                 Type::Decimal => "tyrus_json_array_get_decimal",

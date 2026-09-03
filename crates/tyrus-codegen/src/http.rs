@@ -1533,6 +1533,23 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
         let runtime = match transparent_codegen_type(ty) {
+            Type::Array(element) => {
+                let (out, status) =
+                    self.emit_automatic_json_array_field(document, field, element)?;
+                let value = self
+                    .builder
+                    .build_load(llvm_type, out, "http.json.array.value")
+                    .map_err(|error| error.to_string())?;
+                self.emit_http_json_status_check(
+                    status,
+                    response_pointer,
+                    document,
+                    result_slot,
+                    schema_type,
+                    Some((value, ty)),
+                )?;
+                return Ok(value);
+            }
             Type::Str => "tyrus_json_document_get_string",
             Type::Bool => "tyrus_json_document_get_bool",
             Type::F32 => "tyrus_json_document_get_f32",
@@ -1565,16 +1582,19 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_int_value();
+        let value = self
+            .builder
+            .build_load(llvm_type, out, "http.json.value")
+            .map_err(|error| error.to_string())?;
         self.emit_http_json_status_check(
             status,
             response_pointer,
             document,
             result_slot,
             schema_type,
+            Some((value, ty)),
         )?;
-        self.builder
-            .build_load(llvm_type, out, "http.json.value")
-            .map_err(|error| error.to_string())
+        Ok(value)
     }
 
     fn emit_http_json_status_check(
@@ -1584,6 +1604,7 @@ impl<'ctx> Codegen<'ctx> {
         document: PointerValue<'ctx>,
         result_slot: PointerValue<'ctx>,
         schema_type: &Type,
+        current_value: Option<(BasicValueEnum<'ctx>, &Type)>,
     ) -> Result<(), String> {
         let current_function = self
             .builder
@@ -1620,6 +1641,9 @@ impl<'ctx> Codegen<'ctx> {
             )
             .map_err(|error| error.to_string())?;
         self.emit_owned_native_release(result, schema_type, &ReleasePlan::Deep);
+        if let Some((value, ty)) = current_value {
+            self.emit_owned_native_release(value, ty, &ReleasePlan::Deep);
+        }
         let free = self.declare_libc_fn("tyrus_json_document_free", &[pointer.into()], None);
         self.builder
             .build_call(free, &[document.into()], "http.json.document.free.invalid")

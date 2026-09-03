@@ -273,6 +273,16 @@ export interface Padded {{
     label: string;
 }}
 
+export interface TagRequest {{
+    tags: string[];
+    weights: decimal[];
+}}
+
+export interface TagResponse {{
+    count: usize;
+    weight: decimal;
+}}
+
 type EmptyRequest = {{ }};
 
 export const paddedHandler = (request: EmptyRequest, reply: HttpReply<Padded>): void => {{
@@ -287,11 +297,23 @@ export const paddedHandler = (request: EmptyRequest, reply: HttpReply<Padded>): 
     }});
 }};
 
+export const tagHandler = (request: {{ body: TagRequest }}, reply: HttpReply<TagResponse>): void => {{
+    reply.status(HttpStatus.Ok).send({{
+        count: request.body.tags.length,
+        weight: request.body.weights[1],
+    }});
+}};
+
 function main(): void {{
     const app: HttpRouter = createRouter();
     app.get("/padded", {{
         response: {{ 200: Padded }},
         handler: paddedHandler,
+    }});
+    app.post("/tags", {{
+        body: TagRequest,
+        response: {{ 200: TagResponse }},
+        handler: tagHandler,
     }});
     app.listen({port});
 }}
@@ -318,6 +340,11 @@ function main(): void {{
         .spawn()
         .unwrap();
     let body = request_body(port);
+    let tag_body = post_json_body(
+        port,
+        "/tags",
+        r#"{"tags":["first","second","third"],"weights":[1.25,2.5]}"#,
+    );
     let _ = server.kill();
     let server_output = server.wait_with_output().unwrap();
     fs::remove_dir_all(root).unwrap();
@@ -332,6 +359,12 @@ function main(): void {{
             r#"{"amount": 2.5,"count": 77,"flag": true,"id": 900000000001,"label": "edge","ok": false,"small": 251}"#
         ),
         "unexpected response body\nstderr:\n{}",
+        String::from_utf8_lossy(&server_output.stderr)
+    );
+    assert_eq!(
+        tag_body.as_deref(),
+        Some(r#"{"count": 3,"weight": 25e-1}"#),
+        "unexpected array response body\nstderr:\n{}",
         String::from_utf8_lossy(&server_output.stderr)
     );
 }
@@ -354,6 +387,38 @@ fn request_body(port: u16) -> Option<String> {
             .write_all(b"GET /padded HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
             .is_err()
         {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            continue;
+        }
+        let mut response = String::new();
+        if stream.read_to_string(&mut response).is_err() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            continue;
+        }
+        return response
+            .split_once("\r\n\r\n")
+            .map(|(_, body)| body.trim().to_string());
+    }
+    None
+}
+
+fn post_json_body(port: u16, path: &str, body: &str) -> Option<String> {
+    use std::io::{Read, Write};
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while std::time::Instant::now() < deadline {
+        let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) else {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            continue;
+        };
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        if stream.write_all(request.as_bytes()).is_err() {
             std::thread::sleep(std::time::Duration::from_millis(50));
             continue;
         }
