@@ -4038,6 +4038,17 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn union_variant_for_expr(&self, expr: &Expr, variants: &[Type]) -> Type {
+        if matches!(
+            expr.kind(),
+            ExprKind::ArrayLit(_) | ExprKind::ArrayRepeat { .. }
+        ) {
+            let mut array_variants = variants
+                .iter()
+                .filter(|variant| matches!(transparent_codegen_type(variant), Type::Array(_)));
+            if let (Some(array), None) = (array_variants.next(), array_variants.next()) {
+                return array.clone();
+            }
+        }
         if let ExprKind::ObjectLit(fields) = expr.kind() {
             if let Some(discriminated) = variants.iter().find(|variant| {
                 fields.iter().any(|(field, value)| {

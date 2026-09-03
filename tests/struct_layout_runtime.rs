@@ -261,7 +261,7 @@ fn every_field_survives_an_http_round_trip() {
     fs::write(
         root.join("src/main.tyr"),
         format!(
-            r#"import {{ createRouter, HttpReply, HttpRouter, HttpStatus }} from "tyrus:http";
+            r#"import {{ createRouter, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus }} from "tyrus:http";
 
 export interface Padded {{
     flag: boolean;
@@ -276,6 +276,13 @@ export interface Padded {{
 export interface TagRequest {{
     tags: string[];
     weights: decimal[];
+    metadata: TagMetadata;
+    related: TagMetadata[];
+}}
+
+export interface TagMetadata {{
+    source: string;
+    priority: i32;
 }}
 
 export interface TagResponse {{
@@ -283,7 +290,13 @@ export interface TagResponse {{
     weight: decimal;
     tags: string[];
     weights: decimal[];
+    metadata: TagMetadata;
+    related: TagMetadata[];
     notice?: string[];
+}}
+
+export interface BinaryResponse {{
+    ok: boolean;
 }}
 
 type EmptyRequest = {{ }};
@@ -306,7 +319,22 @@ export const tagHandler = (request: {{ body: TagRequest }}, reply: HttpReply<Tag
         weight: request.body.weights[1],
         tags: request.body.tags,
         weights: request.body.weights,
+        metadata: request.body.metadata,
+        related: request.body.related,
     }});
+}};
+
+export function binaryGuard(request: HttpRequest): HttpResponse | true {{
+    return {{
+        statusCode: HttpStatus.Ok,
+        body: [66, 73, 78],
+        contentType: "application/octet-stream",
+        cookies: "",
+    }};
+}}
+
+export const ignoredBinaryHandler = (request: {{}}, reply: HttpReply<BinaryResponse>): void => {{
+    reply.status(HttpStatus.Ok).send({{ ok: true }});
 }};
 
 function main(): void {{
@@ -319,6 +347,11 @@ function main(): void {{
         body: TagRequest,
         response: {{ 200: TagResponse }},
         handler: tagHandler,
+    }});
+    app.get("/binary", {{
+        response: {{ 200: BinaryResponse }},
+        preHandler: [binaryGuard],
+        handler: ignoredBinaryHandler,
     }});
     app.listen({port});
 }}
@@ -348,8 +381,9 @@ function main(): void {{
     let tag_body = post_json_body(
         port,
         "/tags",
-        r#"{"tags":["first","second","third"],"weights":[1.25,2.5]}"#,
+        r#"{"tags":["first","second","third"],"weights":[1.25,2.5],"metadata":{"source":"form","priority":2},"related":[{"source":"cache","priority":1},{"source":"import","priority":3}]}"#,
     );
+    let binary_response = get_response(port, "/binary");
     let _ = server.kill();
     let server_output = server.wait_with_output().unwrap();
     fs::remove_dir_all(root).unwrap();
@@ -366,19 +400,43 @@ function main(): void {{
         "unexpected response body\nstderr:\n{}",
         String::from_utf8_lossy(&server_output.stderr)
     );
-    assert_eq!(
-        tag_body.as_deref(),
-        Some(
-            r#"{"count": 3,"tags": ["first","second","third"],"weight": 25e-1,"weights": [125e-2,25e-1]}"#
-        ),
-        "unexpected array response body\nstderr:\n{}",
+    let tag_body = tag_body.expect("tag response should arrive");
+    assert!(
+        tag_body.contains(r#""count": 3"#)
+            && tag_body.contains(r#""tags": ["first","second","third"]"#)
+            && tag_body.contains(r#""weight": 25e-1"#)
+            && tag_body.contains(r#""weights": [125e-2,25e-1]"#)
+            && tag_body.contains(r#""metadata": {"priority": 2,"source": "form"}"#)
+            && tag_body.contains(r#""related": [{"priority": 1,"source": "cache"},{"priority": 3,"source": "import"}]"#),
+        "unexpected nested HTTP response body `{tag_body}`\nstderr:\n{}",
         String::from_utf8_lossy(&server_output.stderr)
+    );
+    let binary_response = binary_response.expect("binary response should arrive");
+    assert!(
+        binary_response.starts_with("HTTP/1.1 200"),
+        "{binary_response}"
+    );
+    assert!(
+        binary_response
+            .to_ascii_lowercase()
+            .contains("content-type: application/octet-stream"),
+        "{binary_response}"
+    );
+    assert!(
+        binary_response.ends_with("\r\n\r\nBIN"),
+        "{binary_response}"
     );
 }
 
 /// `GET /padded` against a server that is still starting up, retried until it
 /// answers. Returns the response body, or `None` if it never answered.
 fn request_body(port: u16) -> Option<String> {
+    get_response(port, "/padded")?
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.trim().to_string())
+}
+
+fn get_response(port: u16, path: &str) -> Option<String> {
     use std::io::{Read, Write};
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -391,7 +449,10 @@ fn request_body(port: u16) -> Option<String> {
             .set_read_timeout(Some(std::time::Duration::from_secs(5)))
             .unwrap();
         if stream
-            .write_all(b"GET /padded HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .write_all(
+                format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
             .is_err()
         {
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -402,9 +463,7 @@ fn request_body(port: u16) -> Option<String> {
             std::thread::sleep(std::time::Duration::from_millis(50));
             continue;
         }
-        return response
-            .split_once("\r\n\r\n")
-            .map(|(_, body)| body.trim().to_string());
+        return Some(response);
     }
     None
 }

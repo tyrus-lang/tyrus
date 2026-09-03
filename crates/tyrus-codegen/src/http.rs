@@ -1574,6 +1574,22 @@ impl<'ctx> Codegen<'ctx> {
                 )?;
                 return Ok(value);
             }
+            Type::Named(name) => {
+                let (out, status) = self.emit_automatic_json_nested_field(document, field, name)?;
+                let value = self
+                    .builder
+                    .build_load(llvm_type, out, "http.json.object.value")
+                    .map_err(|error| error.to_string())?;
+                self.emit_http_json_status_check(
+                    status,
+                    response_pointer,
+                    document,
+                    result_slot,
+                    schema_type,
+                    Some((value, ty)),
+                )?;
+                return Ok(value);
+            }
             Type::Str => "tyrus_json_document_get_string",
             Type::Bool => "tyrus_json_document_get_bool",
             Type::F32 => "tyrus_json_document_get_f32",
@@ -1903,6 +1919,27 @@ impl<'ctx> Codegen<'ctx> {
                     add,
                     &[builder.into(), key.into(), text.into()],
                     "http.json.add.array",
+                )
+                .map_err(|error| error.to_string())?;
+            self.emit_string_release(text)?;
+            return Ok(());
+        }
+        if matches!(transparent_codegen_type(ty), Type::Named(_)) {
+            let text = self.emit_automatic_json_encode(value.into_struct_value(), ty, false)?;
+            let add = self.declare_libc_fn(
+                "tyrus_json_builder_add_raw",
+                &[
+                    pointer.into(),
+                    self.string_abi_type(),
+                    self.string_abi_type(),
+                ],
+                Some(self.context.i32_type().into()),
+            );
+            self.builder
+                .build_call(
+                    add,
+                    &[builder.into(), key.into(), text.into()],
+                    "http.json.add.object",
                 )
                 .map_err(|error| error.to_string())?;
             self.emit_string_release(text)?;

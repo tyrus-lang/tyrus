@@ -1637,7 +1637,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
-    fn emit_automatic_json_encode(
+    pub(super) fn emit_automatic_json_encode(
         &mut self,
         value: StructValue<'ctx>,
         ty: &Type,
@@ -2514,7 +2514,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok((out, status))
     }
 
-    fn emit_automatic_json_nested_field(
+    pub(super) fn emit_automatic_json_nested_field(
         &mut self,
         document: PointerValue<'ctx>,
         field: &str,

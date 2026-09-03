@@ -12479,21 +12479,49 @@ impl TypeChecker {
     }
 
     fn is_supported_http_schema(&self, name: &str) -> bool {
-        let Some(fields) = self.interfaces.get(name) else {
-            return false;
-        };
-        fields
-            .iter()
-            .all(|field| !field.optional && is_supported_http_request_field_type(&field.ty))
+        self.is_supported_http_interface(name, false, &mut HashSet::new())
     }
 
     fn is_supported_http_response_schema(&self, name: &str) -> bool {
+        self.is_supported_http_interface(name, true, &mut HashSet::new())
+    }
+
+    fn is_supported_http_interface(
+        &self,
+        name: &str,
+        allow_optional_fields: bool,
+        visiting: &mut HashSet<String>,
+    ) -> bool {
+        if !visiting.insert(name.to_string()) {
+            return false;
+        }
         let Some(fields) = self.interfaces.get(name) else {
             return false;
         };
-        fields
-            .iter()
-            .all(|field| is_supported_http_response_field_type(&field.ty))
+        let supported = fields.iter().all(|field| {
+            (allow_optional_fields || !field.optional)
+                && self.is_supported_http_schema_field(&field.ty, allow_optional_fields, visiting)
+        });
+        visiting.remove(name);
+        supported
+    }
+
+    fn is_supported_http_schema_field(
+        &self,
+        ty: &Type,
+        allow_optional_fields: bool,
+        visiting: &mut HashSet<String>,
+    ) -> bool {
+        match transparent_type(ty) {
+            Type::Array(element) => {
+                self.is_supported_http_schema_field(element, allow_optional_fields, visiting)
+            }
+            Type::Named(name) => {
+                self.is_supported_http_interface(name, allow_optional_fields, visiting)
+            }
+            Type::Optional(_) => false,
+            _ => is_supported_http_scalar_type(ty),
+        }
     }
 
     fn require_assignable_on_declaration(
@@ -17658,20 +17686,6 @@ fn native_optional_trailing_param_count(callee: &str) -> usize {
         | "__tyrus_net_ping"
         | "__tyrus_net_traceroute" => 1,
         _ => 0,
-    }
-}
-
-fn is_supported_http_request_field_type(ty: &Type) -> bool {
-    match transparent_type(ty) {
-        Type::Array(element) => is_supported_http_scalar_type(element),
-        _ => is_supported_http_scalar_type(ty),
-    }
-}
-
-fn is_supported_http_response_field_type(ty: &Type) -> bool {
-    match transparent_type(ty) {
-        Type::Array(element) => is_supported_http_scalar_type(element),
-        _ => is_supported_http_scalar_type(ty),
     }
 }
 
