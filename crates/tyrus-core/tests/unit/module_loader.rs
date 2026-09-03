@@ -693,8 +693,9 @@ fn resolves_native_http_contract_type_imports() {
     fs::write(
         root.join("main.tyr"),
         r#"
-            import { CorsOptions, createRouter, HttpRequest, HttpResponse, HttpRouter } from "tyrus:http";
+            import { CookieOptions, CorsOptions, createRouter, HttpRequest, HttpResponse, HttpRouter } from "tyrus:http";
             const cors: CorsOptions = { origin: [], methods: [], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 };
+            const cookie: CookieOptions = { path: "/", secure: true, httpOnly: true, sameSite: "Lax" };
             function guard(request: HttpRequest): HttpResponse | true {
                 return true;
             }

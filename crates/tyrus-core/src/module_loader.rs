@@ -867,6 +867,18 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
                 throws: Vec::new(),
             },
         ),
+        (
+            "CookieOptions".to_string(),
+            ExportInfo {
+                target: "CookieOptions".to_string(),
+                ty: Type::Named("CookieOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::cookie_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
     ])
 }
 

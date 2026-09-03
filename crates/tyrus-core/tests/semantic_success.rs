@@ -637,6 +637,7 @@ fn accepts_http_reply_cookie_metadata_before_status_send() {
         r#"
             interface HttpReply<T> {}
             interface HttpRouter {}
+            interface CookieOptions { domain?: string; path?: string; maxAge?: i64; secure?: boolean; httpOnly?: boolean; sameSite?: string; }
             enum HttpStatus { Ok = 200 }
             interface UserResponse {
                 id: string;
@@ -646,7 +647,7 @@ fn accepts_http_reply_cookie_metadata_before_status_send() {
                 response: { 200: UserResponse },
                 handler: (request, reply) => {
                     reply
-                        .setCookie("session", "abc")
+                        .setCookie("session", "abc", { path: "/", secure: true, httpOnly: true, sameSite: "Lax" })
                         .clearCookie("preview")
                         .header("x-request-id", "request-42")
                         .appendHeader("link", "</users?page=2>; rel=next")

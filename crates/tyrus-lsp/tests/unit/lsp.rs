@@ -3280,7 +3280,12 @@ fn exposes_native_module_signatures() {
         native_import_detail("tyrus:http", "HttpRouter"),
         Some("type HttpRouter")
     );
-    for name in ["HttpRequest", "HttpResponse", "CorsOptions"] {
+    for name in [
+        "HttpRequest",
+        "HttpResponse",
+        "CorsOptions",
+        "CookieOptions",
+    ] {
         let detail = format!("interface {name}");
         assert_eq!(
             native_import_type("tyrus:http", name).unwrap().to_string(),
@@ -3549,7 +3554,12 @@ fn exposes_native_module_signatures() {
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "HttpRouter" && export.kind == SymbolKind::TypeAlias));
-    for name in ["HttpRequest", "HttpResponse", "CorsOptions"] {
+    for name in [
+        "HttpRequest",
+        "HttpResponse",
+        "CorsOptions",
+        "CookieOptions",
+    ] {
         assert!(native_exports()
             .iter()
             .any(|export| export.name == name && export.kind == SymbolKind::Interface));

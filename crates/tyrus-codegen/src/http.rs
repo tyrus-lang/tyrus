@@ -228,9 +228,9 @@ impl<'ctx> Codegen<'ctx> {
         reply: PointerValue<'ctx>,
         args: &[Expr],
     ) -> Result<(), String> {
-        let [name, value] = args else {
+        let ([name, value] | [name, value, _]) = args else {
             return Err(format!(
-                "error: `reply.setCookie` expects 2 argument(s), found {}",
+                "error: `reply.setCookie` expects 2 to 3 argument(s), found {}",
                 args.len()
             ));
         };
@@ -238,6 +238,33 @@ impl<'ctx> Codegen<'ctx> {
         let value = self.emit_expr_as(value, &Type::Str)?.into_struct_value();
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
+        if let Some(options) = args.get(2) {
+            let options_type = Type::Named("CookieOptions".to_string());
+            let options = self.emit_expr_as(options, &options_type)?;
+            let options_slot = self
+                .builder
+                .build_alloca(self.llvm_type(&options_type), "http.cookie.options")
+                .map_err(|error| error.to_string())?;
+            self.builder.build_store(options_slot, options).unwrap();
+            let function = self.declare_libc_fn(
+                "tyrus_http_reply_set_cookie_with_options",
+                &[
+                    pointer.into(),
+                    self.string_abi_type(),
+                    self.string_abi_type(),
+                    pointer.into(),
+                ],
+                Some(i32_type.into()),
+            );
+            self.builder
+                .build_call(
+                    function,
+                    &[reply.into(), name.into(), value.into(), options_slot.into()],
+                    "http.reply.set_cookie_with_options",
+                )
+                .map_err(|error| error.to_string())?;
+            return Ok(());
+        }
         let function = self.declare_libc_fn(
             "tyrus_http_reply_set_cookie",
             &[

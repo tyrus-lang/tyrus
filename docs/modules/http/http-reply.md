@@ -33,24 +33,30 @@ Error response schemas belong to the application. A service should return domain
 Prepare response metadata before `status(...).send(...)`. `header(name, value)` replaces a header, `appendHeader(name, value)` adds another value, `removeHeader(name)` removes values set earlier in the reply, and `type(value)` sets `Content-Type`.
 
 ```tyrus
-import { HttpReply, HttpStatus } from "tyrus:http";
+import { CookieOptions, HttpReply, HttpStatus } from "tyrus:http";
 
 interface UserResponse {
     id: i64;
 }
 
 export function listUsers(reply: HttpReply<UserResponse>): void {
+    const cookie: CookieOptions = {
+        path: "/",
+        secure: true,
+        httpOnly: true,
+        sameSite: "Lax",
+    };
     reply
         .header("x-request-id", "request-42")
         .appendHeader("link", "</users?page=2>; rel=next")
-        .setCookie("session", "token")
+        .setCookie("session", "token", cookie)
         .type("application/json; charset=utf-8")
         .status(HttpStatus.Ok)
         .send({ id: 1 });
 }
 ```
 
-Header names and values are validated at the native boundary. Headers that control message framing (`connection`, `content-length`, and `transfer-encoding`) and `set-cookie` cannot be changed through the generic header API. Use `setCookie` and `clearCookie` for cookies. JSON is the default content type when `type(...)` is not called.
+Header names and values are validated at the native boundary. Headers that control message framing (`connection`, `content-length`, and `transfer-encoding`) and `set-cookie` cannot be changed through the generic header API. Use `setCookie(name, value, options?)` and `clearCookie` for cookies. Cookie options can set `domain`, `path`, `maxAge`, `secure`, `httpOnly`, and `sameSite`; `SameSite=None` requires `secure: true`. JSON is the default content type when `type(...)` is not called.
 
 ```tyrus
 import { HttpReply, HttpStatus } from "tyrus:http";

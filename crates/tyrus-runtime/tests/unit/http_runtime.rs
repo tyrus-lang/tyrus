@@ -32,6 +32,53 @@ unsafe extern "C" fn cookie_handler(
     ptr::null_mut()
 }
 
+unsafe extern "C" fn cookie_options_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    (*response).status = 200;
+    (*response).body = TyrusString::literal(HEALTH_BODY_TEXT);
+    let path = TyrusString::literal("/");
+    let same_site = TyrusString::literal("Lax");
+    let max_age = 3600_i64;
+    let secure = true;
+    let http_only = true;
+    let options = CookieOptions {
+        domain: std::ptr::null(),
+        path: &path,
+        max_age: &max_age,
+        secure: &secure,
+        http_only: &http_only,
+        same_site: &same_site,
+    };
+    assert_eq!(
+        tyrus_http_reply_set_cookie_with_options(
+            response,
+            TyrusString::literal("session"),
+            TyrusString::literal("abc"),
+            &options,
+        ),
+        0
+    );
+    let insecure = false;
+    let none = TyrusString::literal("None");
+    let invalid_options = CookieOptions {
+        secure: &insecure,
+        same_site: &none,
+        ..options
+    };
+    assert_eq!(
+        tyrus_http_reply_set_cookie_with_options(
+            response,
+            TyrusString::literal("invalid"),
+            TyrusString::literal("abc"),
+            &invalid_options,
+        ),
+        -1
+    );
+    ptr::null_mut()
+}
+
 unsafe extern "C" fn headers_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
@@ -755,6 +802,50 @@ async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
     assert!(cookies
         .iter()
         .any(|cookie| cookie == "preview=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"));
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn sends_reply_cookie_options_and_rejects_insecure_samesite_none() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/cookie-options");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                route.borrow(),
+                Some(cookie_options_handler),
+                -1,
+                -1,
+                -1,
+                std::ptr::null(),
+                0
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/cookie-options")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookies = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|value| value.to_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(cookies.len(), 1);
+    assert_eq!(
+        cookies[0],
+        "session=abc; Path=/; Max-Age=3600; SameSite=Lax; Secure; HttpOnly"
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }

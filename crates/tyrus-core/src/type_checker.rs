@@ -14620,11 +14620,11 @@ impl TypeChecker {
             "setCookie" => {
                 let object_ty = transparent_value_type(object_ty)?;
                 http_reply_payload(object_ty)?;
-                if args.len() != 2 {
+                if !(2..=3).contains(&args.len()) {
                     self.error(
                         "E0061",
                         format!(
-                            "`reply.setCookie` expects 2 argument(s), but {} were provided",
+                            "`reply.setCookie` expects 2 to 3 argument(s), but {} were provided",
                             args.len()
                         ),
                         Some(method),
@@ -14635,13 +14635,31 @@ impl TypeChecker {
                     return Some(ValueType::Known(object_ty.clone()));
                 }
                 for (index, arg) in args.iter().enumerate() {
-                    let actual = self.check_expr_as(arg, &Type::Str);
-                    if !self.is_assignable(&Type::Str, &actual) {
-                        let label = if index == 0 { "name" } else { "value" };
+                    let expected = if index == 2 {
+                        if !self.interfaces.contains_key("CookieOptions") {
+                            self.error(
+                                "E0412",
+                                "cannot find type `CookieOptions` in this scope".to_string(),
+                                Some(method),
+                            );
+                            self.check_expr(arg);
+                            continue;
+                        }
+                        Type::Named("CookieOptions".to_string())
+                    } else {
+                        Type::Str
+                    };
+                    let actual = self.check_expr_as(arg, &expected);
+                    if !self.is_assignable(&expected, &actual) {
+                        let label = match index {
+                            0 => "name",
+                            1 => "value",
+                            _ => "options",
+                        };
                         self.error(
                             "E0308",
                             format!(
-                                "`reply.setCookie` {label} expects `string`, found `{}`",
+                                "`reply.setCookie` {label} expects `{expected}`, found `{}`",
                                 actual.display()
                             ),
                             expression_subject(arg),

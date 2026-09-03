@@ -8087,6 +8087,14 @@ fn emits_http_inline_declarative_route_handlers() {
         interface ApiError {
             message: string;
         }
+        interface CookieOptions {
+            domain?: string;
+            path?: string;
+            maxAge?: i64;
+            secure?: boolean;
+            httpOnly?: boolean;
+            sameSite?: string;
+        }
         enum HttpStatus { Created = 201 }
         const app: HttpRouter = __tyrus_http_createRouter();
         app.post("/users/:id", {
@@ -8163,7 +8171,7 @@ fn emits_http_reply_status_send_handlers() {
                     return reply.status(HttpStatus.Conflict).send({ message: "Email already exists" });
                 }
                 reply
-                    .setCookie("session", "abc")
+                    .setCookie("session", "abc", { path: "/", secure: true, httpOnly: true, sameSite: "Lax" })
                     .clearCookie("preview")
                     .header("x-request-id", "request-42")
                     .appendHeader("link", "</users?page=2>; rel=next")
@@ -8196,6 +8204,7 @@ fn emits_http_reply_status_send_handlers() {
     assert!(ir.contains("@__tyrus_http_inline_handler_"));
     assert!(ir.contains("@__tyrus_http_callback___tyrus_http_inline_handler_"));
     assert!(ir.contains("@tyrus_http_reply_set_cookie"));
+    assert!(ir.contains("@tyrus_http_reply_set_cookie_with_options"));
     assert!(ir.contains("@tyrus_http_reply_clear_cookie"));
     assert!(ir.contains("@tyrus_http_reply_header"));
     assert!(ir.contains("@tyrus_http_reply_append_header"));

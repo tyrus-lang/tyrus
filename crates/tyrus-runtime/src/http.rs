@@ -753,6 +753,27 @@ pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_http_reply_set_cookie_with_options(
+    response: *mut HttpResponse,
+    name: TyrusString,
+    value: TyrusString,
+    options: *const CookieOptions,
+) -> i32 {
+    let (Some(response), Ok(name), Ok(value)) = (response.as_mut(), text(&name), text(&value))
+    else {
+        return -1;
+    };
+    if !valid_cookie_name(&name) || invalid_cookie_value(&value) {
+        return -1;
+    }
+    let Ok(cookie) = format_cookie_with_options(&name, &value, options) else {
+        return -1;
+    };
+    append_cookie(response, cookie);
+    0
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
     response: *mut HttpResponse,
     name: TyrusString,
@@ -868,6 +889,82 @@ unsafe fn append_cookie(response: &mut HttpResponse, cookie: String) {
         crate::strings::alloc_string(&current),
     );
     previous.release();
+}
+
+unsafe fn format_cookie_with_options(
+    name: &str,
+    value: &str,
+    options: *const CookieOptions,
+) -> Result<String, ()> {
+    let mut cookie = format!("{name}={value}");
+    if options.is_null() {
+        return Ok(cookie);
+    }
+    let options = &*options;
+    let domain = optional_cookie_string(options.domain)?;
+    let path = optional_cookie_string(options.path)?;
+    let same_site = optional_cookie_string(options.same_site)?;
+    let max_age = options.max_age.as_ref().copied();
+    let secure = options.secure.as_ref().copied().unwrap_or(false);
+    let http_only = options.http_only.as_ref().copied().unwrap_or(false);
+
+    if let Some(domain) = domain {
+        if !valid_cookie_domain(&domain) {
+            return Err(());
+        }
+        cookie.push_str("; Domain=");
+        cookie.push_str(&domain);
+    }
+    if let Some(path) = path {
+        if !valid_cookie_path(&path) {
+            return Err(());
+        }
+        cookie.push_str("; Path=");
+        cookie.push_str(&path);
+    }
+    if let Some(max_age) = max_age {
+        if max_age < 0 {
+            return Err(());
+        }
+        cookie.push_str("; Max-Age=");
+        cookie.push_str(&max_age.to_string());
+    }
+    if let Some(same_site) = same_site.as_deref() {
+        if !matches!(same_site, "Lax" | "Strict" | "None") || (same_site == "None" && !secure) {
+            return Err(());
+        }
+        cookie.push_str("; SameSite=");
+        cookie.push_str(same_site);
+    }
+    if secure {
+        cookie.push_str("; Secure");
+    }
+    if http_only {
+        cookie.push_str("; HttpOnly");
+    }
+    HeaderValue::from_str(&cookie).map_err(|_| ())?;
+    Ok(cookie)
+}
+
+unsafe fn optional_cookie_string(value: *const TyrusString) -> Result<Option<String>, ()> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    text(&*value).map(Some)
+}
+
+fn valid_cookie_domain(domain: &str) -> bool {
+    !domain.is_empty()
+        && domain
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+}
+
+fn valid_cookie_path(path: &str) -> bool {
+    path.starts_with('/')
+        && !path
+            .bytes()
+            .any(|byte| byte.is_ascii_control() || matches!(byte, b';' | b','))
 }
 
 fn valid_cookie_name(name: &str) -> bool {

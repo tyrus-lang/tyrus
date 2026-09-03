@@ -10,7 +10,7 @@ description: APIs HTTP nativas para services tyrus y proyectos API generados.
 ## Imports
 
 ```tyrus
-import { CorsOptions, createRouter, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
+import { CookieOptions, CorsOptions, createRouter, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
 ```
 
 ## Ítems exportados
@@ -24,6 +24,7 @@ import { CorsOptions, createRouter, HttpReply, HttpRequest, HttpResponse, HttpRo
 | `HttpRequest` | `interface HttpRequest` | Solicitud sin procesar disponible para pre-handlers y rutas sin procesar. |
 | `HttpResponse` | `interface HttpResponse` | Respuesta sin procesar usada por pre-handlers y rutas sin procesar. |
 | `CorsOptions` | `interface CorsOptions` | Configuración completa pasada a `app.cors(...)`. |
+| `CookieOptions` | `interface CookieOptions` | Atributos opcionales pasados a `reply.setCookie(...)`. |
 
 ## Inicio rápido
 

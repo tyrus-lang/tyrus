@@ -36,6 +36,19 @@ pub struct CorsOptions {
     pub max_age: i32,
 }
 
+/// Optional cookie attributes. Each nullable pointer is the language ABI for
+/// an omitted option field, and points to a live value for the duration of the
+/// native reply call.
+#[repr(C)]
+pub struct CookieOptions {
+    pub domain: *const TyrusString,
+    pub path: *const TyrusString,
+    pub max_age: *const i64,
+    pub secure: *const bool,
+    pub http_only: *const bool,
+    pub same_site: *const TyrusString,
+}
+
 /// A generated route wrapper. Synchronous handlers return null; asynchronous
 /// handlers return their owned `Promise<void>` handle for the HTTP runtime to await.
 pub type HttpHandler =

@@ -950,6 +950,17 @@ pub fn cors_options_fields() -> Vec<Field> {
     ]
 }
 
+pub fn cookie_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("domain", Type::Str),
+        optional_field("path", Type::Str),
+        optional_field("maxAge", Type::I64),
+        optional_field("secure", Type::Bool),
+        optional_field("httpOnly", Type::Bool),
+        optional_field("sameSite", Type::Str),
+    ]
+}
+
 /// The interfaces the type checker registers in every file, whether or not
 /// it imports anything: each is tied to a language feature or an ambient
 /// namespace, not to an explicit `tyrus:x` module import, so there is
@@ -1017,6 +1028,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("HttpRequest".to_string(), http_request_fields());
     interfaces.insert("HttpResponse".to_string(), http_response_fields());
     interfaces.insert("CorsOptions".to_string(), cors_options_fields());
+    interfaces.insert("CookieOptions".to_string(), cookie_options_fields());
     interfaces.insert("UserInfo".to_string(), user_info_fields());
     interfaces.insert("CpuInfo".to_string(), cpu_info_fields());
     interfaces.insert("BatteryInfo".to_string(), battery_info_fields());
