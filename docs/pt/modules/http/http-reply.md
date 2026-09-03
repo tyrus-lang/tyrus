@@ -11,10 +11,6 @@ Controllers podem retornar `void` ou `Promise<void>`. Controllers assíncronos i
 
 ## Uso
 
-<SignatureBlock>reply.status(status: HttpStatus).send(body: T): void</SignatureBlock>
-
-
-
 ```tyrus
 import { HttpStatus } from "tyrus:http";
 
@@ -30,4 +26,20 @@ export function showUser(reply: HttpReply<UserResponse>): void {
     });
 }
 ```
+Os schemas de resposta de erro pertencem à aplicação. Um service deve retornar dados de domínio ou lançar um erro de domínio; um controller ou futura fronteira de erros o mapeia para um status HTTP e este corpo de resposta declarado.
+
+```tyrus
+import { HttpStatus } from "tyrus:http";
+
+interface ApiError {
+    message: string;
+}
+
+export function userNotFound(reply: HttpReply<ApiError>): void {
+    reply.status(HttpStatus.NotFound).send({
+        message: "User not found",
+    });
+}
+```
+
 `controller-must-send-response` valida que caminhos de sucesso do controller enviem uma resposta.

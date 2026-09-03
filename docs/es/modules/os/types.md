@@ -124,7 +124,7 @@ A diferencia de los enums de abajo, `UserInfo`, `CpuInfo`, `BatteryInfo`, `Netwo
 
 ## OsError
 
-`OsError` es lanzado por [`openUrl()`](./open-url.md) y [`trash()`](./trash.md) cuando la operación subyacente falla, un `code` estable y estructurado junto a un `message` legible, la misma forma que usa [`HttpError`](../http/http-error.md).
+`OsError` es lanzado por [`openUrl()`](./open-url.md) y [`trash()`](./trash.md) cuando la operación subyacente falla, un `code` estable y estructurado junto a un `message` legible.
 
 ### Campos de OsError
 

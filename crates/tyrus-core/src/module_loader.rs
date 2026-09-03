@@ -820,11 +820,47 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
-            "HttpError".to_string(),
+            "HttpRouter".to_string(),
             ExportInfo {
-                target: "HttpError".to_string(),
-                ty: Type::Named("HttpError".to_string()),
-                interface_fields: None,
+                target: "HttpRouter".to_string(),
+                ty: Type::Named("HttpRouter".to_string()),
+                interface_fields: Some(Vec::new()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpRequest".to_string(),
+            ExportInfo {
+                target: "HttpRequest".to_string(),
+                ty: Type::Named("HttpRequest".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::http_request_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpResponse".to_string(),
+            ExportInfo {
+                target: "HttpResponse".to_string(),
+                ty: Type::Named("HttpResponse".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::http_response_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "CorsOptions".to_string(),
+            ExportInfo {
+                target: "CorsOptions".to_string(),
+                ty: Type::Named("CorsOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::cors_options_fields()),
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
@@ -839,6 +875,22 @@ pub fn http_status_enum() -> ResolvedEnum {
         repr: Type::I32,
         nominal: false,
         members: vec![
+            (
+                "Continue".to_string(),
+                Expr::synthetic(ExprKind::IntLit(100)),
+            ),
+            (
+                "SwitchingProtocols".to_string(),
+                Expr::synthetic(ExprKind::IntLit(101)),
+            ),
+            (
+                "Processing".to_string(),
+                Expr::synthetic(ExprKind::IntLit(102)),
+            ),
+            (
+                "EarlyHints".to_string(),
+                Expr::synthetic(ExprKind::IntLit(103)),
+            ),
             ("Ok".to_string(), Expr::synthetic(ExprKind::IntLit(200))),
             (
                 "Created".to_string(),
@@ -849,8 +901,54 @@ pub fn http_status_enum() -> ResolvedEnum {
                 Expr::synthetic(ExprKind::IntLit(202)),
             ),
             (
+                "NonAuthoritativeInformation".to_string(),
+                Expr::synthetic(ExprKind::IntLit(203)),
+            ),
+            (
                 "NoContent".to_string(),
                 Expr::synthetic(ExprKind::IntLit(204)),
+            ),
+            (
+                "ResetContent".to_string(),
+                Expr::synthetic(ExprKind::IntLit(205)),
+            ),
+            (
+                "PartialContent".to_string(),
+                Expr::synthetic(ExprKind::IntLit(206)),
+            ),
+            (
+                "MultiStatus".to_string(),
+                Expr::synthetic(ExprKind::IntLit(207)),
+            ),
+            (
+                "AlreadyReported".to_string(),
+                Expr::synthetic(ExprKind::IntLit(208)),
+            ),
+            ("ImUsed".to_string(), Expr::synthetic(ExprKind::IntLit(226))),
+            (
+                "MultipleChoices".to_string(),
+                Expr::synthetic(ExprKind::IntLit(300)),
+            ),
+            (
+                "MovedPermanently".to_string(),
+                Expr::synthetic(ExprKind::IntLit(301)),
+            ),
+            ("Found".to_string(), Expr::synthetic(ExprKind::IntLit(302))),
+            (
+                "SeeOther".to_string(),
+                Expr::synthetic(ExprKind::IntLit(303)),
+            ),
+            (
+                "NotModified".to_string(),
+                Expr::synthetic(ExprKind::IntLit(304)),
+            ),
+            (
+                "TemporaryRedirect".to_string(),
+                Expr::synthetic(ExprKind::IntLit(307)),
+            ),
+            (
+                "PermanentRedirect".to_string(),
+                Expr::synthetic(ExprKind::IntLit(308)),
             ),
             (
                 "BadRequest".to_string(),
@@ -861,6 +959,10 @@ pub fn http_status_enum() -> ResolvedEnum {
                 Expr::synthetic(ExprKind::IntLit(401)),
             ),
             (
+                "PaymentRequired".to_string(),
+                Expr::synthetic(ExprKind::IntLit(402)),
+            ),
+            (
                 "Forbidden".to_string(),
                 Expr::synthetic(ExprKind::IntLit(403)),
             ),
@@ -869,23 +971,141 @@ pub fn http_status_enum() -> ResolvedEnum {
                 Expr::synthetic(ExprKind::IntLit(404)),
             ),
             (
+                "MethodNotAllowed".to_string(),
+                Expr::synthetic(ExprKind::IntLit(405)),
+            ),
+            (
+                "NotAcceptable".to_string(),
+                Expr::synthetic(ExprKind::IntLit(406)),
+            ),
+            (
+                "ProxyAuthenticationRequired".to_string(),
+                Expr::synthetic(ExprKind::IntLit(407)),
+            ),
+            (
+                "RequestTimeout".to_string(),
+                Expr::synthetic(ExprKind::IntLit(408)),
+            ),
+            (
                 "Conflict".to_string(),
                 Expr::synthetic(ExprKind::IntLit(409)),
             ),
+            ("Gone".to_string(), Expr::synthetic(ExprKind::IntLit(410))),
             (
-                "UnprocessableEntity".to_string(),
+                "LengthRequired".to_string(),
+                Expr::synthetic(ExprKind::IntLit(411)),
+            ),
+            (
+                "PreconditionFailed".to_string(),
+                Expr::synthetic(ExprKind::IntLit(412)),
+            ),
+            (
+                "PayloadTooLarge".to_string(),
+                Expr::synthetic(ExprKind::IntLit(413)),
+            ),
+            (
+                "UriTooLong".to_string(),
+                Expr::synthetic(ExprKind::IntLit(414)),
+            ),
+            (
+                "UnsupportedMediaType".to_string(),
+                Expr::synthetic(ExprKind::IntLit(415)),
+            ),
+            (
+                "RangeNotSatisfiable".to_string(),
+                Expr::synthetic(ExprKind::IntLit(416)),
+            ),
+            (
+                "ExpectationFailed".to_string(),
+                Expr::synthetic(ExprKind::IntLit(417)),
+            ),
+            (
+                "ImATeapot".to_string(),
+                Expr::synthetic(ExprKind::IntLit(418)),
+            ),
+            (
+                "MisdirectedRequest".to_string(),
+                Expr::synthetic(ExprKind::IntLit(421)),
+            ),
+            (
+                "UnprocessableContent".to_string(),
                 Expr::synthetic(ExprKind::IntLit(422)),
+            ),
+            ("Locked".to_string(), Expr::synthetic(ExprKind::IntLit(423))),
+            (
+                "FailedDependency".to_string(),
+                Expr::synthetic(ExprKind::IntLit(424)),
+            ),
+            (
+                "TooEarly".to_string(),
+                Expr::synthetic(ExprKind::IntLit(425)),
+            ),
+            (
+                "UpgradeRequired".to_string(),
+                Expr::synthetic(ExprKind::IntLit(426)),
+            ),
+            (
+                "PreconditionRequired".to_string(),
+                Expr::synthetic(ExprKind::IntLit(428)),
             ),
             (
                 "TooManyRequests".to_string(),
                 Expr::synthetic(ExprKind::IntLit(429)),
             ),
             (
+                "RequestHeaderFieldsTooLarge".to_string(),
+                Expr::synthetic(ExprKind::IntLit(431)),
+            ),
+            (
+                "UnavailableForLegalReasons".to_string(),
+                Expr::synthetic(ExprKind::IntLit(451)),
+            ),
+            (
                 "InternalServerError".to_string(),
                 Expr::synthetic(ExprKind::IntLit(500)),
             ),
+            (
+                "NotImplemented".to_string(),
+                Expr::synthetic(ExprKind::IntLit(501)),
+            ),
+            (
+                "BadGateway".to_string(),
+                Expr::synthetic(ExprKind::IntLit(502)),
+            ),
+            (
+                "ServiceUnavailable".to_string(),
+                Expr::synthetic(ExprKind::IntLit(503)),
+            ),
+            (
+                "GatewayTimeout".to_string(),
+                Expr::synthetic(ExprKind::IntLit(504)),
+            ),
+            (
+                "HttpVersionNotSupported".to_string(),
+                Expr::synthetic(ExprKind::IntLit(505)),
+            ),
+            (
+                "VariantAlsoNegotiates".to_string(),
+                Expr::synthetic(ExprKind::IntLit(506)),
+            ),
+            (
+                "InsufficientStorage".to_string(),
+                Expr::synthetic(ExprKind::IntLit(507)),
+            ),
+            (
+                "LoopDetected".to_string(),
+                Expr::synthetic(ExprKind::IntLit(508)),
+            ),
+            (
+                "NotExtended".to_string(),
+                Expr::synthetic(ExprKind::IntLit(510)),
+            ),
+            (
+                "NetworkAuthenticationRequired".to_string(),
+                Expr::synthetic(ExprKind::IntLit(511)),
+            ),
         ],
-        member_kinds: vec![EnumPayload::Unit; 12],
+        member_kinds: vec![EnumPayload::Unit; 61],
         is_algebraic: false,
     }
 }

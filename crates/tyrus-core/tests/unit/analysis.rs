@@ -1072,9 +1072,6 @@ fn positions_unreachable_match_arm_warnings_at_the_pattern() {
 fn warns_for_complex_http_reply_flow() {
     let source = r#"
         enum HttpStatus { Ok = 200 }
-        interface Response {
-            ok: boolean;
-        }
         const app: HttpRouter = __tyrus_http_createRouter();
         app.get("/health", {
             response: { 200: Response },
@@ -1124,38 +1121,6 @@ fn http_reply_flow_diagnostic_includes_help() {
         .help
         .iter()
         .any(|help| help.contains("reply.status(HttpStatus.X).send(value)")));
-}
-
-#[test]
-fn invalid_http_error_code_diagnostic_points_at_literal_with_help() {
-    let source = r#"
-        enum HttpStatus { Conflict = 409 }
-        interface Response {
-            ok: boolean;
-        }
-        const app: HttpRouter = __tyrus_http_createRouter();
-        app.get("/users", {
-            response: { 200: Response },
-            handler: (request, reply) => {
-                reply.error(HttpError.custom(HttpStatus.Conflict, "Invalid-Code", "Invalid"));
-            }
-        });
-    "#;
-    let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "http-invalid-error-code")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let expected = source.find("\"Invalid-Code\"").unwrap();
-    assert_eq!(
-        diagnostic.range,
-        expected..expected + "\"Invalid-Code\"".len()
-    );
-    assert!(diagnostic
-        .help
-        .iter()
-        .any(|help| help.contains("invalid_code")));
 }
 
 #[test]

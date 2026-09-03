@@ -1,7 +1,71 @@
 //! Native HTTP routing, handler dispatch, and server lifecycle.
 
 use super::*;
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tyrus_string::TyrusString;
+
+const MAX_RATE_LIMIT_BUCKETS: usize = 10_000;
+
+#[derive(Clone, Copy)]
+struct RateLimitBucket {
+    started_at: Instant,
+    requests: u64,
+}
+
+struct RateLimiter {
+    max: u64,
+    window: Duration,
+    buckets: Mutex<HashMap<IpAddr, RateLimitBucket>>,
+}
+
+impl RateLimiter {
+    fn new(max: i64, window_millis: i64) -> Arc<Self> {
+        // Invalid dynamic values fail closed. Literal values are rejected by the
+        // type checker, but a runtime value must never silently disable a
+        // declared rate limiter.
+        let max = u64::try_from(max).unwrap_or(0);
+        let window_millis = u64::try_from(window_millis).unwrap_or(0).max(1);
+        Arc::new(Self {
+            max,
+            window: Duration::from_millis(window_millis),
+            buckets: Mutex::new(HashMap::new()),
+        })
+    }
+
+    fn allow(&self, peer: IpAddr) -> Result<(), Duration> {
+        self.allow_at(peer, Instant::now())
+    }
+
+    fn allow_at(&self, peer: IpAddr, now: Instant) -> Result<(), Duration> {
+        let mut buckets = match self.buckets.lock() {
+            Ok(buckets) => buckets,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if !buckets.contains_key(&peer) && buckets.len() >= MAX_RATE_LIMIT_BUCKETS {
+            buckets.retain(|_, bucket| now.duration_since(bucket.started_at) < self.window);
+            if buckets.len() >= MAX_RATE_LIMIT_BUCKETS {
+                return Err(self.window);
+            }
+        }
+        let bucket = buckets.entry(peer).or_insert(RateLimitBucket {
+            started_at: now,
+            requests: 0,
+        });
+        let elapsed = now.duration_since(bucket.started_at);
+        if elapsed >= self.window {
+            bucket.started_at = now;
+            bucket.requests = 0;
+        }
+        if bucket.requests >= self.max {
+            return Err(self.window.saturating_sub(elapsed));
+        }
+        bucket.requests += 1;
+        Ok(())
+    }
+}
 
 fn empty_json_object() -> String {
     "{}".to_string()
@@ -139,10 +203,10 @@ fn axum_route_path(path: &str) -> String {
         .join("/")
 }
 
-fn http_error_json(status: i32, error: &str, message: &str) -> String {
+fn http_error_json(status: i32, code: &str, message: &str) -> String {
     serde_json::json!({
         "statusCode": status,
-        "error": error,
+        "code": code,
         "message": message,
     })
     .to_string()
@@ -157,6 +221,23 @@ fn internal_server_error_response(reason: &str) -> Response<Body> {
             500,
             "internal_server_error",
             "Internal server error",
+        )))
+        .unwrap()
+}
+
+fn rate_limited_response(retry_after: Duration) -> Response<Body> {
+    let retry_after_seconds = retry_after
+        .as_secs()
+        .saturating_add(u64::from(retry_after.subsec_nanos() != 0))
+        .max(1);
+    Response::builder()
+        .status(StatusCode::TOO_MANY_REQUESTS)
+        .header("content-type", "application/json; charset=utf-8")
+        .header("retry-after", retry_after_seconds.to_string())
+        .body(Body::from(http_error_json(
+            429,
+            "rate_limit_exceeded",
+            "Too many requests",
         )))
         .unwrap()
 }
@@ -177,9 +258,20 @@ async fn invoke(
     handler: HttpHandler,
     route_params: std::sync::Arc<RouteParams>,
     body_limit: i64,
+    rate_limiter: Option<Arc<RateLimiter>>,
     pre_handlers: Vec<HttpPreHandler>,
     request: Request,
 ) -> Response<Body> {
+    let peer = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<SocketAddr>>()
+        .map(|peer| peer.0.ip())
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    if let Some(rate_limiter) = rate_limiter {
+        if let Err(retry_after) = rate_limiter.allow(peer) {
+            return rate_limited_response(retry_after);
+        }
+    }
     let method = request.method().to_string();
     let path = request.uri().path().to_string();
     let query = request.uri().query().unwrap_or_default().to_string();
@@ -193,7 +285,11 @@ async fn invoke(
             return Response::builder()
                 .status(StatusCode::PAYLOAD_TOO_LARGE)
                 .header("content-type", "application/json; charset=utf-8")
-                .body(Body::from(r#"{ "error": "request body is too large" }"#))
+                .body(Body::from(http_error_json(
+                    413,
+                    "payload_too_large",
+                    "Request body is too large",
+                )))
                 .unwrap();
         }
     };
@@ -308,15 +404,33 @@ fn finalize_response(response: HttpResponse) -> Response<Body> {
         Some(status) => status,
         None => return internal_server_error_response("handler returned an invalid status"),
     };
-    let mut response = Response::builder()
-        .status(status)
-        .header("content-type", "application/json; charset=utf-8")
-        .body(Body::from(body))
+    let bodyless = http_status_forbids_body(status);
+    let mut builder = Response::builder().status(status);
+    if !bodyless {
+        builder = builder.header("content-type", "application/json; charset=utf-8");
+    }
+    let mut response = builder
+        .body(if bodyless {
+            Body::empty()
+        } else {
+            Body::from(body)
+        })
         .unwrap();
     for cookie in cookies {
         response.headers_mut().append("set-cookie", cookie);
     }
     response
+}
+
+/// RFC-defined status classes whose responses never carry a message body.
+/// This is a runtime boundary too: generated code is checked, but native
+/// pre-handlers can fill `HttpResponse` directly and must not bypass HTTP.
+fn http_status_forbids_body(status: StatusCode) -> bool {
+    status.is_informational()
+        || matches!(
+            status,
+            StatusCode::NO_CONTENT | StatusCode::RESET_CONTENT | StatusCode::NOT_MODIFIED
+        )
 }
 
 #[no_mangle]
@@ -351,6 +465,8 @@ unsafe fn add_route(
     path: TyrusString,
     handler: Option<HttpHandler>,
     body_limit: i64,
+    rate_limit_max: i64,
+    rate_limit_window_millis: i64,
     pre_handlers: *const HttpPreHandler,
     pre_handlers_len: usize,
     method: Method,
@@ -363,12 +479,15 @@ unsafe fn add_route(
         return -1;
     }
     let route_params = std::sync::Arc::new(RouteParams::parse(&path));
+    let rate_limiter = (rate_limit_max >= 0 && rate_limit_window_millis >= 0)
+        .then(|| RateLimiter::new(rate_limit_max, rate_limit_window_millis));
     let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
     let service = move |request| {
         invoke(
             handler,
             route_params.clone(),
             body_limit,
+            rate_limiter.clone(),
             pre_handlers.clone(),
             request,
         )
@@ -398,6 +517,8 @@ macro_rules! route_function {
             path: TyrusString,
             handler: Option<HttpHandler>,
             body_limit: i64,
+            rate_limit_max: i64,
+            rate_limit_window_millis: i64,
             pre_handlers: *const HttpPreHandler,
             pre_handlers_len: usize,
         ) -> i32 {
@@ -406,6 +527,8 @@ macro_rules! route_function {
                 path,
                 handler,
                 body_limit,
+                rate_limit_max,
+                rate_limit_window_millis,
                 pre_handlers,
                 pre_handlers_len,
                 $method,
@@ -430,6 +553,8 @@ pub unsafe extern "C" fn tyrus_http_router_all(
     path: TyrusString,
     handler: Option<HttpHandler>,
     body_limit: i64,
+    rate_limit_max: i64,
+    rate_limit_window_millis: i64,
     pre_handlers: *const HttpPreHandler,
     pre_handlers_len: usize,
 ) -> i32 {
@@ -442,6 +567,8 @@ pub unsafe extern "C" fn tyrus_http_router_all(
     }
     let current = std::mem::take(&mut router.router);
     let route_params = std::sync::Arc::new(RouteParams::parse(&path));
+    let rate_limiter = (rate_limit_max >= 0 && rate_limit_window_millis >= 0)
+        .then(|| RateLimiter::new(rate_limit_max, rate_limit_window_millis));
     let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
     let axum_path = axum_route_path(&path);
     router.router = current.route(
@@ -451,6 +578,7 @@ pub unsafe extern "C" fn tyrus_http_router_all(
                 handler,
                 route_params.clone(),
                 body_limit,
+                rate_limiter.clone(),
                 pre_handlers.clone(),
                 request,
             )
@@ -463,18 +591,21 @@ pub unsafe extern "C" fn tyrus_http_router_all(
 pub unsafe extern "C" fn tyrus_http_router_fallback(
     router: *mut HttpRouter,
     handler: Option<HttpHandler>,
+    pre_handlers: *const HttpPreHandler,
+    pre_handlers_len: usize,
 ) -> i32 {
     let (Some(router), Some(handler)) = (router.as_mut(), handler) else {
         return -1;
     };
     let current = std::mem::take(&mut router.router);
-    // The fallback has no route config or preHandlers; it uses the server default.
+    let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
     router.router = current.fallback(move |request| {
         invoke(
             handler,
             std::sync::Arc::new(RouteParams::default()),
             -1,
-            Vec::new(),
+            None,
+            pre_handlers.clone(),
             request,
         )
     });
@@ -509,7 +640,12 @@ pub unsafe extern "C" fn tyrus_http_router_listen(router: *mut HttpRouter, port:
             Some(cors) => router.router.clone().layer(cors.clone()),
             None => router.router.clone(),
         };
-        match axum::serve(listener, app).await {
+        match axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        {
             Ok(()) => 0,
             Err(error) => {
                 eprintln!("error: HTTP server failed: {error}");
@@ -532,7 +668,7 @@ pub unsafe extern "C" fn tyrus_http_set_validation_error(
     let escaped =
         serde_json::to_string(&message).unwrap_or_else(|_| "\"validation failed\"".to_string());
     let body = format!(
-        "{{\"error\":\"validation\",\"issues\":[],\"message\":{escaped},\"statusCode\":{status}}}"
+        "{{\"code\":\"validation\",\"issues\":[],\"message\":{escaped},\"statusCode\":{status}}}"
     );
     response.status = status;
     response.body = crate::strings::alloc_string(&body);
@@ -573,24 +709,6 @@ pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
     0
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_reply_error(
-    response: *mut HttpResponse,
-    status: i32,
-    error: TyrusString,
-    message: TyrusString,
-) -> i32 {
-    let (Some(response), Ok(error), Ok(message)) =
-        (response.as_mut(), text(&error), text(&message))
-    else {
-        return -1;
-    };
-    let body = http_error_json(status, &error, &message);
-    response.status = status;
-    response.body = crate::strings::alloc_string(&body);
-    0
-}
-
 unsafe fn append_cookie(response: &mut HttpResponse, cookie: String) {
     let mut current = text(&response.cookies).unwrap_or_default();
     if !current.is_empty() {
@@ -628,6 +746,7 @@ fn invalid_cookie_value(value: &str) -> bool {
 #[cfg(test)]
 mod route_params_tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A route's shape is fixed, so its parameters are resolved once at
     /// registration. What a request then does is index its own segments.
@@ -665,5 +784,42 @@ mod route_params_tests {
         let json = path_params_json(&params, "/users/42");
         assert!(json.contains("\"id\""), "{json}");
         assert!(json.contains("\"slug\""), "{json}");
+    }
+
+    #[test]
+    fn rate_limiter_never_exceeds_maximum_under_concurrent_requests() {
+        let limiter = RateLimiter::new(32, 60_000);
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                let limiter = Arc::clone(&limiter);
+                let accepted = Arc::clone(&accepted);
+                std::thread::spawn(move || {
+                    for _ in 0..32 {
+                        if limiter.allow(IpAddr::V4(Ipv4Addr::LOCALHOST)).is_ok() {
+                            accepted.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        assert_eq!(accepted.load(Ordering::Relaxed), 32);
+    }
+
+    #[test]
+    fn rate_limiter_resets_after_its_fixed_window() {
+        let limiter = RateLimiter::new(1, 1_000);
+        let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let start = Instant::now();
+        assert!(limiter.allow_at(peer, start).is_ok());
+        assert!(limiter
+            .allow_at(peer, start + Duration::from_millis(999))
+            .is_err());
+        assert!(limiter
+            .allow_at(peer, start + Duration::from_millis(1_000))
+            .is_ok());
     }
 }

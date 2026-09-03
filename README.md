@@ -1568,7 +1568,7 @@ try {
 }
 ```
 
-`notify(title, body, options?)` shows a native desktop notification; `options` defaults to the platform's own defaults for every field (`icon?: string`, `urgency?: NotifyUrgency`, `Low`/`Normal`/`Critical`, `timeout?: u32` in milliseconds), a silent no-op on a headless machine with no notification daemon. `requestAttention(critical)` rings the terminal bell (`BEL`) on stderr, since Tyrus programs have no GUI window of their own to flash a taskbar icon on; `critical` rings it three times instead of once. `revealInFolder(path)` opens the platform's file manager at `path`'s containing directory, best effort, since no cross-platform crate can guarantee `path` itself ends up pre-selected. `openUrl(url)`/`trash(path)` throw `OsError` (`code: string`, `message: string`, the same structured shape as `HttpError`) on failure, `openUrl` when no application is registered for `url`, `trash` when `path` does not exist or cannot be moved.
+`notify(title, body, options?)` shows a native desktop notification; `options` defaults to the platform's own defaults for every field (`icon?: string`, `urgency?: NotifyUrgency`, `Low`/`Normal`/`Critical`, `timeout?: u32` in milliseconds), a silent no-op on a headless machine with no notification daemon. `requestAttention(critical)` rings the terminal bell (`BEL`) on stderr, since Tyrus programs have no GUI window of their own to flash a taskbar icon on; `critical` rings it three times instead of once. `revealInFolder(path)` opens the platform's file manager at `path`'s containing directory, best effort, since no cross-platform crate can guarantee `path` itself ends up pre-selected. `openUrl(url)`/`trash(path)` throw `OsError` (`code: string`, `message: string`) on failure, `openUrl` when no application is registered for `url`, `trash` when `path` does not exist or cannot be moved.
 
 `tyrus:os` also exposes the system clipboard:
 
@@ -1703,21 +1703,22 @@ The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keep
 The native `tyrus:http` module provides a method-aware router. Routes use declarative option objects: schemas live in ordinary tyrus interfaces, the route points at those schemas, and the native runtime handles routing and concurrent HTTP connections asynchronously.
 
 ```typescript
-import { createRouter, HttpError, HttpReply, HttpStatus } from "tyrus:http";
+import { CorsOptions, createRouter, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface HealthResponse {
     status: string;
 }
 
 const app: HttpRouter = createRouter();
-app.cors({
+const cors: CorsOptions = {
     origin: ["http://localhost:5173"],
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
     exposedHeaders: [],
     credentials: true,
     maxAge: 86400
-});
+};
+app.cors(cors);
 app.get("/health", {
     response: {
         200: HealthResponse
@@ -1731,11 +1732,11 @@ app.listen(3333);
 
 `HttpStatus` is a native enum exported by `tyrus:http`. It provides named HTTP status constants such as `HttpStatus.Ok`, `HttpStatus.Created`, `HttpStatus.NoContent`, `HttpStatus.BadRequest`, `HttpStatus.NotFound`, and `HttpStatus.InternalServerError`.
 
-`HttpReply<T>` is the typed response helper used by controllers. HTTP route handlers may be synchronous with `(request, reply): void` or asynchronous with `(request, reply): Promise<void>`; an async inline handler may omit the return annotation and infer `Promise<void>`. The HTTP runtime waits for the returned Promise without blocking an Axum worker before finalizing the response. Controllers send responses with one reply chain such as `return reply.status(HttpStatus.X).send(value)`. `reply.status(HttpStatus.X).send(value)` validates `value` against the route response schema before sending it. `HttpStatus.NoContent` uses `send()` with no body.
+`HttpReply<T>` is the typed response helper used by controllers. HTTP route handlers may be synchronous with `(request, reply): void` or asynchronous with `(request, reply): Promise<void>`; an async inline handler may omit the return annotation and infer `Promise<void>`. The HTTP runtime waits for the returned Promise without blocking an Axum worker before finalizing the response. Controllers send responses with one reply chain such as `return reply.status(HttpStatus.X).send(value)`. `reply.status(HttpStatus.X).send(value)` validates `value` against the route response schema before sending it. Statuses that cannot carry a body (`1xx`, `204`, `205`, and `304`) must declare `void` in the route response map and use `send()` with no body; clients receive the HTTP status and an empty body, never a serialized `void` value.
 
 Reply metadata can be prepared before the status/send pair with `reply.setCookie(name, value)` and `reply.clearCookie(name)`, for example `reply.setCookie("session", token).status(HttpStatus.Ok).send(data)`. Cookie options are not part of this phase yet.
 
-`HttpError` is the expected HTTP error value exported by `tyrus:http`. Controllers end expected error paths with `reply.error(HttpError.NotFound("User not found"))` or `reply.error(HttpError.custom(HttpStatus.Conflict, "email_already_exists", "Email already exists"))`. The runtime sends expected errors as JSON with `statusCode`, `error`, and `message`, and `HttpError.custom` validates literal `errorCode` values as snake_case ASCII. Unexpected handler failures are logged to stderr and returned to the client as a generic `500` JSON error without internal details.
+Error response schemas belong to the application. A service returns domain data or throws a domain error without depending on HTTP; a controller maps that outcome to a declared response schema and `reply.status(HttpStatus.X).send(...)`. Clients receive the HTTP status separately from the JSON body, so application responses do not duplicate it. Unexpected handler failures are logged to stderr and returned to the client as a generic `500` JSON error without internal details.
 
 The checker verifies controller flow before and after suspension: every success path must send a response, `reply.status(...)` must be followed by `.send(...)`, and each handler can call `status()` and `send()` only once.
 
@@ -1743,9 +1744,11 @@ Custom response headers are not configurable in this API phase; HTTP responses a
 
 `HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace`, and `all`. The public route API expects `router.method(path, options)`, where `options.handler` is required and `options.response` declares the status-code response schemas. The old `router.method(path, handler)` form is no longer the public API.
 
-Route options may declare `params`, `query`, `headers`, `cookies`, and `body` schemas. The runtime extracts those request parts before the controller runs, parses them as flat JSON-compatible objects, and returns a structured HTTP `400` response with `statusCode`, `error`, `message`, and `issues` when parsing, conversion, or Validator Decorations fail. Path params use `:name` route segments and must match the `params` schema.
+Route options may declare `params`, `query`, `headers`, `cookies`, and `body` schemas. The runtime extracts those request parts before the controller runs, parses them as flat JSON-compatible objects, and returns a structured HTTP `400` response with `statusCode`, `code`, `message`, and `issues` when parsing, conversion, or Validator Decorations fail. Path params use `:name` route segments and must match the `params` schema.
 
-Route options may also include a typed `config` object with per-route settings. Both `config` and each of its keys are optional, but a key that is present must be complete. `config.bodyLimit` is a string byte size that overrides the server default request body limit (2 MB): sizes follow the `bytesize` convention where decimal units (`kb`, `mb`, `gb`) are powers of 1000 and binary units (`kib`, `mib`, `gib`) are powers of 1024, and `"off"` disables the limit entirely (accepting any body size, a deliberate denial-of-service tradeoff, use it only for trusted internal routes). A request body over the effective limit is rejected with HTTP `413`. `config.rateLimit` declares `max` (an integer request count) and `timeWindow` (a duration string such as `"1m"`, `"30s"`, `"500ms"`, or the verbose `"10 seconds"`); both keys are required when `rateLimit` is present. The `bodyLimit` and `timeWindow` string formats are validated at compile time. `config.rateLimit` is validated but not yet enforced at runtime.
+Route options may declare `preHandler` as an array literal of named synchronous functions. Import `HttpRequest` and `HttpResponse` when declaring one. Each pre-handler receives the raw `HttpRequest` and returns `HttpResponse | true`: return `true` to continue to the next pre-handler or controller, or return an `HttpResponse` to stop the chain and send it immediately. The callback table is fixed at compile time, and applies to both named routes and `fallback`.
+
+Route options may also include a typed `config` object with per-route settings. Both `config` and each of its keys are optional, but a key that is present must be complete. `config.bodyLimit` is a string byte size that overrides the server default request body limit (2 MB): sizes follow the `bytesize` convention where decimal units (`kb`, `mb`, `gb`) are powers of 1000 and binary units (`kib`, `mib`, `gib`) are powers of 1024, and `"off"` disables the limit entirely (accepting any body size, a deliberate denial-of-service tradeoff, use it only for trusted internal routes). A request body over the effective limit is rejected with HTTP `413`. `config.rateLimit` declares `max` (an integer request count) and `timeWindow` (a duration string such as `"1m"`, `"30s"`, `"500ms"`, or the verbose `"10 seconds"`); both keys are required when `rateLimit` is present. The `bodyLimit` and `timeWindow` string formats are validated at compile time. The runtime enforces `rateLimit` as a fixed window per route and peer IP before it reads the request body, bounds its in-memory bucket set, and returns `429` with `Retry-After` when the limit is exhausted. Forwarded-address headers are not trusted by this phase.
 
 ```typescript
 app.post("/users/:id", {
@@ -1827,7 +1830,7 @@ The generated executable links the native `tyrus-runtime` static library. The ru
 
 #### HTTP diagnostics and API lint rules
 
-The compiler and `tyrus-lint` share the same resolved analysis before diagnostics reach the terminal or the Language Server. HTTP handlers use stable diagnostic codes: `http-reply-required` when a route handler does not accept the required `reply` parameter, `http-missing-response` when a success path can return without sending a response, `http-missing-send` when `reply.status(...)` is not completed with `.send(...)`, `http-response-already-sent` when a handler sends more than one response, `http-status-already-set` when the status is assigned more than once, `http-no-raw-status-code` when `reply.status(200)` is used instead of `reply.status(HttpStatus.Ok)`, and `http-invalid-error-code` when `HttpError.custom` receives an invalid literal `errorCode`.
+The compiler and `tyrus-lint` share the same resolved analysis before diagnostics reach the terminal or the Language Server. HTTP handlers use stable diagnostic codes: `http-reply-required` when a route handler does not accept the required `reply` parameter, `http-missing-response` when a success path can return without sending a response, `http-missing-send` when `reply.status(...)` is not completed with `.send(...)`, `http-response-already-sent` when a handler sends more than one response, `http-status-already-set` when the status is assigned more than once, and `http-no-raw-status-code` when `reply.status(200)` is used instead of `reply.status(HttpStatus.Ok)`.
 
 API architecture lint rules are configured through `tyrus-lint.json`. Implemented API rules include `route-no-business-logic`, `controller-no-try-catch`, `service-no-reply`, `repository-no-http-error`, `no-layer-skip`, `no-upward-imports`, `api-no-verb-in-path`, `api-prefer-resource-nouns`, `api-prefer-plural-resources`, and `http-no-raw-status-code`. Database-specific repository rules are intentionally deferred until the native database API is defined.
 

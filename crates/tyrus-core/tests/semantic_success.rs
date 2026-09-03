@@ -417,6 +417,8 @@ fn accepts_extension_methods_at_their_declared_receiver_type() {
 fn accepts_http_router_configuration() {
     assert_well_typed(
         r#"
+            interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; }
+            interface HttpRouter {}
             interface HealthRequest {}
             interface HealthResponse {
                 status: string;
@@ -453,6 +455,32 @@ fn accepts_http_router_configuration() {
             app.trace("/health", { response: { 200: HealthResponse }, handler: health });
             app.all("/all", { response: { 200: HealthResponse }, handler: health });
             app.listen(3000);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_http_route_pre_handlers() {
+    assert_well_typed(
+        r#"
+            interface HttpRequest { method: string; path: string; body: string; params: string; query: string; headers: string; cookies: string; }
+            interface HttpResponse { status: i32; body: string; cookies: string; }
+            interface HttpRouter {}
+            interface HealthResponse { status: string; }
+            enum HttpStatus { Ok = 200 }
+            function requireApiKey(request: HttpRequest): HttpResponse | true {
+                if (request.headers.includes("x-api-key")) { return true; }
+                return { status: 401, body: "Unauthorized", cookies: "" };
+            }
+            const health = (request: {}, reply: HttpReply<HealthResponse>): void => {
+                reply.status(HttpStatus.Ok).send({ status: "ok" });
+            };
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.get("/health", {
+                response: { 200: HealthResponse },
+                preHandler: [requireApiKey],
+                handler: health
+            });
         "#,
     );
 }
@@ -574,7 +602,7 @@ fn accepts_http_reply_status_send_handlers() {
             const app: HttpRouter = __tyrus_http_createRouter();
             app.post("/users", {
                 body: CreateUserBody,
-                response: { 201: UserResponse, 204: UserResponse },
+                response: { 201: UserResponse, 204: void },
                 handler: (request, reply) => {
                     reply.status(HttpStatus.Created).send({
                         id: "user-1",
@@ -584,7 +612,7 @@ fn accepts_http_reply_status_send_handlers() {
             });
             app.delete("/users/:id", {
                 params: DeleteParams,
-                response: { 204: UserResponse },
+                response: { 204: void },
                 handler: (request, reply) => {
                     reply.status(HttpStatus.NoContent).send();
                 }
@@ -617,28 +645,31 @@ fn accepts_http_reply_cookie_metadata_before_status_send() {
 }
 
 #[test]
-fn accepts_http_error_reply_paths() {
+fn accepts_application_error_reply_paths() {
     assert_well_typed(
         r#"
             enum HttpStatus { Ok = 200, NotFound = 404, Conflict = 409 }
             interface UserResponse {
                 id: string;
             }
+            interface ApiError {
+                message: string;
+            }
             const app: HttpRouter = __tyrus_http_createRouter();
             app.get("/users", {
-                response: { 200: UserResponse },
+                response: { 200: UserResponse, 404: ApiError },
                 handler: (request, reply) => {
                     const missing: boolean = true;
                     if (missing) {
-                        return reply.error(HttpError.NotFound("User not found"));
+                        return reply.status(HttpStatus.NotFound).send({ message: "User not found" });
                     }
                     reply.status(HttpStatus.Ok).send({ id: "user-1" });
                 }
             });
             app.post("/users", {
-                response: { 200: UserResponse },
+                response: { 200: UserResponse, 409: ApiError },
                 handler: (request, reply) => {
-                    return reply.error(HttpError.custom(HttpStatus.Conflict, "email_already_exists", "Email already exists"));
+                    return reply.status(HttpStatus.Conflict).send({ message: "Email already exists" });
                 }
             });
         "#,

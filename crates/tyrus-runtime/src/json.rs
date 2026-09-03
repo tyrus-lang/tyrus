@@ -1002,6 +1002,17 @@ mod tests {
     }
 
     #[test]
+    fn finishes_an_empty_json_object_as_an_empty_object() {
+        let builder = tyrus_json_builder_new();
+        unsafe {
+            let output = tyrus_json_builder_finish(builder);
+            assert_eq!(text(&output).unwrap(), "{}");
+            output.release();
+            tyrus_json_builder_free(builder);
+        }
+    }
+
+    #[test]
     fn formats_automatic_json_with_spaced_and_pretty_output() {
         let key = TyrusString::literal("name");
         let value = TyrusString::literal("Ada");

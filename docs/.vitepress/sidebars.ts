@@ -55,7 +55,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     createRouter: 'createRouter',
     httpStatus: 'HttpStatus',
     httpReply: 'HttpReply',
-    httpError: 'HttpError',
+    httpTypes: 'Raw HTTP Types',
     encodeUtf8: 'encodeUtf8/decodeUtf8',
     timingSafeEqual: 'timingSafeEqual',
     digest: 'digest',
@@ -218,7 +218,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     createRouter: 'createRouter',
     httpStatus: 'HttpStatus',
     httpReply: 'HttpReply',
-    httpError: 'HttpError',
+    httpTypes: 'Tipos HTTP brutos',
     encodeUtf8: 'encodeUtf8/decodeUtf8',
     timingSafeEqual: 'timingSafeEqual',
     digest: 'digest',
@@ -381,7 +381,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     createRouter: 'createRouter',
     httpStatus: 'HttpStatus',
     httpReply: 'HttpReply',
-    httpError: 'HttpError',
+    httpTypes: 'Tipos HTTP sin procesar',
     encodeUtf8: 'encodeUtf8/decodeUtf8',
     timingSafeEqual: 'timingSafeEqual',
     digest: 'digest',
@@ -637,7 +637,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.createRouter, link: withLocale('/modules/http/create-router') },
             { text: t.httpStatus, link: withLocale('/modules/http/http-status') },
             { text: t.httpReply, link: withLocale('/modules/http/http-reply') },
-            { text: t.httpError, link: withLocale('/modules/http/http-error') }
+            { text: t.httpTypes, link: withLocale('/modules/http/raw-types') },
           ]
         },
         {

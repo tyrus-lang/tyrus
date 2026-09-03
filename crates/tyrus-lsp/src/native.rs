@@ -27,7 +27,10 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         }),
         ("tyrus:http", "HttpStatus") => Some(Type::Named("HttpStatus".to_string())),
         ("tyrus:http", "HttpReply") => Some(Type::Named("HttpReply".to_string())),
-        ("tyrus:http", "HttpError") => Some(Type::Named("HttpError".to_string())),
+        ("tyrus:http", "HttpRouter") => Some(Type::Named("HttpRouter".to_string())),
+        ("tyrus:http", "HttpRequest") => Some(Type::Named("HttpRequest".to_string())),
+        ("tyrus:http", "HttpResponse") => Some(Type::Named("HttpResponse".to_string())),
+        ("tyrus:http", "CorsOptions") => Some(Type::Named("CorsOptions".to_string())),
         // `styleText` is polymorphic (three syntaxes), so it carries the marker
         // type the analyzer recognizes rather than a plain function signature.
         ("tyrus:utils", "styleText") => Some(Type::Named(
@@ -619,9 +622,10 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "createRouter") => Some("() => HttpRouter"),
         ("tyrus:http", "HttpStatus") => Some("enum HttpStatus"),
         ("tyrus:http", "HttpReply") => Some("type HttpReply<T>"),
-        ("tyrus:http", "HttpError") => Some(
-            "HttpError.BadRequest(message: string) | HttpError.custom(status: HttpStatus, errorCode: string, message: string)",
-        ),
+        ("tyrus:http", "HttpRouter") => Some("type HttpRouter"),
+        ("tyrus:http", "HttpRequest") => Some("interface HttpRequest"),
+        ("tyrus:http", "HttpResponse") => Some("interface HttpResponse"),
+        ("tyrus:http", "CorsOptions") => Some("interface CorsOptions"),
         ("tyrus:net", "udpBind") => Some("(address: string) => Promise<UdpSocket> throws NetError"),
         ("tyrus:net", "UdpSocket") => Some("type UdpSocket"),
         ("tyrus:net", "UdpPacket") => Some("type UdpPacket { data: u8[], address: string }"),
@@ -1241,7 +1245,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:http", "createRouter") => &[][..],
         ("tyrus:http", "HttpStatus") => &[][..],
         ("tyrus:http", "HttpReply") => &[][..],
-        ("tyrus:http", "HttpError") => &[][..],
+        ("tyrus:http", "HttpRouter") => &[][..],
+        ("tyrus:http", "HttpRequest" | "HttpResponse" | "CorsOptions") => &[][..],
         ("tyrus:net", "udpBind") => &["address"][..],
         ("tyrus:net", "ping" | "traceroute") => &["address", "timeoutMs"][..],
         ("tyrus:net", "supportsIcmp") => &[][..],
@@ -1440,9 +1445,10 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             Some(format!("const status: {local} = {local}.Ok;"))
         }
         ("tyrus:http", "HttpReply") => Some(format!("reply: {local}<UserResponse>")),
-        ("tyrus:http", "HttpError") => Some(format!(
-            "return reply.error({local}.NotFound(\"User not found\"));"
-        )),
+        ("tyrus:http", "HttpRouter") => Some(format!("const app: {local} = createRouter();")),
+        ("tyrus:http", "HttpRequest") => Some(format!("const request: {local} = request;")),
+        ("tyrus:http", "HttpResponse") => Some(format!("const response: {local} = {{ status: 200, body: \"OK\", cookies: \"\" }};")),
+        ("tyrus:http", "CorsOptions") => Some(format!("const cors: {local} = {{ origin: [], methods: [], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 }};")),
         ("tyrus:utils", "figlet") => Some(format!("const banner: string = {local}(\"HELLO\", \"slant\");")),
         ("tyrus:cli", "input") => Some(format!(
             "const name: string = {local}({{ message: \"Project name?\", pattern: /^[a-z][a-z0-9-]*$/, patternMessage: \"lowercase, start with a letter\" }});"
@@ -1637,40 +1643,6 @@ pub(super) fn native_static_member_names(
         );
     }
     match (module, name) {
-        ("tyrus:http", "HttpError") => Some(vec![
-            (
-                "BadRequest".to_string(),
-                "(message: string) => HttpError".to_string(),
-            ),
-            (
-                "Unauthorized".to_string(),
-                "(message: string) => HttpError".to_string(),
-            ),
-            (
-                "Forbidden".to_string(),
-                "(message: string) => HttpError".to_string(),
-            ),
-            (
-                "NotFound".to_string(),
-                "(message: string) => HttpError".to_string(),
-            ),
-            (
-                "Conflict".to_string(),
-                "(message: string) => HttpError".to_string(),
-            ),
-            (
-                "UnprocessableEntity".to_string(),
-                "(message: string) => HttpError".to_string(),
-            ),
-            (
-                "InternalServerError".to_string(),
-                "(message: string) => HttpError".to_string(),
-            ),
-            (
-                "custom".to_string(),
-                "(status: HttpStatus, errorCode: string, message: string) => HttpError".to_string(),
-            ),
-        ]),
         _ => None,
     }
 }
@@ -1967,7 +1939,10 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:http", "createRouter"),
         ("tyrus:http", "HttpStatus"),
         ("tyrus:http", "HttpReply"),
-        ("tyrus:http", "HttpError"),
+        ("tyrus:http", "HttpRouter"),
+        ("tyrus:http", "HttpRequest"),
+        ("tyrus:http", "HttpResponse"),
+        ("tyrus:http", "CorsOptions"),
         ("tyrus:utils", "styleText"),
         ("tyrus:utils", "figlet"),
         ("tyrus:cli", "input"),
@@ -2187,7 +2162,9 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 SymbolKind::Enum
             }
             ("tyrus:os", "EOL") => SymbolKind::Variable,
-            ("tyrus:http", "HttpReply") | ("tyrus:http", "HttpError") => SymbolKind::TypeAlias,
+            ("tyrus:http", "HttpReply") => SymbolKind::TypeAlias,
+            ("tyrus:http", "HttpRouter") => SymbolKind::TypeAlias,
+            ("tyrus:http", "HttpRequest" | "HttpResponse" | "CorsOptions") => SymbolKind::Interface,
             ("tyrus:algorithm", "SuffixTree") => SymbolKind::TypeAlias,
             ("tyrus:algorithm", "Lca") => SymbolKind::TypeAlias,
             ("tyrus:algorithm", "Hld") => SymbolKind::TypeAlias,

@@ -9,7 +9,9 @@ description: APIs HTTP nativas para services tyrus e projetos API gerados.
 
 ## Imports
 
-<SignatureBlock>import { createRouter, HttpError, HttpReply, HttpStatus } from "tyrus:http";</SignatureBlock>
+```tyrus
+import { CorsOptions, createRouter, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
+```
 
 ## Itens exportados
 
@@ -18,14 +20,17 @@ description: APIs HTTP nativas para services tyrus e projetos API gerados.
 | [`createRouter`](./create-router.md) | `() => HttpRouter` | Cria um router HTTP nativo. |
 | [`HttpStatus`](./http-status.md) | `enum HttpStatus` | Códigos HTTP nomeados. |
 | [`HttpReply`](./http-reply.md) | `type HttpReply<T>` | API de reply tipada para controllers. |
-| [`HttpError`](./http-error.md) | `HttpError.*(...)` | Construtores tipados de erro HTTP. |
+| `HttpRouter` | `type HttpRouter` | Router nativo retornado por `createRouter`. |
+| `HttpRequest` | `interface HttpRequest` | Requisição bruta disponível para pré-handlers e rotas brutas. |
+| `HttpResponse` | `interface HttpResponse` | Resposta bruta usada por pré-handlers e rotas brutas. |
+| `CorsOptions` | `interface CorsOptions` | Configuração completa passada para `app.cors(...)`. |
 
 ## Início rápido
 
 Uma REST API mínima com respostas tipadas e validação:
 
 ```tyrus
-import { createRouter, HttpError, HttpReply, HttpStatus } from "tyrus:http";
+import { createRouter, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface TodoItem {
     id: i64;

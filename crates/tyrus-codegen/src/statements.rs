@@ -3490,7 +3490,7 @@ impl<'ctx> Codegen<'ctx> {
         let typeof_narrowing = Self::detect_typeof_narrowing(cond);
         let optional_narrowing = Self::detect_optional_presence_narrowing(cond);
         let result_narrowing = Self::detect_result_narrowing(cond);
-        let discriminant_narrowing = Self::detect_discriminant_narrowing(cond);
+        let discriminant_narrowing = self.detect_discriminant_narrowing(cond);
         let cond_val = if let Some(narrowing) = &discriminant_narrowing {
             self.emit_discriminant_condition(narrowing)?
         } else {
@@ -3745,7 +3745,7 @@ impl<'ctx> Codegen<'ctx> {
     /// Detect `value.kind === "tag"` / `value.kind !== "tag"` and return the
     /// variable, discriminant field, literal, and whether matching belongs to
     /// the then branch.
-    fn detect_discriminant_narrowing(cond: &Expr) -> Option<DiscriminantNarrowing> {
+    fn detect_discriminant_narrowing(&self, cond: &Expr) -> Option<DiscriminantNarrowing> {
         let Expr {
             kind: ExprKind::BinOp {
                 op, left, right, ..
@@ -3776,6 +3776,12 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::Ident(name) => name.clone(),
             _ => return None,
         };
+        let is_union = self
+            .load_var(&name)
+            .is_some_and(|(_, ty)| matches!(transparent_codegen_type(&ty), Type::Union(_)));
+        if !is_union {
+            return None;
+        }
         match op {
             BinOp::Eq => Some(DiscriminantNarrowing {
                 name,

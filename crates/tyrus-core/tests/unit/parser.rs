@@ -1609,7 +1609,7 @@ fn object_literal_allows_keyword_property_names() {
 
 #[test]
 fn object_literal_allows_numeric_property_names() {
-    let program = parse("const responses = { 200: OkResponse, 404: ErrorResponse };");
+    let program = parse("const responses = { 200: OkResponse, 404: ApiError };");
     let Item::Stmt(Stmt {
         kind: StmtKind::VarDecl {
             value: Some(value), ..

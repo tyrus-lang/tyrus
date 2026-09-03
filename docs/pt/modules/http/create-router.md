@@ -9,16 +9,30 @@ description: Crie um router HTTP por tyrus:http.
 
 <SignatureBlock>createRouter(): HttpRouter</SignatureBlock>
 
+## HttpRouter
+
+`HttpRouter` é o valor nativo de router retornado por `createRouter()`. Ele registra rotas e expõe as funções de método HTTP (`get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace` e `all`), `fallback`, `cors` e `listen`.
+
 
 
 ```tyrus
-import { createRouter, HttpStatus } from "tyrus:http";
+import { CorsOptions, createRouter, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface HealthResponse {
     ok: boolean;
 }
 
 const app: HttpRouter = createRouter();
+const cors: CorsOptions = {
+    origin: ["https://example.com"],
+    methods: ["GET"],
+    allowedHeaders: [],
+    exposedHeaders: [],
+    credentials: false,
+    maxAge: 0,
+};
+
+app.cors(cors);
 
 app.get("/health", {
     response: {
@@ -36,7 +50,7 @@ app.listen(3333);
 O router suporta métodos HTTP padrão e parâmetros de path:
 
 ```tyrus
-import { createRouter, HttpError, HttpReply, HttpStatus } from "tyrus:http";
+import { createRouter, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface UserResponse {
     id: i64;
@@ -51,11 +65,15 @@ interface CreateUserInput {
     email: string;
 }
 
+interface ApiError {
+    message: string;
+}
+
 const app: HttpRouter = createRouter();
 
 // GET with path parameter
 app.get("/users/:id", {
-    response: { 200: UserResponse, 404: HttpError },
+    response: { 200: UserResponse, 404: ApiError },
     handler: (request, reply) => {
         const userId: i64 = request.params.id;
         const user: UserResponse = { id: userId, name: "Ada" };
@@ -65,7 +83,7 @@ app.get("/users/:id", {
 
 // POST with validated body
 app.post("/users", {
-    response: { 201: UserResponse, 422: HttpError },
+    response: { 201: UserResponse, 422: ApiError },
     handler: (request, reply) => {
         const input: CreateUserInput = request.body;
         const created: UserResponse = { id: 1, name: input.name };
@@ -75,7 +93,7 @@ app.post("/users", {
 
 // DELETE with no content
 app.delete("/users/:id", {
-    response: { 204: undefined },
+    response: { 204: void },
     handler: (request, reply) => {
         reply.status(HttpStatus.NoContent).send();
     },
@@ -84,30 +102,34 @@ app.delete("/users/:id", {
 app.listen(3000);
 ```
 
+## Pré-handlers
+
+As opções de rota podem incluir `preHandler`, um array literal de funções síncronas nomeadas. Importe `HttpRequest` e `HttpResponse` ao declarar um pre-handler. Ele recebe o `HttpRequest` bruto e retorna `HttpResponse | true`: `true` continua para o próximo pre-handler ou controller, enquanto um `HttpResponse` interrompe a cadeia e é enviado imediatamente. A cadeia é fixa em tempo de compilação e está disponível tanto nas rotas quanto em `fallback`.
+
 ## Tratamento de erros
 
-Use construtores `HttpError` para retornar respostas de erro tipadas:
+Declare o corpo de erro na aplicação e mapeie um erro de domínio na fronteira do controller para o status HTTP escolhido. O status HTTP já está disponível ao cliente como status da resposta e não precisa ser duplicado no JSON.
 
 ```tyrus
-import { createRouter, HttpError, HttpReply, HttpStatus } from "tyrus:http";
+import { createRouter, HttpRouter, HttpStatus } from "tyrus:http";
 
-interface NotFoundResponse {
-    error: string;
+interface ApiError {
+    message: string;
 }
 
 const app: HttpRouter = createRouter();
 
 app.get("/items/:id", {
-    response: { 200: NotFoundResponse, 404: NotFoundResponse },
+    response: { 404: ApiError },
     handler: (request, reply) => {
         const itemId: i64 = request.params.id;
 
         if (itemId > 100) {
-            reply.status(HttpStatus.NotFound).send({ error: "Item not found" });
+            reply.status(HttpStatus.NotFound).send({ message: "Item not found" });
             return;
         }
-
-        reply.status(HttpStatus.Ok).send({ error: "" });
     },
 });
+
+app.listen(3000);
 ```

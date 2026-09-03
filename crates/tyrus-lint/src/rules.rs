@@ -652,11 +652,11 @@ fn repository_no_http_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     for symbol in &ctx.analysis.symbols {
         if symbol.kind == SymbolKind::Import
             && symbol.import_source.as_deref() == Some("tyrus:http")
-            && symbol.imported_name.as_deref().unwrap_or(&symbol.name) == "HttpError"
+            && symbol.imported_name.as_deref().unwrap_or(&symbol.name) == "HttpReply"
         {
             diagnostics.push(RuleDiagnostic {
                 range: symbol.declaration.clone(),
-                message: "repository module should not depend on `HttpError`".to_string(),
+                message: "repository module should not depend on `HttpReply`".to_string(),
                 help: Some(
                     "throw a database/domain error or return null and let the service decide"
                         .to_string(),
@@ -667,10 +667,10 @@ fn repository_no_http_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         }
     }
     for reference in &ctx.analysis.references {
-        if reference.name == "HttpError" {
+        if reference.name == "HttpReply" {
             diagnostics.push(RuleDiagnostic {
                 range: reference.range.clone(),
-                message: "repository module should not throw `HttpError`".to_string(),
+                message: "repository module should not construct or use `HttpReply`".to_string(),
                 help: Some(
                     "throw a database/domain error or return null and let the service decide"
                         .to_string(),

@@ -36,12 +36,9 @@ unsafe extern "C" fn expected_error_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    let error = TyrusString::literal("not_found");
-    let message = TyrusString::literal("User not found");
-    assert_eq!(
-        tyrus_http_reply_error(response, 404, error.borrow(), message.borrow()),
-        0
-    );
+    (*response).status = 404;
+    (*response).body =
+        TyrusString::literal(r#"{"statusCode":404,"code":"not_found","message":"User not found"}"#);
     ptr::null_mut()
 }
 
@@ -71,6 +68,7 @@ unsafe extern "C" fn not_found_handler(
 }
 
 static FORBIDDEN_BODY_TEXT: &str = "{ \"error\": \"forbidden\" }";
+static IGNORED_NO_CONTENT_BODY: &str = "this body must not be sent";
 
 unsafe extern "C" fn allow_pre_handler(_: *const HttpRequest, _: *mut HttpResponse) -> i32 {
     // Produces no response: the chain continues.
@@ -81,6 +79,15 @@ unsafe extern "C" fn deny_pre_handler(_: *const HttpRequest, response: *mut Http
     (*response).status = 403;
     (*response).body = TyrusString::literal(FORBIDDEN_BODY_TEXT);
     // Produced a response: short-circuit the chain.
+    1
+}
+
+unsafe extern "C" fn no_content_pre_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> i32 {
+    (*response).status = 204;
+    (*response).body = TyrusString::literal(IGNORED_NO_CONTENT_BODY);
     1
 }
 
@@ -142,13 +149,15 @@ async fn dispatches_registered_routes_and_fallbacks() {
                 health.borrow(),
                 Some(health_handler),
                 -1,
+                -1,
+                -1,
                 std::ptr::null(),
                 0
             ),
             0
         );
         assert_eq!(
-            tyrus_http_router_fallback(router, Some(not_found_handler)),
+            tyrus_http_router_fallback(router, Some(not_found_handler), std::ptr::null(), 0),
             0
         );
     }
@@ -195,6 +204,8 @@ async fn waits_for_async_handler_before_finalizing_response() {
                 path.borrow(),
                 Some(delayed_health_handler),
                 -1,
+                -1,
+                -1,
                 ptr::null(),
                 0,
             ),
@@ -230,6 +241,8 @@ async fn enforces_per_route_body_limit() {
                 limited.borrow(),
                 Some(health_handler),
                 10,
+                -1,
+                -1,
                 std::ptr::null(),
                 0
             ),
@@ -240,6 +253,8 @@ async fn enforces_per_route_body_limit() {
                 router,
                 default.borrow(),
                 Some(health_handler),
+                -1,
+                -1,
                 -1,
                 std::ptr::null(),
                 0
@@ -262,6 +277,11 @@ async fn enforces_per_route_body_limit() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let body = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        std::str::from_utf8(body.as_ref()).unwrap(),
+        r#"{"code":"payload_too_large","message":"Request body is too large","statusCode":413}"#
+    );
 
     // The same body is accepted on the default-limit route.
     let response = app
@@ -275,6 +295,63 @@ async fn enforces_per_route_body_limit() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn rate_limit_rejects_before_reading_the_request_body() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/limited");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_post(
+                router,
+                route.borrow(),
+                Some(health_handler),
+                10,
+                1,
+                60_000,
+                std::ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/limited")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // This body would also violate `bodyLimit`, so a 429 proves that rate
+    // limiting runs before `to_bytes` consumes or buffers it.
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/limited")
+                .body(Body::from("x".repeat(100)))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers().get("retry-after").unwrap(), "60");
+    let body = to_bytes(response.into_body(), 1024).await.unwrap();
+    assert_eq!(
+        std::str::from_utf8(body.as_ref()).unwrap(),
+        r#"{"code":"rate_limit_exceeded","message":"Too many requests","statusCode":429}"#
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -295,6 +372,8 @@ async fn pre_handler_chain_short_circuits() {
                 denied.borrow(),
                 Some(health_handler),
                 -1,
+                -1,
+                -1,
                 deny_chain.as_ptr(),
                 deny_chain.len()
             ),
@@ -305,6 +384,8 @@ async fn pre_handler_chain_short_circuits() {
                 router,
                 allowed.borrow(),
                 Some(health_handler),
+                -1,
+                -1,
                 -1,
                 allow_chain.as_ptr(),
                 allow_chain.len()
@@ -349,6 +430,73 @@ async fn pre_handler_chain_short_circuits() {
 }
 
 #[tokio::test]
+async fn fallback_pre_handler_short_circuits() {
+    let router = tyrus_http_router_new();
+    let chain: [HttpPreHandler; 1] = [deny_pre_handler];
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_fallback(router, Some(health_handler), chain.as_ptr(), chain.len()),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/missing")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+        b"{ \"error\": \"forbidden\" }"
+    );
+    unsafe { tyrus_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn no_content_response_discards_a_native_callback_body() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/no-content");
+    let chain: [HttpPreHandler; 1] = [no_content_pre_handler];
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                route.borrow(),
+                Some(health_handler),
+                -1,
+                -1,
+                -1,
+                chain.as_ptr(),
+                chain.len()
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/no-content")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(response.headers().get("content-type").is_none());
+    assert!(to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap()
+        .is_empty());
+    unsafe { tyrus_http_router_free(router) };
+}
+
+#[tokio::test]
 async fn exposes_route_request_parts_as_json() {
     let router = tyrus_http_router_new();
     let route = TyrusString::literal("/users/:id");
@@ -358,6 +506,8 @@ async fn exposes_route_request_parts_as_json() {
                 router,
                 route.borrow(),
                 Some(echo_request_parts_handler),
+                -1,
+                -1,
                 -1,
                 std::ptr::null(),
                 0
@@ -399,6 +549,8 @@ async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
                 router,
                 route.borrow(),
                 Some(cookie_handler),
+                -1,
+                -1,
                 -1,
                 std::ptr::null(),
                 0
@@ -443,6 +595,8 @@ async fn sends_reply_error_as_standard_json() {
                 route.borrow(),
                 Some(expected_error_handler),
                 -1,
+                -1,
+                -1,
                 std::ptr::null(),
                 0
             ),
@@ -464,7 +618,7 @@ async fn sends_reply_error_as_standard_json() {
     let body = to_bytes(response.into_body(), 1024).await.unwrap();
     assert_eq!(
         std::str::from_utf8(body.as_ref()).unwrap(),
-        r#"{"error":"not_found","message":"User not found","statusCode":404}"#
+        r#"{"code":"not_found","message":"User not found","statusCode":404}"#
     );
 
     unsafe { tyrus_http_router_free(router) };
@@ -480,6 +634,8 @@ async fn hides_unexpected_handler_errors_behind_internal_server_error() {
                 router,
                 route.borrow(),
                 Some(invalid_response_handler),
+                -1,
+                -1,
                 -1,
                 std::ptr::null(),
                 0
@@ -502,7 +658,7 @@ async fn hides_unexpected_handler_errors_behind_internal_server_error() {
     let body = to_bytes(response.into_body(), 1024).await.unwrap();
     assert_eq!(
         std::str::from_utf8(body.as_ref()).unwrap(),
-        r#"{"error":"internal_server_error","message":"Internal server error","statusCode":500}"#
+        r#"{"code":"internal_server_error","message":"Internal server error","statusCode":500}"#
     );
 
     unsafe { tyrus_http_router_free(router) };
@@ -518,6 +674,8 @@ async fn sends_http_validation_errors_as_standard_json() {
                 router,
                 route.borrow(),
                 Some(validation_error_handler),
+                -1,
+                -1,
                 -1,
                 std::ptr::null(),
                 0
@@ -540,7 +698,7 @@ async fn sends_http_validation_errors_as_standard_json() {
     let body = to_bytes(response.into_body(), 1024).await.unwrap();
     assert_eq!(
         std::str::from_utf8(body.as_ref()).unwrap(),
-        r#"{"error":"validation","issues":[],"message":"Invalid request body","statusCode":400}"#
+        r#"{"code":"validation","issues":[],"message":"Invalid request body","statusCode":400}"#
     );
 
     unsafe { tyrus_http_router_free(router) };
@@ -573,6 +731,8 @@ async fn handles_cors_preflight_requests() {
                 router,
                 health.borrow(),
                 Some(health_handler),
+                -1,
+                -1,
                 -1,
                 std::ptr::null(),
                 0
@@ -647,6 +807,8 @@ fn rejects_routes_without_an_absolute_path() {
                 router,
                 invalid.borrow(),
                 Some(health_handler),
+                -1,
+                -1,
                 -1,
                 std::ptr::null(),
                 0

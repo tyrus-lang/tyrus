@@ -601,7 +601,7 @@ fn resolves_native_http_router_import() {
     fs::write(
         root.join("main.tyr"),
         r#"
-            import { createRouter, HttpReply, HttpStatus } from "tyrus:http";
+            import { createRouter, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
             interface HealthRequest {}
             interface HealthResponse {
                 status: string;
@@ -624,6 +624,115 @@ fn resolves_native_http_router_import() {
             ..
         }, .. }) if callee == "__tyrus_http_createRouter"
     )));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn requires_native_http_router_import_for_type_annotations() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-router-import-required-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { createRouter } from "tyrus:http";
+            const app: HttpRouter = createRouter();
+        "#,
+    )
+    .unwrap();
+
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(
+        error.contains("cannot find type `HttpRouter` in this scope"),
+        "unexpected diagnostics: {error}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn resolves_native_http_contract_type_imports() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-contract-imports-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { CorsOptions, createRouter, HttpRequest, HttpResponse, HttpRouter } from "tyrus:http";
+            const cors: CorsOptions = { origin: [], methods: [], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 };
+            function guard(request: HttpRequest): HttpResponse | true {
+                return true;
+            }
+            const app: HttpRouter = createRouter();
+            app.cors(cors);
+        "#,
+    )
+    .unwrap();
+
+    load_program(&root.join("main.tyr"), None).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn requires_native_cors_options_import() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-cors-import-required-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { createRouter, HttpRouter } from "tyrus:http";
+            const app: HttpRouter = createRouter();
+            app.cors({ origin: [], methods: [], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 });
+        "#,
+    )
+    .unwrap();
+
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(
+        error.contains("cannot find type `CorsOptions` in this scope"),
+        "unexpected diagnostics: {error}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn requires_native_raw_http_type_imports() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-raw-type-imports-required-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { createRouter, HttpRouter } from "tyrus:http";
+            function guard(request: HttpRequest): HttpResponse | true {
+                return true;
+            }
+            const app: HttpRouter = createRouter();
+        "#,
+    )
+    .unwrap();
+
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(
+        error.contains("cannot find type `HttpRequest` in this scope"),
+        "unexpected diagnostics: {error}"
+    );
+    assert!(
+        error.contains("cannot find type `HttpResponse` in this scope"),
+        "unexpected diagnostics: {error}"
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

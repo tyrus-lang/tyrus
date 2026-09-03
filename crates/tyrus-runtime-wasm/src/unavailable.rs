@@ -281,23 +281,6 @@ pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
 
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_http_reply_error(
-    _response: *mut HttpResponse,
-    _status: i32,
-    _error: TyrusString,
-    _message: TyrusString,
-) -> i32 {
-    // SAFETY: the message is a static C string literal.
-    unsafe {
-        tyrus_panic(
-            c"tyrus runtime error: `replyError` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
-                .as_ptr(),
-        )
-    }
-}
-
-/// Unavailable in the sandbox - see the module docs.
-#[no_mangle]
 pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
     _response: *mut HttpResponse,
     _name: TyrusString,
@@ -319,6 +302,8 @@ pub unsafe extern "C" fn tyrus_http_router_all(
     _path: TyrusString,
     _handler: Option<HttpHandler>,
     _body_limit: i64,
+    _rate_limit_max: i64,
+    _rate_limit_window_millis: i64,
     _pre_handlers: *const HttpPreHandler,
     _pre_handlers_len: usize,
 ) -> i32 {
@@ -351,6 +336,8 @@ pub unsafe extern "C" fn tyrus_http_router_cors(
 pub unsafe extern "C" fn tyrus_http_router_fallback(
     router: *mut HttpRouter,
     handler: Option<HttpHandler>,
+    pre_handlers: *const HttpPreHandler,
+    pre_handlers_len: usize,
 ) -> i32 {
     // SAFETY: the message is a static C string literal.
     unsafe {

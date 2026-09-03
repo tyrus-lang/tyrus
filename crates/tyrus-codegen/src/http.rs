@@ -32,14 +32,14 @@ struct HttpRouteSchema {
 #[derive(Debug, Clone)]
 struct HttpRouteContract {
     request_schemas: Vec<HttpRouteSchema>,
-    responses: Vec<(u16, String)>,
+    responses: Vec<(u16, Type)>,
 }
 
 impl HttpRouteContract {
     fn status_for_response(&self, response: &str) -> Option<u16> {
         self.responses
             .iter()
-            .find(|(_, schema)| schema == response)
+            .find(|(_, schema)| matches!(schema, Type::Named(schema) if schema == response))
             .map(|(status, _)| *status)
             .or_else(|| self.responses.first().map(|(status, _)| *status))
     }
@@ -68,7 +68,7 @@ impl HttpRouteContract {
                     .iter()
                     .map(|(status, schema)| Field {
                         name: status.to_string(),
-                        ty: Type::Named(schema.clone()),
+                        ty: schema.clone(),
                         readonly: true,
                         optional: false,
                         decorators: Vec::new(),
@@ -77,19 +77,6 @@ impl HttpRouteContract {
                     .collect(),
             )],
         }
-    }
-}
-
-fn http_error_constructor(method: &str) -> Option<(i32, &'static str)> {
-    match method {
-        "BadRequest" => Some((400, "bad_request")),
-        "Unauthorized" => Some((401, "unauthorized")),
-        "Forbidden" => Some((403, "forbidden")),
-        "NotFound" => Some((404, "not_found")),
-        "Conflict" => Some((409, "conflict")),
-        "UnprocessableEntity" => Some((422, "unprocessable_entity")),
-        "InternalServerError" => Some((500, "internal_server_error")),
-        _ => None,
     }
 }
 
@@ -106,9 +93,16 @@ enum HttpRouteHandler<'a> {
 struct HttpRouteOptions<'a> {
     contract: HttpRouteContract,
     handler: HttpRouteHandler<'a>,
+    pre_handlers: Vec<&'a str>,
     /// Per-route body limit encoding passed to the runtime: `-1` = server
     /// default, `0` = disabled (`bodyLimit: "off"`), `> 0` = explicit byte limit.
     body_limit: i64,
+    rate_limit: Option<HttpRouteRateLimit<'a>>,
+}
+
+struct HttpRouteRateLimit<'a> {
+    max: &'a Expr,
+    window_millis: i64,
 }
 
 /// Lowers `config.bodyLimit` (already validated by the type checker) to the i64
@@ -144,6 +138,49 @@ fn http_route_body_limit(fields: &[(String, Expr)]) -> i64 {
     }
 }
 
+/// Lowers the validated `config.rateLimit` object into the expression and
+/// duration consumed by the runtime. The request count stays as an expression
+/// so route registration accepts integer constants and computed integer values.
+fn http_route_rate_limit<'a>(fields: &'a [(String, Expr)]) -> Option<HttpRouteRateLimit<'a>> {
+    let (
+        _,
+        Expr {
+            kind: ExprKind::ObjectLit(config),
+            ..
+        },
+    ) = fields.iter().find(|(field, _)| field == "config")?
+    else {
+        return None;
+    };
+    let (
+        _,
+        Expr {
+            kind: ExprKind::ObjectLit(rate_limit),
+            ..
+        },
+    ) = config.iter().find(|(field, _)| field == "rateLimit")?
+    else {
+        return None;
+    };
+    let (_, max) = rate_limit.iter().find(|(field, _)| field == "max")?;
+    let (
+        _,
+        Expr {
+            kind: ExprKind::StrLit(window),
+            ..
+        },
+    ) = rate_limit.iter().find(|(field, _)| field == "timeWindow")?
+    else {
+        return None;
+    };
+    let window_millis = tyrus_core::http_config::parse_time_window(window)
+        .ok()?
+        .as_millis()
+        .try_into()
+        .unwrap_or(i64::MAX);
+    Some(HttpRouteRateLimit { max, window_millis })
+}
+
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_http_reply_method(
         &mut self,
@@ -166,95 +203,10 @@ impl<'ctx> Codegen<'ctx> {
         Some(match method {
             "setCookie" if is_reply => self.emit_http_reply_set_cookie(object, args),
             "clearCookie" if is_reply => self.emit_http_reply_clear_cookie(object, args),
-            "error" if is_reply => self.emit_http_reply_error(object, args),
             "status" => self.emit_http_reply_status(object, args),
             "send" => self.emit_http_reply_send(object, args),
             _ => Err(format!("error: unsupported HttpReply method `{method}`")),
         })
-    }
-
-    pub(super) fn emit_http_error_method(
-        &mut self,
-        object: &Expr,
-        method: &str,
-        args: &[Expr],
-    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
-        if !matches!(object.kind(), ExprKind::Ident(name) if name == "HttpError") {
-            return None;
-        }
-        Some(match method {
-            "custom" => self.emit_http_error_custom(args),
-            method => match http_error_constructor(method) {
-                Some((status, error_code)) => {
-                    self.emit_http_error_constructor(method, status, error_code, args)
-                }
-                None => Err(format!("error: unsupported HttpError method `{method}`")),
-            },
-        })
-    }
-
-    fn emit_http_error_constructor(
-        &mut self,
-        method: &str,
-        status: i32,
-        error_code: &str,
-        args: &[Expr],
-    ) -> Result<BasicValueEnum<'ctx>, String> {
-        let [message] = args else {
-            return Err(format!(
-                "error: `HttpError.{method}` expects 1 argument(s), found {}",
-                args.len()
-            ));
-        };
-        let status = self.context.i32_type().const_int(status as u64, false);
-        let error = self
-            .const_string_abi(error_code, "http.error.code")
-            .into_struct_value();
-        let message = self.emit_expr_as(message, &Type::Str)?.into_struct_value();
-        self.emit_http_error_value(status, error, message)
-    }
-
-    fn emit_http_error_custom(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
-        let [status, error_code, message] = args else {
-            return Err(format!(
-                "error: `HttpError.custom` expects 3 argument(s), found {}",
-                args.len()
-            ));
-        };
-        let status = self.emit_expr_as(status, &Type::I32)?.into_int_value();
-        let error_code = self
-            .emit_expr_as(error_code, &Type::Str)?
-            .into_struct_value();
-        let message = self.emit_expr_as(message, &Type::Str)?.into_struct_value();
-        self.emit_http_error_value(status, error_code, message)
-    }
-
-    fn emit_http_error_value(
-        &mut self,
-        status: inkwell::values::IntValue<'ctx>,
-        error: inkwell::values::StructValue<'ctx>,
-        message: inkwell::values::StructValue<'ctx>,
-    ) -> Result<BasicValueEnum<'ctx>, String> {
-        let http_error_type = self
-            .llvm_type(&Type::Named("HttpError".to_string()))
-            .into_struct_type();
-        let mut value = http_error_type.const_zero();
-        value = self
-            .builder
-            .build_insert_value(value, status, 0, "http.error.status")
-            .map_err(|error| error.to_string())?
-            .into_struct_value();
-        value = self
-            .builder
-            .build_insert_value(value, error, 1, "http.error.code")
-            .map_err(|error| error.to_string())?
-            .into_struct_value();
-        value = self
-            .builder
-            .build_insert_value(value, message, 2, "http.error.message")
-            .map_err(|error| error.to_string())?
-            .into_struct_value();
-        Ok(value.into())
     }
 
     fn emit_http_reply_set_cookie(
@@ -340,63 +292,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    fn emit_http_reply_error(
-        &mut self,
-        object: &Expr,
-        args: &[Expr],
-    ) -> Result<BasicValueEnum<'ctx>, String> {
-        let [error] = args else {
-            return Err(format!(
-                "error: `reply.error` expects 1 argument(s), found {}",
-                args.len()
-            ));
-        };
-        let reply = self.emit_http_reply_receiver(object)?;
-        let error = self
-            .emit_expr_as(error, &Type::Named("HttpError".to_string()))?
-            .into_struct_value();
-        let status = self
-            .builder
-            .build_extract_value(error, 0, "http.error.status")
-            .map_err(|error| error.to_string())?
-            .into_int_value();
-        let error_code = self
-            .builder
-            .build_extract_value(error, 1, "http.error.code")
-            .map_err(|error| error.to_string())?
-            .into_struct_value();
-        let message = self
-            .builder
-            .build_extract_value(error, 2, "http.error.message")
-            .map_err(|error| error.to_string())?
-            .into_struct_value();
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let i32_type = self.context.i32_type();
-        let function = self.declare_libc_fn(
-            "tyrus_http_reply_error",
-            &[
-                pointer.into(),
-                i32_type.into(),
-                self.string_abi_type(),
-                self.string_abi_type(),
-            ],
-            Some(i32_type.into()),
-        );
-        self.builder
-            .build_call(
-                function,
-                &[
-                    reply.into(),
-                    status.into(),
-                    error_code.into(),
-                    message.into(),
-                ],
-                "http.reply.error",
-            )
-            .map_err(|error| error.to_string())?;
-        Ok(self.context.i32_type().const_zero().into())
-    }
-
     fn emit_http_reply_status(
         &mut self,
         object: &Expr,
@@ -446,11 +341,12 @@ impl<'ctx> Codegen<'ctx> {
                     args.len()
                 ));
             };
-            let schema = self
-                .http_reply_send_schema(object)
+            let (_status, schema) = self
+                .http_reply_send_contract(object)
                 .ok_or_else(|| "error: cannot infer HttpReply response schema".to_string())?;
-            let value = self.emit_expr_as(value, &Type::Named(schema.clone()))?;
-            let response = value.into_struct_value();
+            let response = self
+                .emit_expr_as(value, &Type::Named(schema.clone()))?
+                .into_struct_value();
             let validator = self.ensure_named_object_validation_predicate_function(&schema)?;
             let valid = self
                 .builder
@@ -516,21 +412,28 @@ impl<'ctx> Codegen<'ctx> {
         Ok(reply)
     }
 
-    fn http_reply_send_schema(&self, object: &Expr) -> Option<String> {
+    fn http_reply_send_contract(&self, object: &Expr) -> Option<(u16, String)> {
         match self.expr_type_hint(object)? {
             Type::Apply { name, args } if name == "__HttpReplyStatus" && args.len() == 2 => {
-                match args.get(1)? {
-                    Type::Named(schema) => Some(schema.clone()),
-                    _ => None,
-                }
+                let Type::Lit(status) = args.first()? else {
+                    return None;
+                };
+                let ExprKind::IntLit(status) = status.kind() else {
+                    return None;
+                };
+                let status = u16::try_from(*status).ok()?;
+                http_response_schema_name(args.get(1)?, status).map(|schema| (status, schema))
             }
             Type::Apply { name, args } if name == "HttpReply" && args.len() == 1 => {
                 match args.first()? {
-                    Type::Named(schema) => Some(schema.clone()),
-                    Type::Object(fields) if fields.len() == 1 => match &fields[0].ty {
-                        Type::Named(schema) => Some(schema.clone()),
-                        _ => None,
-                    },
+                    schema @ (Type::Named(_) | Type::Union(_)) => {
+                        http_response_schema_name(schema, 200).map(|schema| (200, schema))
+                    }
+                    Type::Object(fields) if fields.len() == 1 => {
+                        let status = fields[0].name.parse().ok()?;
+                        http_response_schema_name(&fields[0].ty, status)
+                            .map(|schema| (status, schema))
+                    }
                     _ => None,
                 }
             }
@@ -635,20 +538,40 @@ impl<'ctx> Codegen<'ctx> {
             }
         };
         let i64_type = self.context.i64_type();
+        let usize_type = self.usize_type();
+        let (rate_limit_max, rate_limit_window_millis) = match &route.rate_limit {
+            Some(rate_limit) => (
+                self.emit_expr_as(rate_limit.max, &Type::I64)?
+                    .into_int_value(),
+                i64_type.const_int(rate_limit.window_millis as u64, false),
+            ),
+            None => (
+                i64_type.const_int((-1_i64) as u64, true),
+                i64_type.const_int((-1_i64) as u64, true),
+            ),
+        };
         let (pre_handlers_ptr, pre_handlers_len) = self.emit_http_pre_handlers(&route)?;
         let params = if path.is_some() {
-            // (router, path, callback, body_limit, pre_handlers, pre_handlers_len)
+            // (router, path, callback, body_limit, rate_limit_max,
+            //  rate_limit_window_millis, pre_handlers, pre_handlers_len)
             vec![
                 pointer.into(),
                 self.string_abi_type(),
                 pointer.into(),
                 i64_type.into(),
-                pointer.into(),
                 i64_type.into(),
+                i64_type.into(),
+                pointer.into(),
+                usize_type.into(),
             ]
         } else {
-            // fallback: (router, callback) — no per-route body limit or preHandlers.
-            vec![pointer.into(), pointer.into()]
+            // fallback: (router, callback, pre_handlers, pre_handlers_len).
+            vec![
+                pointer.into(),
+                pointer.into(),
+                pointer.into(),
+                usize_type.into(),
+            ]
         };
         let function = self.declare_libc_fn(&symbol, &params, Some(i32_type.into()));
         let mut values: Vec<BasicMetadataValueEnum<'ctx>> = vec![router.into()];
@@ -658,8 +581,13 @@ impl<'ctx> Codegen<'ctx> {
         values.push(callback.as_global_value().as_pointer_value().into());
         if path.is_some() {
             values.push(i64_type.const_int(route.body_limit as u64, true).into());
+            values.push(rate_limit_max.into());
+            values.push(rate_limit_window_millis.into());
             values.push(pre_handlers_ptr.into());
-            values.push(i64_type.const_int(pre_handlers_len as u64, false).into());
+            values.push(usize_type.const_int(pre_handlers_len as u64, false).into());
+        } else {
+            values.push(pre_handlers_ptr.into());
+            values.push(usize_type.const_int(pre_handlers_len as u64, false).into());
         }
         Ok(self
             .builder
@@ -674,10 +602,29 @@ impl<'ctx> Codegen<'ctx> {
     /// length. Routes without a `preHandler` field get a null pointer / zero length.
     fn emit_http_pre_handlers(
         &mut self,
-        _route: &HttpRouteOptions,
+        route: &HttpRouteOptions,
     ) -> Result<(PointerValue<'ctx>, usize), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        Ok((pointer.const_null(), 0))
+        if route.pre_handlers.is_empty() {
+            return Ok((pointer.const_null(), 0));
+        }
+        let mut callbacks = Vec::with_capacity(route.pre_handlers.len());
+        for handler_name in &route.pre_handlers {
+            let callback = self.emit_http_pre_handler_wrapper(handler_name)?;
+            callbacks.push(callback.as_global_value().as_pointer_value());
+        }
+        let table = pointer.const_array(&callbacks);
+        let global = self.module.add_global(
+            table.get_type(),
+            None,
+            &format!("__tyrus_http_pre_handlers_{}", self.arrow_fn_count),
+        );
+        self.arrow_fn_count += 1;
+        global.set_initializer(&table);
+        global.set_constant(true);
+        global.set_linkage(inkwell::module::Linkage::Private);
+        global.set_unnamed_addr(true);
+        Ok((global.as_pointer_value(), callbacks.len()))
     }
 
     fn http_route_options<'a>(
@@ -719,11 +666,137 @@ impl<'ctx> Codegen<'ctx> {
                 ));
             }
         };
+        let pre_handlers = fields
+            .iter()
+            .find(|(field, _)| field == "preHandler")
+            .map(|(_, value)| match value.kind() {
+                ExprKind::ArrayLit(handlers) => handlers
+                    .iter()
+                    .filter_map(|handler| match handler.kind() {
+                        ExprKind::Ident(name) => Some(name.as_str()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .unwrap_or_default();
         Ok(HttpRouteOptions {
             contract: self.http_route_contract(fields)?,
             handler,
+            pre_handlers,
             body_limit: http_route_body_limit(fields),
+            rate_limit: http_route_rate_limit(fields),
         })
+    }
+
+    /// Adapts a Tyrus `HttpResponse | true` pre-handler to the compact native
+    /// ABI. A nonzero return means that a response was written and the runtime
+    /// must stop the chain; `true` returns zero and lets the route continue.
+    fn emit_http_pre_handler_wrapper(
+        &mut self,
+        handler_name: &str,
+    ) -> Result<FunctionValue<'ctx>, String> {
+        let wrapper_name = format!("__tyrus_http_pre_handler_{handler_name}");
+        if let Some(wrapper) = self.module.get_function(&wrapper_name) {
+            return Ok(wrapper);
+        }
+        let handler = self
+            .fns
+            .get(handler_name)
+            .copied()
+            .ok_or_else(|| format!("error: HTTP preHandler `{handler_name}` was not found"))?;
+        let (params, ret) = self
+            .fn_signatures
+            .get(handler_name)
+            .cloned()
+            .ok_or_else(|| format!("error: HTTP preHandler `{handler_name}` was not found"))?;
+        let Type::Union(variants) = self.resolve_type(&ret) else {
+            return Err(format!(
+                "error: HTTP preHandler `{handler_name}` must return `HttpResponse | true`"
+            ));
+        };
+        let response_type = Type::Named("HttpResponse".to_string());
+        let response_tag = variants
+            .iter()
+            .position(|variant| *variant == response_type)
+            .ok_or_else(|| {
+                format!("error: HTTP preHandler `{handler_name}` must return `HttpResponse | true`")
+            })?;
+        if params != vec![Type::Named("HttpRequest".to_string())] {
+            return Err(format!(
+                "error: HTTP preHandler `{handler_name}` must accept `HttpRequest`"
+            ));
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function_type = self
+            .context
+            .i32_type()
+            .fn_type(&[pointer.into(), pointer.into()], false);
+        let wrapper = self.module.add_function(&wrapper_name, function_type, None);
+        let previous_block = self.builder.get_insert_block();
+        let result = (|| -> Result<(), String> {
+            let entry = self.context.append_basic_block(wrapper, "entry");
+            let passed = self.context.append_basic_block(wrapper, "passed");
+            let blocked = self.context.append_basic_block(wrapper, "blocked");
+            self.builder.position_at_end(entry);
+            let request_pointer = wrapper.get_nth_param(0).unwrap().into_pointer_value();
+            let response_pointer = wrapper.get_nth_param(1).unwrap().into_pointer_value();
+            let raw_request_type = self.llvm_type(&Type::Named("HttpRequest".to_string()));
+            let request = self
+                .builder
+                .build_load(raw_request_type, request_pointer, "request")
+                .unwrap();
+            let result = self
+                .builder
+                .build_call(handler, &[request.into()], "pre_handler.result")
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| "internal: HTTP preHandler did not return a value".to_string())?;
+            let result_slot = self
+                .builder
+                .build_alloca(self.union_llvm_type(&variants), "pre_handler.result.slot")
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(result_slot, result)
+                .map_err(|error| error.to_string())?;
+            let tag = self.load_union_tag(&variants, result_slot)?;
+            let is_response = self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    self.context.i8_type().const_int(response_tag as u64, false),
+                    "pre_handler.has_response",
+                )
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_conditional_branch(is_response, blocked, passed)
+                .map_err(|error| error.to_string())?;
+            self.builder.position_at_end(blocked);
+            let response = self.load_union_payload(
+                &variants,
+                result_slot,
+                &response_type,
+                "pre_handler.response",
+            )?;
+            self.builder
+                .build_store(response_pointer, response)
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_return(Some(&self.context.i32_type().const_int(1, false)))
+                .map_err(|error| error.to_string())?;
+            self.builder.position_at_end(passed);
+            self.builder
+                .build_return(Some(&self.context.i32_type().const_zero()))
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        })();
+        if let Some(block) = previous_block {
+            self.builder.position_at_end(block);
+        }
+        result?;
+        Ok(wrapper)
     }
 
     fn http_route_contract(&self, fields: &[(String, Expr)]) -> Result<HttpRouteContract, String> {
@@ -750,7 +823,11 @@ impl<'ctx> Codegen<'ctx> {
                     Expr {
                         kind: ExprKind::Ident(schema),
                         ..
-                    } => responses.push((200, schema.clone())),
+                    } if schema == "void" => responses.push((200, Type::Void)),
+                    Expr {
+                        kind: ExprKind::Ident(schema),
+                        ..
+                    } => responses.push((200, Type::Named(schema.clone()))),
                     Expr {
                         kind: ExprKind::ObjectLit(entries),
                         ..
@@ -759,17 +836,17 @@ impl<'ctx> Codegen<'ctx> {
                             let status = status.parse::<u16>().map_err(|_| {
                                 format!("error: HTTP response key `{status}` must be numeric")
                             })?;
-                            let Expr {
-                                kind: ExprKind::Ident(schema),
-                                ..
-                            } = schema
-                            else {
-                                return Err(
-                                    "error: HTTP response schema must be a named interface"
-                                        .to_string(),
-                                );
+                            let ty = match schema.kind() {
+                                ExprKind::Ident(schema) if schema == "void" => Type::Void,
+                                ExprKind::Ident(schema) => Type::Named(schema.clone()),
+                                _ => {
+                                    return Err(
+                                        "error: HTTP response schema must be a named interface or `void`"
+                                            .to_string(),
+                                    );
+                                }
                             };
-                            responses.push((status, schema.clone()));
+                            responses.push((status, ty));
                         }
                     }
                     _ => {
@@ -835,7 +912,7 @@ impl<'ctx> Codegen<'ctx> {
                 contract
                     .responses
                     .first()
-                    .map(|(_, schema)| Type::Named(schema.clone()))
+                    .map(|(_, schema)| schema.clone())
                     .ok_or_else(|| "error: HTTP route response schema is required".to_string())?
             }
         } else {
@@ -2460,5 +2537,23 @@ impl<'ctx> Codegen<'ctx> {
             .build_call(exit, &[i32_type.const_int(1, false).into()], "")
             .unwrap();
         self.builder.build_unreachable().unwrap();
+    }
+}
+
+fn http_response_schema_name(schema: &Type, status: u16) -> Option<String> {
+    match transparent_codegen_type(schema) {
+        Type::Named(name) => Some(name.clone()),
+        Type::Union(members) => {
+            let mut names =
+                members
+                    .iter()
+                    .filter_map(|member| match transparent_codegen_type(member) {
+                        Type::Named(name) => Some(name),
+                        _ => None,
+                    });
+            let _ = status;
+            names.next().cloned()
+        }
+        _ => None,
     }
 }

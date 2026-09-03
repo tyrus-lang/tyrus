@@ -919,51 +919,43 @@ pub fn fs_watcher_event_fields() -> Vec<Field> {
     ]
 }
 
+pub fn http_request_fields() -> Vec<Field> {
+    vec![
+        field("method", Type::Str),
+        field("path", Type::Str),
+        field("body", Type::Str),
+        field("params", Type::Str),
+        field("query", Type::Str),
+        field("headers", Type::Str),
+        field("cookies", Type::Str),
+    ]
+}
+
+pub fn http_response_fields() -> Vec<Field> {
+    vec![
+        field("status", Type::I32),
+        field("body", Type::Str),
+        field("cookies", Type::Str),
+    ]
+}
+
+pub fn cors_options_fields() -> Vec<Field> {
+    vec![
+        field("origin", Type::Array(Box::new(Type::Str))),
+        field("methods", Type::Array(Box::new(Type::Str))),
+        field("allowedHeaders", Type::Array(Box::new(Type::Str))),
+        field("exposedHeaders", Type::Array(Box::new(Type::Str))),
+        field("credentials", Type::Bool),
+        field("maxAge", Type::I32),
+    ]
+}
+
 /// The interfaces the type checker registers in every file, whether or not
 /// it imports anything: each is tied to a language feature or an ambient
 /// namespace, not to an explicit `tyrus:x` module import, so there is
 /// nothing to require importing.
 pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
     HashMap::from([
-        (
-            "HttpRequest".to_string(),
-            vec![
-                field("method", Type::Str),
-                field("path", Type::Str),
-                field("body", Type::Str),
-                field("params", Type::Str),
-                field("query", Type::Str),
-                field("headers", Type::Str),
-                field("cookies", Type::Str),
-            ],
-        ),
-        (
-            "HttpResponse".to_string(),
-            vec![
-                field("status", Type::I32),
-                field("body", Type::Str),
-                field("cookies", Type::Str),
-            ],
-        ),
-        (
-            "HttpError".to_string(),
-            vec![
-                readonly_field("status", Type::I32),
-                readonly_field("error", Type::Str),
-                readonly_field("message", Type::Str),
-            ],
-        ),
-        (
-            "CorsOptions".to_string(),
-            vec![
-                field("origin", Type::Array(Box::new(Type::Str))),
-                field("methods", Type::Array(Box::new(Type::Str))),
-                field("allowedHeaders", Type::Array(Box::new(Type::Str))),
-                field("exposedHeaders", Type::Array(Box::new(Type::Str))),
-                field("credentials", Type::Bool),
-                field("maxAge", Type::I32),
-            ],
-        ),
         (
             "ValidationIssue".to_string(),
             vec![
@@ -1022,6 +1014,9 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
 /// caller — see the module docs for why it needs the full set unconditionally.
 pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     let mut interfaces = ambient_builtin_interfaces();
+    interfaces.insert("HttpRequest".to_string(), http_request_fields());
+    interfaces.insert("HttpResponse".to_string(), http_response_fields());
+    interfaces.insert("CorsOptions".to_string(), cors_options_fields());
     interfaces.insert("UserInfo".to_string(), user_info_fields());
     interfaces.insert("CpuInfo".to_string(), cpu_info_fields());
     interfaces.insert("BatteryInfo".to_string(), battery_info_fields());

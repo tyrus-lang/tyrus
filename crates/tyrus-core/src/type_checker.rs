@@ -10122,18 +10122,6 @@ impl TypeChecker {
                 }
             }
         }
-        if !optional
-            && matches!(object.kind(), ExprKind::Ident(name) if name == "HttpError")
-            && !self.has_symbol("HttpError")
-        {
-            return self
-                .check_http_error_method(
-                    &ValueType::Known(Type::Named("HttpError".to_string())),
-                    method,
-                    args,
-                )
-                .unwrap_or(ValueType::Error);
-        }
         // `process.exit(code)`, `process.cwd()`, and `process.uptime()` are
         // the zero/one-argument process methods.
         if matches!(object.kind(), ExprKind::Ident(name) if name == "process")
@@ -11056,6 +11044,17 @@ impl TypeChecker {
                 self.check_http_route_options(method, args);
                 return ValueType::Known(Type::Void);
             }
+            if method == "cors" && !self.interfaces.contains_key("CorsOptions") {
+                self.error(
+                    "E0412",
+                    "cannot find type `CorsOptions` in this scope".to_string(),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
             let expected = match method {
                 "cors" => Some(vec![Type::Named("CorsOptions".to_string())]),
                 "listen" => Some(vec![Type::I32]),
@@ -11333,9 +11332,6 @@ impl TypeChecker {
             self.check_http_reply_method(&object_ty, method, args, optional_receiver)
         {
             return reply_result;
-        }
-        if let Some(error_result) = self.check_http_error_method(&object_ty, method, args) {
-            return error_result;
         }
         if matches!(&object_ty, ValueType::Known(Type::Named(name)) if name == "DigestNamespace")
             && method == "md5"
@@ -13951,11 +13947,15 @@ impl TypeChecker {
             return;
         };
         let mut handler = None;
+        let mut pre_handlers = None;
         let mut contract = HttpRouteContract::default();
         for (field, value) in fields {
             match field.as_str() {
                 "handler" => {
                     handler = Some(value);
+                }
+                "preHandler" => {
+                    pre_handlers = Some(value);
                 }
                 "body" | "params" | "query" | "headers" | "cookies" => {
                     if let Some(schema) = self.check_http_schema_reference(field, value) {
@@ -13991,6 +13991,9 @@ impl TypeChecker {
             }
         }
         self.check_http_path_params(method, &path_params, contract.params_schema.as_deref());
+        if let Some(pre_handlers) = pre_handlers {
+            self.check_http_route_pre_handlers(pre_handlers);
+        }
         let Some(handler) = handler else {
             self.error(
                 "E2741",
@@ -14007,6 +14010,49 @@ impl TypeChecker {
             );
         }
         self.check_http_route_handler(handler, &contract);
+    }
+
+    /// A route pre-handler is deliberately a named, synchronous function. The
+    /// router stores a static table of native callbacks, so accepting closures,
+    /// arbitrary function values, or promises here would either lose captured
+    /// state or make the request path depend on allocation and scheduling.
+    fn check_http_route_pre_handlers(&mut self, value: &Expr) {
+        let ExprKind::ArrayLit(pre_handlers) = value.kind() else {
+            self.check_expr(value);
+            self.error(
+                "E0308",
+                "HTTP route `preHandler` must be an array literal of named functions".to_string(),
+                Some("preHandler"),
+            );
+            return;
+        };
+        let expected = Type::Function {
+            params: vec![Type::Named("HttpRequest".to_string())],
+            ret: Box::new(Type::Union(vec![
+                Type::Named("HttpResponse".to_string()),
+                Type::Lit(Box::new(Expr::synthetic(ExprKind::BoolLit(true)))),
+            ])),
+        };
+        for pre_handler in pre_handlers {
+            let actual = self.check_expr(pre_handler);
+            let ExprKind::Ident(name) = pre_handler.kind() else {
+                self.error(
+                    "E0308",
+                    "HTTP route `preHandler` entries must be named functions".to_string(),
+                    Some("preHandler"),
+                );
+                continue;
+            };
+            if !self.is_assignable(&expected, &actual) {
+                self.error(
+                    "E0308",
+                    format!(
+                        "HTTP route preHandler `{name}` must accept `HttpRequest` and return `HttpResponse | true`"
+                    ),
+                    Some(name),
+                );
+            }
+        }
     }
 
     /// Type-checks the route `config` object (`bodyLimit`, `rateLimit`). This is
@@ -14068,6 +14114,16 @@ impl TypeChecker {
                     seen_max = true;
                     let actual = self.check_expr(value);
                     self.require_http_config_integer("max", &actual);
+                    if matches!(value.kind(), ExprKind::IntLit(number) if *number <= 0)
+                        || matches!(value.kind(), ExprKind::UIntLit(number) if *number == 0)
+                    {
+                        self.error(
+                            "E0707",
+                            "HTTP route config `rateLimit.max` must be greater than zero"
+                                .to_string(),
+                            expression_subject(value),
+                        );
+                    }
                 }
                 "timeWindow" => {
                     seen_time_window = true;
@@ -14159,12 +14215,18 @@ impl TypeChecker {
             );
             return;
         };
-        if let Err(message) = crate::http_config::parse_time_window(text) {
-            self.error(
+        match crate::http_config::parse_time_window(text) {
+            Ok(duration) if duration.is_zero() => self.error(
+                "E0707",
+                "HTTP route config `rateLimit.timeWindow` must be greater than zero".to_string(),
+                expression_subject(value),
+            ),
+            Ok(_) => {}
+            Err(message) => self.error(
                 "http-config-invalid-time-window",
                 format!("invalid `timeWindow`: {message}"),
                 Some("timeWindow"),
-            );
+            ),
         }
     }
 
@@ -14362,22 +14424,6 @@ impl TypeChecker {
                 "http-complex-reply-flow",
                 "HTTP route handler uses complex control flow that should be reviewed by lint-level analysis".to_string(),
                 Some(&reply_name),
-            );
-        }
-        let status_count = http_reply_status_count_in_block(&body, &reply_name);
-        let send_count = http_reply_send_count_in_block(&body, &reply_name);
-        if status_count > 1 {
-            self.error(
-                "http-status-already-set",
-                "HTTP route handler can set the reply status only once".to_string(),
-                Some("status"),
-            );
-        }
-        if send_count > 1 {
-            self.error(
-                "http-response-already-sent",
-                "HTTP route handler can call `reply.send(...)` only once".to_string(),
-                Some("send"),
             );
         }
         let paths = self.analyze_http_reply_flow_block(
@@ -14604,7 +14650,16 @@ impl TypeChecker {
                 ))
             }
             "status" => {
-                let reply = http_reply_payload(transparent_value_type(object_ty)?)?;
+                let object_ty = transparent_value_type(object_ty)?;
+                if http_reply_status_payload(object_ty).is_some() {
+                    self.error(
+                        "http-status-already-set",
+                        "HTTP route handler can set the reply status only once on a controller path".to_string(),
+                        Some(method),
+                    );
+                    return Some(ValueType::Error);
+                }
+                let reply = http_reply_payload(object_ty)?;
                 if args.len() != 1 {
                     self.error(
                         "E0061",
@@ -14649,12 +14704,13 @@ impl TypeChecker {
                     Some(payload) => payload,
                     None => (200, http_reply_payload(object_ty)?.clone()),
                 };
-                if status == 204 {
+                if http_status_forbids_body(status) {
                     if !args.is_empty() {
                         self.error(
                             "http-response-type-mismatch",
-                            "`reply.send` for HttpStatus.NoContent does not accept a body"
-                                .to_string(),
+                            format!(
+                                "`reply.send` for HTTP status `{status}` does not accept a body"
+                            ),
                             Some(method),
                         );
                     }
@@ -14675,45 +14731,14 @@ impl TypeChecker {
                     return Some(ValueType::Known(Type::Void));
                 }
                 if let Some(arg) = args.first() {
-                    let actual = self.check_expr_as(arg, &schema);
-                    if !self.is_assignable(&schema, &actual) {
+                    let expected = schema.clone();
+                    let actual = self.check_expr_as(arg, &expected);
+                    if !self.is_assignable(&expected, &actual) {
                         self.error(
                             "http-response-type-mismatch",
                             format!(
                                 "`reply.send` expects `{}`, found `{}`",
-                                schema,
-                                actual.display()
-                            ),
-                            expression_subject(arg),
-                        );
-                    }
-                }
-                Some(ValueType::Known(Type::Void))
-            }
-            "error" => {
-                let object_ty = transparent_value_type(object_ty)?;
-                http_reply_payload(object_ty)?;
-                if args.len() != 1 {
-                    self.error(
-                        "E0061",
-                        format!(
-                            "`reply.error` expects 1 argument(s), but {} were provided",
-                            args.len()
-                        ),
-                        Some(method),
-                    );
-                    for arg in args {
-                        self.check_expr(arg);
-                    }
-                    return Some(ValueType::Known(Type::Void));
-                }
-                if let Some(arg) = args.first() {
-                    let actual = self.check_expr_as(arg, &Type::Named("HttpError".to_string()));
-                    if !self.is_assignable(&Type::Named("HttpError".to_string()), &actual) {
-                        self.error(
-                            "E0308",
-                            format!(
-                                "`reply.error` expects `HttpError`, found `{}`",
+                                expected,
                                 actual.display()
                             ),
                             expression_subject(arg),
@@ -14724,118 +14749,6 @@ impl TypeChecker {
             }
             _ => None,
         }
-    }
-
-    fn check_http_error_method(
-        &mut self,
-        object_ty: &ValueType,
-        method: &str,
-        args: &[Expr],
-    ) -> Option<ValueType> {
-        if !matches!(
-            transparent_value_type(object_ty),
-            Some(Type::Named(name)) if name == "HttpError"
-        ) {
-            return None;
-        }
-        if method == "custom" {
-            if args.len() != 3 {
-                self.error(
-                    "E0061",
-                    format!(
-                        "`HttpError.custom` expects 3 argument(s), but {} were provided",
-                        args.len()
-                    ),
-                    Some(method),
-                );
-                for arg in args {
-                    self.check_expr(arg);
-                }
-                return Some(ValueType::Known(Type::Named("HttpError".to_string())));
-            }
-            if let Some(status) = args.first() {
-                self.http_status_code_arg_for(
-                    status,
-                    "`HttpError.custom` status expects `HttpStatus.<Name>`",
-                );
-            }
-            if let Some(error_code) = args.get(1) {
-                let actual = self.check_expr_as(error_code, &Type::Str);
-                if !self.is_assignable(&Type::Str, &actual) {
-                    self.error(
-                        "E0308",
-                        format!(
-                            "`HttpError.custom` errorCode expects `string`, found `{}`",
-                            actual.display()
-                        ),
-                        expression_subject(error_code),
-                    );
-                }
-                if let ExprKind::StrLit(value) = error_code.kind() {
-                    if !valid_http_error_code(value) {
-                        let suggestion = suggest_http_error_code(value);
-                        let subject = format!("http-error-code:{value}:{suggestion}");
-                        self.error(
-                            "http-invalid-error-code",
-                            format!(
-                                "HTTP error code `{value}` must be snake_case ASCII; suggested `{suggestion}`"
-                            ),
-                            Some(&subject),
-                        );
-                    }
-                }
-            }
-            if let Some(message) = args.get(2) {
-                let actual = self.check_expr_as(message, &Type::Str);
-                if !self.is_assignable(&Type::Str, &actual) {
-                    self.error(
-                        "E0308",
-                        format!(
-                            "`HttpError.custom` message expects `string`, found `{}`",
-                            actual.display()
-                        ),
-                        expression_subject(message),
-                    );
-                }
-            }
-            return Some(ValueType::Known(Type::Named("HttpError".to_string())));
-        }
-        if let Some((_, _)) = http_error_constructor(method) {
-            if args.len() != 1 {
-                self.error(
-                    "E0061",
-                    format!(
-                        "`HttpError.{method}` expects 1 argument(s), but {} were provided",
-                        args.len()
-                    ),
-                    Some(method),
-                );
-                for arg in args {
-                    self.check_expr(arg);
-                }
-                return Some(ValueType::Known(Type::Named("HttpError".to_string())));
-            }
-            if let Some(message) = args.first() {
-                let actual = self.check_expr_as(message, &Type::Str);
-                if !self.is_assignable(&Type::Str, &actual) {
-                    self.error(
-                        "E0308",
-                        format!(
-                            "`HttpError.{method}` message expects `string`, found `{}`",
-                            actual.display()
-                        ),
-                        expression_subject(message),
-                    );
-                }
-            }
-            return Some(ValueType::Known(Type::Named("HttpError".to_string())));
-        }
-        self.error(
-            "E0599",
-            format!("no method `{method}` on type `HttpError`"),
-            Some(method),
-        );
-        Some(ValueType::Error)
     }
 
     fn http_status_code_arg(&mut self, arg: &Expr) -> Option<u16> {
@@ -14976,7 +14889,29 @@ impl TypeChecker {
                         );
                         continue;
                     }
-                    if let Some(schema) = self.check_http_schema_reference("response", schema) {
+                    if matches!(schema.kind(), ExprKind::Ident(name) if name == "void") {
+                        if !http_status_forbids_body(status_code) {
+                            self.error(
+                                "E0308",
+                                format!(
+                                    "HTTP response status `{status_code}` may include a body and must declare a schema interface instead of `void`"
+                                ),
+                                Some("void"),
+                            );
+                        } else {
+                            schemas.push((status_code, Type::Void));
+                        }
+                    } else if http_status_forbids_body(status_code) {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "HTTP response status `{status_code}` does not allow a body and must declare `void`"
+                            ),
+                            Some(status),
+                        );
+                    } else if let Some(schema) =
+                        self.check_http_schema_reference("response", schema)
+                    {
                         schemas.push((status_code, schema));
                     }
                 }
@@ -18273,63 +18208,11 @@ fn http_response_map_type(responses: &[(u16, Type)]) -> Type {
     )
 }
 
-fn http_error_constructor(method: &str) -> Option<(i32, &'static str)> {
-    match method {
-        "BadRequest" => Some((400, "bad_request")),
-        "Unauthorized" => Some((401, "unauthorized")),
-        "Forbidden" => Some((403, "forbidden")),
-        "NotFound" => Some((404, "not_found")),
-        "Conflict" => Some((409, "conflict")),
-        "UnprocessableEntity" => Some((422, "unprocessable_entity")),
-        "InternalServerError" => Some((500, "internal_server_error")),
-        _ => None,
-    }
-}
-
-fn valid_http_error_code(value: &str) -> bool {
-    let mut bytes = value.bytes();
-    let Some(first) = bytes.next() else {
-        return false;
-    };
-    first.is_ascii_lowercase()
-        && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
-}
-
-fn suggest_http_error_code(value: &str) -> String {
-    let mut suggested = String::new();
-    let mut previous_was_separator = false;
-    for character in value.chars() {
-        if character.is_ascii_alphanumeric() {
-            if character.is_ascii_uppercase() {
-                if !suggested.is_empty() && !previous_was_separator {
-                    suggested.push('_');
-                }
-                suggested.push(character.to_ascii_lowercase());
-            } else {
-                suggested.push(character);
-            }
-            previous_was_separator = false;
-        } else if !suggested.is_empty() && !previous_was_separator {
-            suggested.push('_');
-            previous_was_separator = true;
-        }
-    }
-    while suggested.ends_with('_') {
-        suggested.pop();
-    }
-    if suggested
-        .bytes()
-        .next()
-        .is_some_and(|byte| byte.is_ascii_digit())
-    {
-        suggested.insert(0, '_');
-        suggested.insert(0, 'e');
-    }
-    if suggested.is_empty() {
-        "error_code".to_string()
-    } else {
-        suggested
-    }
+/// HTTP response statuses that cannot carry a message body. Keeping this rule
+/// next to the route contract makes `response: { 204: void }` a compile-time
+/// guarantee rather than a convention hidden in the runtime.
+fn http_status_forbids_body(status: u16) -> bool {
+    (100..=199).contains(&status) || matches!(status, 204 | 205 | 304)
 }
 
 fn http_reply_payload(ty: &Type) -> Option<&Type> {
@@ -18355,192 +18238,6 @@ fn http_reply_finalization_chain_count(expr: &Expr, reply_name: &str) -> usize {
             } else {
                 inner_count
             }
-        }
-        _ => 0,
-    }
-}
-
-fn http_reply_send_count_in_block(body: &[Stmt], reply_name: &str) -> usize {
-    body.iter()
-        .map(|statement| http_reply_send_count_in_stmt(statement, reply_name))
-        .sum()
-}
-
-fn http_reply_send_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
-    match statement.kind() {
-        StmtKind::Expr(Expr {
-            kind:
-                ExprKind::If {
-                    then_block,
-                    else_block,
-                    ..
-                },
-            ..
-        }) => {
-            http_reply_send_count_in_block(then_block, reply_name)
-                + else_block
-                    .as_deref()
-                    .map(|body| http_reply_send_count_in_block(body, reply_name))
-                    .unwrap_or(0)
-        }
-        StmtKind::Expr(expr) | StmtKind::Return(Some(expr)) | StmtKind::Throw(expr) => {
-            http_reply_send_chain_count(expr, reply_name)
-        }
-        StmtKind::TryCatch {
-            try_body,
-            catch_body,
-            finally_body,
-            ..
-        } => {
-            http_reply_send_count_in_block(try_body, reply_name)
-                + http_reply_send_count_in_block(catch_body, reply_name)
-                + finally_body
-                    .as_deref()
-                    .map(|body| http_reply_send_count_in_block(body, reply_name))
-                    .unwrap_or(0)
-        }
-        StmtKind::Defer { body, .. } => http_reply_send_count_in_block(body, reply_name),
-        StmtKind::While { body, .. }
-        | StmtKind::DoWhile { body, .. }
-        | StmtKind::For { body, .. }
-        | StmtKind::ForOf { body, .. }
-        | StmtKind::ForIn { body, .. } => http_reply_send_count_in_block(body, reply_name),
-        StmtKind::Switch { cases, default, .. } => {
-            cases
-                .iter()
-                .map(|case| http_reply_send_count_in_block(&case.body, reply_name))
-                .sum::<usize>()
-                + default
-                    .as_deref()
-                    .map(|body| http_reply_send_count_in_block(body, reply_name))
-                    .unwrap_or(0)
-        }
-        StmtKind::Match { arms, default, .. } => {
-            arms.iter()
-                .map(|arm| http_reply_send_count_in_block(&arm.body, reply_name))
-                .sum::<usize>()
-                + default
-                    .as_deref()
-                    .map(|body| http_reply_send_count_in_block(body, reply_name))
-                    .unwrap_or(0)
-        }
-        StmtKind::Return(None)
-        | StmtKind::Break(_)
-        | StmtKind::Continue
-        | StmtKind::VarDecl { .. }
-        | StmtKind::ArrayDestructure { .. }
-        | StmtKind::ObjectDestructure { .. }
-        | StmtKind::Assign { .. }
-        | StmtKind::IndexAssign { .. }
-        | StmtKind::FieldAssign { .. } => 0,
-    }
-}
-
-fn http_reply_send_chain_count(expr: &Expr, reply_name: &str) -> usize {
-    match expr.kind() {
-        ExprKind::MethodCall { object, method, .. } if method == "send" => {
-            let inner_count = http_reply_send_chain_count(object, reply_name);
-            if inner_count > 0 || http_reply_chain_rooted_expr(object, reply_name) {
-                inner_count + 1
-            } else {
-                inner_count
-            }
-        }
-        ExprKind::MethodCall { object, .. } | ExprKind::OptionalMethodCall { object, .. } => {
-            http_reply_send_chain_count(object, reply_name)
-        }
-        _ => 0,
-    }
-}
-
-fn http_reply_status_count_in_block(body: &[Stmt], reply_name: &str) -> usize {
-    body.iter()
-        .map(|statement| http_reply_status_count_in_stmt(statement, reply_name))
-        .sum()
-}
-
-fn http_reply_status_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
-    match statement.kind() {
-        StmtKind::Expr(Expr {
-            kind:
-                ExprKind::If {
-                    then_block,
-                    else_block,
-                    ..
-                },
-            ..
-        }) => {
-            http_reply_status_count_in_block(then_block, reply_name)
-                + else_block
-                    .as_deref()
-                    .map(|body| http_reply_status_count_in_block(body, reply_name))
-                    .unwrap_or(0)
-        }
-        StmtKind::Expr(expr) | StmtKind::Return(Some(expr)) | StmtKind::Throw(expr) => {
-            http_reply_status_count_in_expr(expr, reply_name)
-        }
-        StmtKind::TryCatch {
-            try_body,
-            catch_body,
-            finally_body,
-            ..
-        } => {
-            http_reply_status_count_in_block(try_body, reply_name)
-                + http_reply_status_count_in_block(catch_body, reply_name)
-                + finally_body
-                    .as_deref()
-                    .map(|body| http_reply_status_count_in_block(body, reply_name))
-                    .unwrap_or(0)
-        }
-        StmtKind::Defer { body, .. } => http_reply_status_count_in_block(body, reply_name),
-        StmtKind::While { body, .. }
-        | StmtKind::DoWhile { body, .. }
-        | StmtKind::For { body, .. }
-        | StmtKind::ForOf { body, .. }
-        | StmtKind::ForIn { body, .. } => http_reply_status_count_in_block(body, reply_name),
-        StmtKind::Switch { cases, default, .. } => {
-            cases
-                .iter()
-                .map(|case| http_reply_status_count_in_block(&case.body, reply_name))
-                .sum::<usize>()
-                + default
-                    .as_deref()
-                    .map(|body| http_reply_status_count_in_block(body, reply_name))
-                    .unwrap_or(0)
-        }
-        StmtKind::Match { arms, default, .. } => {
-            arms.iter()
-                .map(|arm| http_reply_status_count_in_block(&arm.body, reply_name))
-                .sum::<usize>()
-                + default
-                    .as_deref()
-                    .map(|body| http_reply_status_count_in_block(body, reply_name))
-                    .unwrap_or(0)
-        }
-        StmtKind::Return(None)
-        | StmtKind::Break(_)
-        | StmtKind::Continue
-        | StmtKind::VarDecl { .. }
-        | StmtKind::ArrayDestructure { .. }
-        | StmtKind::ObjectDestructure { .. }
-        | StmtKind::Assign { .. }
-        | StmtKind::IndexAssign { .. }
-        | StmtKind::FieldAssign { .. } => 0,
-    }
-}
-
-fn http_reply_status_count_in_expr(expr: &Expr, reply_name: &str) -> usize {
-    match expr.kind() {
-        ExprKind::MethodCall { object, method, .. } if method == "status" => {
-            let inner_count = http_reply_status_count_in_expr(object, reply_name);
-            if http_reply_chain_rooted_expr(object, reply_name) {
-                inner_count + 1
-            } else {
-                inner_count
-            }
-        }
-        ExprKind::MethodCall { object, .. } | ExprKind::OptionalMethodCall { object, .. } => {
-            http_reply_status_count_in_expr(object, reply_name)
         }
         _ => 0,
     }
@@ -19568,7 +19265,6 @@ fn is_builtin_type_name(name: &str) -> bool {
             | "Range"
             | "Error"
             | "AggregateError"
-            | "HttpRouter"
             | "HttpReply"
             | "__HttpReplyStatus"
             | "DigestStream"

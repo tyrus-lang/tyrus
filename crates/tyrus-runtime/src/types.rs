@@ -27,13 +27,6 @@ pub struct HttpResponse {
 unsafe impl Send for HttpResponse {}
 
 #[repr(C)]
-pub struct HttpError {
-    pub status: i32,
-    pub error: TyrusString,
-    pub message: TyrusString,
-}
-
-#[repr(C)]
 pub struct CorsOptions {
     pub origin: TyrusStringArray,
     pub methods: TyrusStringArray,

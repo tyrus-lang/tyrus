@@ -3687,7 +3687,12 @@ impl Parser {
                         // still require the explicit form.
                         let value = if matches!(self.peek(), Some(Token::Colon)) {
                             self.advance();
-                            self.parse_expr()?
+                            if matches!(self.peek(), Some(Token::TyVoid)) {
+                                self.advance();
+                                self.spanned(ExprKind::Ident("void".to_string()), field_start)
+                            } else {
+                                self.parse_expr()?
+                            }
                         } else if is_ident {
                             self.spanned(ExprKind::Ident(name.clone()), field_start)
                         } else {
@@ -3728,7 +3733,12 @@ impl Parser {
                     // as the `ObjectUpdate` branch above.
                     let value = if matches!(self.peek(), Some(Token::Colon)) {
                         self.advance();
-                        self.parse_expr()?
+                        if matches!(self.peek(), Some(Token::TyVoid)) {
+                            self.advance();
+                            self.spanned(ExprKind::Ident("void".to_string()), field_start)
+                        } else {
+                            self.parse_expr()?
+                        }
                     } else if is_ident {
                         self.spanned(ExprKind::Ident(name.clone()), field_start)
                     } else {

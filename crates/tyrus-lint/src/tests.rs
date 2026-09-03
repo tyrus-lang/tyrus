@@ -574,10 +574,14 @@ fn repository_no_http_error_fires_in_repository_modules() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&repositories).unwrap();
     let source = r#"
-import { HttpError } from "tyrus:http";
+import { HttpReply } from "tyrus:http";
 
-export const findUserRepository = (): void => {
-    throw HttpError.NotFound("User not found");
+interface UserResponse {
+    id: i32;
+}
+
+export const findUserRepository = (reply: HttpReply<UserResponse>): void => {
+    console.log(reply);
 };
 "#;
     std::fs::write(repositories.join("user.tyr"), source).unwrap();
@@ -587,7 +591,7 @@ export const findUserRepository = (): void => {
     assert_eq!(diagnostics.len(), 2, "diagnostics: {diagnostics:#?}");
     assert!(diagnostics
         .iter()
-        .all(|diagnostic| &source[diagnostic.range.clone()] == "HttpError"));
+        .all(|diagnostic| &source[diagnostic.range.clone()] == "HttpReply"));
     let _ = std::fs::remove_dir_all(&root);
 }
 

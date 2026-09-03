@@ -6511,6 +6511,43 @@ fn emits_tagged_union_discriminant_narrowing() {
 }
 
 #[test]
+fn emits_equality_for_a_non_union_object_field_without_narrowing() {
+    let source = r#"
+        interface RequestMetadata {
+            cookies: string;
+        }
+
+        const main = (): void => {
+            const request: RequestMetadata = { cookies: "{}" };
+            if (request.cookies === "{}") {
+                console.log("no cookies");
+            }
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-non-union-field-equality-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "non_union_field_equality",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("no cookies"));
+    assert!(!ir.contains("union.tag.matches"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_object_literal_return_as_tagged_union() {
     let source = r#"
         type Result =
@@ -7884,7 +7921,11 @@ fn emits_native_http_router_calls() {
             credentials: false,
             maxAge: 3600
         });
-        app.get("/health", { response: { 200: HealthResponse }, handler: handler });
+        app.get("/health", {
+            response: { 200: HealthResponse },
+            config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
+            handler: handler
+        });
         app.options("/health", { response: { 200: HealthResponse }, handler: handler });
         app.listen(3000);
     "#;
@@ -7903,7 +7944,60 @@ fn emits_native_http_router_calls() {
     assert!(ir.contains("@tyrus_http_router_options"));
     assert!(ir.contains("@tyrus_http_router_listen"));
     assert!(ir.contains("@__tyrus_http_callback_handler"));
+    assert!(ir.contains("i64 20"));
+    assert!(ir.contains("i64 60000"));
     std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn emits_http_pre_handler_callback_table() {
+    let ir = compile_to_ir(
+        r#"
+            interface HealthResponse { status: string; }
+            enum HttpStatus { Ok = 200 }
+            function requireApiKey(request: HttpRequest): HttpResponse | true {
+                if (request.headers.includes("x-api-key")) { return true; }
+                return { status: 401, body: "Unauthorized", cookies: "" };
+            }
+            const health = (request: {}, reply: HttpReply<HealthResponse>): void => {
+                reply.status(HttpStatus.Ok).send({ status: "ok" });
+            };
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.get("/health", {
+                response: { 200: HealthResponse },
+                preHandler: [requireApiKey],
+                handler: health
+            });
+        "#,
+        "http_pre_handler",
+    );
+    assert!(
+        ir.contains("@__tyrus_http_pre_handler_requireApiKey"),
+        "{ir}"
+    );
+    assert!(ir.contains("@__tyrus_http_pre_handlers_"), "{ir}");
+    assert!(ir.contains("pre_handler.has_response"), "{ir}");
+    assert!(ir.contains("pre_handler.response"), "{ir}");
+}
+
+#[test]
+fn emits_http_no_content_void_response_contract() {
+    let ir = compile_to_ir(
+        r#"
+            enum HttpStatus { NoContent = 204 }
+            const remove = (request: {}, reply: HttpReply<void>): void => {
+                reply.status(HttpStatus.NoContent).send();
+            };
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.delete("/users/:id", {
+                response: { 204: void },
+                handler: remove
+            });
+        "#,
+        "http_no_content_void",
+    );
+    assert!(ir.contains("http.reply.empty.body"), "{ir}");
+    assert!(ir.contains("@tyrus_http_router_delete"), "{ir}");
 }
 
 #[test]
@@ -7990,6 +8084,9 @@ fn emits_http_inline_declarative_route_handlers() {
             id: string;
             name: string;
         }
+        interface ApiError {
+            message: string;
+        }
         enum HttpStatus { Created = 201 }
         const app: HttpRouter = __tyrus_http_createRouter();
         app.post("/users/:id", {
@@ -7998,7 +8095,7 @@ fn emits_http_inline_declarative_route_handlers() {
             headers: AuthHeaders,
             cookies: UserCookies,
             body: CreateUserBody,
-            response: { 201: UserResponse },
+            response: { 201: UserResponse, 409: ApiError },
             handler: (request, reply) => {
                 const active: boolean = request.query.active;
                 const authorization: string = request.headers.authorization;
@@ -8053,14 +8150,17 @@ fn emits_http_reply_status_send_handlers() {
             id: string;
             name: string;
         }
+        interface ApiError {
+            message: string;
+        }
         const app: HttpRouter = __tyrus_http_createRouter();
         app.post("/users", {
             body: CreateUserBody,
-            response: { 201: UserResponse },
+            response: { 201: UserResponse, 409: ApiError },
             handler: (request, reply) => {
-                const conflict: boolean = false;
+                const conflict: boolean = request.body.name === "conflict";
                 if (conflict) {
-                    return reply.error(HttpError.custom(HttpStatus.Conflict, "email_already_exists", "Email already exists"));
+                    return reply.status(HttpStatus.Conflict).send({ message: "Email already exists" });
                 }
                 reply
                     .setCookie("session", "abc")
@@ -8093,8 +8193,8 @@ fn emits_http_reply_status_send_handlers() {
     assert!(ir.contains("@__tyrus_http_callback___tyrus_http_inline_handler_"));
     assert!(ir.contains("@tyrus_http_reply_set_cookie"));
     assert!(ir.contains("@tyrus_http_reply_clear_cookie"));
-    assert!(ir.contains("@tyrus_http_reply_error"));
-    assert!(ir.contains("email_already_exists"));
+    assert!(ir.contains("@tyrus_validate_ApiError_ok"));
+    assert!(ir.contains("Email already exists"));
     assert!(ir.contains("http.reply.status.ptr"));
     assert!(ir.contains("http.reply.body.ptr"));
     assert!(ir.contains("@tyrus_validate_CreateUserBody_ok"));
@@ -8102,7 +8202,7 @@ fn emits_http_reply_status_send_handlers() {
     assert!(ir.contains("i32 201"));
     let set_cookie = ir.find("call i32 @tyrus_http_reply_set_cookie").unwrap();
     let clear_cookie = ir.find("call i32 @tyrus_http_reply_clear_cookie").unwrap();
-    let status = ir.find("http.reply.status.ptr").unwrap();
+    let status = ir.rfind("http.reply.status.ptr").unwrap();
     let body = ir.find("http.reply.body.ptr").unwrap();
     assert!(set_cookie < clear_cookie && clear_cookie < status && status < body);
     std::fs::remove_file(ir_path).unwrap();

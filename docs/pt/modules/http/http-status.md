@@ -5,7 +5,7 @@ description: Códigos HTTP nomeados de tyrus:http.
 
 # HttpStatus
 
-`HttpStatus` é um enum nativo de códigos comuns de resposta HTTP.
+`HttpStatus` fornece códigos nomeados e estáveis de resposta HTTP. Códigos descontinuados e experimentais são excluídos.
 
 ```tyrus
 import { HttpStatus } from "tyrus:http";
@@ -16,20 +16,7 @@ const code: i32 = HttpStatus.Created as i32;
 
 ## Membros
 
-| Membro | Código |
-|--------|--------|
-| `Ok` | `200` |
-| `Created` | `201` |
-| `Accepted` | `202` |
-| `NoContent` | `204` |
-| `BadRequest` | `400` |
-| `Unauthorized` | `401` |
-| `Forbidden` | `403` |
-| `NotFound` | `404` |
-| `Conflict` | `409` |
-| `UnprocessableEntity` | `422` |
-| `TooManyRequests` | `429` |
-| `InternalServerError` | `500` |
+<!-- @include: ../../../.fragments/modules/http/http-status-members.md -->
 
 ::: tip Prefira status nomeados
 A regra de lint `http-no-raw-status-code` avisa quando replies usam códigos numéricos crus.

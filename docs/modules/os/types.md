@@ -124,7 +124,7 @@ Unlike the enums below, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`
 
 ## OsError
 
-`OsError` is thrown by [`openUrl()`](./open-url.md) and [`trash()`](./trash.md) when the underlying operation fails, a stable, structured `code` alongside a human-readable `message`, the same shape [`HttpError`](../http/http-error.md) uses.
+`OsError` is thrown by [`openUrl()`](./open-url.md) and [`trash()`](./trash.md) when the underlying operation fails, a stable, structured `code` alongside a human-readable `message`.
 
 ### OsError Fields
 
