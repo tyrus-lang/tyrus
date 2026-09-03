@@ -5,7 +5,7 @@ description: Line comments, block comments, and documentation comments in tyrus.
 
 # Comments
 
-tyrus supports TypeScript-style comments. Comments are discarded by the lexer and do not affect semantic analysis or native code generation.
+Tyrus supports TypeScript-style comments. Comments are discarded by the lexer and do not affect semantic analysis or native code generation.
 
 ## Line Comments
 

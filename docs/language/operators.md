@@ -5,7 +5,7 @@ description: Numeric, logical, bitwise, ternary, pipeline, typeof, type assertio
 
 # Operators and Expressions
 
-tyrus keeps familiar operators where the semantics can be checked statically and lowered to native code.
+Tyrus keeps familiar operators where the semantics can be checked statically and lowered to native code.
 
 ## Operator Groups
 

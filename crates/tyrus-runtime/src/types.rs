@@ -31,6 +31,14 @@ impl HttpBody {
         }
     }
 
+    pub fn from_text(text: TyrusString) -> Self {
+        let mut body = Self::empty_text();
+        unsafe {
+            body.payload.as_mut_ptr().cast::<TyrusString>().write(text);
+        }
+        body
+    }
+
     pub unsafe fn text(&self) -> Option<&TyrusString> {
         (self.tag == 0).then(|| &*self.payload.as_ptr().cast::<TyrusString>())
     }

@@ -1,6 +1,6 @@
 ```tyrus
 const astronaut: string = "👨‍🚀";
 
-console.log(astronaut.chars().length);      // 3
-console.log(astronaut.graphemes().length);  // 1
+print(astronaut.chars().length); // 3
+print(astronaut.graphemes().length); // 1
 ```

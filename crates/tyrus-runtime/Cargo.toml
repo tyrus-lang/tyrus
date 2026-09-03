@@ -34,6 +34,7 @@ jiff.workspace = true
 dark-light.workspace = true
 directories.workspace = true
 figlet-rs.workspace = true
+flate2.workspace = true
 fontdb.workspace = true
 hostname.workspace = true
 if-addrs.workspace = true
@@ -46,6 +47,7 @@ regex.workspace = true
 unicode-normalization.workspace = true
 unicode-segmentation.workspace = true
 percent-encoding.workspace = true
+httpdate.workspace = true
 tyrus-string = { path = "../tyrus-string" }
 tyrus-validators = { path = "../tyrus-validators" }
 serde_json.workspace = true

@@ -11,7 +11,51 @@ unsafe extern "C" fn health_handler(
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
     (*response).status = 200;
-    (*response).body = TyrusString::literal(HEALTH_BODY_TEXT);
+    (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
+    ptr::null_mut()
+}
+
+unsafe extern "C" fn etag_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    (*response).status = 200;
+    (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
+    assert_eq!(
+        tyrus_http_reply_header(
+            response,
+            TyrusString::literal("etag"),
+            TyrusString::literal("\"users-v1\""),
+        ),
+        0
+    );
+    ptr::null_mut()
+}
+
+unsafe extern "C" fn last_modified_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    (*response).status = 200;
+    (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
+    assert_eq!(
+        tyrus_http_reply_header(
+            response,
+            TyrusString::literal("last-modified"),
+            TyrusString::literal("Wed, 21 Oct 2015 07:28:00 GMT"),
+        ),
+        0
+    );
+    ptr::null_mut()
+}
+
+unsafe extern "C" fn compressible_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    (*response).status = 200;
+    let body = "tyrus compression ".repeat(160);
+    (*response).body = HttpBody::from_text(crate::strings::alloc_string(&body));
     ptr::null_mut()
 }
 
@@ -20,7 +64,7 @@ unsafe extern "C" fn cookie_handler(
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
     (*response).status = 200;
-    (*response).body = TyrusString::literal(HEALTH_BODY_TEXT);
+    (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
     let name = TyrusString::literal("session");
     let value = TyrusString::literal("abc");
     assert_eq!(
@@ -37,7 +81,7 @@ unsafe extern "C" fn cookie_options_handler(
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
     (*response).status = 200;
-    (*response).body = TyrusString::literal(HEALTH_BODY_TEXT);
+    (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
     let path = TyrusString::literal("/");
     let same_site = TyrusString::literal("lax");
     let max_age = 3600_i64;
@@ -84,7 +128,7 @@ unsafe extern "C" fn headers_handler(
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
     (*response).status = 200;
-    (*response).body = TyrusString::literal(HEALTH_BODY_TEXT);
+    (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
     assert_eq!(
         tyrus_http_reply_header(
             response,
@@ -157,8 +201,9 @@ unsafe extern "C" fn expected_error_handler(
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
     (*response).status = 404;
-    (*response).body =
-        TyrusString::literal(r#"{"statusCode":404,"code":"not_found","message":"User not found"}"#);
+    (*response).body = HttpBody::from_text(TyrusString::literal(
+        r#"{"statusCode":404,"code":"not_found","message":"User not found"}"#,
+    ));
     ptr::null_mut()
 }
 
@@ -183,7 +228,7 @@ unsafe extern "C" fn not_found_handler(
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
     (*response).status = 404;
-    (*response).body = TyrusString::literal(NOT_FOUND_BODY_TEXT);
+    (*response).body = HttpBody::from_text(TyrusString::literal(NOT_FOUND_BODY_TEXT));
     ptr::null_mut()
 }
 
@@ -197,7 +242,7 @@ unsafe extern "C" fn allow_pre_handler(_: *const HttpRequest, _: *mut HttpRespon
 
 unsafe extern "C" fn deny_pre_handler(_: *const HttpRequest, response: *mut HttpResponse) -> i32 {
     (*response).status = 403;
-    (*response).body = TyrusString::literal(FORBIDDEN_BODY_TEXT);
+    (*response).body = HttpBody::from_text(TyrusString::literal(FORBIDDEN_BODY_TEXT));
     // Produced a response: short-circuit the chain.
     1
 }
@@ -207,7 +252,7 @@ unsafe extern "C" fn no_content_pre_handler(
     response: *mut HttpResponse,
 ) -> i32 {
     (*response).status = 204;
-    (*response).body = TyrusString::literal(IGNORED_NO_CONTENT_BODY);
+    (*response).body = HttpBody::from_text(TyrusString::literal(IGNORED_NO_CONTENT_BODY));
     1
 }
 
@@ -224,7 +269,7 @@ unsafe extern "C" fn echo_request_parts_handler(
         "{{\"params\":{params},\"query\":{query},\"headers\":{headers},\"cookies\":{cookies}}}"
     );
     (*response).status = 200;
-    (*response).body = crate::strings::alloc_string(&body);
+    (*response).body = HttpBody::from_text(crate::strings::alloc_string(&body));
     ptr::null_mut()
 }
 
@@ -242,7 +287,7 @@ unsafe extern "C" fn delayed_health_handler(
         let promise = promise_address as *mut TyrusPromise;
         unsafe {
             (*response).status = 200;
-            (*response).body = TyrusString::literal(HEALTH_BODY_TEXT);
+            (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
             tyrus_promise_fulfill(promise, ptr::null_mut(), None);
             tyrus_promise_free(promise);
         }
@@ -724,12 +769,173 @@ async fn head_response_preserves_headers_without_a_body() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.headers().get("content-type").unwrap(),
-        "application/json; charset=utf-8"
+        "text/plain; charset=utf-8"
     );
     assert!(to_bytes(response.into_body(), 1024)
         .await
         .unwrap()
         .is_empty());
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn if_none_match_returns_304_without_a_body_and_preserves_the_etag() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/users");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                route.borrow(),
+                Some(etag_handler),
+                -1,
+                -1,
+                -1,
+                std::ptr::null(),
+                0
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/users")
+                .header("if-none-match", "W/\"users-v1\", \"older\"")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(response.headers().get("etag").unwrap(), "\"users-v1\"");
+    assert!(to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap()
+        .is_empty());
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn if_modified_since_returns_304_and_if_none_match_has_precedence() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/report");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                route.borrow(),
+                Some(last_modified_handler),
+                -1,
+                -1,
+                -1,
+                std::ptr::null(),
+                0
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/report")
+                .header("if-modified-since", "Wed, 21 Oct 2015 07:28:00 GMT")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+    assert!(to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/report")
+                .header("if-none-match", "\"does-not-match\"")
+                .header("if-modified-since", "Wed, 21 Oct 2099 07:28:00 GMT")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn gzip_is_negotiated_only_when_accepted_and_beneficial() {
+    use std::io::Read;
+
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/compressed");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                route.borrow(),
+                Some(compressible_handler),
+                -1,
+                -1,
+                -1,
+                std::ptr::null(),
+                0
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/compressed")
+                .header("accept-encoding", "br, gzip;q=0.8")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.headers().get("content-encoding").unwrap(), "gzip");
+    assert!(response
+        .headers()
+        .get("vary")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(',')
+        .any(|value| value.trim().eq_ignore_ascii_case("accept-encoding")));
+    let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(bytes.as_ref())
+        .read_to_string(&mut text)
+        .unwrap();
+    assert_eq!(text, "tyrus compression ".repeat(160));
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/compressed")
+                .header("accept-encoding", "gzip;q=0, *;q=1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(response.headers().get("content-encoding").is_none());
+    assert!(response.headers().get("vary").is_none());
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -976,7 +1182,7 @@ async fn sends_reply_error_as_standard_json() {
     let body = to_bytes(response.into_body(), 1024).await.unwrap();
     assert_eq!(
         std::str::from_utf8(body.as_ref()).unwrap(),
-        r#"{"code":"not_found","message":"User not found","statusCode":404}"#
+        r#"{"statusCode":404,"code":"not_found","message":"User not found"}"#
     );
 
     unsafe { tyrus_http_router_free(router) };

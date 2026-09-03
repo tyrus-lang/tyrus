@@ -5,7 +5,7 @@ description: Numéricos, lógicos, bitwise, ternario, pipeline, typeof, type ass
 
 # Operadores y Expresiones
 
-tyrus mantiene operadores familiares cuando la semántica puede comprobarse estáticamente y bajarse a código nativo.
+Tyrus mantiene operadores familiares cuando la semántica puede comprobarse estáticamente y bajarse a código nativo.
 
 ## Grupos de Operadores
 

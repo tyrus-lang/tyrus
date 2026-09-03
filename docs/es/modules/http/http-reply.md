@@ -58,6 +58,22 @@ export function listUsers(reply: HttpReply<UserResponse>): void {
 
 Los nombres y valores de headers se validan en el límite nativo. Los headers que controlan el framing del mensaje (`connection`, `content-length` y `transfer-encoding`) y `set-cookie` no se pueden cambiar mediante la API genérica de headers. Use `setCookie(name, value, options?)` y `clearCookie` para cookies. Las opciones de cookie pueden definir `domain`, `path`, `maxAge`, `secure`, `httpOnly` y `sameSite`; `sameSite: "none"` requiere `secure: true`. JSON es el tipo de contenido predeterminado cuando no se llama a `type(...)`.
 
+## Caché condicional
+
+Defina un `etag` entre comillas con `header(...)` en una respuesta cacheable de `GET` o `HEAD`. Cuando `If-None-Match` contiene la misma etiqueta, incluida su forma débil o una etiqueta en una lista separada por comas, Tyrus devuelve `304 Not Modified`, conserva el ETag y omite el cuerpo. Los ETags no válidos o sin comillas nunca producen una respuesta condicional.
+
+Use una fecha HTTP válida en `last-modified` cuando la representación tenga un instante de modificación significativo. En ausencia de `If-None-Match`, `If-Modified-Since` igual o posterior a ese instante también produce `304 Not Modified`. `If-None-Match` siempre tiene precedencia.
+
+## Compresión de respuesta
+
+Tyrus negocia `gzip` automáticamente para respuestas almacenadas en búfer, comprimibles y de al menos 1024 bytes cuando la solicitud lo acepta. Una respuesta comprimida incluye `Content-Encoding: gzip` y `Vary: Accept-Encoding`. Nunca recomprime un `Content-Encoding` explícito, formatos ya comprimidos ni una respuesta con ETag fuerte, porque un validador fuerte identifica una representación exacta. Brotli y la compresión por streaming se planifican por separado.
+
+```tyrus
+reply.header("etag", "\"users-v1\"").status(HttpStatus.Ok).send({
+    id: 1,
+});
+```
+
 ```tyrus
 import { HttpReply, HttpStatus } from "tyrus:http";
 

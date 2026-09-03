@@ -8,6 +8,7 @@ use std::time::Instant;
 use tyrus_string::TyrusString;
 
 const MAX_RATE_LIMIT_BUCKETS: usize = 10_000;
+const MIN_COMPRESSIBLE_RESPONSE_BYTES: usize = 1024;
 
 fn query_method() -> Method {
     Method::from_bytes(b"QUERY").expect("QUERY is a valid HTTP method token")
@@ -156,9 +157,17 @@ fn path_params_json(params: &RouteParams, request_path: &str) -> String {
     let mut object = serde_json::Map::new();
     for (index, name) in &params.names {
         let value = segments.get(*index).copied().unwrap_or_default();
-        object.insert(name.clone(), http_text_value(value));
+        object.insert(name.clone(), http_text_value(&decode_url_component(value)));
     }
     object_json(object)
+}
+
+/// Decodes an URL form component without making malformed percent-encoding
+/// change the incoming value. Query `+` represents a space, while `%2B`
+/// remains a literal plus after percent decoding.
+fn decode_url_component(value: &str) -> String {
+    let value = value.replace('+', " ");
+    super::strings_core::url_decode(&value)
 }
 
 fn query_json(query: &str) -> String {
@@ -168,8 +177,20 @@ fn query_json(query: &str) -> String {
         let Some(key) = parts.next().filter(|key| !key.is_empty()) else {
             continue;
         };
-        let value = parts.next().unwrap_or_default();
-        object.insert(key.to_string(), http_text_value(value));
+        let key = decode_url_component(key);
+        let value = http_text_value(&decode_url_component(parts.next().unwrap_or_default()));
+        match object.entry(key) {
+            serde_json::map::Entry::Vacant(entry) => {
+                entry.insert(value);
+            }
+            serde_json::map::Entry::Occupied(mut entry) => match entry.get_mut() {
+                serde_json::Value::Array(values) => values.push(value),
+                previous => {
+                    let previous = std::mem::replace(previous, serde_json::Value::Null);
+                    *entry.get_mut() = serde_json::Value::Array(vec![previous, value]);
+                }
+            },
+        }
     }
     object_json(object)
 }
@@ -277,6 +298,22 @@ async fn invoke(
     request: Request,
 ) -> Response<Body> {
     let is_head = request.method() == Method::HEAD;
+    let conditional_get = request.method() == Method::GET || request.method() == Method::HEAD;
+    let if_none_match = request
+        .headers()
+        .get(axum::http::header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let if_modified_since = request
+        .headers()
+        .get(axum::http::header::IF_MODIFIED_SINCE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let accept_encoding = request
+        .headers()
+        .get(axum::http::header::ACCEPT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let peer = request
         .extensions()
         .get::<axum::extract::ConnectInfo<SocketAddr>>()
@@ -352,7 +389,14 @@ async fn invoke(
             };
             let produced = unsafe { pre_handler(&request, &mut pre_response) };
             if produced != 0 {
-                return finalize_response(Box::new(pre_response), is_head);
+                return finalize_response(
+                    Box::new(pre_response),
+                    is_head,
+                    conditional_get,
+                    if_none_match.as_deref(),
+                    if_modified_since.as_deref(),
+                    accept_encoding.as_deref(),
+                );
             }
         }
         (unsafe { handler(&request, response.as_mut()) }) as usize
@@ -391,12 +435,26 @@ async fn invoke(
         }
         unsafe { tyrus_promise_free(promise) };
     }
-    finalize_response(response, is_head)
+    finalize_response(
+        response,
+        is_head,
+        conditional_get,
+        if_none_match.as_deref(),
+        if_modified_since.as_deref(),
+        accept_encoding.as_deref(),
+    )
 }
 
 /// Serializes a handler/preHandler-filled [`HttpResponse`] into the outgoing HTTP
 /// response, validating the status and applying reply metadata.
-fn finalize_response(mut response: Box<HttpResponse>, is_head: bool) -> Response<Body> {
+fn finalize_response(
+    mut response: Box<HttpResponse>,
+    is_head: bool,
+    conditional_get: bool,
+    if_none_match: Option<&str>,
+    if_modified_since: Option<&str>,
+    accept_encoding: Option<&str>,
+) -> Response<Body> {
     // Both fields are read into owned values *before* either is released:
     // `text` hands back a borrow into the value's own buffer, which must not
     // outlive it.
@@ -430,7 +488,7 @@ fn finalize_response(mut response: Box<HttpResponse>, is_head: bool) -> Response
         .filter(|cookie| !cookie.trim().is_empty())
         .filter_map(|cookie| HeaderValue::from_str(cookie).ok())
         .collect();
-    let headers = take_reply_headers(response.as_ref());
+    let mut headers = take_reply_headers(response.as_ref());
 
     // Which of the two fields was safe to reclaim used to be an open question:
     // `.body` can hold text the handler allocated or text that lives in
@@ -454,7 +512,7 @@ fn finalize_response(mut response: Box<HttpResponse>, is_head: bool) -> Response
             is_head,
         );
     };
-    let status = match u16::try_from(response.status)
+    let mut status = match u16::try_from(response.status)
         .ok()
         .and_then(|status| StatusCode::from_u16(status).ok())
     {
@@ -466,22 +524,26 @@ fn finalize_response(mut response: Box<HttpResponse>, is_head: bool) -> Response
             );
         }
     };
+    if conditional_get
+        && status.is_success()
+        && conditional_request_matches(if_none_match, if_modified_since, &headers)
+    {
+        status = StatusCode::NOT_MODIFIED;
+    }
     let bodyless = http_status_forbids_body(status);
+    let content_type = response_content_type(&headers, content_type, binary_body);
+    let body = if bodyless || is_head {
+        body
+    } else {
+        maybe_compress_response(body, accept_encoding, content_type.as_deref(), &mut headers)
+    };
     let mut builder = Response::builder().status(status);
     if !bodyless
         && !headers
             .iter()
             .any(|(name, _)| *name == axum::http::header::CONTENT_TYPE)
     {
-        let default_content_type = if binary_body {
-            "application/octet-stream"
-        } else {
-            "text/plain; charset=utf-8"
-        };
-        builder = builder.header(
-            "content-type",
-            content_type.unwrap_or_else(|| default_content_type.to_string()),
-        );
+        builder = builder.header("content-type", content_type.unwrap_or_default());
     }
     let mut response = builder
         .body(if bodyless || is_head {
@@ -497,6 +559,227 @@ fn finalize_response(mut response: Box<HttpResponse>, is_head: bool) -> Response
         response.headers_mut().append(name, value);
     }
     response
+}
+
+fn response_content_type(
+    headers: &[(HeaderName, HeaderValue)],
+    explicit_content_type: Option<String>,
+    binary_body: bool,
+) -> Option<String> {
+    headers
+        .iter()
+        .find(|(name, _)| *name == axum::http::header::CONTENT_TYPE)
+        .and_then(|(_, value)| value.to_str().ok().map(str::to_owned))
+        .or(explicit_content_type)
+        .or_else(|| {
+            Some(if binary_body {
+                "application/octet-stream".to_string()
+            } else {
+                "text/plain; charset=utf-8".to_string()
+            })
+        })
+}
+
+fn maybe_compress_response(
+    body: Vec<u8>,
+    accept_encoding: Option<&str>,
+    content_type: Option<&str>,
+    headers: &mut Vec<(HeaderName, HeaderValue)>,
+) -> Vec<u8> {
+    if !gzip_is_acceptable(accept_encoding)
+        || body.len() < MIN_COMPRESSIBLE_RESPONSE_BYTES
+        || !content_type.is_some_and(is_compressible_content_type)
+        || headers
+            .iter()
+            .any(|(name, _)| *name == axum::http::header::CONTENT_ENCODING)
+        || headers.iter().any(|(name, value)| {
+            *name == axum::http::header::ETAG
+                && value
+                    .to_str()
+                    .is_ok_and(|etag| valid_entity_tag(etag) && !etag.starts_with("W/"))
+        })
+    {
+        return body;
+    }
+    let original_len = body.len();
+    // Responses are already bounded by the HTTP body limit. Streaming
+    // compression moves this work to dedicated workers once the public stream
+    // contract supplies cancellation and backpressure; the buffered path must
+    // also work on a current-thread Tokio runtime.
+    let compressed = match gzip_compress(&body) {
+        Ok(compressed) => compressed,
+        Err(_) => return body,
+    };
+    // Compression must be a net benefit. This also avoids spending a cache
+    // variant on already dense textual or JSON payloads.
+    if compressed.len() >= original_len {
+        return body;
+    }
+    add_or_merge_vary_accept_encoding(headers);
+    headers.push((
+        axum::http::header::CONTENT_ENCODING,
+        HeaderValue::from_static("gzip"),
+    ));
+    compressed
+}
+
+fn gzip_compress(body: &[u8]) -> std::io::Result<Vec<u8>> {
+    use std::io::Write;
+
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(body)?;
+    encoder.finish()
+}
+
+fn gzip_is_acceptable(accept_encoding: Option<&str>) -> bool {
+    let Some(accept_encoding) = accept_encoding else {
+        return false;
+    };
+    let mut wildcard_quality = None;
+    let mut gzip_quality = None;
+    for entry in accept_encoding.split(',') {
+        let mut parts = entry.split(';');
+        let encoding = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
+        let quality = parts
+            .filter_map(|part| part.trim().strip_prefix("q="))
+            .find_map(|value| value.parse::<f32>().ok())
+            .unwrap_or(1.0);
+        match encoding.as_str() {
+            "gzip" => gzip_quality = Some(quality),
+            "*" => wildcard_quality = Some(quality),
+            _ => {}
+        }
+    }
+    gzip_quality
+        .or(wildcard_quality)
+        .is_some_and(|quality| quality > 0.0)
+}
+
+fn is_compressible_content_type(content_type: &str) -> bool {
+    let media_type = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    media_type.starts_with("text/")
+        || matches!(
+            media_type.as_str(),
+            "application/json"
+                | "application/problem+json"
+                | "application/javascript"
+                | "application/xml"
+                | "application/xhtml+xml"
+                | "application/wasm"
+        )
+        || media_type.ends_with("+json")
+        || media_type.ends_with("+xml")
+}
+
+fn add_or_merge_vary_accept_encoding(headers: &mut Vec<(HeaderName, HeaderValue)>) {
+    let Some((_, value)) = headers
+        .iter_mut()
+        .find(|(name, _)| *name == axum::http::header::VARY)
+    else {
+        headers.push((
+            axum::http::header::VARY,
+            HeaderValue::from_static("accept-encoding"),
+        ));
+        return;
+    };
+    let Ok(existing) = value.to_str() else {
+        return;
+    };
+    if existing
+        .split(',')
+        .any(|entry| entry.trim().eq_ignore_ascii_case("accept-encoding"))
+    {
+        return;
+    }
+    let Ok(merged) = HeaderValue::from_str(&format!("{existing}, accept-encoding")) else {
+        return;
+    };
+    *value = merged;
+}
+
+fn conditional_request_matches(
+    if_none_match: Option<&str>,
+    if_modified_since: Option<&str>,
+    response_headers: &[(HeaderName, HeaderValue)],
+) -> bool {
+    // RFC 9110 gives If-None-Match precedence over If-Modified-Since, even
+    // when its tags are malformed or do not match.
+    if if_none_match.is_some() {
+        return if_none_match_matches(if_none_match, response_headers);
+    }
+    if_modified_since_matches(if_modified_since, response_headers)
+}
+
+/// Applies weak ETag comparison for `If-None-Match`, as required for cache
+/// validation on GET and HEAD. Invalid tags never match: a controller must set
+/// a syntactically valid, quoted ETag before a conditional response is emitted.
+fn if_none_match_matches(
+    if_none_match: Option<&str>,
+    response_headers: &[(HeaderName, HeaderValue)],
+) -> bool {
+    let Some(if_none_match) = if_none_match else {
+        return false;
+    };
+    let Some(etag) = response_headers
+        .iter()
+        .find(|(name, _)| *name == axum::http::header::ETAG)
+        .and_then(|(_, value)| value.to_str().ok())
+    else {
+        return false;
+    };
+    if !valid_entity_tag(etag) {
+        return false;
+    }
+    if if_none_match.trim() == "*" {
+        return true;
+    }
+    if_none_match
+        .split(',')
+        .map(str::trim)
+        .filter(|candidate| valid_entity_tag(candidate))
+        .any(|candidate| weak_entity_tag(candidate) == weak_entity_tag(etag))
+}
+
+fn valid_entity_tag(value: &str) -> bool {
+    let value = value.strip_prefix("W/").unwrap_or(value);
+    value.len() >= 2
+        && value.starts_with('"')
+        && value.ends_with('"')
+        && value[1..value.len() - 1]
+            .bytes()
+            .all(|byte| byte >= 0x21 && byte != b'"' && byte != 0x7f)
+}
+
+fn weak_entity_tag(value: &str) -> &str {
+    value.strip_prefix("W/").unwrap_or(value)
+}
+
+fn if_modified_since_matches(
+    if_modified_since: Option<&str>,
+    response_headers: &[(HeaderName, HeaderValue)],
+) -> bool {
+    let Some(if_modified_since) = if_modified_since else {
+        return false;
+    };
+    let Some(last_modified) = response_headers
+        .iter()
+        .find(|(name, _)| *name == axum::http::header::LAST_MODIFIED)
+        .and_then(|(_, value)| value.to_str().ok())
+    else {
+        return false;
+    };
+    let (Ok(last_modified), Ok(if_modified_since)) = (
+        httpdate::parse_http_date(last_modified),
+        httpdate::parse_http_date(if_modified_since),
+    ) else {
+        return false;
+    };
+    last_modified <= if_modified_since
 }
 
 fn reply_header_key(response: &HttpResponse) -> usize {
@@ -1055,6 +1338,32 @@ mod route_params_tests {
         assert!(json.contains("\"id\""), "{json}");
         assert!(json.contains("42"), "{json}");
         assert!(json.contains("hello"), "{json}");
+    }
+
+    #[test]
+    fn url_components_are_decoded_before_schema_validation() {
+        let params = RouteParams::parse("/users/:name");
+        let params: serde_json::Value =
+            serde_json::from_str(&path_params_json(&params, "/users/Ada%20Lovelace")).unwrap();
+        assert_eq!(params["name"], "Ada Lovelace");
+
+        let query: serde_json::Value =
+            serde_json::from_str(&query_json("term=type%20safe&plus=a%2Bb&space=hello+world"))
+                .unwrap();
+        assert_eq!(query["term"], "type safe");
+        assert_eq!(query["plus"], "a+b");
+        assert_eq!(query["space"], "hello world");
+    }
+
+    #[test]
+    fn repeated_query_keys_are_preserved_as_json_arrays() {
+        let query: serde_json::Value = serde_json::from_str(&query_json(
+            "tag=rust&tag=llvm&tag=wasm&limit=25&enabled=true",
+        ))
+        .unwrap();
+        assert_eq!(query["tag"], serde_json::json!(["rust", "llvm", "wasm"]));
+        assert_eq!(query["limit"], 25);
+        assert_eq!(query["enabled"], true);
     }
 
     /// A static route answers with a constant instead of splitting two paths

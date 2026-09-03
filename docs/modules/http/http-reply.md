@@ -58,6 +58,22 @@ export function listUsers(reply: HttpReply<UserResponse>): void {
 
 Header names and values are validated at the native boundary. Headers that control message framing (`connection`, `content-length`, and `transfer-encoding`) and `set-cookie` cannot be changed through the generic header API. Use `setCookie(name, value, options?)` and `clearCookie` for cookies. Cookie options can set `domain`, `path`, `maxAge`, `secure`, `httpOnly`, and `sameSite`; `sameSite: "none"` requires `secure: true`. JSON is the default content type when `type(...)` is not called.
 
+## Conditional caching
+
+Set a quoted `etag` with `header(...)` for a cacheable `GET` or `HEAD` response. When `If-None-Match` contains the same tag, including its weak form or a tag in a comma-separated list, Tyrus returns `304 Not Modified`, preserves the ETag, and omits the body. Invalid or unquoted ETags never produce a conditional response.
+
+Use a valid HTTP date in `last-modified` when the representation has a meaningful modification time. In the absence of `If-None-Match`, `If-Modified-Since` at or after that time also produces `304 Not Modified`. `If-None-Match` always has precedence.
+
+## Response compression
+
+Tyrus negotiates `gzip` automatically for buffered, compressible responses of at least 1024 bytes when the request accepts it. A compressed response includes `Content-Encoding: gzip` and `Vary: Accept-Encoding`. It never recompresses an explicit `Content-Encoding`, formats that are already compressed, or a response with a strong ETag, because a strong validator identifies one exact representation. Brotli and streaming compression are planned separately.
+
+```tyrus
+reply.header("etag", "\"users-v1\"").status(HttpStatus.Ok).send({
+    id: 1,
+});
+```
+
 ```tyrus
 import { HttpReply, HttpStatus } from "tyrus:http";
 
