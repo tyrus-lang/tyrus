@@ -930,11 +930,16 @@ unsafe fn format_cookie_with_options(
         cookie.push_str(&max_age.to_string());
     }
     if let Some(same_site) = same_site.as_deref() {
-        if !matches!(same_site, "Lax" | "Strict" | "None") || (same_site == "None" && !secure) {
+        if !matches!(same_site, "lax" | "strict" | "none") || (same_site == "none" && !secure) {
             return Err(());
         }
         cookie.push_str("; SameSite=");
-        cookie.push_str(same_site);
+        cookie.push_str(match same_site {
+            "lax" => "Lax",
+            "strict" => "Strict",
+            "none" => "None",
+            _ => unreachable!("same-site values are validated above"),
+        });
     }
     if secure {
         cookie.push_str("; Secure");

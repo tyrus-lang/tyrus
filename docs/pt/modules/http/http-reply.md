@@ -44,7 +44,7 @@ export function listUsers(reply: HttpReply<UserResponse>): void {
         path: "/",
         secure: true,
         httpOnly: true,
-        sameSite: "Lax",
+        sameSite: "lax",
     };
     reply
         .header("x-request-id", "request-42")
@@ -56,7 +56,7 @@ export function listUsers(reply: HttpReply<UserResponse>): void {
 }
 ```
 
-Nomes e valores de headers são validados na fronteira nativa. Headers que controlam o framing da mensagem (`connection`, `content-length` e `transfer-encoding`) e `set-cookie` não podem ser alterados pela API genérica de headers. Use `setCookie(name, value, options?)` e `clearCookie` para cookies. As opções de cookie podem definir `domain`, `path`, `maxAge`, `secure`, `httpOnly` e `sameSite`; `SameSite=None` exige `secure: true`. JSON é o tipo de conteúdo padrão quando `type(...)` não é chamado.
+Nomes e valores de headers são validados na fronteira nativa. Headers que controlam o framing da mensagem (`connection`, `content-length` e `transfer-encoding`) e `set-cookie` não podem ser alterados pela API genérica de headers. Use `setCookie(name, value, options?)` e `clearCookie` para cookies. As opções de cookie podem definir `domain`, `path`, `maxAge`, `secure`, `httpOnly` e `sameSite`; `sameSite: "none"` exige `secure: true`. JSON é o tipo de conteúdo padrão quando `type(...)` não é chamado.
 
 ```tyrus
 import { HttpReply, HttpStatus } from "tyrus:http";

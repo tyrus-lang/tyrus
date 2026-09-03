@@ -442,11 +442,11 @@ fn rejects_semantically_invalid_programs() {
             "http-config-invalid-time-window",
         ),
         (
-            "interface HttpRequest { method: string; path: string; body: string; params: string; query: string; headers: string; cookies: string; } interface HttpResponse { status: i32; body: string; cookies: string; } interface HttpRouter {} enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, preHandler: [(request: HttpRequest): HttpResponse | true => true], handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "interface HttpRequest { method: string; path: string; body: string; params: string; query: string; headers: string; cookies: string; } interface HttpResponse { statusCode: HttpStatus; body: string; cookies: string; } interface HttpRouter {} enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, preHandler: [(request: HttpRequest): HttpResponse | true => true], handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
             "E0308",
         ),
         (
-            "interface HttpRequest { method: string; path: string; body: string; params: string; query: string; headers: string; cookies: string; } interface HttpResponse { status: i32; body: string; cookies: string; } interface HttpRouter {} enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } function guard(request: HttpRequest): true { return true; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, preHandler: [guard], handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "interface HttpRequest { method: string; path: string; body: string; params: string; query: string; headers: string; cookies: string; } interface HttpResponse { statusCode: HttpStatus; body: string; cookies: string; } interface HttpRouter {} enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } function guard(request: HttpRequest): true { return true; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, preHandler: [guard], handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
             "E0308",
         ),
         ("const values: i32[] = [1, 'two'];", "E0308"),

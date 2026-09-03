@@ -7954,10 +7954,10 @@ fn emits_http_pre_handler_callback_table() {
     let ir = compile_to_ir(
         r#"
             interface HealthResponse { status: string; }
-            enum HttpStatus { Ok = 200 }
+            enum HttpStatus { Ok = 200, Unauthorized = 401 }
             function requireApiKey(request: HttpRequest): HttpResponse | true {
                 if (request.headers.includes("x-api-key")) { return true; }
-                return { status: 401, body: "Unauthorized", cookies: "" };
+                return { statusCode: HttpStatus.Unauthorized, body: "Unauthorized", cookies: "" };
             }
             const health = (request: {}, reply: HttpReply<HealthResponse>): void => {
                 reply.status(HttpStatus.Ok).send({ status: "ok" });
@@ -8171,7 +8171,7 @@ fn emits_http_reply_status_send_handlers() {
                     return reply.status(HttpStatus.Conflict).send({ message: "Email already exists" });
                 }
                 reply
-                    .setCookie("session", "abc", { path: "/", secure: true, httpOnly: true, sameSite: "Lax" })
+                    .setCookie("session", "abc", { path: "/", secure: true, httpOnly: true, sameSite: "lax" })
                     .clearCookie("preview")
                     .header("x-request-id", "request-42")
                     .appendHeader("link", "</users?page=2>; rel=next")

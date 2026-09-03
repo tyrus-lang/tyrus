@@ -693,11 +693,12 @@ fn resolves_native_http_contract_type_imports() {
     fs::write(
         root.join("main.tyr"),
         r#"
-            import { CookieOptions, CorsOptions, createRouter, HttpRequest, HttpResponse, HttpRouter } from "tyrus:http";
-            const cors: CorsOptions = { origin: [], methods: [], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 };
-            const cookie: CookieOptions = { path: "/", secure: true, httpOnly: true, sameSite: "Lax" };
+            import { CookieOptions, CorsOptions, createRouter, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
+            const cors: CorsOptions = { origin: [], methods: ["GET", "OPTIONS"], allowedHeaders: ["X-Api-Key"], exposedHeaders: [], credentials: false, maxAge: 0 };
+            const cookie: CookieOptions = { path: "/", secure: true, httpOnly: true, sameSite: "lax" };
             function guard(request: HttpRequest): HttpResponse | true {
-                return true;
+                if (request.headers.includes("authorization")) { return true; }
+                return { statusCode: HttpStatus.Unauthorized, body: "Authorization required", cookies: "" };
             }
             const app: HttpRouter = createRouter();
             app.cors(cors);
@@ -706,6 +707,39 @@ fn resolves_native_http_contract_type_imports() {
     .unwrap();
 
     load_program(&root.join("main.tyr"), None).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn native_http_option_literal_unions_reject_invalid_values() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-option-literals-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { CorsOptions } from "tyrus:http";
+            const cors: CorsOptions = { origin: [], methods: ["get"], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 };
+        "#,
+    )
+    .unwrap();
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(error.contains("E0308"), "unexpected diagnostics: {error}");
+
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { CookieOptions } from "tyrus:http";
+            const cookie: CookieOptions = { sameSite: "Lax" };
+        "#,
+    )
+    .unwrap();
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(error.contains("E0308"), "unexpected diagnostics: {error}");
     fs::remove_dir_all(root).unwrap();
 }
 

@@ -465,14 +465,14 @@ fn accepts_http_route_pre_handlers() {
     assert_well_typed(
         r#"
             interface HttpRequest { method: string; path: string; body: string; params: string; query: string; headers: string; cookies: string; }
-            interface HttpResponse { status: i32; body: string; cookies: string; }
+            interface HttpResponse { statusCode: HttpStatus; body: string; cookies: string; }
             interface HttpReply<T> {}
             interface HttpRouter {}
             interface HealthResponse { status: string; }
-            enum HttpStatus { Ok = 200 }
+            enum HttpStatus { Ok = 200, Unauthorized = 401 }
             function requireApiKey(request: HttpRequest): HttpResponse | true {
                 if (request.headers.includes("x-api-key")) { return true; }
-                return { status: 401, body: "Unauthorized", cookies: "" };
+                return { statusCode: HttpStatus.Unauthorized, body: "Unauthorized", cookies: "" };
             }
             const health = (request: {}, reply: HttpReply<HealthResponse>): void => {
                 reply.status(HttpStatus.Ok).send({ status: "ok" });
@@ -647,7 +647,7 @@ fn accepts_http_reply_cookie_metadata_before_status_send() {
                 response: { 200: UserResponse },
                 handler: (request, reply) => {
                     reply
-                        .setCookie("session", "abc", { path: "/", secure: true, httpOnly: true, sameSite: "Lax" })
+                        .setCookie("session", "abc", { path: "/", secure: true, httpOnly: true, sameSite: "lax" })
                         .clearCookie("preview")
                         .header("x-request-id", "request-42")
                         .appendHeader("link", "</users?page=2>; rel=next")

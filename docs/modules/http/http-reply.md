@@ -44,7 +44,7 @@ export function listUsers(reply: HttpReply<UserResponse>): void {
         path: "/",
         secure: true,
         httpOnly: true,
-        sameSite: "Lax",
+        sameSite: "lax",
     };
     reply
         .header("x-request-id", "request-42")
@@ -56,7 +56,7 @@ export function listUsers(reply: HttpReply<UserResponse>): void {
 }
 ```
 
-Header names and values are validated at the native boundary. Headers that control message framing (`connection`, `content-length`, and `transfer-encoding`) and `set-cookie` cannot be changed through the generic header API. Use `setCookie(name, value, options?)` and `clearCookie` for cookies. Cookie options can set `domain`, `path`, `maxAge`, `secure`, `httpOnly`, and `sameSite`; `SameSite=None` requires `secure: true`. JSON is the default content type when `type(...)` is not called.
+Header names and values are validated at the native boundary. Headers that control message framing (`connection`, `content-length`, and `transfer-encoding`) and `set-cookie` cannot be changed through the generic header API. Use `setCookie(name, value, options?)` and `clearCookie` for cookies. Cookie options can set `domain`, `path`, `maxAge`, `secure`, `httpOnly`, and `sameSite`; `sameSite: "none"` requires `secure: true`. JSON is the default content type when `type(...)` is not called.
 
 ```tyrus
 import { HttpReply, HttpStatus } from "tyrus:http";

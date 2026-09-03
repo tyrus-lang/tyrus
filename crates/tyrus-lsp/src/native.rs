@@ -1449,9 +1449,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:http", "HttpReply") => Some(format!("reply: {local}<UserResponse>")),
         ("tyrus:http", "HttpRouter") => Some(format!("const app: {local} = createRouter();")),
         ("tyrus:http", "HttpRequest") => Some(format!("const request: {local} = request;")),
-        ("tyrus:http", "HttpResponse") => Some(format!("const response: {local} = {{ status: 200, body: \"OK\", cookies: \"\" }};")),
+        ("tyrus:http", "HttpResponse") => Some(format!("const response: {local} = {{ statusCode: HttpStatus.Ok, body: \"OK\", cookies: \"\" }};")),
         ("tyrus:http", "CorsOptions") => Some(format!("const cors: {local} = {{ origin: [], methods: [], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 }};")),
-        ("tyrus:http", "CookieOptions") => Some(format!("const options: {local} = {{ httpOnly: true, path: \"/\", sameSite: \"Lax\" }};")),
+        ("tyrus:http", "CookieOptions") => Some(format!("const options: {local} = {{ httpOnly: true, path: \"/\", sameSite: \"lax\" }};")),
         ("tyrus:utils", "figlet") => Some(format!("const banner: string = {local}(\"HELLO\", \"slant\");")),
         ("tyrus:cli", "input") => Some(format!(
             "const name: string = {local}({{ message: \"Project name?\", pattern: /^[a-z][a-z0-9-]*$/, patternMessage: \"lowercase, start with a letter\" }});"

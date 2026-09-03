@@ -39,7 +39,7 @@ unsafe extern "C" fn cookie_options_handler(
     (*response).status = 200;
     (*response).body = TyrusString::literal(HEALTH_BODY_TEXT);
     let path = TyrusString::literal("/");
-    let same_site = TyrusString::literal("Lax");
+    let same_site = TyrusString::literal("lax");
     let max_age = 3600_i64;
     let secure = true;
     let http_only = true;
@@ -61,7 +61,7 @@ unsafe extern "C" fn cookie_options_handler(
         0
     );
     let insecure = false;
-    let none = TyrusString::literal("None");
+    let none = TyrusString::literal("none");
     let invalid_options = CookieOptions {
         secure: &insecure,
         same_site: &none,

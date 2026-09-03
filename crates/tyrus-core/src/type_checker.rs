@@ -4898,6 +4898,40 @@ impl TypeChecker {
                 }
             }
         }
+        // An object literal assigned to an interface must pass that interface's
+        // field contexts down to its values. This preserves string literal
+        // unions inside nested arrays: without it, `{ methods: ["GET"] }`
+        // inferred `methods` as `string[]` before the `CorsOptions` contract
+        // could check its element literals.
+        if let (
+            Expr {
+                kind: ExprKind::ObjectLit(values),
+                ..
+            },
+            Some(expected_ty),
+        ) = (expr, expected)
+        {
+            if let Some(expected_fields) = self.decorated_object_fields(expected_ty) {
+                let mut fields = Vec::with_capacity(values.len());
+                for (name, value) in values {
+                    let actual = if let Some(field) =
+                        expected_fields.iter().find(|field| field.name == *name)
+                    {
+                        self.check_expr_as(value, &field.ty)
+                    } else {
+                        self.check_object_field_expr(value)
+                    };
+                    fields.push((name.clone(), actual));
+                }
+                let ty = ValueType::Object(fields);
+                self.validate_object_literal_decorators(expected_ty, values);
+                self.expressions.push(InferredExpression {
+                    ordinal: self.expressions.len() as u32,
+                    ty: ty.display(),
+                });
+                return ty;
+            }
+        }
         let ty = if let ExprKind::ArrowFn {
             is_async,
             type_params,

@@ -22,9 +22,9 @@ import { CookieOptions, CorsOptions, createRouter, HttpReply, HttpRequest, HttpR
 | [`HttpReply`](./http-reply.md) | `type HttpReply<T>` | Typed reply API for controllers. |
 | `HttpRouter` | `type HttpRouter` | Native router returned by `createRouter`. |
 | `HttpRequest` | `interface HttpRequest` | Raw request available to pre-handlers and raw routes. |
-| `HttpResponse` | `interface HttpResponse` | Raw response used by pre-handlers and raw routes. |
-| `CorsOptions` | `interface CorsOptions` | Complete configuration passed to `app.cors(...)`. |
-| `CookieOptions` | `interface CookieOptions` | Optional attributes passed to `reply.setCookie(...)`. |
+| [`HttpResponse`](./http-response.md) | `interface HttpResponse` | Raw response used by pre-handlers and raw routes. |
+| [`CorsOptions`](./cors-options.md) | `interface CorsOptions` | Complete configuration passed to `app.cors(...)`. |
+| [`CookieOptions`](./cookie-options.md) | `interface CookieOptions` | Optional attributes passed to `reply.setCookie(...)`. |
 
 ## Quick Start
 

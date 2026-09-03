@@ -62,6 +62,29 @@ fn optional_field(name: &str, ty: Type) -> Field {
     }
 }
 
+fn string_literal_union(values: &[&str]) -> Type {
+    Type::Union(
+        values
+            .iter()
+            .map(|value| {
+                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                    (*value).to_string(),
+                ))))
+            })
+            .collect(),
+    )
+}
+
+pub fn cors_method_type() -> Type {
+    string_literal_union(&[
+        "CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE",
+    ])
+}
+
+pub fn cookie_same_site_type() -> Type {
+    string_literal_union(&["lax", "strict", "none"])
+}
+
 pub fn user_info_fields() -> Vec<Field> {
     vec![
         readonly_field("username", Type::Str),
@@ -933,7 +956,7 @@ pub fn http_request_fields() -> Vec<Field> {
 
 pub fn http_response_fields() -> Vec<Field> {
     vec![
-        field("status", Type::I32),
+        field("statusCode", Type::Named("HttpStatus".to_string())),
         field("body", Type::Str),
         field("cookies", Type::Str),
     ]
@@ -942,7 +965,7 @@ pub fn http_response_fields() -> Vec<Field> {
 pub fn cors_options_fields() -> Vec<Field> {
     vec![
         field("origin", Type::Array(Box::new(Type::Str))),
-        field("methods", Type::Array(Box::new(Type::Str))),
+        field("methods", Type::Array(Box::new(cors_method_type()))),
         field("allowedHeaders", Type::Array(Box::new(Type::Str))),
         field("exposedHeaders", Type::Array(Box::new(Type::Str))),
         field("credentials", Type::Bool),
@@ -957,7 +980,7 @@ pub fn cookie_options_fields() -> Vec<Field> {
         optional_field("maxAge", Type::I64),
         optional_field("secure", Type::Bool),
         optional_field("httpOnly", Type::Bool),
-        optional_field("sameSite", Type::Str),
+        optional_field("sameSite", cookie_same_site_type()),
     ]
 }
 
