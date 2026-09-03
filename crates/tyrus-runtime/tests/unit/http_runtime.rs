@@ -32,6 +32,79 @@ unsafe extern "C" fn cookie_handler(
     ptr::null_mut()
 }
 
+unsafe extern "C" fn headers_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    (*response).status = 200;
+    (*response).body = TyrusString::literal(HEALTH_BODY_TEXT);
+    assert_eq!(
+        tyrus_http_reply_header(
+            response,
+            TyrusString::literal("x-request-id"),
+            TyrusString::literal("first"),
+        ),
+        0
+    );
+    assert_eq!(
+        tyrus_http_reply_header(
+            response,
+            TyrusString::literal("x-request-id"),
+            TyrusString::literal("second"),
+        ),
+        0
+    );
+    assert_eq!(
+        tyrus_http_reply_header(
+            response,
+            TyrusString::literal("x-transient"),
+            TyrusString::literal("remove-me"),
+        ),
+        0
+    );
+    assert_eq!(
+        tyrus_http_reply_remove_header(response, TyrusString::literal("x-transient")),
+        0
+    );
+    assert_eq!(
+        tyrus_http_reply_append_header(
+            response,
+            TyrusString::literal("link"),
+            TyrusString::literal("</users?page=2>; rel=next"),
+        ),
+        0
+    );
+    assert_eq!(
+        tyrus_http_reply_append_header(
+            response,
+            TyrusString::literal("link"),
+            TyrusString::literal("</users?page=1>; rel=prev"),
+        ),
+        0
+    );
+    assert_eq!(
+        tyrus_http_reply_type(response, TyrusString::literal("application/problem+json"),),
+        0
+    );
+    assert_eq!(
+        tyrus_http_reply_header(
+            response,
+            TyrusString::literal("content-length"),
+            TyrusString::literal("1"),
+        ),
+        -1
+    );
+    assert_eq!(
+        tyrus_http_reply_header(
+            response,
+            TyrusString::literal("x-invalid"),
+            TyrusString::literal("value\r\ninjected: true"),
+        ),
+        -1
+    );
+    ptr::null_mut()
+}
+
 unsafe extern "C" fn expected_error_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
@@ -180,6 +253,7 @@ async fn dispatches_registered_routes_and_fallbacks() {
     );
 
     let response = app
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/missing")
@@ -681,6 +755,68 @@ async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
     assert!(cookies
         .iter()
         .any(|cookie| cookie == "preview=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"));
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn sends_validated_reply_headers_without_exposing_response_abi_metadata() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/headers");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                route.borrow(),
+                Some(headers_handler),
+                -1,
+                -1,
+                -1,
+                std::ptr::null(),
+                0
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/headers")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get("x-request-id").unwrap(), "second");
+    assert_eq!(
+        response.headers().get("content-type").unwrap(),
+        "application/problem+json"
+    );
+    assert_eq!(response.headers().get_all("link").iter().count(), 2);
+    assert_ne!(response.headers().get("content-length").unwrap(), "1");
+    assert!(response.headers().get("x-invalid").is_none());
+    assert!(response.headers().get("x-transient").is_none());
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method(Method::HEAD)
+                .uri("/headers")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get("x-request-id").unwrap(), "second");
+    assert!(to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap()
+        .is_empty());
 
     unsafe { tyrus_http_router_free(router) };
 }

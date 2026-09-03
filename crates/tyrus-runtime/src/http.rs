@@ -3,11 +3,17 @@
 use super::*;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
 use tyrus_string::TyrusString;
 
 const MAX_RATE_LIMIT_BUCKETS: usize = 10_000;
+
+/// Response headers are metadata owned by the native reply API, rather than a
+/// field in the public `HttpResponse` ABI. Keeping them out of the ABI avoids
+/// exposing a newline-delimited wire representation to generated programs.
+static REPLY_HEADERS: LazyLock<Mutex<HashMap<usize, Vec<(HeaderName, HeaderValue)>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Clone, Copy)]
 struct RateLimitBucket {
@@ -336,7 +342,7 @@ async fn invoke(
             };
             let produced = unsafe { pre_handler(&request, &mut pre_response) };
             if produced != 0 {
-                return finalize_response(pre_response, is_head);
+                return finalize_response(Box::new(pre_response), is_head);
             }
         }
         (unsafe { handler(&request, response.as_mut()) }) as usize
@@ -351,6 +357,7 @@ async fn invoke(
             Ok(state) => state,
             Err(error) => {
                 unsafe { tyrus_promise_free(promise) };
+                clear_reply_headers(response.as_ref());
                 return omit_body_for_head(
                     internal_server_error_response(&format!(
                         "async handler wait task failed: {error}"
@@ -369,16 +376,17 @@ async fn invoke(
                 }
             };
             unsafe { tyrus_promise_free(promise) };
+            clear_reply_headers(response.as_ref());
             return omit_body_for_head(internal_server_error_response(&reason), is_head);
         }
         unsafe { tyrus_promise_free(promise) };
     }
-    finalize_response(*response, is_head)
+    finalize_response(response, is_head)
 }
 
 /// Serializes a handler/preHandler-filled [`HttpResponse`] into the outgoing HTTP
-/// response, validating the status and appending any `set-cookie` metadata.
-fn finalize_response(response: HttpResponse, is_head: bool) -> Response<Body> {
+/// response, validating the status and applying reply metadata.
+fn finalize_response(response: Box<HttpResponse>, is_head: bool) -> Response<Body> {
     // Both fields are read into owned values *before* either is released:
     // `text` hands back a borrow into the value's own buffer, which must not
     // outlive it.
@@ -389,6 +397,7 @@ fn finalize_response(response: HttpResponse, is_head: bool) -> Response<Body> {
         .filter(|cookie| !cookie.trim().is_empty())
         .filter_map(|cookie| HeaderValue::from_str(cookie).ok())
         .collect();
+    let headers = take_reply_headers(response.as_ref());
 
     // Which of the two fields was safe to reclaim used to be an open question:
     // `.body` can hold text the handler allocated or text that lives in
@@ -419,7 +428,11 @@ fn finalize_response(response: HttpResponse, is_head: bool) -> Response<Body> {
     };
     let bodyless = http_status_forbids_body(status);
     let mut builder = Response::builder().status(status);
-    if !bodyless {
+    if !bodyless
+        && !headers
+            .iter()
+            .any(|(name, _)| *name == axum::http::header::CONTENT_TYPE)
+    {
         builder = builder.header("content-type", "application/json; charset=utf-8");
     }
     let mut response = builder
@@ -432,7 +445,32 @@ fn finalize_response(response: HttpResponse, is_head: bool) -> Response<Body> {
     for cookie in cookies {
         response.headers_mut().append("set-cookie", cookie);
     }
+    for (name, value) in headers {
+        response.headers_mut().append(name, value);
+    }
     response
+}
+
+fn reply_header_key(response: &HttpResponse) -> usize {
+    response as *const HttpResponse as usize
+}
+
+fn reply_headers_lock(
+) -> std::sync::MutexGuard<'static, HashMap<usize, Vec<(HeaderName, HeaderValue)>>> {
+    match REPLY_HEADERS.lock() {
+        Ok(headers) => headers,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+fn take_reply_headers(response: &HttpResponse) -> Vec<(HeaderName, HeaderValue)> {
+    reply_headers_lock()
+        .remove(&reply_header_key(response))
+        .unwrap_or_default()
+}
+
+fn clear_reply_headers(response: &HttpResponse) {
+    let _ = reply_headers_lock().remove(&reply_header_key(response));
 }
 
 /// HEAD preserves the equivalent response status and headers, but never sends
@@ -730,6 +768,88 @@ pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
         format!("{name}=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"),
     );
     0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_reply_header(
+    response: *mut HttpResponse,
+    name: TyrusString,
+    value: TyrusString,
+) -> i32 {
+    set_reply_header(response, name, value, false)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_reply_append_header(
+    response: *mut HttpResponse,
+    name: TyrusString,
+    value: TyrusString,
+) -> i32 {
+    set_reply_header(response, name, value, true)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_reply_remove_header(
+    response: *mut HttpResponse,
+    name: TyrusString,
+) -> i32 {
+    let (Some(response), Ok(name)) = (response.as_mut(), text(&name)) else {
+        return -1;
+    };
+    let Ok(name) = HeaderName::from_bytes(name.as_bytes()) else {
+        return -1;
+    };
+    if protected_reply_header(&name) {
+        return -1;
+    }
+    let mut headers = reply_headers_lock();
+    if let Some(entries) = headers.get_mut(&reply_header_key(response)) {
+        entries.retain(|(entry_name, _)| entry_name != &name);
+    }
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_reply_type(
+    response: *mut HttpResponse,
+    value: TyrusString,
+) -> i32 {
+    set_reply_header(response, TyrusString::literal("content-type"), value, false)
+}
+
+unsafe fn set_reply_header(
+    response: *mut HttpResponse,
+    name: TyrusString,
+    value: TyrusString,
+    append: bool,
+) -> i32 {
+    let (Some(response), Ok(name), Ok(value)) = (response.as_mut(), text(&name), text(&value))
+    else {
+        return -1;
+    };
+    let (Ok(name), Ok(value)) = (
+        HeaderName::from_bytes(name.as_bytes()),
+        HeaderValue::from_str(&value),
+    ) else {
+        return -1;
+    };
+    if protected_reply_header(&name) {
+        return -1;
+    }
+    let mut headers = reply_headers_lock();
+    let entries = headers.entry(reply_header_key(response)).or_default();
+    if !append {
+        entries.retain(|(entry_name, _)| entry_name != &name);
+    }
+    entries.push((name, value));
+    0
+}
+
+fn protected_reply_header(name: &HeaderName) -> bool {
+    matches!(
+        name.as_str(),
+        "connection" | "content-length" | "set-cookie" | "transfer-encoding"
+    )
 }
 
 unsafe fn append_cookie(response: &mut HttpResponse, cookie: String) {

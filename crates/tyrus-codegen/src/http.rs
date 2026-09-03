@@ -203,6 +203,10 @@ impl<'ctx> Codegen<'ctx> {
         Some(match method {
             "setCookie" if is_reply => self.emit_http_reply_set_cookie(object, args),
             "clearCookie" if is_reply => self.emit_http_reply_clear_cookie(object, args),
+            "header" if is_reply => self.emit_http_reply_header(object, args, false),
+            "appendHeader" if is_reply => self.emit_http_reply_header(object, args, true),
+            "removeHeader" if is_reply => self.emit_http_reply_remove_header(object, args),
+            "type" if is_reply => self.emit_http_reply_type(object, args),
             "status" => self.emit_http_reply_status(object, args),
             "send" => self.emit_http_reply_send(object, args),
             _ => Err(format!("error: unsupported HttpReply method `{method}`")),
@@ -288,6 +292,131 @@ impl<'ctx> Codegen<'ctx> {
                 &[reply.into(), name.into()],
                 "http.reply.clear_cookie",
             )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    fn emit_http_reply_header(
+        &mut self,
+        object: &Expr,
+        args: &[Expr],
+        append: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let reply = self.emit_http_reply_receiver(object)?;
+        self.emit_http_reply_header_on(reply, args, append)?;
+        Ok(reply.into())
+    }
+
+    fn emit_http_reply_header_on(
+        &mut self,
+        reply: PointerValue<'ctx>,
+        args: &[Expr],
+        append: bool,
+    ) -> Result<(), String> {
+        let [name, value] = args else {
+            let method = if append { "appendHeader" } else { "header" };
+            return Err(format!(
+                "error: `reply.{method}` expects 2 argument(s), found {}",
+                args.len()
+            ));
+        };
+        let name = self.emit_expr_as(name, &Type::Str)?.into_struct_value();
+        let value = self.emit_expr_as(value, &Type::Str)?.into_struct_value();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let function = self.declare_libc_fn(
+            if append {
+                "tyrus_http_reply_append_header"
+            } else {
+                "tyrus_http_reply_header"
+            },
+            &[
+                pointer.into(),
+                self.string_abi_type(),
+                self.string_abi_type(),
+            ],
+            Some(i32_type.into()),
+        );
+        self.builder
+            .build_call(
+                function,
+                &[reply.into(), name.into(), value.into()],
+                "http.reply.header",
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    fn emit_http_reply_remove_header(
+        &mut self,
+        object: &Expr,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let reply = self.emit_http_reply_receiver(object)?;
+        self.emit_http_reply_remove_header_on(reply, args)?;
+        Ok(reply.into())
+    }
+
+    fn emit_http_reply_remove_header_on(
+        &mut self,
+        reply: PointerValue<'ctx>,
+        args: &[Expr],
+    ) -> Result<(), String> {
+        let [name] = args else {
+            return Err(format!(
+                "error: `reply.removeHeader` expects 1 argument(s), found {}",
+                args.len()
+            ));
+        };
+        let name = self.emit_expr_as(name, &Type::Str)?.into_struct_value();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let function = self.declare_libc_fn(
+            "tyrus_http_reply_remove_header",
+            &[pointer.into(), self.string_abi_type()],
+            Some(i32_type.into()),
+        );
+        self.builder
+            .build_call(
+                function,
+                &[reply.into(), name.into()],
+                "http.reply.remove_header",
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    fn emit_http_reply_type(
+        &mut self,
+        object: &Expr,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let reply = self.emit_http_reply_receiver(object)?;
+        self.emit_http_reply_type_on(reply, args)?;
+        Ok(reply.into())
+    }
+
+    fn emit_http_reply_type_on(
+        &mut self,
+        reply: PointerValue<'ctx>,
+        args: &[Expr],
+    ) -> Result<(), String> {
+        let [value] = args else {
+            return Err(format!(
+                "error: `reply.type` expects 1 argument(s), found {}",
+                args.len()
+            ));
+        };
+        let value = self.emit_expr_as(value, &Type::Str)?.into_struct_value();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let function = self.declare_libc_fn(
+            "tyrus_http_reply_type",
+            &[pointer.into(), self.string_abi_type()],
+            Some(i32_type.into()),
+        );
+        self.builder
+            .build_call(function, &[reply.into(), value.into()], "http.reply.type")
             .map_err(|error| error.to_string())?;
         Ok(())
     }
@@ -393,7 +522,16 @@ impl<'ctx> Codegen<'ctx> {
             ..
         } = receiver.kind()
         {
-            if !matches!(method.as_str(), "setCookie" | "clearCookie" | "status") {
+            if !matches!(
+                method.as_str(),
+                "setCookie"
+                    | "clearCookie"
+                    | "header"
+                    | "appendHeader"
+                    | "removeHeader"
+                    | "type"
+                    | "status"
+            ) {
                 break;
             }
             chain.push((method.as_str(), args.as_slice()));
@@ -405,6 +543,10 @@ impl<'ctx> Codegen<'ctx> {
             match method {
                 "setCookie" => self.emit_http_reply_set_cookie_on(reply, args)?,
                 "clearCookie" => self.emit_http_reply_clear_cookie_on(reply, args)?,
+                "header" => self.emit_http_reply_header_on(reply, args, false)?,
+                "appendHeader" => self.emit_http_reply_header_on(reply, args, true)?,
+                "removeHeader" => self.emit_http_reply_remove_header_on(reply, args)?,
+                "type" => self.emit_http_reply_type_on(reply, args)?,
                 "status" => self.emit_http_reply_status_on(reply, args)?,
                 _ => unreachable!("reply chain methods are filtered above"),
             }

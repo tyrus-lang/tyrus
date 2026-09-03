@@ -14085,7 +14085,17 @@ impl<'ctx> Codegen<'ctx> {
                     args: type_args,
                 } = &object_type
                 {
-                    if name == "HttpReply" && (method == "setCookie" || method == "clearCookie") {
+                    if name == "HttpReply"
+                        && matches!(
+                            method.as_str(),
+                            "setCookie"
+                                | "clearCookie"
+                                | "header"
+                                | "appendHeader"
+                                | "removeHeader"
+                                | "type"
+                        )
+                    {
                         return Some(object_type.clone());
                     }
                     if name == "HttpReply" && method == "status" {

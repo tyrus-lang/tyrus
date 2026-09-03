@@ -14649,6 +14649,82 @@ impl TypeChecker {
                     optional_receiver,
                 ))
             }
+            "header" | "appendHeader" => {
+                let object_ty = transparent_value_type(object_ty)?;
+                http_reply_payload(object_ty)?;
+                if args.len() != 2 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`reply.{method}` expects 2 argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return Some(ValueType::Known(object_ty.clone()));
+                }
+                for (index, arg) in args.iter().enumerate() {
+                    let actual = self.check_expr_as(arg, &Type::Str);
+                    if !self.is_assignable(&Type::Str, &actual) {
+                        let label = if index == 0 { "name" } else { "value" };
+                        self.error(
+                            "E0308",
+                            format!(
+                                "`reply.{method}` {label} expects `string`, found `{}`",
+                                actual.display()
+                            ),
+                            expression_subject(arg),
+                        );
+                    }
+                }
+                Some(optional_value_type(
+                    ValueType::Known(object_ty.clone()),
+                    optional_receiver,
+                ))
+            }
+            "removeHeader" | "type" => {
+                let object_ty = transparent_value_type(object_ty)?;
+                http_reply_payload(object_ty)?;
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`reply.{method}` expects 1 argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return Some(ValueType::Known(object_ty.clone()));
+                }
+                if let Some(arg) = args.first() {
+                    let actual = self.check_expr_as(arg, &Type::Str);
+                    if !self.is_assignable(&Type::Str, &actual) {
+                        let label = if method == "removeHeader" {
+                            "name"
+                        } else {
+                            "value"
+                        };
+                        self.error(
+                            "E0308",
+                            format!(
+                                "`reply.{method}` {label} expects `string`, found `{}`",
+                                actual.display()
+                            ),
+                            expression_subject(arg),
+                        );
+                    }
+                }
+                Some(optional_value_type(
+                    ValueType::Known(object_ty.clone()),
+                    optional_receiver,
+                ))
+            }
             "status" => {
                 let object_ty = transparent_value_type(object_ty)?;
                 if http_reply_status_payload(object_ty).is_some() {

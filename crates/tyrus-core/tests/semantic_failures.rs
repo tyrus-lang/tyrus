@@ -346,6 +346,14 @@ fn rejects_semantically_invalid_programs() {
             "E0308",
         ),
         (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.header('x-request-id', 1).status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0308",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).appendHeader('link', 'next').send({ ok: true }); } });",
+            "E0599",
+        ),
+        (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).setCookie('session', 'abc').send({ ok: true }); } });",
             "E0599",
         ),

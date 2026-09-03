@@ -648,6 +648,10 @@ fn accepts_http_reply_cookie_metadata_before_status_send() {
                     reply
                         .setCookie("session", "abc")
                         .clearCookie("preview")
+                        .header("x-request-id", "request-42")
+                        .appendHeader("link", "</users?page=2>; rel=next")
+                        .removeHeader("x-unused")
+                        .type("application/json; charset=utf-8")
                         .status(HttpStatus.Ok)
                         .send({ id: "user-1" });
                 }

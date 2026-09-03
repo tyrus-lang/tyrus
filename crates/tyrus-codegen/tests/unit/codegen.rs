@@ -8165,6 +8165,10 @@ fn emits_http_reply_status_send_handlers() {
                 reply
                     .setCookie("session", "abc")
                     .clearCookie("preview")
+                    .header("x-request-id", "request-42")
+                    .appendHeader("link", "</users?page=2>; rel=next")
+                    .removeHeader("x-unused")
+                    .type("application/json; charset=utf-8")
                     .status(HttpStatus.Created)
                     .send({
                         id: "user-1",
@@ -8193,6 +8197,10 @@ fn emits_http_reply_status_send_handlers() {
     assert!(ir.contains("@__tyrus_http_callback___tyrus_http_inline_handler_"));
     assert!(ir.contains("@tyrus_http_reply_set_cookie"));
     assert!(ir.contains("@tyrus_http_reply_clear_cookie"));
+    assert!(ir.contains("@tyrus_http_reply_header"));
+    assert!(ir.contains("@tyrus_http_reply_append_header"));
+    assert!(ir.contains("@tyrus_http_reply_remove_header"));
+    assert!(ir.contains("@tyrus_http_reply_type"));
     assert!(ir.contains("@tyrus_validate_ApiError_ok"));
     assert!(ir.contains("Email already exists"));
     assert!(ir.contains("http.reply.status.ptr"));

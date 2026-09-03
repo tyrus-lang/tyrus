@@ -28,6 +28,30 @@ export function showUser(reply: HttpReply<UserResponse>): void {
 ```
 Los schemas de respuesta de error pertenecen a la aplicación. Un service debe devolver datos de dominio o lanzar un error de dominio; un controller o un futuro límite de errores lo mapea a un status HTTP y a este cuerpo de respuesta declarado.
 
+## Headers y cookies
+
+Prepare los metadatos de la response antes de `status(...).send(...)`. `header(name, value)` sustituye un header, `appendHeader(name, value)` agrega otro valor, `removeHeader(name)` elimina valores definidos antes en el reply y `type(value)` define `Content-Type`.
+
+```tyrus
+import { HttpReply, HttpStatus } from "tyrus:http";
+
+interface UserResponse {
+    id: i64;
+}
+
+export function listUsers(reply: HttpReply<UserResponse>): void {
+    reply
+        .header("x-request-id", "request-42")
+        .appendHeader("link", "</users?page=2>; rel=next")
+        .setCookie("session", "token")
+        .type("application/json; charset=utf-8")
+        .status(HttpStatus.Ok)
+        .send({ id: 1 });
+}
+```
+
+Los nombres y valores de headers se validan en el límite nativo. Los headers que controlan el framing del mensaje (`connection`, `content-length` y `transfer-encoding`) y `set-cookie` no se pueden cambiar mediante la API genérica de headers. Use `setCookie` y `clearCookie` para cookies. JSON es el tipo de contenido predeterminado cuando no se llama a `type(...)`.
+
 ```tyrus
 import { HttpReply, HttpStatus } from "tyrus:http";
 
