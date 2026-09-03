@@ -499,11 +499,35 @@ impl<'ctx> Codegen<'ctx> {
         let response_type = self
             .llvm_type(&Type::Named("HttpResponse".to_string()))
             .into_struct_type();
+        let body_variants = vec![Type::Str, Type::Array(Box::new(Type::U8))];
+        let body_slot =
+            self.entry_alloca(self.union_llvm_type(&body_variants), "http.reply.body")?;
+        self.store_union_variant(&body_variants, body_slot, 0, body.into())?;
+        let body = self
+            .builder
+            .build_load(
+                self.union_llvm_type(&body_variants),
+                body_slot,
+                "http.reply.body.value",
+            )
+            .map_err(|error| error.to_string())?;
         let body_ptr = self
             .builder
             .build_struct_gep(response_type, reply, 1, "http.reply.body.ptr")
             .map_err(|error| error.to_string())?;
         self.builder.build_store(body_ptr, body).unwrap();
+        let content_type = self.emit_optional_box(
+            self.const_string_abi("application/json; charset=utf-8", "http.reply.content_type")
+                .into(),
+            &Type::Str,
+        )?;
+        let content_type_ptr = self
+            .builder
+            .build_struct_gep(response_type, reply, 2, "http.reply.content_type.ptr")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(content_type_ptr, content_type)
+            .map_err(|error| error.to_string())?;
         Ok(self.context.i32_type().const_zero().into())
     }
 

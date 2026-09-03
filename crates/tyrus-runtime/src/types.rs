@@ -1,6 +1,7 @@
 //! Stable C-compatible layouts shared by runtime subsystems.
 
 use super::*;
+use std::ffi::c_void;
 use tyrus_string::TyrusString;
 
 #[repr(C)]
@@ -15,9 +16,57 @@ pub struct HttpRequest {
 }
 
 #[repr(C)]
+pub struct HttpBody {
+    pub tag: u8,
+    pub padding: [u8; 7],
+    pub payload: [u64; 3],
+}
+
+impl HttpBody {
+    pub const fn empty_text() -> Self {
+        Self {
+            tag: 0,
+            padding: [0; 7],
+            payload: [0; 3],
+        }
+    }
+
+    pub unsafe fn text(&self) -> Option<&TyrusString> {
+        (self.tag == 0).then(|| &*self.payload.as_ptr().cast::<TyrusString>())
+    }
+
+    pub unsafe fn bytes(&self) -> Option<(*mut u8, usize)> {
+        if self.tag != 1 {
+            return None;
+        }
+        let data = self.payload[0] as *mut u8;
+        let length = self.payload[1] as usize;
+        Some((data, length))
+    }
+
+    pub unsafe fn release(&mut self) {
+        match self.tag {
+            0 => {
+                let text = &mut *self.payload.as_mut_ptr().cast::<TyrusString>();
+                std::mem::replace(text, TyrusString::null()).release();
+            }
+            1 => {
+                let data = self.payload[0] as *mut c_void;
+                if !data.is_null() {
+                    libc::free(data);
+                }
+            }
+            _ => {}
+        }
+        *self = Self::empty_text();
+    }
+}
+
+#[repr(C)]
 pub struct HttpResponse {
     pub status: i32,
-    pub body: TyrusString,
+    pub body: HttpBody,
+    pub content_type: *const TyrusString,
     pub cookies: TyrusString,
 }
 

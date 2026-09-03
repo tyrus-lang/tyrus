@@ -957,7 +957,11 @@ pub fn http_request_fields() -> Vec<Field> {
 pub fn http_response_fields() -> Vec<Field> {
     vec![
         field("statusCode", Type::Named("HttpStatus".to_string())),
-        field("body", Type::Str),
+        field(
+            "body",
+            Type::Union(vec![Type::Str, Type::Array(Box::new(Type::U8))]),
+        ),
+        optional_field("contentType", Type::Str),
         field("cookies", Type::Str),
     ]
 }

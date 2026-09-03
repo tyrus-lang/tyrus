@@ -311,7 +311,8 @@ async fn invoke(
     };
     let mut response = Box::new(HttpResponse {
         status: 500,
-        body: TyrusString::null(),
+        body: HttpBody::empty_text(),
+        content_type: std::ptr::null(),
         cookies: TyrusString::null(),
     });
     // Keep all request-side raw pointers in a scope that ends before the await.
@@ -345,7 +346,8 @@ async fn invoke(
         for pre_handler in &pre_handlers {
             let mut pre_response = HttpResponse {
                 status: 500,
-                body: TyrusString::null(),
+                body: HttpBody::empty_text(),
+                content_type: std::ptr::null(),
                 cookies: TyrusString::null(),
             };
             let produced = unsafe { pre_handler(&request, &mut pre_response) };
@@ -394,11 +396,34 @@ async fn invoke(
 
 /// Serializes a handler/preHandler-filled [`HttpResponse`] into the outgoing HTTP
 /// response, validating the status and applying reply metadata.
-fn finalize_response(response: Box<HttpResponse>, is_head: bool) -> Response<Body> {
+fn finalize_response(mut response: Box<HttpResponse>, is_head: bool) -> Response<Body> {
     // Both fields are read into owned values *before* either is released:
     // `text` hands back a borrow into the value's own buffer, which must not
     // outlive it.
-    let body = text(&response.body).map(|text| text.to_owned());
+    let binary_body = response.body.tag == 1;
+    let body = unsafe {
+        match response.body.tag {
+            0 => response
+                .body
+                .text()
+                .ok_or(())
+                .and_then(|body_text| text(body_text).map(|value| value.into_bytes())),
+            1 => response.body.bytes().ok_or(()).map(|(data, length)| {
+                if data.is_null() && length != 0 {
+                    Vec::new()
+                } else {
+                    std::slice::from_raw_parts(data, length).to_vec()
+                }
+            }),
+            _ => Err(()),
+        }
+    };
+    let content_type = unsafe {
+        response
+            .content_type
+            .as_ref()
+            .and_then(|value| text(value).ok())
+    };
     let cookies: Vec<HeaderValue> = text(&response.cookies)
         .unwrap_or_default()
         .lines()
@@ -414,6 +439,13 @@ fn finalize_response(response: Box<HttpResponse>, is_head: bool) -> Response<Bod
     // allocated body. The ownership bit answers it: releasing a value that owns
     // nothing is a no-op, so both can simply be released.
     unsafe { response.body.release() };
+    if !response.content_type.is_null() {
+        unsafe {
+            let content_type = &mut *(response.content_type as *mut TyrusString);
+            std::mem::replace(content_type, TyrusString::null()).release();
+            libc::free(response.content_type.cast_mut().cast());
+        }
+    }
     unsafe { response.cookies.release() };
 
     let Ok(body) = body else {
@@ -441,7 +473,15 @@ fn finalize_response(response: Box<HttpResponse>, is_head: bool) -> Response<Bod
             .iter()
             .any(|(name, _)| *name == axum::http::header::CONTENT_TYPE)
     {
-        builder = builder.header("content-type", "application/json; charset=utf-8");
+        let default_content_type = if binary_body {
+            "application/octet-stream"
+        } else {
+            "text/plain; charset=utf-8"
+        };
+        builder = builder.header(
+            "content-type",
+            content_type.unwrap_or_else(|| default_content_type.to_string()),
+        );
     }
     let mut response = builder
         .body(if bodyless || is_head {
@@ -733,7 +773,14 @@ pub unsafe extern "C" fn tyrus_http_set_validation_error(
         "{{\"code\":\"validation\",\"issues\":[],\"message\":{escaped},\"statusCode\":{status}}}"
     );
     response.status = status;
-    response.body = crate::strings::alloc_string(&body);
+    response.body = HttpBody::empty_text();
+    unsafe {
+        *response.body.payload.as_mut_ptr().cast::<TyrusString>() =
+            crate::strings::alloc_string(&body);
+    }
+    response.content_type = Box::into_raw(Box::new(TyrusString::literal(
+        "application/json; charset=utf-8",
+    )));
 }
 
 #[no_mangle]
