@@ -2558,7 +2558,7 @@ fn completes_http_router_methods() {
         Some("app")
     );
     let items = http_router_completion_items();
-    assert_eq!(items.len(), 12);
+    assert_eq!(items.len(), 13);
     let get = items.iter().find(|item| item.label == "get").unwrap();
     assert_eq!(get.kind, Some(CompletionItemKind::METHOD));
     assert_eq!(
@@ -2568,6 +2568,16 @@ fn completes_http_router_methods() {
     assert_eq!(
         get.insert_text.as_deref(),
         Some("get(${1:path}, ${2:options})")
+    );
+    let query = items.iter().find(|item| item.label == "query").unwrap();
+    assert_eq!(query.kind, Some(CompletionItemKind::METHOD));
+    assert_eq!(
+        query.detail.as_deref(),
+        Some("(path: string, options: HttpRouteOptions) => void")
+    );
+    assert_eq!(
+        query.insert_text.as_deref(),
+        Some("query(${1:path}, ${2:options})")
     );
 }
 

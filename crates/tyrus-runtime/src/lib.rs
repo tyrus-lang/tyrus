@@ -12,7 +12,9 @@
 use axum::body::{to_bytes, Body};
 use axum::extract::Request;
 use axum::http::{HeaderName, HeaderValue, Method, Response, StatusCode};
-use axum::routing::{any, connect, delete, get, head, options, patch, post, put, trace};
+use axum::routing::{
+    any, connect, delete, get, head, options, patch, post, put, trace, MethodRouter,
+};
 use axum::Router;
 use std::ffi::c_void;
 use std::ffi::CString;

@@ -2246,6 +2246,7 @@ impl BorrowChecker {
                 | "head"
                 | "options"
                 | "connect"
+                | "query"
                 | "trace"
                 | "all"
         ) {

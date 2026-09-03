@@ -694,7 +694,7 @@ fn resolves_native_http_contract_type_imports() {
         root.join("main.tyr"),
         r#"
             import { CookieOptions, CorsOptions, createRouter, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
-            const cors: CorsOptions = { origin: [], methods: ["GET", "OPTIONS"], allowedHeaders: ["X-Api-Key"], exposedHeaders: [], credentials: false, maxAge: 0 };
+            const cors: CorsOptions = { origin: [], methods: ["GET", "OPTIONS", "QUERY"], allowedHeaders: ["X-Api-Key"], exposedHeaders: [], credentials: false, maxAge: 0 };
             const cookie: CookieOptions = { path: "/", secure: true, httpOnly: true, sameSite: "lax" };
             function guard(request: HttpRequest): HttpResponse | true {
                 if (request.headers.includes("authorization")) { return true; }

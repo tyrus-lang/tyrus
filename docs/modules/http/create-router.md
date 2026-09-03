@@ -11,7 +11,7 @@ description: Create an HTTP router through tyrus:http.
 
 ## HttpRouter
 
-`HttpRouter` is the native router value returned by `createRouter()`. It owns route registration and exposes the HTTP method functions (`get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace`, and `all`), `fallback`, `cors`, and `listen`. A `HEAD` request preserves the response status and headers but never transfers a body.
+`HttpRouter` is the native router value returned by `createRouter()`. It owns route registration and exposes the HTTP method functions (`get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `query`, `trace`, and `all`), `fallback`, `cors`, and `listen`. A `HEAD` request preserves the response status and headers but never transfers a body.
 
 
 

@@ -11071,6 +11071,7 @@ impl TypeChecker {
                     | "head"
                     | "options"
                     | "connect"
+                    | "query"
                     | "trace"
                     | "all"
             );
@@ -11136,6 +11137,7 @@ impl TypeChecker {
                                 | "head"
                                 | "options"
                                 | "connect"
+                                | "query"
                                 | "trace"
                                 | "all"
                                 | "fallback"

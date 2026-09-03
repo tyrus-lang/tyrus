@@ -77,7 +77,7 @@ fn string_literal_union(values: &[&str]) -> Type {
 
 pub fn cors_method_type() -> Type {
     string_literal_union(&[
-        "CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE",
+        "CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "QUERY", "TRACE",
     ])
 }
 

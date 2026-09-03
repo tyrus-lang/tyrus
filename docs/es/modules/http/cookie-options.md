@@ -27,6 +27,9 @@ const options: CookieOptions = {
 };
 
 export function createSession(reply: HttpReply<SessionResponse>): void {
-    reply.setCookie("session", "token", options).status(HttpStatus.Created).send({ token: "token" });
+    reply
+        .setCookie("session", "token", options)
+        .status(HttpStatus.Created)
+        .send({ token: "token" });
 }
 ```

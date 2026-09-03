@@ -262,11 +262,38 @@ fn native_array(values: &[TyrusString]) -> TyrusStringArray {
 async fn dispatches_registered_routes_and_fallbacks() {
     let router = tyrus_http_router_new();
     let health = TyrusString::literal("/health");
+    let all = TyrusString::literal("/all");
     unsafe {
         assert_eq!(
             tyrus_http_router_get(
                 router,
                 health.borrow(),
+                Some(health_handler),
+                -1,
+                -1,
+                -1,
+                std::ptr::null(),
+                0
+            ),
+            0
+        );
+        assert_eq!(
+            tyrus_http_router_query(
+                router,
+                health.borrow(),
+                Some(health_handler),
+                -1,
+                -1,
+                -1,
+                std::ptr::null(),
+                0
+            ),
+            0
+        );
+        assert_eq!(
+            tyrus_http_router_all(
+                router,
+                all.borrow(),
                 Some(health_handler),
                 -1,
                 -1,
@@ -287,6 +314,40 @@ async fn dispatches_registered_routes_and_fallbacks() {
         .clone()
         .oneshot(
             Request::builder()
+                .uri("/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+        b"{ \"status\": \"ok\" }"
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("QUERY")
+                .uri("/all")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+        b"{ \"status\": \"ok\" }"
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("QUERY")
                 .uri("/health")
                 .body(Body::empty())
                 .unwrap(),

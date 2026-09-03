@@ -676,7 +676,7 @@ impl<'ctx> Codegen<'ctx> {
 
         let (path, handler_index, symbol) = match method {
             "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "connect"
-            | "trace" | "all" => (
+            | "query" | "trace" | "all" => (
                 Some(self.emit_expr(&args[0])?.into_struct_value()),
                 1,
                 format!("tyrus_http_router_{method}"),

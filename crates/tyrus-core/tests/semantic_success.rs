@@ -431,7 +431,7 @@ fn accepts_http_router_configuration() {
             const app: HttpRouter = __tyrus_http_createRouter();
             app.cors({
                 origin: ["http://localhost:5173"],
-                methods: ["GET", "POST", "OPTIONS"],
+                methods: ["GET", "POST", "OPTIONS", "QUERY"],
                 allowedHeaders: ["Content-Type", "Authorization"],
                 exposedHeaders: [],
                 credentials: true,
@@ -453,6 +453,7 @@ fn accepts_http_router_configuration() {
             app.head("/health", { response: { 200: HealthResponse }, handler: health });
             app.options("/health", { response: { 200: HealthResponse }, handler: health });
             app.connect("/health", { response: { 200: HealthResponse }, handler: health });
+            app.query("/health", { response: { 200: HealthResponse }, handler: health });
             app.trace("/health", { response: { 200: HealthResponse }, handler: health });
             app.all("/all", { response: { 200: HealthResponse }, handler: health });
             app.listen(3000);

@@ -1712,7 +1712,7 @@ interface HealthResponse {
 const app: HttpRouter = createRouter();
 const cors: CorsOptions = {
     origin: ["http://localhost:5173"],
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "QUERY"],
     allowedHeaders: ["Content-Type", "Authorization"],
     exposedHeaders: [],
     credentials: true,
@@ -1740,7 +1740,7 @@ Error response schemas belong to the application. A service returns domain data 
 
 The checker verifies controller flow before and after suspension: every success path must send a response, `reply.status(...)` must be followed by `.send(...)`, and each handler can call `status()` and `send()` only once.
 
-`HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace`, and `all`. The public route API expects `router.method(path, options)`, where `options.handler` is required and `options.response` declares the status-code response schemas. `HEAD` preserves the response status and headers but never transfers a body. The old `router.method(path, handler)` form is no longer the public API.
+`HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `query`, `trace`, and `all`. The public route API expects `router.method(path, options)`, where `options.handler` is required and `options.response` declares the status-code response schemas. `HEAD` preserves the response status and headers but never transfers a body. The old `router.method(path, handler)` form is no longer the public API.
 
 Route options may declare `params`, `query`, `headers`, `cookies`, and `body` schemas. The runtime extracts those request parts before the controller runs, parses them as flat JSON-compatible objects, and returns a structured HTTP `400` response with `statusCode`, `code`, `message`, and `issues` when parsing, conversion, or Validator Decorations fail. Path params use `:name` route segments and must match the `params` schema.
 

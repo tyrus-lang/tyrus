@@ -9,6 +9,14 @@ use tyrus_string::TyrusString;
 
 const MAX_RATE_LIMIT_BUCKETS: usize = 10_000;
 
+fn query_method() -> Method {
+    Method::from_bytes(b"QUERY").expect("QUERY is a valid HTTP method token")
+}
+
+fn is_query_method(method: &Method) -> bool {
+    method == &query_method()
+}
+
 /// Response headers are metadata owned by the native reply API, rather than a
 /// field in the public `HttpResponse` ABI. Keeping them out of the ABI avoids
 /// exposing a newline-delimited wire representation to generated programs.
@@ -543,6 +551,9 @@ unsafe fn add_route(
     let rate_limiter = (rate_limit_max >= 0 && rate_limit_window_millis >= 0)
         .then(|| RateLimiter::new(rate_limit_max, rate_limit_window_millis));
     let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
+    let query_route_params = route_params.clone();
+    let query_rate_limiter = rate_limiter.clone();
+    let query_pre_handlers = pre_handlers.clone();
     let service = move |request| {
         invoke(
             handler,
@@ -555,17 +566,46 @@ unsafe fn add_route(
     };
     let current = std::mem::take(&mut router.router);
     let axum_path = axum_route_path(&path);
-    router.router = match method {
-        Method::GET => current.route(&axum_path, get(service)),
-        Method::POST => current.route(&axum_path, post(service)),
-        Method::PUT => current.route(&axum_path, put(service)),
-        Method::PATCH => current.route(&axum_path, patch(service)),
-        Method::DELETE => current.route(&axum_path, delete(service)),
-        Method::HEAD => current.route(&axum_path, head(service)),
-        Method::OPTIONS => current.route(&axum_path, options(service)),
-        Method::CONNECT => current.route(&axum_path, connect(service)),
-        Method::TRACE => current.route(&axum_path, trace(service)),
-        _ => return -1,
+    router.router = if is_query_method(&method) {
+        current.route(
+            &axum_path,
+            MethodRouter::new().fallback(move |request: Request| {
+                let route_params = query_route_params.clone();
+                let rate_limiter = query_rate_limiter.clone();
+                let pre_handlers = query_pre_handlers.clone();
+                async move {
+                    if is_query_method(request.method()) {
+                        invoke(
+                            handler,
+                            route_params,
+                            body_limit,
+                            rate_limiter,
+                            pre_handlers,
+                            request,
+                        )
+                        .await
+                    } else {
+                        Response::builder()
+                            .status(StatusCode::METHOD_NOT_ALLOWED)
+                            .body(Body::empty())
+                            .expect("valid empty method-not-allowed response")
+                    }
+                }
+            }),
+        )
+    } else {
+        match method {
+            Method::GET => current.route(&axum_path, get(service)),
+            Method::POST => current.route(&axum_path, post(service)),
+            Method::PUT => current.route(&axum_path, put(service)),
+            Method::PATCH => current.route(&axum_path, patch(service)),
+            Method::DELETE => current.route(&axum_path, delete(service)),
+            Method::HEAD => current.route(&axum_path, head(service)),
+            Method::OPTIONS => current.route(&axum_path, options(service)),
+            Method::CONNECT => current.route(&axum_path, connect(service)),
+            Method::TRACE => current.route(&axum_path, trace(service)),
+            _ => return -1,
+        }
     };
     0
 }
@@ -606,6 +646,7 @@ route_function!(tyrus_http_router_delete, Method::DELETE);
 route_function!(tyrus_http_router_head, Method::HEAD);
 route_function!(tyrus_http_router_options, Method::OPTIONS);
 route_function!(tyrus_http_router_connect, Method::CONNECT);
+route_function!(tyrus_http_router_query, query_method());
 route_function!(tyrus_http_router_trace, Method::TRACE);
 
 #[no_mangle]
@@ -634,15 +675,36 @@ pub unsafe extern "C" fn tyrus_http_router_all(
     let axum_path = axum_route_path(&path);
     router.router = current.route(
         &axum_path,
-        any(move |request| {
-            invoke(
-                handler,
-                route_params.clone(),
-                body_limit,
-                rate_limiter.clone(),
-                pre_handlers.clone(),
-                request,
-            )
+        any({
+            let route_params = route_params.clone();
+            let rate_limiter = rate_limiter.clone();
+            let pre_handlers = pre_handlers.clone();
+            move |request| {
+                invoke(
+                    handler,
+                    route_params.clone(),
+                    body_limit,
+                    rate_limiter.clone(),
+                    pre_handlers.clone(),
+                    request,
+                )
+            }
+        })
+        .fallback(move |request: Request| {
+            let route_params = route_params.clone();
+            let rate_limiter = rate_limiter.clone();
+            let pre_handlers = pre_handlers.clone();
+            async move {
+                invoke(
+                    handler,
+                    route_params,
+                    body_limit,
+                    rate_limiter,
+                    pre_handlers,
+                    request,
+                )
+                .await
+            }
         }),
     );
     0

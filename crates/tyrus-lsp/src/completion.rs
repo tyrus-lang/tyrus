@@ -2323,6 +2323,11 @@ pub(super) fn http_router_completion_items() -> Vec<CompletionItem> {
             &["path", "options"][..],
         ),
         (
+            "query",
+            "(path: string, options: HttpRouteOptions) => void",
+            &["path", "options"][..],
+        ),
+        (
             "trace",
             "(path: string, options: HttpRouteOptions) => void",
             &["path", "options"][..],

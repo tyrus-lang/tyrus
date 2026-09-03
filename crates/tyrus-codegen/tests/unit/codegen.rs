@@ -7915,7 +7915,7 @@ fn emits_native_http_router_calls() {
         const app: HttpRouter = __tyrus_http_createRouter();
         app.cors({
             origin: ["http://localhost:5173"],
-            methods: ["GET", "OPTIONS"],
+            methods: ["GET", "OPTIONS", "QUERY"],
             allowedHeaders: ["Content-Type"],
             exposedHeaders: [],
             credentials: false,
@@ -7927,6 +7927,7 @@ fn emits_native_http_router_calls() {
             handler: handler
         });
         app.options("/health", { response: { 200: HealthResponse }, handler: handler });
+        app.query("/health", { response: { 200: HealthResponse }, handler: handler });
         app.listen(3000);
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -7942,6 +7943,7 @@ fn emits_native_http_router_calls() {
     assert!(ir.contains("@tyrus_http_router_cors"));
     assert!(ir.contains("@tyrus_http_router_get"));
     assert!(ir.contains("@tyrus_http_router_options"));
+    assert!(ir.contains("@tyrus_http_router_query"));
     assert!(ir.contains("@tyrus_http_router_listen"));
     assert!(ir.contains("@__tyrus_http_callback_handler"));
     assert!(ir.contains("i64 20"));
