@@ -29,7 +29,7 @@ Las llamadas de función pasan argumentos read-only sin consumir bindings comune
 
 <!-- @include: ../../.fragments/language/ownership/borrowing.md -->
 
-Puedes tener muchos borrows inmutables o un borrow mutable, nunca ambos al mismo tiempo. Los borrows temporales terminan al final del statement. Los borrows almacenados siguen activos hasta que el binding sale de scope. Las referencias no pueden vivir más que el valor al que apuntan.
+Puedes tener muchos borrows inmutables o un borrow mutable, nunca ambos al mismo tiempo. Los borrows temporales terminan al final del statement. Un borrow almacenado termina en el último punto en que su binding es mencionado, no en la llave de cierre: en cuanto nada vuelve a leer la referencia, el valor apuntado queda libre para ser asignado, prestado de forma mutable o movido, aunque el binding siga en scope. Una mención dentro del cuerpo de un bucle o capturada por una closure cuenta, y mantiene el borrow vivo mientras esa construcción pueda ejecutarse. Las referencias no pueden vivir más que el valor al que apuntan.
 
 Dentro de una función `async` un préstamo se comporta igual, con una regla más: no puede seguir vivo en un `await`. Sostener uno a través de una suspensión se rechaza — "borrow `b` of `a` crosses `await`" — y eso es justamente lo que hace baratos los préstamos ahí, ya que la máquina de estados guarda los bytes prestados en su frame y no libera ninguno.
 

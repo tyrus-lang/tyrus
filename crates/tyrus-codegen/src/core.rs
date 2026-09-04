@@ -21043,9 +21043,11 @@ static STDOUT_CAPTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 ///
 /// This replaces file descriptor 1 for the **whole process**, so anything else
 /// writing to stdout while it runs has its output captured here instead. Two
-/// concurrent captures are serialized by the lock above; a concurrent *printer*
-/// that is not capturing cannot be — the descriptor is shared state, and the
-/// only defence is not printing from another thread while this runs.
+/// concurrent captures are serialized by the lock above. A concurrent *printer*
+/// that is not capturing is held off by the second lock below, for as far as
+/// that reaches: everything that prints through Rust's `io::stdout()` blocks
+/// until the capture ends. A thread writing to the descriptor directly, past
+/// Rust's handle, still cannot be defended against.
 pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
     // A panic inside `run` leaves the descriptor restored by the code below
     // only on the normal path, so a poisoned lock says nothing useful about
@@ -21053,6 +21055,24 @@ pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
     let _serialized = STDOUT_CAPTURE_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    // Hold Rust's own stdout handle for the whole redirected region. The lock
+    // above only serializes captures against each other; this one is what keeps
+    // a thread that is merely *printing* out of the pipe, and the concrete
+    // offender is the test harness: it writes `test <name> ... ok` from its own
+    // thread as each test finishes, which lands in whatever capture happens to
+    // own fd 1 at that instant. The symptom is a test that passes alone and
+    // fails under `cargo test`, with an unrelated test's progress line glued to
+    // the front of the captured output.
+    //
+    // The handle is re-entrant per thread, so `run` printing through Rust on
+    // this thread still works and is still captured; only other threads wait.
+    // Flushing first matters for the same reason the lock does: anything Rust
+    // buffered before the redirect would otherwise be written into the pipe.
+    let stdout_handle = std::io::stdout();
+    let mut rust_stdout = stdout_handle.lock();
+    let _ = std::io::Write::flush(&mut rust_stdout);
+
     unsafe {
         let mut fds: [i32; 2] = [-1, -1];
         if libc::pipe(fds.as_mut_ptr()) != 0 {

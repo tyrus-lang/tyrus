@@ -15,6 +15,12 @@ struct VarState {
     active_borrow: Option<ActiveBorrow>,
     /// True when control-flow analysis proved an optional value is not null.
     known_non_null: bool,
+    /// True once the binding is past its last mention in the block that holds
+    /// it. A dead binding still occupies the scope — names must stay resolvable
+    /// and a later declaration must still shadow rather than collide — but the
+    /// borrow it was holding is released. See the non-lexical lifetimes section
+    /// at the end of this file.
+    dead: bool,
 }
 
 #[cfg(test)]
@@ -138,6 +144,7 @@ impl BorrowChecker {
                     borrow: BorrowState::None,
                     active_borrow,
                     known_non_null: false,
+                    dead: false,
                 },
             );
         }
@@ -151,6 +158,9 @@ impl BorrowChecker {
         let mut persistent = HashMap::<String, BorrowState>::new();
         for scope in &self.scopes {
             for var in scope.values() {
+                if var.dead {
+                    continue;
+                }
                 let Some(active) = &var.active_borrow else {
                     continue;
                 };
@@ -564,7 +574,7 @@ impl BorrowChecker {
         let mut crossing_borrows = Vec::new();
         for scope in &self.scopes {
             for (name, var) in scope {
-                if var.scope_level == 0 {
+                if var.scope_level == 0 || var.dead {
                     continue;
                 }
                 if let Some(active) = &var.active_borrow {
@@ -703,9 +713,7 @@ impl BorrowChecker {
                         }
                     }
                 }
-                for stmt in body {
-                    self.check_stmt(stmt);
-                }
+                self.check_stmt_sequence(body);
                 self.pop_scope();
                 self.async_depth = previous_async_depth;
             }
@@ -716,6 +724,56 @@ impl BorrowChecker {
     fn check_stmt(&mut self, stmt: &Stmt) {
         self.check_stmt_inner(stmt);
         self.refresh_persistent_borrows();
+    }
+
+    /// Check a block's statements in order, ending each borrow at its
+    /// borrower's last mention rather than at the closing brace.
+    ///
+    /// Every block goes through here rather than through a bare loop over
+    /// `check_stmt`, because the liveness that shortens a borrow is a property
+    /// of the block: it needs the whole statement list up front, which a
+    /// statement being checked one at a time does not have.
+    fn check_stmt_sequence(&mut self, stmts: &[Stmt]) {
+        let last_mentions = last_mentions(stmts);
+        for (index, stmt) in stmts.iter().enumerate() {
+            self.check_stmt(stmt);
+            self.expire_dead_borrows(&last_mentions, index);
+        }
+    }
+
+    /// Release the borrows held by bindings of the current block that are past
+    /// their last mention.
+    ///
+    /// Only bindings of the block being walked are considered. A binding from
+    /// an enclosing block is absent from `last_mentions`, or present with an
+    /// index that means nothing at this level, and its liveness is decided by
+    /// the walk of its own block — which sees this whole construct as a single
+    /// statement, so a borrow used anywhere inside survives all of it.
+    fn expire_dead_borrows(&mut self, last_mentions: &HashMap<String, usize>, index: usize) {
+        let scope_level = self.current_scope_level();
+        let mut expired_any = false;
+        if let Some(scope) = self.scopes.last_mut() {
+            for (name, var) in scope.iter_mut() {
+                if var.dead || var.scope_level != scope_level {
+                    continue;
+                }
+                // Only a binding that holds a borrow has anything to release.
+                // Leaving everything else alone keeps this out of the way of
+                // moves, of guards whose value must live to the end of the
+                // scope, and of the deferred-initialization state machine.
+                if var.active_borrow.is_none() && !is_reference_type(&var.ty) {
+                    continue;
+                }
+                if last_mentions.get(name).is_some_and(|last| *last > index) {
+                    continue;
+                }
+                var.dead = true;
+                expired_any = true;
+            }
+        }
+        if expired_any {
+            self.refresh_persistent_borrows();
+        }
     }
 
     fn check_stmt_inner(&mut self, stmt: &Stmt) {
@@ -1007,17 +1065,13 @@ impl BorrowChecker {
             StmtKind::While { cond, body } => {
                 self.check_expr_read(cond);
                 self.push_scope();
-                for stmt in body {
-                    self.check_stmt(stmt);
-                }
+                self.check_stmt_sequence(body);
                 self.pop_scope();
             }
 
             StmtKind::DoWhile { body, cond } => {
                 self.push_scope();
-                for stmt in body {
-                    self.check_stmt(stmt);
-                }
+                self.check_stmt_sequence(body);
                 self.pop_scope();
                 self.check_expr_read(cond);
             }
@@ -1032,9 +1086,7 @@ impl BorrowChecker {
                 self.check_stmt(init);
                 self.check_expr_read(cond);
                 self.push_scope();
-                for stmt in body {
-                    self.check_stmt(stmt);
-                }
+                self.check_stmt_sequence(body);
                 self.pop_scope();
                 self.check_stmt(update);
                 self.pop_scope();
@@ -1048,9 +1100,7 @@ impl BorrowChecker {
                 self.check_expr_read(iterable);
                 self.push_scope();
                 self.declare(name, *mutable, Type::Infer);
-                for stmt in body {
-                    self.check_stmt(stmt);
-                }
+                self.check_stmt_sequence(body);
                 self.pop_scope();
             }
 
@@ -1058,9 +1108,7 @@ impl BorrowChecker {
                 self.check_expr_read(object);
                 self.push_scope();
                 self.declare(name, false, Type::Str);
-                for stmt in body {
-                    self.check_stmt(stmt);
-                }
+                self.check_stmt_sequence(body);
                 self.pop_scope();
             }
 
@@ -1113,9 +1161,7 @@ impl BorrowChecker {
                     self.scopes = scopes_before_branches.clone();
                     for body in &bodies[entry..] {
                         self.push_scope();
-                        for stmt in *body {
-                            self.check_stmt(stmt);
-                        }
+                        self.check_stmt_sequence(body);
                         self.pop_scope();
                         if !switch_clause_falls_through(body) {
                             break;
@@ -1143,18 +1189,14 @@ impl BorrowChecker {
                     if let Some(guard) = &arm.guard {
                         self.check_expr_read(guard);
                     }
-                    for stmt in &arm.body {
-                        self.check_stmt(stmt);
-                    }
+                    self.check_stmt_sequence(&arm.body);
                     self.pop_scope();
                     branch_scopes.push(self.scopes.clone());
                 }
                 if let Some(default_body) = default {
                     self.scopes = scopes_before_branches.clone();
                     self.push_scope();
-                    for stmt in default_body {
-                        self.check_stmt(stmt);
-                    }
+                    self.check_stmt_sequence(default_body);
                     self.pop_scope();
                     branch_scopes.push(self.scopes.clone());
                 } else {
@@ -1185,23 +1227,17 @@ impl BorrowChecker {
                 finally_body,
             } => {
                 self.push_scope();
-                for stmt in try_body {
-                    self.check_stmt(stmt);
-                }
+                self.check_stmt_sequence(try_body);
                 self.pop_scope();
 
                 self.push_scope();
                 self.declare(catch_binding, false, catch_type.clone());
-                for stmt in catch_body {
-                    self.check_stmt(stmt);
-                }
+                self.check_stmt_sequence(catch_body);
                 self.pop_scope();
 
                 if let Some(finally_stmts) = finally_body {
                     self.push_scope();
-                    for stmt in finally_stmts {
-                        self.check_stmt(stmt);
-                    }
+                    self.check_stmt_sequence(finally_stmts);
                     self.pop_scope();
                 }
             }
@@ -1560,9 +1596,7 @@ impl BorrowChecker {
                 self.push_scope();
                 self.apply_null_narrowing(null_narrow, true);
                 self.apply_typeof_narrowing(typeof_narrow.as_ref(), true);
-                for stmt in then_block {
-                    self.check_stmt(stmt);
-                }
+                self.check_stmt_sequence(then_block);
                 self.pop_scope();
                 let then_scopes = self.scopes.clone();
 
@@ -1571,9 +1605,7 @@ impl BorrowChecker {
                     self.push_scope();
                     self.apply_null_narrowing(null_narrow, false);
                     self.apply_typeof_narrowing(typeof_narrow.as_ref(), false);
-                    for stmt in else_stmts {
-                        self.check_stmt(stmt);
-                    }
+                    self.check_stmt_sequence(else_stmts);
                     self.pop_scope();
                     self.scopes.clone()
                 } else {
@@ -1587,9 +1619,7 @@ impl BorrowChecker {
 
             ExprKind::Loop { body } => {
                 self.push_scope();
-                for stmt in body {
-                    self.check_stmt(stmt);
-                }
+                self.check_stmt_sequence(body);
                 self.pop_scope();
             }
 
@@ -1674,9 +1704,7 @@ impl BorrowChecker {
                         }
                     }
                 }
-                for stmt in body {
-                    self.check_stmt(stmt);
-                }
+                self.check_stmt_sequence(body);
                 self.pop_scope();
                 self.async_depth = previous_async_depth;
 
@@ -2244,4 +2272,433 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
         }
     }
     refs
+}
+
+// ── Non-lexical lifetimes ─────────────────────────────────────────────────────
+//
+// A borrow used to last until the closing brace of the block that held the
+// borrowing binding, because that is when `pop_scope` dropped the binding. That
+// rejects the shape below, which is well-formed: nothing reads `borrowed` after
+// the assignment, so nothing can observe the stale reference.
+//
+//     let name: string = "Ada";
+//     const borrowed: &string = &name;
+//     console.log(borrowed);
+//     name = "Grace";            // no live borrow here
+//
+// The lifetime a borrow actually needs ends at the last point its borrower is
+// mentioned. `last_mentions` computes that point per block, as a statement
+// index, and `expire_dead_borrows` releases the borrow once the index is past.
+//
+// The direction of the risk decides the shape of the walker below. Missing a
+// mention would end a borrow that is still live and *accept* unsound code, so
+// `mention_expr` and `mention_stmt` match every variant with no catch-all: a
+// node added to the AST fails the build rather than quietly widening what the
+// checker lets through. Counting something that is not a use is harmless in
+// comparison — it only keeps a borrow alive longer than it had to be.
+
+/// The statement index of the last mention of each name in a block.
+///
+/// A mention is any appearance of the name, not only a read: a write, a call, a
+/// rebinding and a capture inside a closure all count, because each one is a
+/// point where the borrow must still be intact.
+///
+/// Textual mentions alone are not enough, because a binding can carry a borrow
+/// past its own last mention. A closure is the case that matters:
+///
+/// ```text
+/// const held: &string = &title;
+/// const show = (): void => { console.log(held); };  // last mention of `held`
+/// title = "Grace";                                  // but `show` still holds it
+/// show();
+/// ```
+///
+/// So a statement that binds a value also creates a dependency: whatever it
+/// mentions stays live for at least as long as what it defines. Those edges are
+/// propagated to a fixed point below, which is why `held` above survives to the
+/// call at the end and the assignment is still rejected. The propagation only
+/// ever extends a lifetime, so an edge that is not a real capture costs a later
+/// release, never a missed one.
+fn last_mentions(stmts: &[Stmt]) -> HashMap<String, usize> {
+    let mut last = HashMap::new();
+    let mut carriers: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+    for (index, stmt) in stmts.iter().enumerate() {
+        let mut mentioned = Vec::new();
+        mention_stmt(stmt, &mut |name| {
+            last.insert(name.to_string(), index);
+            mentioned.push(name.to_string());
+        });
+        let mut defined = Vec::new();
+        defined_names(stmt, &mut |name| defined.push(name.to_string()));
+        if !defined.is_empty() {
+            carriers.push((defined, mentioned));
+        }
+    }
+
+    loop {
+        let mut changed = false;
+        for (defined, mentioned) in &carriers {
+            let Some(holder_last) = defined
+                .iter()
+                .filter_map(|name| last.get(name))
+                .max()
+                .copied()
+            else {
+                continue;
+            };
+            for name in mentioned {
+                let entry = last.entry(name.clone()).or_insert(holder_last);
+                if *entry < holder_last {
+                    *entry = holder_last;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    last
+}
+
+/// The names a statement binds a value into, for the dependency edges above.
+///
+/// Only the forms that store an expression's value are listed. A loop variable
+/// is deliberately absent: it is bound inside the loop's own block, where every
+/// mention already shares one index at this level, so an edge from it could
+/// only extend a lifetime with no case that needs it.
+fn defined_names(stmt: &Stmt, visit: &mut dyn FnMut(&str)) {
+    match stmt.kind() {
+        StmtKind::VarDecl { name, .. }
+        | StmtKind::Assign { name, .. }
+        | StmtKind::IndexAssign { name, .. } => visit(name),
+        StmtKind::ArrayDestructure { bindings, .. }
+        | StmtKind::ObjectDestructure { bindings, .. } => {
+            for binding in bindings {
+                visit(&binding.name);
+            }
+        }
+        StmtKind::FieldAssign { object, .. } => mention_expr(object, visit),
+        StmtKind::Return(_)
+        | StmtKind::Break(_)
+        | StmtKind::Continue
+        | StmtKind::Throw(_)
+        | StmtKind::Expr(_)
+        | StmtKind::TryCatch { .. }
+        | StmtKind::While { .. }
+        | StmtKind::DoWhile { .. }
+        | StmtKind::For { .. }
+        | StmtKind::ForOf { .. }
+        | StmtKind::ForIn { .. }
+        | StmtKind::Switch { .. }
+        | StmtKind::Match { .. } => {}
+    }
+}
+
+fn mention_stmt(stmt: &Stmt, visit: &mut dyn FnMut(&str)) {
+    match stmt.kind() {
+        StmtKind::VarDecl { name, value, .. } => {
+            visit(name);
+            if let Some(value) = value {
+                mention_expr(value, visit);
+            }
+        }
+        StmtKind::ArrayDestructure {
+            bindings, value, ..
+        }
+        | StmtKind::ObjectDestructure {
+            bindings, value, ..
+        } => {
+            for binding in bindings {
+                visit(&binding.name);
+            }
+            mention_expr(value, visit);
+        }
+        StmtKind::Assign { name, value, .. } => {
+            visit(name);
+            mention_expr(value, visit);
+        }
+        StmtKind::IndexAssign { name, index, value } => {
+            visit(name);
+            mention_expr(index, visit);
+            mention_expr(value, visit);
+        }
+        StmtKind::FieldAssign { object, value, .. } => {
+            mention_expr(object, visit);
+            mention_expr(value, visit);
+        }
+        StmtKind::Return(value) | StmtKind::Break(value) => {
+            if let Some(value) = value {
+                mention_expr(value, visit);
+            }
+        }
+        StmtKind::Continue => {}
+        StmtKind::Throw(value) | StmtKind::Expr(value) => mention_expr(value, visit),
+        StmtKind::TryCatch {
+            try_body,
+            catch_binding,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            mention_stmts(try_body, visit);
+            visit(catch_binding);
+            mention_stmts(catch_body, visit);
+            if let Some(finally_body) = finally_body {
+                mention_stmts(finally_body, visit);
+            }
+        }
+        StmtKind::While { cond, body } | StmtKind::DoWhile { body, cond } => {
+            mention_expr(cond, visit);
+            mention_stmts(body, visit);
+        }
+        StmtKind::For {
+            init,
+            cond,
+            update,
+            body,
+        } => {
+            mention_stmt(init, visit);
+            mention_expr(cond, visit);
+            mention_stmt(update, visit);
+            mention_stmts(body, visit);
+        }
+        StmtKind::ForOf {
+            name,
+            iterable,
+            body,
+            ..
+        } => {
+            visit(name);
+            mention_expr(iterable, visit);
+            mention_stmts(body, visit);
+        }
+        StmtKind::ForIn { name, object, body } => {
+            visit(name);
+            mention_expr(object, visit);
+            mention_stmts(body, visit);
+        }
+        StmtKind::Switch {
+            expr,
+            cases,
+            default,
+            ..
+        } => {
+            mention_expr(expr, visit);
+            for case in cases {
+                mention_expr(&case.value, visit);
+                mention_stmts(&case.body, visit);
+            }
+            if let Some(default) = default {
+                mention_stmts(default, visit);
+            }
+        }
+        StmtKind::Match {
+            expr,
+            arms,
+            default,
+        } => {
+            mention_expr(expr, visit);
+            for arm in arms {
+                mention_pattern(&arm.pattern, visit);
+                if let Some(guard) = &arm.guard {
+                    mention_expr(guard, visit);
+                }
+                mention_stmts(&arm.body, visit);
+            }
+            if let Some(default) = default {
+                mention_stmts(default, visit);
+            }
+        }
+    }
+}
+
+fn mention_stmts(stmts: &[Stmt], visit: &mut dyn FnMut(&str)) {
+    for stmt in stmts {
+        mention_stmt(stmt, visit);
+    }
+}
+
+fn mention_pattern(pattern: &MatchPattern, visit: &mut dyn FnMut(&str)) {
+    match pattern {
+        MatchPattern::Lit(expr) => mention_expr(expr, visit),
+        MatchPattern::Wildcard => {}
+        MatchPattern::Binding(name) => visit(name),
+        MatchPattern::Object(fields) => {
+            for field in fields {
+                if let Some(binding) = &field.binding {
+                    visit(binding);
+                }
+                if let Some(literal) = &field.literal {
+                    mention_expr(literal, visit);
+                }
+            }
+        }
+        MatchPattern::Array(elements) => {
+            for element in elements {
+                mention_pattern(&element.pattern, visit);
+            }
+        }
+        MatchPattern::Or(patterns) => {
+            for pattern in patterns {
+                mention_pattern(pattern, visit);
+            }
+        }
+        MatchPattern::Range { start, end, .. } => {
+            if let Some(start) = start {
+                mention_expr(start, visit);
+            }
+            if let Some(end) = end {
+                mention_expr(end, visit);
+            }
+        }
+    }
+}
+
+fn mention_params(params: &[Param], visit: &mut dyn FnMut(&str)) {
+    for param in params {
+        if let Some(default_value) = &param.default_value {
+            mention_expr(default_value, visit);
+        }
+    }
+}
+
+fn mention_expr(expr: &Expr, visit: &mut dyn FnMut(&str)) {
+    match expr.kind() {
+        ExprKind::Ident(name) => visit(name),
+        ExprKind::Borrow { name, .. } => visit(name),
+        // The callee is a name in source, so a borrowing binding holding a
+        // function value is mentioned by being called.
+        ExprKind::FnCall { callee, args, .. } => {
+            visit(callee);
+            for arg in args {
+                mention_expr(arg, visit);
+            }
+        }
+        ExprKind::CallValue { callee, args, .. } => {
+            mention_expr(callee, visit);
+            for arg in args {
+                mention_expr(arg, visit);
+            }
+        }
+        ExprKind::MethodCall { object, args, .. }
+        | ExprKind::OptionalMethodCall { object, args, .. } => {
+            mention_expr(object, visit);
+            for arg in args {
+                mention_expr(arg, visit);
+            }
+        }
+        ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
+            mention_expr(object, visit)
+        }
+        ExprKind::IndexAccess { object, index } => {
+            mention_expr(object, visit);
+            mention_expr(index, visit);
+        }
+        ExprKind::BinOp { left, right, .. } | ExprKind::Pipeline { left, right } => {
+            mention_expr(left, visit);
+            mention_expr(right, visit);
+        }
+        ExprKind::ChainedComparison { terms, .. } => {
+            for term in terms {
+                mention_expr(term, visit);
+            }
+        }
+        ExprKind::Not(inner)
+        | ExprKind::Neg(inner)
+        | ExprKind::BitNot(inner)
+        | ExprKind::PrefixIncr(inner)
+        | ExprKind::PrefixDecr(inner)
+        | ExprKind::PostfixIncr(inner)
+        | ExprKind::PostfixDecr(inner)
+        | ExprKind::Unwrap(inner)
+        | ExprKind::Typeof(inner)
+        | ExprKind::Await(inner)
+        | ExprKind::Try(inner)
+        | ExprKind::Spread(inner)
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner)
+        | ExprKind::TypeAssert { value: inner, .. } => mention_expr(inner, visit),
+        ExprKind::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            mention_expr(cond, visit);
+            mention_expr(then_expr, visit);
+            mention_expr(else_expr, visit);
+        }
+        ExprKind::ObjectLit(fields) => {
+            for (_, value) in fields {
+                mention_expr(value, visit);
+            }
+        }
+        ExprKind::ObjectUpdate { base, fields } => {
+            mention_expr(base, visit);
+            for (_, value) in fields {
+                mention_expr(value, visit);
+            }
+        }
+        ExprKind::ArrayLit(values) => {
+            for value in values {
+                mention_expr(value, visit);
+            }
+        }
+        ExprKind::NewSet { initial, .. } => {
+            if let Some(initial) = initial {
+                mention_expr(initial, visit);
+            }
+        }
+        ExprKind::NewMap { initial, .. } => {
+            if let Some(initial) = initial {
+                mention_expr(initial, visit);
+            }
+        }
+        ExprKind::TemplateLit(parts) => {
+            for part in parts {
+                match part {
+                    TemplatePart::Text(_) => {}
+                    TemplatePart::Expr(expr, _) => mention_expr(expr, visit),
+                }
+            }
+        }
+        // A closure body is where a borrow is most easily kept alive past the
+        // statement that created the closure, so the body counts as a mention
+        // of everything it captures.
+        ExprKind::ArrowFn { params, body, .. } => {
+            mention_params(params, visit);
+            mention_stmts(body, visit);
+        }
+        ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            mention_expr(cond, visit);
+            mention_stmts(then_block, visit);
+            if let Some(else_block) = else_block {
+                mention_stmts(else_block, visit);
+            }
+        }
+        ExprKind::Loop { body } => mention_stmts(body, visit),
+        ExprKind::In { key, object } => {
+            mention_expr(key, visit);
+            mention_expr(object, visit);
+        }
+        ExprKind::Range { start, end, .. } => {
+            mention_expr(start, visit);
+            mention_expr(end, visit);
+        }
+        ExprKind::StrLit(_)
+        | ExprKind::RegexLit { .. }
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null
+        | ExprKind::None
+        | ExprKind::Topic => {}
+    }
 }

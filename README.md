@@ -240,6 +240,7 @@ Walks the AST and enforces Rust-style ownership and borrowing rules at compile t
 
 - Each value has exactly **one owner** at any point in the program
 - **Moved values** cannot be used again (the compiler tracks liveness)
+- Borrows are **non-lexical**: a stored borrow ends at its binding's last mention, not at the end of the block
 - `const` variables cannot be reassigned or mutably borrowed
 - You may have **N immutable borrows** (`&T`) **OR** **one mutable borrow** (`&mut T`) — never both simultaneously
 - Variables of type `T?` must be handled before use with `??`, optional chaining, or an explicit unwrap
@@ -1103,19 +1104,30 @@ const m: &mut i32 = &mut counter;
 // console.log(counter); // ERROR: cannot use while mutably borrowed
 ```
 
-Temporary borrows end at the end of the statement, while borrows stored in a binding remain active until that binding leaves scope:
+Temporary borrows end at the end of the statement. A borrow stored in a binding ends at the last point that binding is mentioned — not at the closing brace — so the borrowed value becomes assignable again as soon as nothing can read the reference:
 
 ```typescript
 let name: string = "Ada";
 console.log(&name); // temporary borrow ends here
 name = "Grace"; // OK
 
-if (true) {
-    const borrowed: &string = &name;
-    console.log(borrowed);
-}
-// stored borrow ends here
-name = "Linus"; // OK
+const borrowed: &string = &name;
+console.log(borrowed); // last mention of `borrowed`, so its borrow ends here
+name = "Linus"; // OK — the binding is still in scope, but nothing reads it again
+```
+
+A mention inside a loop body or captured by a closure keeps the borrow alive for as long as that construct can run, because the reference can still be read there:
+
+```typescript
+let title: string = "Ada";
+const held: &string = &title;
+
+const show = (): void => {
+    console.log(held); // still reads through the borrow
+};
+
+// title = "Grace"; // ERROR: cannot assign to `title` while it is borrowed
+show();
 ```
 
 Reference lifetimes are inferred. A reference cannot outlive the value it points to, and the compiler rejects references that escape a local scope:

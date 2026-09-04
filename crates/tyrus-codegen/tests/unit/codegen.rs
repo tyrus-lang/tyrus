@@ -11900,9 +11900,7 @@ fn concurrent_stdout_captures_do_not_steal_each_others_output() {
                     }
                 })
                 .expect("capture must succeed");
-                // The test harness writes its own progress lines to the same
-                // descriptor, so a capture legitimately picks up unrelated
-                // text. What must never happen is a marker crossing over: each
+                // What must never happen is a marker crossing over: each
                 // capture keeps its own write and sees no other thread's.
                 assert!(
                     captured.contains(&marker),
@@ -11924,6 +11922,66 @@ fn concurrent_stdout_captures_do_not_steal_each_others_output() {
     for thread in threads {
         thread.join().expect("capture thread must not panic");
     }
+}
+
+#[test]
+fn capture_excludes_what_another_thread_prints_through_rust_stdout() {
+    // Serializing captures against each other is not enough: a thread that is
+    // only *printing* also writes to file descriptor 1, and lands inside
+    // whichever capture owns it at that instant. The concrete offender is the
+    // test harness, which writes `test <name> ... ok` from its own thread as
+    // each test finishes — `jit_basic_expression` failed under `cargo test`
+    // with `test repl::tests::completer_skips_internal_symbols ... ok` glued to
+    // the front of the `42` it expected, and passed when run alone.
+    //
+    // The harness prints through Rust's `io::stdout()` handle, so the defence
+    // is to hold that handle for the redirected region. This reproduces the
+    // offender exactly: a thread writing through the same handle, not through
+    // `print!` (which the harness would capture into its own buffer and never
+    // send to the descriptor at all).
+    use std::io::Write;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let started = Arc::new(AtomicBool::new(false));
+    let printer = {
+        let stop = Arc::clone(&stop);
+        let started = Arc::clone(&started);
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                let handle = std::io::stdout();
+                let mut locked = handle.lock();
+                let _ = locked.write_all(b"intruder\n");
+                let _ = locked.flush();
+                drop(locked);
+                started.store(true, Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        })
+    };
+    while !started.load(Ordering::Relaxed) {
+        std::hint::spin_loop();
+    }
+
+    let captured = crate::core::capture_stdout(|| {
+        // Written past Rust's handle, the way generated code writes: this is
+        // the output the capture exists to collect, and the only one it may
+        // return. The pause gives the printing thread many chances to cut in.
+        unsafe {
+            libc::write(1, c"payload\n".as_ptr().cast(), 8);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    })
+    .expect("capture must succeed");
+
+    stop.store(true, Ordering::Relaxed);
+    printer.join().expect("printing thread must not panic");
+
+    assert_eq!(
+        captured, "payload\n",
+        "the capture picked up another thread's stdout"
+    );
 }
 
 #[test]

@@ -29,7 +29,7 @@ Function calls pass read-only arguments without consuming ordinary non-Copy call
 
 <!-- @include: ../.fragments/language/ownership/borrowing.md -->
 
-You may have many immutable borrows or one mutable borrow, never both at the same time. Temporary borrows end at the end of the statement. Stored borrows remain active until the binding leaves scope. References cannot outlive the value they point to.
+You may have many immutable borrows or one mutable borrow, never both at the same time. Temporary borrows end at the end of the statement. A stored borrow ends at the last point its binding is mentioned, not at the closing brace: once nothing reads the reference again, the value it pointed at is free to be assigned, borrowed mutably, or moved, even though the binding is still in scope. A mention inside a loop body or captured by a closure counts, and keeps the borrow alive for as long as that construct can run. References cannot outlive the value they point to.
 
 Inside an `async` function a borrow behaves the same way, with one added rule: it may not still be live at an `await`. Holding one across a suspension is rejected — "borrow `b` of `a` crosses `await`" — which is also what makes borrows cheap there, since the state machine keeps the borrowed bytes in its frame and releases none of them.
 
