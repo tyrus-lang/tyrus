@@ -297,6 +297,21 @@ pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
 
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_http_router_trusted_proxies(
+    router: *mut HttpRouter,
+    proxies: *const TyrusStringArray,
+) -> i32 {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `trustedProxies` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_cors(
     router: *mut HttpRouter,
     options: *const CorsOptions,
@@ -341,7 +356,11 @@ pub unsafe extern "C" fn tyrus_http_router_free(router: *mut HttpRouter) {
 
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_http_router_listen(router: *mut HttpRouter, port: i32) -> i32 {
+pub unsafe extern "C" fn tyrus_http_router_listen(
+    router: *mut HttpRouter,
+    port: i32,
+    options: *const HttpServerOptions,
+) -> i32 {
     // SAFETY: the message is a static C string literal.
     unsafe {
         tyrus_panic(

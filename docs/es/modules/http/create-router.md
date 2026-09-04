@@ -132,6 +132,10 @@ Detrás de un proxy listado el servidor lee `Forwarded`, o `X-Forwarded-For`, en
 
 `app.listen(port)` bloquea hasta que el servidor se detiene. Un servidor que no puede hacer bind, o que se detiene por un error, escribe el motivo en stderr y termina el proceso con estado de fallo, de modo que un supervisor nunca lea un arranque fallido como una ejecución exitosa. Una configuración de `app.cors(...)` rechazada hace lo mismo, en vez de servir sin ninguna capa de CORS.
 
+`app.listen(port, options)` recibe un literal de `ServerOptions`. `host` es la dirección del bind, cuyo valor por defecto son todas las interfaces. `requestTimeout` limita una petición de extremo a extremo, cubriendo la lectura del cuerpo y el handler; pasado ese tiempo el cliente recibe `503` y el handler se abandona. `maxConcurrentRequests` limita cuántas peticiones se ejecutan a la vez, y una petición que llega espera un permiso en vez de ser rechazada, con `requestTimeout` manteniendo esa espera finita. Las opciones se escriben inline porque su formato de duración se analiza en tiempo de compilación.
+
+<!-- @include: ../../.fragments/modules/http/server-options.md -->
+
 `HEAD` responde lo que respondería el `GET` equivalente: el mismo estado, las mismas cabeceras, incluida una `Content-Length` que describe el cuerpo que se construyó y se retuvo, y ningún cuerpo.
 
 ## Pre-handlers

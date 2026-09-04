@@ -1732,6 +1732,16 @@ app.listen(3333);
 
 `app.listen(port)` blocks until the server stops. A server that cannot bind, or that stops on an error, writes the reason to stderr and ends the process with a failure status, so a supervisor never reads a failed start as a successful run. A rejected `app.cors(...)` configuration does the same rather than serving with no CORS layer.
 
+`app.listen(port, options)` takes a `ServerOptions` literal. `host` is the address to bind, defaulting to every interface; `"127.0.0.1"` is how a program that should only answer locally says so. `requestTimeout` is a duration string bounding one request end to end, covering the body read and the handler, after which the client receives `503` and the handler is abandoned. `maxConcurrentRequests` bounds how many requests run at once; an arriving request waits for a permit, and `requestTimeout` is what keeps that wait finite. The options are written inline because the duration format is parsed during compilation, next to `bodyLimit` and `rateLimit.timeWindow`.
+
+```typescript
+app.listen(3000, {
+    host: "127.0.0.1",
+    requestTimeout: "30s",
+    maxConcurrentRequests: 1024,
+});
+```
+
 `HttpStatus` is a native enum exported by `tyrus:http`. It provides named HTTP status constants such as `HttpStatus.Ok`, `HttpStatus.Created`, `HttpStatus.NoContent`, `HttpStatus.BadRequest`, `HttpStatus.NotFound`, and `HttpStatus.InternalServerError`.
 
 `HttpReply<T>` is the typed response helper used by controllers. HTTP route handlers may be synchronous with `(request, reply): void` or asynchronous with `(request, reply): Promise<void>`; an async inline handler may omit the return annotation and infer `Promise<void>`. The HTTP runtime waits for the returned Promise without blocking an Axum worker before finalizing the response. Controllers send responses with one reply chain such as `return reply.status(HttpStatus.X).send(value)`. `reply.status(HttpStatus.X).send(value)` validates `value` against the route response schema before sending it. Statuses that cannot carry a body (`1xx`, `204`, `205`, and `304`) must declare `void` in the route response map and use `send()` with no body; clients receive the HTTP status and an empty body, never a serialized `void` value.

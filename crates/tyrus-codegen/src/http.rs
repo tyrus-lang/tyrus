@@ -187,6 +187,132 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
+    /// Builds the resolved server options the runtime reads.
+    ///
+    /// `requestTimeout` is written as `"30s"` and crosses as milliseconds: the
+    /// format is parsed here, beside `bodyLimit` and `rateLimit.timeWindow`, so
+    /// there is one parser rather than one on each side that could disagree.
+    /// `-1` marks a field the program left out.
+    fn emit_http_server_options(
+        &mut self,
+        options: Option<&Expr>,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let i64_type = self.context.i64_type();
+        let options_type = self.context.struct_type(
+            &[self.string_abi_type(), i64_type.into(), i64_type.into()],
+            false,
+        );
+        // Allocated in the current block, like the CORS options beside it: an
+        // entry-block alloca here reorders around the handler wrappers this
+        // call site has already emitted.
+        let slot = self
+            .builder
+            .build_alloca(options_type, "http.server.options")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(slot, options_type.const_zero())
+            .map_err(|error| error.to_string())?;
+        let Some(options) = options else {
+            // No options at all: an absent host and both limits off.
+            let absent = self
+                .builder
+                .build_insert_value(
+                    options_type.const_zero(),
+                    i64_type.const_all_ones(),
+                    1,
+                    "http.server.options.no_timeout",
+                )
+                .map_err(|error| error.to_string())?;
+            let absent = self
+                .builder
+                .build_insert_value(
+                    absent,
+                    i64_type.const_all_ones(),
+                    2,
+                    "http.server.options.no_limit",
+                )
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(slot, absent.into_struct_value())
+                .map_err(|error| error.to_string())?;
+            return Ok(slot);
+        };
+        let ExprKind::ObjectLit(fields) = options.kind() else {
+            return Err(
+                "error: `listen` options must be an object literal so their formats can be validated"
+                    .to_string(),
+            );
+        };
+        let host = fields.iter().find(|(name, _)| name == "host");
+        let host = match host {
+            Some((_, value)) => self.emit_expr_as(value, &Type::Str)?.into_struct_value(),
+            None => self
+                .const_string_abi("", "http.server.host")
+                .into_struct_value(),
+        };
+        let request_timeout = match fields.iter().find(|(name, _)| name == "requestTimeout") {
+            Some((_, value)) => {
+                let ExprKind::StrLit(window) = value.kind() else {
+                    return Err(
+                        "error: `requestTimeout` must be a string literal like `\"30s\"`"
+                            .to_string(),
+                    );
+                };
+                tyrus_core::http_config::parse_time_window(window)
+                    .map_err(|reason| format!("error: {reason}"))?
+                    .as_millis()
+                    .try_into()
+                    .unwrap_or(i64::MAX)
+            }
+            None => -1i64,
+        };
+        let max_concurrent = match fields
+            .iter()
+            .find(|(name, _)| name == "maxConcurrentRequests")
+        {
+            Some((_, value)) => match value.kind() {
+                ExprKind::IntLit(limit) => *limit as i64,
+                _ => {
+                    return Err(
+                        "error: `maxConcurrentRequests` must be an integer literal".to_string()
+                    );
+                }
+            },
+            None => -1i64,
+        };
+        let value = self
+            .builder
+            .build_insert_value(
+                options_type.const_zero(),
+                host,
+                0,
+                "http.server.options.host",
+            )
+            .map_err(|error| error.to_string())?;
+        let value = self
+            .builder
+            .build_insert_value(
+                value,
+                i64_type.const_int(request_timeout as u64, true),
+                1,
+                "http.server.options.timeout",
+            )
+            .map_err(|error| error.to_string())?;
+        let value = self
+            .builder
+            .build_insert_value(
+                value,
+                i64_type.const_int(max_concurrent as u64, true),
+                2,
+                "http.server.options.limit",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(slot, value.into_struct_value())
+            .map_err(|error| error.to_string())?;
+        Ok(slot)
+    }
+
     fn emit_http_reply_set_cookie(
         &mut self,
         object: &Expr,
@@ -752,14 +878,19 @@ impl<'ctx> Codegen<'ctx> {
         }
         if method == "listen" {
             let port = self.emit_expr_as(&args[0], &Type::I32)?.into_int_value();
+            let options_slot = self.emit_http_server_options(args.get(1))?;
             let function = self.declare_libc_fn(
                 "tyrus_http_router_listen",
-                &[pointer.into(), i32_type.into()],
+                &[pointer.into(), i32_type.into(), pointer.into()],
                 Some(i32_type.into()),
             );
             let status = self
                 .builder
-                .build_call(function, &[router.into(), port.into()], "http_listen")
+                .build_call(
+                    function,
+                    &[router.into(), port.into(), options_slot.into()],
+                    "http_listen",
+                )
                 .unwrap()
                 .try_as_basic_value()
                 .basic()
@@ -1207,7 +1338,19 @@ impl<'ctx> Codegen<'ctx> {
             }
             self.forward_declare_fn(&symbol, &resolved_params, &response_ty);
             self.async_functions.insert(symbol.clone());
-            self.emit_async_function(&symbol, &resolved_params, &response_ty, body)?;
+            // Emitting a function leaves the builder inside it. The synchronous
+            // path below restores the caller's block for that reason, and this
+            // one has to as well: the route is registered from inside another
+            // function, so everything after this call — the `router.get` call,
+            // `listen`, the caller's own return — was being appended to the
+            // handler instead, which is invalid IR that names values from a
+            // different function.
+            let previous_block = self.builder.get_insert_block();
+            let emitted = self.emit_async_function(&symbol, &resolved_params, &response_ty, body);
+            if let Some(block) = previous_block {
+                self.builder.position_at_end(block);
+            }
+            emitted?;
             let function =
                 self.fns.get(&symbol).copied().ok_or_else(|| {
                     "internal: inline async HTTP handler was not emitted".to_string()

@@ -344,6 +344,93 @@ fn rate_limited_response(retry_after: Duration) -> Response<Body> {
         .unwrap()
 }
 
+/// The address the server binds to.
+///
+/// The default is every interface, which is what a container or a process
+/// behind a proxy needs. `host` is how a program that should only answer
+/// locally says so.
+unsafe fn server_host(options: *const HttpServerOptions) -> Result<IpAddr, String> {
+    let Some(options) = options.as_ref() else {
+        return Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    };
+    let Ok(host) = text(&options.host) else {
+        return Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    };
+    host.trim().parse().map_err(|_| host)
+}
+
+/// Moves the request clock and the concurrency limit into the shared server
+/// config, where the routes read them per request.
+pub(crate) unsafe fn apply_server_options(
+    router: &HttpRouter,
+    options: *const HttpServerOptions,
+) -> i32 {
+    let Some(options) = options.as_ref() else {
+        return 0;
+    };
+    // A dynamic value that is out of range fails closed rather than silently
+    // disabling a limit the program asked for. Literals are rejected by the
+    // type checker before reaching here.
+    let request_timeout = match options.request_timeout_millis {
+        millis if millis > 0 => Some(Duration::from_millis(millis as u64)),
+        0 => {
+            eprintln!("error: `requestTimeout` must be greater than zero");
+            return -1;
+        }
+        _ => None,
+    };
+    let concurrency = match options.max_concurrent_requests {
+        limit if limit > 0 => {
+            let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+            Some(std::sync::Arc::new(tokio::sync::Semaphore::new(limit)))
+        }
+        0 => {
+            eprintln!("error: `maxConcurrentRequests` must be greater than zero");
+            return -1;
+        }
+        _ => None,
+    };
+    let mut config = match router.config.write() {
+        Ok(config) => config,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    config.request_timeout = request_timeout;
+    config.concurrency = concurrency;
+    0
+}
+
+/// Waits for a concurrency permit, giving up when the request clock runs out.
+async fn acquire_permit(
+    semaphore: &Arc<tokio::sync::Semaphore>,
+    request_timeout: Option<Duration>,
+) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    let waiting = Arc::clone(semaphore).acquire_owned();
+    match request_timeout {
+        None => waiting.await.ok(),
+        Some(limit) => tokio::time::timeout(limit, waiting).await.ok()?.ok(),
+    }
+}
+
+fn overloaded_response() -> Response<Body> {
+    let body = http_error_json(503, "server_overloaded", "Server is at capacity");
+    Response::builder()
+        .status(StatusCode::SERVICE_UNAVAILABLE)
+        .header("content-type", "application/json; charset=utf-8")
+        .header("content-length", body.len())
+        .body(Body::from(body))
+        .unwrap()
+}
+
+fn timed_out_response() -> Response<Body> {
+    let body = http_error_json(503, "request_timeout", "Request took too long");
+    Response::builder()
+        .status(StatusCode::SERVICE_UNAVAILABLE)
+        .header("content-type", "application/json; charset=utf-8")
+        .header("content-length", body.len())
+        .body(Body::from(body))
+        .unwrap()
+}
+
 /// The address a request is attributed to, which is what its rate limit bucket
 /// is keyed by.
 ///
@@ -436,6 +523,46 @@ fn effective_body_limit(body_limit: i64) -> usize {
     }
 }
 
+/// Runs a request under the server's request clock.
+///
+/// Abandoning the request when the clock runs out is the same shape as a client
+/// disconnecting, which the response slot already outlives, so a handler still
+/// writing when the deadline passes writes somewhere valid and is simply not
+/// waited for.
+#[allow(clippy::too_many_arguments)]
+async fn invoke_with_timeout(
+    handler: HttpHandler,
+    route_params: std::sync::Arc<RouteParams>,
+    body_limit: i64,
+    rate_limiter: Option<Arc<RateLimiter>>,
+    pre_handlers: Vec<HttpPreHandler>,
+    config: Arc<std::sync::RwLock<HttpServerConfig>>,
+    request: Request,
+) -> Response<Body> {
+    let is_head = request.method() == Method::HEAD;
+    let limit = match config.read() {
+        Ok(config) => config.request_timeout,
+        Err(poisoned) => poisoned.into_inner().request_timeout,
+    };
+    let running = invoke(
+        handler,
+        route_params,
+        body_limit,
+        rate_limiter,
+        pre_handlers,
+        config,
+        request,
+    );
+    match limit {
+        None => running.await,
+        Some(limit) => match tokio::time::timeout(limit, running).await {
+            Ok(response) => response,
+            Err(_) => omit_body_for_head(timed_out_response(), is_head),
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn invoke(
     handler: HttpHandler,
     route_params: std::sync::Arc<RouteParams>,
@@ -468,6 +595,13 @@ async fn invoke(
         .map(|peer| peer.0.ip())
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     let client = client_address(peer, request.headers(), &config);
+    let (request_timeout, concurrency) = match config.read() {
+        Ok(config) => (config.request_timeout, config.concurrency.clone()),
+        Err(poisoned) => {
+            let config = poisoned.into_inner();
+            (config.request_timeout, config.concurrency.clone())
+        }
+    };
     if let Some(rate_limiter) = rate_limiter {
         if let Err(retry_after) = rate_limiter.allow(client) {
             return omit_body_for_head(rate_limited_response(retry_after), is_head);
@@ -480,6 +614,16 @@ async fn invoke(
     let query = query_json(&query);
     let headers = headers_json(request.headers());
     let cookies = cookies_json(request.headers());
+    // Waiting for a permit is backpressure, and the request clock is what keeps
+    // that wait bounded: a server at its limit answers 503 instead of queueing
+    // without end.
+    let _permit = match concurrency {
+        None => None,
+        Some(semaphore) => match acquire_permit(&semaphore, request_timeout).await {
+            Some(permit) => Some(permit),
+            None => return omit_body_for_head(overloaded_response(), is_head),
+        },
+    };
     let body = match to_bytes(request.into_body(), effective_body_limit(body_limit)).await {
         Ok(body) => body,
         Err(_) => {
@@ -1101,7 +1245,7 @@ unsafe fn add_route(
     let query_pre_handlers = pre_handlers.clone();
     let query_config = Arc::clone(&config);
     let service = move |request| {
-        invoke(
+        invoke_with_timeout(
             handler,
             route_params.clone(),
             body_limit,
@@ -1123,7 +1267,7 @@ unsafe fn add_route(
                 let config = Arc::clone(&query_config);
                 async move {
                     if is_query_method(request.method()) {
-                        invoke(
+                        invoke_with_timeout(
                             handler,
                             route_params,
                             body_limit,
@@ -1257,7 +1401,7 @@ pub unsafe extern "C" fn tyrus_http_router_fallback(
     let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
     let config = Arc::clone(&router.config);
     router.router = current.fallback(move |request| {
-        invoke(
+        invoke_with_timeout(
             handler,
             std::sync::Arc::new(RouteParams::default()),
             -1,
@@ -1271,7 +1415,11 @@ pub unsafe extern "C" fn tyrus_http_router_fallback(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_http_router_listen(router: *mut HttpRouter, port: i32) -> i32 {
+pub unsafe extern "C" fn tyrus_http_router_listen(
+    router: *mut HttpRouter,
+    port: i32,
+    options: *const HttpServerOptions,
+) -> i32 {
     let Some(router) = router.as_ref() else {
         return -1;
     };
@@ -1279,13 +1427,25 @@ pub unsafe extern "C" fn tyrus_http_router_listen(router: *mut HttpRouter, port:
         eprintln!("error: invalid HTTP port {port}");
         return -1;
     };
-    let address = SocketAddr::from(([0, 0, 0, 0], port));
+    let host = match server_host(options) {
+        Ok(host) => host,
+        Err(value) => {
+            eprintln!(
+                "error: `{value}` is not a valid host address; use an address like `127.0.0.1` or `::1`"
+            );
+            return -1;
+        }
+    };
+    if apply_server_options(router, options) != 0 {
+        return -1;
+    }
+    let address = SocketAddr::new(host, port);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         let listener = match tokio::net::TcpListener::bind(address).await {
             Ok(listener) => listener,
             Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-                eprintln!("error: http://localhost:{port} is already in use");
+                eprintln!("error: http://{address} is already in use");
                 return -1;
             }
             Err(error) => {
@@ -1293,7 +1453,7 @@ pub unsafe extern "C" fn tyrus_http_router_listen(router: *mut HttpRouter, port:
                 return -1;
             }
         };
-        eprintln!("Server started at http://localhost:{port}");
+        eprintln!("Server started at http://{address}");
         let app = match &router.cors {
             Some(cors) => router.router.clone().layer(cors.clone()),
             None => router.router.clone(),
@@ -1908,6 +2068,7 @@ mod route_params_tests {
 
         let trusted = std::sync::RwLock::new(HttpServerConfig {
             trusted_proxies: vec![TrustedProxy::parse("127.0.0.0/8").unwrap()],
+            ..HttpServerConfig::default()
         });
         assert_eq!(
             client_address(peer, &headers, &trusted),
@@ -1929,6 +2090,7 @@ mod route_params_tests {
                 TrustedProxy::parse("127.0.0.0/8").unwrap(),
                 TrustedProxy::parse("10.0.0.0/8").unwrap(),
             ],
+            ..HttpServerConfig::default()
         });
         assert_eq!(
             client_address("127.0.0.1".parse().unwrap(), &headers, &config),

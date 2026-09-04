@@ -11089,9 +11089,12 @@ impl TypeChecker {
                 }
                 return ValueType::Error;
             }
+            if method == "listen" {
+                self.check_http_listen(args);
+                return ValueType::Known(Type::Void);
+            }
             let expected = match method {
                 "cors" => Some(vec![Type::Named("CorsOptions".to_string())]),
-                "listen" => Some(vec![Type::I32]),
                 "trustedProxies" => Some(vec![Type::Array(Box::new(Type::Str))]),
                 _ => None,
             };
@@ -14595,6 +14598,130 @@ impl TypeChecker {
                 "HTTP route handler must send a response with `reply.status(...).send(...)` on every success path".to_string(),
                 Some(&reply_name),
             );
+        }
+    }
+
+    /// Checks `listen(port)` and `listen(port, options)`.
+    ///
+    /// The option values that are written as human-readable strings are parsed
+    /// here rather than at run time, the same way `bodyLimit` and
+    /// `rateLimit.timeWindow` are: a malformed duration is a typo, and a typo
+    /// belongs in a compiler error rather than in a server that starts without
+    /// the limit the program asked for.
+    fn check_http_listen(&mut self, args: &[Expr]) {
+        let ([port] | [port, _]) = args else {
+            self.error(
+                "E0061",
+                format!(
+                    "`listen` expects 1 to 2 argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some("listen"),
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return;
+        };
+        let actual = self.check_expr_as(port, &Type::I32);
+        if !self.is_assignable(&Type::I32, &actual) {
+            self.error(
+                "E0308",
+                format!("`listen` port expects `i32`, found `{}`", actual.display()),
+                expression_subject(port),
+            );
+        }
+        let Some(options) = args.get(1) else {
+            return;
+        };
+        if !self.interfaces.contains_key("ServerOptions") {
+            self.error(
+                "E0412",
+                "cannot find type `ServerOptions` in this scope".to_string(),
+                Some("listen"),
+            );
+            self.check_expr(options);
+            return;
+        }
+        if !self.require_http_listen_options_literal(options) {
+            self.check_expr(options);
+            return;
+        }
+        let expected = Type::Named("ServerOptions".to_string());
+        let actual = self.check_expr_as(options, &expected);
+        if !self.is_assignable(&expected, &actual) {
+            self.error(
+                "E0308",
+                format!(
+                    "`listen` options expect `ServerOptions`, found `{}`",
+                    actual.display()
+                ),
+                expression_subject(options),
+            );
+            return;
+        }
+        self.check_http_server_option_literals(options);
+    }
+
+    /// `listen` options are read at compile time, so they are written inline.
+    ///
+    /// `requestTimeout` is a duration in words, and it is parsed during
+    /// compilation for the same reason `bodyLimit` and `rateLimit.timeWindow`
+    /// are: a malformed one should be a compiler error, not a server that
+    /// starts without the limit the program asked for. That is only possible
+    /// while the value is visible here.
+    fn require_http_listen_options_literal(&mut self, options: &Expr) -> bool {
+        if matches!(options.kind(), ExprKind::ObjectLit(_)) {
+            return true;
+        }
+        self.error_at(
+            "http-listen-options-not-literal",
+            "`listen` options must be written as an object literal".to_string(),
+            options.span,
+        );
+        false
+    }
+
+    fn check_http_server_option_literals(&mut self, options: &Expr) {
+        let ExprKind::ObjectLit(fields) = options.kind() else {
+            return;
+        };
+        for (name, value) in fields {
+            match name.as_str() {
+                "requestTimeout" => {
+                    let ExprKind::StrLit(window) = value.kind() else {
+                        continue;
+                    };
+                    if let Err(reason) = crate::http_config::parse_time_window(window) {
+                        self.error_at("http-invalid-server-option", reason, value.span);
+                    }
+                }
+                "host" => {
+                    let ExprKind::StrLit(host) = value.kind() else {
+                        continue;
+                    };
+                    if host.trim().parse::<std::net::IpAddr>().is_err() {
+                        self.error_at(
+                            "http-invalid-server-option",
+                            format!("`{host}` is not a valid host address"),
+                            value.span,
+                        );
+                    }
+                }
+                "maxConcurrentRequests" => {
+                    let ExprKind::IntLit(limit) = value.kind() else {
+                        continue;
+                    };
+                    if *limit <= 0 {
+                        self.error_at(
+                            "http-invalid-server-option",
+                            "`maxConcurrentRequests` must be greater than zero".to_string(),
+                            value.span,
+                        );
+                    }
+                }
+                _ => {}
+            }
         }
     }
 

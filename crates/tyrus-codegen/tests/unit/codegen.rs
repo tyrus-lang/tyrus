@@ -8164,6 +8164,50 @@ fn emits_http_inline_declarative_route_handlers() {
     std::fs::remove_file(ir_path).unwrap();
 }
 
+/// Emitting a function leaves the builder inside it, so a route registered from
+/// within another function has to put the builder back. Without that, the
+/// `router.get` call, `listen` and the caller's own return were appended to the
+/// handler instead: IR that names values from a different function, which
+/// `compile`'s verify step rejects.
+#[test]
+fn registers_an_async_inline_handler_from_inside_a_function() {
+    let source = r#"
+        enum HttpStatus { Ok = 200 }
+        interface OkResponse {
+            ok: boolean;
+        }
+        const main = (): void => {
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.get("/ok", {
+                response: { 200: OkResponse },
+                handler: async (request, reply) => {
+                    reply.status(HttpStatus.Ok).send({ ok: true });
+                }
+            });
+            app.listen(3000);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-http-async-inline-test-{}",
+        std::process::id()
+    ));
+    // `compile` runs `module.verify()`, so misplaced instructions fail here.
+    compile(
+        &program,
+        "http_async_inline_test",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("@__tyrus_http_inline_handler_"));
+    assert!(ir.contains("@tyrus_http_router_listen"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
 #[test]
 fn emits_http_reply_status_send_handlers() {
     let source = r#"

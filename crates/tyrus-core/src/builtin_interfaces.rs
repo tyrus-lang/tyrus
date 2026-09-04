@@ -1022,6 +1022,16 @@ pub fn cors_options_abi_fields() -> Vec<Field> {
     ]
 }
 
+/// Settings a server is started with. Every field is optional: the defaults are
+/// every interface, no request clock, and no concurrency limit.
+pub fn server_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("host", Type::Str),
+        optional_field("requestTimeout", Type::Str),
+        optional_field("maxConcurrentRequests", Type::I32),
+    ]
+}
+
 pub fn cookie_options_fields() -> Vec<Field> {
     vec![
         optional_field("domain", Type::Str),
@@ -1118,6 +1128,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     // The ABI variants: this map is what code generation lays structs out
     // from, and a struct crossing into the runtime must match what the runtime
     // reads. See `cors_options_abi_fields`.
+    interfaces.insert("ServerOptions".to_string(), server_options_fields());
     interfaces.insert("CorsOptions".to_string(), cors_options_abi_fields());
     interfaces.insert("CookieOptions".to_string(), cookie_options_abi_fields());
     interfaces.insert("UserInfo".to_string(), user_info_fields());

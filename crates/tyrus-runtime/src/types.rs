@@ -176,6 +176,19 @@ pub struct HttpRouter {
     pub(super) config: std::sync::Arc<std::sync::RwLock<HttpServerConfig>>,
 }
 
+/// Server settings supplied to `listen`, already resolved.
+///
+/// The duration is milliseconds rather than the `"30s"` the source writes:
+/// the format is parsed and validated during compilation, next to `bodyLimit`
+/// and `rateLimit.timeWindow`, so the runtime never carries a second parser
+/// that could disagree with the checker. `-1` is an omitted field.
+#[repr(C)]
+pub struct HttpServerOptions {
+    pub host: TyrusString,
+    pub request_timeout_millis: i64,
+    pub max_concurrent_requests: i64,
+}
+
 /// Settings that belong to the server rather than to one route.
 #[derive(Default)]
 pub struct HttpServerConfig {
@@ -188,6 +201,20 @@ pub struct HttpServerConfig {
     /// behind a proxy into a single bucket. So it is believed exactly when the
     /// machine that opened the connection is one the operator listed here.
     pub(super) trusted_proxies: Vec<TrustedProxy>,
+    /// How long one request may take, end to end.
+    ///
+    /// The clock covers reading the body and running the handler, which is
+    /// where a request stops being bounded by anything the server controls: a
+    /// client that sends a body one byte at a time, or a handler that waits on
+    /// something that never answers, otherwise holds its slot forever.
+    pub(super) request_timeout: Option<Duration>,
+    /// How many requests may be in flight at once.
+    ///
+    /// A permit is held for the whole request, so this bounds the work the
+    /// server has accepted rather than the connections it has open. Waiting for
+    /// a permit is backpressure; the request timeout is what stops that wait
+    /// from being unbounded.
+    pub(super) concurrency: Option<std::sync::Arc<tokio::sync::Semaphore>>,
 }
 
 /// A trusted peer: a single address, or a network in CIDR form.

@@ -346,6 +346,22 @@ fn rejects_semantically_invalid_programs() {
             "http-invalid-trusted-proxy",
         ),
         (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; } const options: ServerOptions = { host: '127.0.0.1' }; const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, options);",
+            "http-listen-options-not-literal",
+        ),
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { requestTimeout: '10 fortnights' });",
+            "http-invalid-server-option",
+        ),
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { host: 'not-an-address' });",
+            "http-invalid-server-option",
+        ),
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { maxConcurrentRequests: 0 });",
+            "http-invalid-server-option",
+        ),
+        (
             "const app: HttpRouter = __tyrus_http_createRouter(); app.trustedProxies(['not-an-address']);",
             "http-invalid-trusted-proxy",
         ),

@@ -71,6 +71,15 @@ pub struct CorsOptions {
     pub max_age: i32,
 }
 
+/// Server settings passed to `tyrus_http_router_listen`. See
+/// `types::HttpServerOptions` for the real one.
+#[repr(C)]
+pub struct HttpServerOptions {
+    pub host: tyrus_string::TyrusString,
+    pub request_timeout_millis: i64,
+    pub max_concurrent_requests: i64,
+}
+
 /// A generated route wrapper.
 pub type HttpHandler =
     unsafe extern "C" fn(*const HttpRequest, *mut HttpResponse) -> *mut TyrusPromise;

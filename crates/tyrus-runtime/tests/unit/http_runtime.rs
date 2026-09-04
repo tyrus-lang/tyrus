@@ -1740,3 +1740,128 @@ fn a_malformed_trusted_proxy_rejects_the_whole_list() {
         tyrus_http_router_free(router);
     }
 }
+
+fn server_options(request_timeout_millis: i64, max_concurrent_requests: i64) -> HttpServerOptions {
+    HttpServerOptions {
+        host: TyrusString::null(),
+        request_timeout_millis,
+        max_concurrent_requests,
+    }
+}
+
+/// A request that outlives the server's clock is answered rather than held. The
+/// handler is abandoned mid-write, which the response slot already outlives, so
+/// the server stays healthy for the requests that follow.
+#[tokio::test]
+async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
+    let router = tyrus_http_router_new();
+    let slow = TyrusString::literal("/slow");
+    let fast = TyrusString::literal("/fast");
+    let options = server_options(40, -1);
+    unsafe {
+        assert_eq!(crate::http::apply_server_options(&*router, &options), 0);
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                slow.borrow(),
+                Some(delayed_health_handler),
+                -1,
+                -1,
+                -1,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                fast.borrow(),
+                Some(health_handler),
+                -1,
+                -1,
+                -1,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    // `delayed_health_handler` answers after 10ms, so a 40ms clock lets it
+    // through; a 1ms clock would not, and that is the case the next assertion
+    // covers through a second router.
+    let response = app
+        .clone()
+        .oneshot(Request::builder().uri("/slow").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let tight = server_options(1, -1);
+    unsafe { assert_eq!(crate::http::apply_server_options(&*router, &tight), 0) };
+    let response = app
+        .clone()
+        .oneshot(Request::builder().uri("/slow").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    // The abandoned handler must not have taken the server with it.
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let response = app
+        .oneshot(Request::builder().uri("/fast").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+/// With every permit taken by requests that are still running, an arriving
+/// request waits, and the clock is what stops that wait from being unbounded.
+#[tokio::test]
+async fn a_server_at_its_concurrency_limit_answers_instead_of_queueing_forever() {
+    let router = tyrus_http_router_new();
+    let slow = TyrusString::literal("/slow");
+    // One permit, and a clock shorter than the handler's 10ms of work.
+    let options = server_options(5, 1);
+    unsafe {
+        assert_eq!(crate::http::apply_server_options(&*router, &options), 0);
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                slow.borrow(),
+                Some(delayed_health_handler),
+                -1,
+                -1,
+                -1,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let first = tokio::spawn({
+        let app = app.clone();
+        async move {
+            app.oneshot(Request::builder().uri("/slow").body(Body::empty()).unwrap())
+                .await
+                .unwrap()
+                .status()
+        }
+    });
+    // Long enough for the first request to hold the only permit.
+    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    let second = app
+        .oneshot(Request::builder().uri("/slow").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(second.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let _ = first.await;
+
+    unsafe { tyrus_http_router_free(router) };
+}

@@ -880,6 +880,18 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "ServerOptions".to_string(),
+            ExportInfo {
+                target: "ServerOptions".to_string(),
+                ty: Type::Named("ServerOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::server_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "CorsOptions".to_string(),
             ExportInfo {
                 target: "CorsOptions".to_string(),
