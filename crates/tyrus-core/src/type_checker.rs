@@ -6892,13 +6892,10 @@ impl TypeChecker {
                                             || matches!(transparent_type(ty), Type::Str)
                                 )
                         });
-                        let supported = supported;
                         if !supported {
-                            let expected = if target == crate::memory::SWAP_TARGET {
-                                "a mutable binding of a `Copy` type or `string`"
-                            } else {
-                                "a mutable binding of a `Copy` type or `string`"
-                            };
+                            // Both targets ask for the same thing, so the
+                            // message does not branch on which one it was.
+                            let expected = "a mutable binding of a `Copy` type or `string`";
                             self.error_at_with_help(
                                 "memory-mutable-copy-binding",
                                 format!("`{callee_short}` requires `{name}` to be {expected}"),
@@ -9184,7 +9181,12 @@ impl TypeChecker {
                     }
                 };
                 let new_weight = self
-                    .check_array_callback(callback, &[weight.clone()], &Type::Infer, method)
+                    .check_array_callback(
+                        callback,
+                        std::slice::from_ref(weight),
+                        &Type::Infer,
+                        method,
+                    )
                     .unwrap_or(weight.clone());
                 if !is_numeric_type(&new_weight) {
                     self.error(
@@ -9216,7 +9218,12 @@ impl TypeChecker {
                     }
                 };
                 let new_node = self
-                    .check_array_callback(callback, &[node.clone()], &Type::Infer, method)
+                    .check_array_callback(
+                        callback,
+                        std::slice::from_ref(node),
+                        &Type::Infer,
+                        method,
+                    )
                     .unwrap_or(node.clone());
                 if !ordered_tree_element_allowed(&new_node) {
                     self.error(
@@ -11658,6 +11665,10 @@ impl TypeChecker {
         }
     }
 
+    // One narrowing kind per parameter, and they are independent: an `if` can
+    // narrow a null, a `Result`, a `typeof`, a discriminant and an `is` at once.
+    // Bundling them into a struct would name the same set twice.
+    #[allow(clippy::too_many_arguments)]
     fn check_narrowed_block(
         &mut self,
         statements: &[Stmt],
@@ -15157,15 +15168,13 @@ impl TypeChecker {
                     .then_some(Type::Usize)
             }
             // `xs.length - 1` is still bounded by `xs.length`.
-            ExprKind::BinOp { op, left, right }
-                if matches!(
-                    op,
-                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod
-                ) =>
-            {
-                self.for_bound_type(left)
-                    .or_else(|| self.for_bound_type(right))
-            }
+            ExprKind::BinOp {
+                op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod,
+                left,
+                right,
+            } => self
+                .for_bound_type(left)
+                .or_else(|| self.for_bound_type(right)),
             _ => None,
         }
     }
@@ -15408,19 +15417,20 @@ impl TypeChecker {
                     },
                 );
             }
-            MatchPattern::ResultVariant { binding, .. } => {
-                if let Some(name) = binding {
-                    self.declare(
-                        name,
-                        Symbol {
-                            ty: resolved_ty.clone(),
-                            mutable: false,
-                            kind: SymbolKind::Variable,
-                            used: false,
-                            array_len: None,
-                        },
-                    );
-                }
+            MatchPattern::ResultVariant {
+                binding: Some(name),
+                ..
+            } => {
+                self.declare(
+                    name,
+                    Symbol {
+                        ty: resolved_ty.clone(),
+                        mutable: false,
+                        kind: SymbolKind::Variable,
+                        used: false,
+                        array_len: None,
+                    },
+                );
             }
             MatchPattern::Object(fields) => {
                 match &resolved_ty {
@@ -15525,41 +15535,39 @@ impl TypeChecker {
             MatchPattern::EnumVariant {
                 enum_name,
                 variant,
-                binding,
+                binding: Some(binding),
             } => {
-                if let Some(binding) = binding {
-                    let payload_ty = self
-                        .enums
-                        .get(enum_name)
-                        .and_then(|enum_info| {
-                            enum_info
-                                .members
-                                .iter()
-                                .position(|(name, _)| name == variant)
-                                .map(|index| match &enum_info.member_kinds[index] {
-                                    EnumPayload::Unit => ValueType::Known(Type::Void),
-                                    EnumPayload::Tuple(types) if types.len() == 1 => {
-                                        ValueType::Known(types[0].clone())
-                                    }
-                                    EnumPayload::Tuple(types) => {
-                                        ValueType::Known(Type::Tuple(types.clone()))
-                                    }
-                                    EnumPayload::Struct(fields) => ValueType::Object(
-                                        fields
-                                            .iter()
-                                            .map(|field| {
-                                                (
-                                                    field.name.clone(),
-                                                    ValueType::Known(field_value_type(field)),
-                                                )
-                                            })
-                                            .collect(),
-                                    ),
-                                })
-                        })
-                        .unwrap_or_else(|| resolved_ty.clone());
-                    self.declare_match_bindings(binding, &payload_ty, arm_index);
-                }
+                let payload_ty = self
+                    .enums
+                    .get(enum_name)
+                    .and_then(|enum_info| {
+                        enum_info
+                            .members
+                            .iter()
+                            .position(|(name, _)| name == variant)
+                            .map(|index| match &enum_info.member_kinds[index] {
+                                EnumPayload::Unit => ValueType::Known(Type::Void),
+                                EnumPayload::Tuple(types) if types.len() == 1 => {
+                                    ValueType::Known(types[0].clone())
+                                }
+                                EnumPayload::Tuple(types) => {
+                                    ValueType::Known(Type::Tuple(types.clone()))
+                                }
+                                EnumPayload::Struct(fields) => ValueType::Object(
+                                    fields
+                                        .iter()
+                                        .map(|field| {
+                                            (
+                                                field.name.clone(),
+                                                ValueType::Known(field_value_type(field)),
+                                            )
+                                        })
+                                        .collect(),
+                                ),
+                            })
+                    })
+                    .unwrap_or_else(|| resolved_ty.clone());
+                self.declare_match_bindings(binding, &payload_ty, arm_index);
             }
             MatchPattern::Tuple(elements) => {
                 // For tuple patterns inside enum variant payloads, the resolved_ty

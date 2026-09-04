@@ -268,10 +268,11 @@ fn boyer_moore(text: &[u8], pattern: &[u8]) -> Vec<usize> {
     matches
 }
 
-fn boyer_moore_info(
-    text: &[u8],
-    pattern: &[u8],
-) -> (Vec<usize>, usize, Vec<(usize, usize)>, Vec<usize>) {
+/// Where the pattern matched, how many byte comparisons it took, the alignment
+/// shifts the bad-character rule produced, and the last-occurrence table.
+type BoyerMooreInfo = (Vec<usize>, usize, Vec<(usize, usize)>, Vec<usize>);
+
+fn boyer_moore_info(text: &[u8], pattern: &[u8]) -> BoyerMooreInfo {
     let mut last = [usize::MAX; 256];
     for (index, &byte) in pattern.iter().enumerate() {
         last[byte as usize] = index;

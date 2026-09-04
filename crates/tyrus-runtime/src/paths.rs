@@ -856,6 +856,11 @@ fn spfa(
 
 /// Floyd-Warshall all-pairs shortest paths over a weight matrix where `None`
 /// marks an absent edge. Returns the same shape with the shortest distances.
+// Floyd-Warshall relaxes `dist[i][j]` against `dist[i][k] + dist[k][j]`, so the
+// three indices are the algorithm rather than a way of walking one collection:
+// each row is read and written through a different pair of them, which no
+// iterator over `dist` can express while the borrow checker holds.
+#[allow(clippy::needless_range_loop)]
 fn floyd_warshall(adj: &[Vec<Option<i32>>]) -> Vec<Vec<Option<i32>>> {
     let n = adj.len();
     let mut dist = adj.to_vec();
@@ -879,6 +884,8 @@ fn floyd_warshall(adj: &[Vec<Option<i32>>]) -> Vec<Vec<Option<i32>>> {
     dist
 }
 
+// Same shape as `floyd_warshall` above, and the same reason for the allow.
+#[allow(clippy::needless_range_loop)]
 fn floyd_warshall_info(adj: &[Vec<Option<i32>>]) -> (Vec<Vec<Option<i32>>>, usize, usize, bool) {
     let n = adj.len();
     let mut distances = adj.to_vec();
@@ -950,9 +957,11 @@ fn johnson(adj: &[Vec<(usize, i32)>]) -> Result<Vec<Vec<Option<i32>>>, NegativeC
     Ok(result)
 }
 
-fn johnson_info(
-    adj: &[Vec<(usize, i32)>],
-) -> Result<(Vec<Vec<Option<i32>>>, usize, usize, usize), NegativeCycle> {
+/// All-pairs distances, the reweighting passes, the edges relaxed, and the
+/// Dijkstra runs the second phase needed.
+type JohnsonInfo = (Vec<Vec<Option<i32>>>, usize, usize, usize);
+
+fn johnson_info(adj: &[Vec<(usize, i32)>]) -> Result<JohnsonInfo, NegativeCycle> {
     let n = adj.len();
     let mut edges = Vec::new();
     for (from, neighbors) in adj.iter().enumerate() {

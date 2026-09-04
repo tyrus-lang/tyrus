@@ -68,7 +68,6 @@ pub unsafe extern "C" fn tyrus_net_parse_ip_address(input: TyrusString) -> *mut 
     );
     let result = box_bytes(bytes);
     if result.is_null() {
-        let value = value;
         value.address.release();
         value.family.release();
     }

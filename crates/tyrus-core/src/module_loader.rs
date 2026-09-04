@@ -2008,6 +2008,9 @@ pub fn math_constant_value(name: &str) -> Option<f64> {
         // hands to every program should not depend on the host's rounding of an
         // intermediate. The digits are exact to well past what an `f64` keeps,
         // so the literal rounds to the nearest representable value once, here.
+        // The digits past what an `f64` keeps are deliberate — see the note
+        // above — so the literal, not the host, decides the rounding.
+        #[allow(clippy::excessive_precision)]
         "PHI" => Some(1.618_033_988_749_894_848_204_586_834_365_638_118),
         _ => None,
     }

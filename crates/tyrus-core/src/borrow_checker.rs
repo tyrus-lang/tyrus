@@ -257,11 +257,11 @@ impl BorrowChecker {
                     }
                 }
             }
-            MatchPattern::EnumVariant { binding, .. } => {
-                if let Some(binding) = binding {
-                    self.declare_match_bindings(binding);
-                }
-            }
+            MatchPattern::EnumVariant {
+                binding: Some(binding),
+                ..
+            } => self.declare_match_bindings(binding),
+            MatchPattern::EnumVariant { binding: None, .. } => {}
             MatchPattern::Tuple(elements) => {
                 for element in elements {
                     self.declare_match_bindings(element);

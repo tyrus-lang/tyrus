@@ -1063,37 +1063,6 @@ fn automatic_data_hover_at(
         format!("```tyrus\n{signature}\n```\n\nAutomatic data method. {description}"),
     ))
 }
-
-#[cfg(test)]
-mod automatic_data_hover_tests {
-    use super::automatic_data_hover_at;
-    use tyrus_core::analysis::analyze;
-
-    #[test]
-    fn exposes_concrete_data_method_signatures() {
-        let source = r#"
-            interface User { name: string; }
-            const user: User = { name: "Ada" };
-            user.toJson();
-        "#;
-        let offset = source.find("toJson").unwrap();
-        let (_, markdown) = automatic_data_hover_at(source, &analyze(source), offset).unwrap();
-        assert!(markdown.contains("User toJson(options?: { pretty: boolean }): string"));
-        assert!(!markdown.contains("Self"));
-    }
-
-    #[test]
-    fn exposes_static_json_decoding_signature() {
-        let source = r#"
-            interface User { name: string; }
-            User.fromJson("{\"name\":\"Ada\"}");
-        "#;
-        let offset = source.find("fromJson").unwrap();
-        let (_, markdown) = automatic_data_hover_at(source, &analyze(source), offset).unwrap();
-        assert!(markdown.contains("User.fromJson(text: string): Result<User, JsonError>"));
-    }
-}
-
 /// Shared quick fix dispatch behind `codeAction` and the Quick Fix code
 /// lenses, so both requests offer exactly the same actions with identical
 /// titles and edits regardless of which one asked first.
@@ -2863,4 +2832,34 @@ pub(crate) fn is_valid_inlay_argument_range(
             .get(argument.clone())
             .and_then(|text| text.trim_start().chars().next())
             .is_some_and(|ch| !matches!(ch, ')' | ']' | '}' | ',' | ';'))
+}
+
+#[cfg(test)]
+mod automatic_data_hover_tests {
+    use super::automatic_data_hover_at;
+    use tyrus_core::analysis::analyze;
+
+    #[test]
+    fn exposes_concrete_data_method_signatures() {
+        let source = r#"
+            interface User { name: string; }
+            const user: User = { name: "Ada" };
+            user.toJson();
+        "#;
+        let offset = source.find("toJson").unwrap();
+        let (_, markdown) = automatic_data_hover_at(source, &analyze(source), offset).unwrap();
+        assert!(markdown.contains("User toJson(options?: { pretty: boolean }): string"));
+        assert!(!markdown.contains("Self"));
+    }
+
+    #[test]
+    fn exposes_static_json_decoding_signature() {
+        let source = r#"
+            interface User { name: string; }
+            User.fromJson("{\"name\":\"Ada\"}");
+        "#;
+        let offset = source.find("fromJson").unwrap();
+        let (_, markdown) = automatic_data_hover_at(source, &analyze(source), offset).unwrap();
+        assert!(markdown.contains("User.fromJson(text: string): Result<User, JsonError>"));
+    }
 }

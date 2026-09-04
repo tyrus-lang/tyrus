@@ -1751,12 +1751,10 @@ impl<'ctx> Codegen<'ctx> {
                         .build_load(self.llvm_type(element), pointer, "array_random_value")
                         .map_err(|error| error.to_string())?;
                     if matches!(transparent_codegen_type(element), Type::Str) {
-                        Ok(self
-                            .emit_string_clone(
-                                value.into_struct_value(),
-                                "array_random_string_clone",
-                            )?
-                            .into())
+                        Ok(self.emit_string_clone(
+                            value.into_struct_value(),
+                            "array_random_string_clone",
+                        )?)
                     } else {
                         Ok(value)
                     }

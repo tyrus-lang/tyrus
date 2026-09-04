@@ -1283,8 +1283,6 @@ impl<'a> NodeSpanCollector<'a> {
                 name,
                 fields,
                 from_type_alias,
-                type_params: _,
-                extends: _,
                 ..
             } => {
                 if *from_type_alias {
@@ -1314,13 +1312,7 @@ impl<'a> NodeSpanCollector<'a> {
                     self.statement(statement);
                 }
             }
-            Item::TypeAlias {
-                name: _,
-                ty: _,
-                merged_fields: _,
-                type_params: _,
-                ..
-            } => {}
+            Item::TypeAlias { .. } => {}
             Item::EnumDecl { name, members, .. } => {
                 self.seek(|token| matches!(token, Token::Enum));
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
@@ -3928,8 +3920,6 @@ fn collect_type_declaration_symbols(
                 name,
                 fields,
                 from_type_alias,
-                type_params: _,
-                extends: _,
                 ..
             } => {
                 cursor = if *from_type_alias {

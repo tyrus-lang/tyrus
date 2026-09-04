@@ -120,6 +120,9 @@ fn tokenizes_full_numeric_type_set() {
 }
 
 #[test]
+// `3.14` here is the literal text the lexer is being asked to tokenize, paired
+// with the string it must keep. It is not an approximation of pi.
+#[allow(clippy::approx_constant)]
 fn tokenizes_typed_numeric_literals_as_single_tokens() {
     assert_eq!(
         crate::lexer::lex("42u8 1000i16 3.14f32 2.0f128").unwrap(),

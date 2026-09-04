@@ -455,7 +455,7 @@ fn collect_constant_in_expression(
 fn record_constant(index: &Expr, len: usize, checked: &mut CheckedIndexes) {
     let value = match index.kind() {
         ExprKind::IntLit(value) if *value >= 0 => *value as u128,
-        ExprKind::UIntLit(value) => *value as u128,
+        ExprKind::UIntLit(value) => *value,
         _ => return,
     };
     if value < len as u128 && !index.span.is_dummy() {

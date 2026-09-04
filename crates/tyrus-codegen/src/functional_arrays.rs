@@ -3248,7 +3248,7 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|e| e.to_string())?;
         let field_val = self
             .builder
-            .build_extract_value(elem.into_struct_value(), field_index as u32, "agg_field")
+            .build_extract_value(elem.into_struct_value(), field_index, "agg_field")
             .map_err(|e| e.to_string())?;
 
         let cur_acc = self

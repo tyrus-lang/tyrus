@@ -73,8 +73,10 @@ impl ImportMap {
             let destination = PathBuf::from(destination);
             map.aliases.push((key, destination));
         }
+        // Longest alias first, so a more specific prefix wins over one that
+        // merely starts the same way.
         map.aliases
-            .sort_by(|(left, _), (right, _)| right.len().cmp(&left.len()));
+            .sort_by_key(|(alias, _)| std::cmp::Reverse(alias.len()));
         Ok(map)
     }
 

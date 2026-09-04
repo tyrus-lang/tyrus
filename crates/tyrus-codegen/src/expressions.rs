@@ -3379,16 +3379,16 @@ impl<'ctx> Codegen<'ctx> {
                         // leaking once per channel; freeing it here, where its
                         // lifetime provably ends, needs none of the ownership
                         // machinery that gap is about.
-                        if args.first().is_some() {
+                        if !args.is_empty() {
                             let free = self.declare_libc_fn("free", &[pointer.into()], None);
                             self.builder
                                 .build_call(free, &[capacity.into()], "")
                                 .unwrap();
                         }
-                        return Ok(self
+                        return self
                             .builder
                             .build_load(pair_type, out, "channel.pair.value")
-                            .map_err(|error| error.to_string())?);
+                            .map_err(|error| error.to_string());
                     }
                     "__tyrus_task_mutex_new" => {
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -11209,6 +11209,15 @@ impl<'ctx> Codegen<'ctx> {
         let outer_string_array_ownership =
             std::mem::replace(&mut self.string_array_ownership, vec![HashMap::new()]);
         let outer_async_results = std::mem::take(&mut self.async_results);
+        // A closure is a function of its own, so its `defer` registrations
+        // belong to its own body and must not reach the enclosing one. Every
+        // other per-function stack above is swapped for exactly this reason;
+        // this one was missed, and the miss was invisible for as long as the
+        // finalizers of an implicit exit were never emitted at all — the
+        // registration landed in the caller's scope and then nobody ran it.
+        // With that exit fixed, the caller started running the closure's
+        // finalizers at the caller's own exit, which is how it surfaced.
+        let outer_deferred_scopes = std::mem::replace(&mut self.deferred_scopes, vec![Vec::new()]);
         self.return_types.push(ret_type.clone());
         self.builder.position_at_end(entry);
 
@@ -11385,6 +11394,9 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             if !self.current_block_terminated() {
+                // Falling off the end of a closure is a normal scope exit and
+                // runs its finalizers, the same as in a named function.
+                self.emit_deferred_finalizers_in_current_scope(ScopeExitReason::Normal)?;
                 self.emit_owned_closure_cleanups(None)?;
                 if matches!(ret_type, Type::Void) {
                     self.builder.build_return(None).unwrap();
@@ -11395,6 +11407,7 @@ impl<'ctx> Codegen<'ctx> {
             Ok(())
         })();
 
+        self.deferred_scopes = outer_deferred_scopes;
         self.vars = outer_vars;
         self.owned_closure_vars = outer_owned_closures;
         self.owned_closure_drop_fns = outer_owned_closure_drops;

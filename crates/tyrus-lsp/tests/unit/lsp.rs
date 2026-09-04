@@ -56,7 +56,7 @@ fn quick_fix_code_lenses_mirror_action_titles_and_diagnostic_ranges() {
             edit: Some(WorkspaceEdit::default()),
             ..CodeAction::default()
         }),
-        synthetic_quickfix_action("replace `let` with `const`", fixed_range.clone(), false),
+        synthetic_quickfix_action("replace `let` with `const`", fixed_range, false),
     ];
     let lenses = quick_fix_code_lenses(&actions);
     assert_eq!(lenses.len(), 1);
@@ -85,8 +85,8 @@ fn quick_fix_code_lenses_prefer_is_preferred_and_collapse_duplicate_titles() {
         },
     };
     let actions = vec![
-        synthetic_quickfix_action("second option", shared.clone(), false),
-        synthetic_quickfix_action("preferred fix", shared.clone(), true),
+        synthetic_quickfix_action("second option", shared, false),
+        synthetic_quickfix_action("preferred fix", shared, true),
     ];
     let lenses = quick_fix_code_lenses(&actions);
     assert_eq!(lenses.len(), 2);
@@ -101,7 +101,7 @@ fn quick_fix_code_lenses_prefer_is_preferred_and_collapse_duplicate_titles() {
 
     // Identical titles over the same diagnostic range collapse into one lens.
     let duplicated = vec![
-        synthetic_quickfix_action("same fix", shared.clone(), false),
+        synthetic_quickfix_action("same fix", shared, false),
         synthetic_quickfix_action("same fix", shared, false),
     ];
     assert_eq!(quick_fix_code_lenses(&duplicated).len(), 1);
@@ -125,7 +125,7 @@ fn quick_fix_code_lenses_serve_the_real_dispatch_with_multiple_fixes() {
         &current_path,
         &[],
         &lints,
-        &[lsp_diagnostic.clone()],
+        std::slice::from_ref(&lsp_diagnostic),
     );
     let lenses = quick_fix_code_lenses(&actions);
     assert_eq!(lenses.len(), 1);

@@ -93,9 +93,7 @@ pub unsafe extern "C" fn tyrus_bit_set_flip(bitset: *mut TyrusBitSet, index: usi
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_bit_set_clear(bitset: *mut TyrusBitSet) {
     let bitset = &mut *bitset;
-    for word in &mut bitset.words {
-        *word = 0;
-    }
+    bitset.words.fill(0);
 }
 
 #[no_mangle]

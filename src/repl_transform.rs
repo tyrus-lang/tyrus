@@ -261,15 +261,12 @@ fn source_annotation(statement: &[(Token, Range<usize>)], unit: &str) -> Option<
             Token::LBrace => brace += 1,
             Token::RBrace => brace -= 1,
             Token::Colon if paren == 0 && bracket == 0 && brace == 0 => {
-                let Some(assign) = statement
+                let assign = statement
                     .iter()
                     .enumerate()
                     .skip(index + 1)
                     .find(|(_, (token, _))| matches!(token, Token::Eq))
-                    .map(|(index, _)| index)
-                else {
-                    return None;
-                };
+                    .map(|(index, _)| index)?;
                 let text = unit[range.end..statement[assign].1.start].trim();
                 return if text.is_empty() {
                     None

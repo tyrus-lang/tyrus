@@ -5400,6 +5400,11 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_stmt(statement, function)?;
             }
             if !self.current_block_terminated() {
+                // Same reason as the non-generic body: the terminator built
+                // here is what makes the block terminated, so the `pop_scope`
+                // after this closure would skip the finalizers. A specialized
+                // generic is still a function whose `defer` has to run.
+                self.emit_deferred_finalizers_in_current_scope(ScopeExitReason::Normal)?;
                 if matches!(ret_type, Type::Void) {
                     self.builder.build_return(None).unwrap();
                 } else {
@@ -5667,6 +5672,16 @@ impl<'ctx> Codegen<'ctx> {
                 }
 
                 if !self.current_block_terminated() {
+                    // Falling off the end of a function is a normal scope exit
+                    // and has to run the finalizers, exactly like a `return`
+                    // does. It cannot be left to `pop_scope` below, because the
+                    // terminator built here is what makes the block terminated,
+                    // and `pop_scope` skips a terminated block — so a `defer`
+                    // in a `void` function without an explicit `return;` used
+                    // to be dropped silently. Before the cleanups for the same
+                    // reason `pop_scope` orders them that way: the finalizer is
+                    // user code and may still read what they release.
+                    self.emit_deferred_finalizers_in_current_scope(ScopeExitReason::Normal)?;
                     self.emit_owned_closure_cleanups(None)?;
                     if name == "main" && matches!(ret_type, Type::Void) {
                         self.builder
@@ -10406,6 +10421,11 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
+    // Thirteen parameters because an async switch context is thirteen distinct
+    // pieces of lowering state, each read by a different part of the emitter.
+    // A struct would give the same set one name without shortening the list
+    // anywhere it is actually used.
+    #[allow(clippy::too_many_arguments)]
     fn begin_async_switch_context(
         &mut self,
         outer_index: usize,
@@ -10762,6 +10782,11 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    // Thirteen parameters because an async switch context is thirteen distinct
+    // pieces of lowering state, each read by a different part of the emitter.
+    // A struct would give the same set one name without shortening the list
+    // anywhere it is actually used.
+    #[allow(clippy::too_many_arguments)]
     fn finish_async_switch_context(
         &mut self,
         outer_index: usize,
@@ -13482,7 +13507,6 @@ impl<'ctx> Codegen<'ctx> {
             subject_type,
             subject_storage,
             first_in_switch,
-            context: _,
             ..
         } = &await_site.kind
         {
@@ -16616,12 +16640,13 @@ impl<'ctx> Codegen<'ctx> {
             };
             self.emit_abort_if_negative(status, "async parameter", "async.param.array")?;
             return Ok(());
-        } else if is_capture && async_ref_counted_native_handle(&parameter.ty) {
-            self.emit_async_clone_value_into(slot, value, &parameter.ty)?;
-            return Ok(());
-        } else if matches!(transparent_codegen_type(&parameter.ty), Type::Optional(_))
+        } else if is_capture && async_ref_counted_native_handle(&parameter.ty)
+            || matches!(transparent_codegen_type(&parameter.ty), Type::Optional(_))
             || self.async_object_fields(&parameter.ty).is_some()
         {
+            // A reference-counted native handle captured by the frame, an
+            // optional, and an object all take the same deep clone into the
+            // slot; they are listed apart only because the questions differ.
             self.emit_async_clone_value_into(slot, value, &parameter.ty)?;
             return Ok(());
         }
@@ -21894,6 +21919,24 @@ static STDOUT_CAPTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// that reaches: everything that prints through Rust's `io::stdout()` blocks
 /// until the capture ends. A thread writing to the descriptor directly, past
 /// Rust's handle, still cannot be defended against.
+///
+/// # What this cannot do
+///
+/// File descriptor 1 belongs to the process, so while a capture is in flight
+/// *every* thread's stdout goes into the pipe, not only the caller's. Two
+/// defences stand in front of that, and neither is complete on its own.
+///
+/// The lock above serializes captures against each other. The `io::stdout()`
+/// handle held inside serializes them against anything that *prints* through
+/// Rust — which covers the offender that actually showed up, the test harness
+/// writing `test <name> ... ok` from its own thread as each test finishes.
+///
+/// What is left is a writer that reaches the descriptor without going through
+/// Rust's handle: another library's `printf`, or a `write(1, ...)` of its own.
+/// Nothing here can serialize against that, so a caller that needs its own
+/// output exactly still filters what it did not print — see `program_output`
+/// in the JIT tests, which drops the harness's progress lines and keeps the
+/// comparison exact afterwards.
 pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
     // A panic inside `run` leaves the descriptor restored by the guard below,
     // so a poisoned lock says nothing useful about this capture's own state —
@@ -21986,24 +22029,6 @@ pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
 
     Ok(String::from_utf8_lossy(&output).into_owned())
 }
-
-/// # What this cannot do
-///
-/// File descriptor 1 belongs to the process, so while a capture is in flight
-/// *every* thread's stdout goes into the pipe, not only the caller's. Two
-/// defences stand in front of that, and neither is complete on its own.
-///
-/// The lock above serializes captures against each other. The `io::stdout()`
-/// handle held inside serializes them against anything that *prints* through
-/// Rust — which covers the offender that actually showed up, the test harness
-/// writing `test <name> ... ok` from its own thread as each test finishes.
-///
-/// What is left is a writer that reaches the descriptor without going through
-/// Rust's handle: another library's `printf`, or a `write(1, ...)` of its own.
-/// Nothing here can serialize against that, so a caller that needs its own
-/// output exactly still filters what it did not print — see `program_output`
-/// in the JIT tests, which drops the harness's progress lines and keeps the
-/// comparison exact afterwards.
 
 /// The runtime helpers that compute a value from their scalar arguments and do
 /// nothing else: no memory touched, no unwinding, and a return on every input.

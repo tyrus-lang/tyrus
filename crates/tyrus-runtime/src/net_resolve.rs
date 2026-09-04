@@ -136,7 +136,6 @@ unsafe fn fulfill_string_array(promise: *mut TyrusPromise, values: Vec<String>) 
         let string = alloc_string(&value);
         if string.is_null() {
             for previous in strings {
-                let previous = previous;
                 previous.release();
             }
             promise_rejection(promise, "ERR_NET_ALLOCATION_FAILED");

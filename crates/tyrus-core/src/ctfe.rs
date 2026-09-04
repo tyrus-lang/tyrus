@@ -509,7 +509,7 @@ impl<'a> Evaluator<'a> {
                 self.eval_chained_comparison(terms, ops, expr.span)?
             }
             ExprKind::Not(inner) => {
-                ConstValue::Bool(!self.eval_expr(inner)?.as_bool(self, inner.span)?)
+                ConstValue::Bool(!self.eval_expr(inner)?.into_bool(self, inner.span)?)
             }
             ExprKind::Neg(inner) => self.eval_neg(inner, expr.span)?,
             ExprKind::BitNot(inner) => self.eval_bit_not(inner, expr.span)?,
@@ -522,7 +522,7 @@ impl<'a> Evaluator<'a> {
                 then_expr,
                 else_expr,
             } => {
-                if self.eval_expr(cond)?.as_bool(self, cond.span)? {
+                if self.eval_expr(cond)?.into_bool(self, cond.span)? {
                     self.eval_expr(then_expr)?
                 } else {
                     self.eval_expr(else_expr)?
@@ -918,22 +918,24 @@ impl<'a> Evaluator<'a> {
         span: Span,
     ) -> Result<ConstValue, EvalError> {
         if matches!(op, BinOp::And) {
-            let left = self.eval_expr(left_expr)?.as_bool(self, left_expr.span)?;
+            let left = self.eval_expr(left_expr)?.into_bool(self, left_expr.span)?;
             return if left {
                 Ok(ConstValue::Bool(
-                    self.eval_expr(right_expr)?.as_bool(self, right_expr.span)?,
+                    self.eval_expr(right_expr)?
+                        .into_bool(self, right_expr.span)?,
                 ))
             } else {
                 Ok(ConstValue::Bool(false))
             };
         }
         if matches!(op, BinOp::Or) {
-            let left = self.eval_expr(left_expr)?.as_bool(self, left_expr.span)?;
+            let left = self.eval_expr(left_expr)?.into_bool(self, left_expr.span)?;
             return if left {
                 Ok(ConstValue::Bool(true))
             } else {
                 Ok(ConstValue::Bool(
-                    self.eval_expr(right_expr)?.as_bool(self, right_expr.span)?,
+                    self.eval_expr(right_expr)?
+                        .into_bool(self, right_expr.span)?,
                 ))
             };
         }
@@ -1520,7 +1522,7 @@ impl<'a> Evaluator<'a> {
         then_block: &[Stmt],
         else_block: Option<&[Stmt]>,
     ) -> Result<Flow, EvalError> {
-        if self.eval_expr(cond)?.as_bool(self, cond.span)? {
+        if self.eval_expr(cond)?.into_bool(self, cond.span)? {
             self.eval_block(then_block, true)
         } else if let Some(else_block) = else_block {
             self.eval_block(else_block, true)
@@ -1530,7 +1532,7 @@ impl<'a> Evaluator<'a> {
     }
 
     fn eval_while(&mut self, cond: &Expr, body: &[Stmt]) -> Result<Flow, EvalError> {
-        while self.eval_expr(cond)?.as_bool(self, cond.span)? {
+        while self.eval_expr(cond)?.into_bool(self, cond.span)? {
             match self.eval_block(body, true)? {
                 Flow::Next | Flow::Continue => {}
                 Flow::Break(_) => return Ok(Flow::Next),
@@ -1547,7 +1549,7 @@ impl<'a> Evaluator<'a> {
                 Flow::Break(_) => return Ok(Flow::Next),
                 returned @ Flow::Return(_) => return Ok(returned),
             }
-            if !self.eval_expr(cond)?.as_bool(self, cond.span)? {
+            if !self.eval_expr(cond)?.into_bool(self, cond.span)? {
                 return Ok(Flow::Next);
             }
         }
@@ -1580,7 +1582,7 @@ impl<'a> Evaluator<'a> {
                     "use a variable declaration or assignment as the initializer",
                 ));
             }
-            while self.eval_expr(cond)?.as_bool(self, cond.span)? {
+            while self.eval_expr(cond)?.into_bool(self, cond.span)? {
                 match self.eval_block(body, true)? {
                     Flow::Next | Flow::Continue => {}
                     Flow::Break(_) => return Ok(Flow::Next),
@@ -2169,7 +2171,7 @@ impl<'a> Evaluator<'a> {
                     i128::try_from(value).map_err(|_| self.integer_error(&BinOp::Add, span))?;
                 self.checked_int(value, ty.clone(), span)
             }
-            (ConstValue::Float { value, text: _, .. }, Type::F32) => {
+            (ConstValue::Float { value, .. }, Type::F32) => {
                 let value = (value as f32) as f64;
                 Ok(ConstValue::Float {
                     value,
@@ -2439,12 +2441,12 @@ impl<'a> Evaluator<'a> {
 }
 
 trait ConstValueExt {
-    fn as_bool(self, evaluator: &Evaluator<'_>, span: Span) -> Result<bool, EvalError>;
+    fn into_bool(self, evaluator: &Evaluator<'_>, span: Span) -> Result<bool, EvalError>;
     fn plain_text(self, evaluator: &Evaluator<'_>, span: Span) -> Result<String, EvalError>;
 }
 
 impl ConstValueExt for ConstValue {
-    fn as_bool(self, evaluator: &Evaluator<'_>, span: Span) -> Result<bool, EvalError> {
+    fn into_bool(self, evaluator: &Evaluator<'_>, span: Span) -> Result<bool, EvalError> {
         match self {
             ConstValue::Bool(value) => Ok(value),
             _ => Err(evaluator.error(

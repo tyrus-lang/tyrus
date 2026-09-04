@@ -2949,15 +2949,13 @@ impl<'ctx> Codegen<'ctx> {
                 matches!(object_ty, Type::Array(_) | Type::Tuple(_) | Type::Str)
                     .then_some(Type::Usize)
             }
-            ExprKind::BinOp { op, left, right }
-                if matches!(
-                    op,
-                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod
-                ) =>
-            {
-                self.for_bound_type(left)
-                    .or_else(|| self.for_bound_type(right))
-            }
+            ExprKind::BinOp {
+                op: BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod,
+                left,
+                right,
+            } => self
+                .for_bound_type(left)
+                .or_else(|| self.for_bound_type(right)),
             _ => None,
         }
     }

@@ -421,14 +421,13 @@ pub fn char_count(value: &str) -> usize {
 /// Ill-formed input yields some number rather than an error; it is never
 /// unsound, since nothing here interprets a byte as anything but a byte.
 pub fn char_count_bytes(bytes: &[u8]) -> usize {
-    let mut chunks = bytes.chunks_exact(8);
+    // `as_chunks` rather than `chunks_exact` because the chunk arrives as
+    // `[u8; 8]` already, which is what `from_ne_bytes` wants: the length is in
+    // the type, so there is no fallible conversion to justify at run time.
+    let (chunks, remainder) = bytes.as_chunks::<8>();
     let mut total = 0usize;
-    for chunk in &mut chunks {
-        let word = u64::from_ne_bytes(
-            chunk
-                .try_into()
-                .expect("chunks_exact(8) yields exactly eight bytes"),
-        );
+    for chunk in chunks {
+        let word = u64::from_ne_bytes(*chunk);
         // A continuation byte is the one shape whose top bit is set and whose
         // next bit is clear. Mark those, count the marks, and every other byte
         // in the word starts a character.
@@ -437,8 +436,7 @@ pub fn char_count_bytes(bytes: &[u8]) -> usize {
         total += 8 - (high & !(next << 1)).count_ones() as usize;
     }
     total
-        + chunks
-            .remainder()
+        + remainder
             .iter()
             .filter(|&&byte| (byte as i8) >= -0x40)
             .count()

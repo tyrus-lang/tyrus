@@ -351,6 +351,9 @@ impl<'a> Analyzer<'a> {
                 component_eligible[components[index]] = false;
             }
         }
+        // `component` is a component id shared by `component_eligible` and the
+        // `components` map below, not a position in one collection.
+        #[allow(clippy::needless_range_loop)]
         for component in 0..component_count {
             let members = components
                 .iter()
@@ -2008,11 +2011,10 @@ fn collect_pattern_names(pattern: &MatchPattern, names: &mut BTreeSet<String>) {
                 collect_pattern_names(pattern, names);
             }
         }
-        MatchPattern::EnumVariant { binding, .. } => {
-            if let Some(binding) = binding {
-                collect_pattern_names(binding, names);
-            }
-        }
+        MatchPattern::EnumVariant {
+            binding: Some(binding),
+            ..
+        } => collect_pattern_names(binding, names),
         _ => {}
     }
 }

@@ -46,7 +46,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.guard_encoding_runtime_error()?;
                 let result = self.load_encoding_array_output(&output_ty, output);
                 self.record_owned_native_result(result, output_ty);
-                return Ok(result);
+                Ok(result)
             }
             _ => {
                 if args.len() != 1 {
@@ -95,7 +95,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.guard_encoding_runtime_error()?;
                 self.record_owned_native_result(result, Type::Str);
                 let _ = element_ty;
-                return Ok(result);
+                Ok(result)
             }
         }
     }

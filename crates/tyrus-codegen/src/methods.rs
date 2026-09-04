@@ -2043,7 +2043,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         let add = self.declare_libc_fn(
             runtime,
-            &[pointer.into(), value_type.into()],
+            &[pointer.into(), value_type],
             Some(self.context.i32_type().into()),
         );
         self.builder
@@ -4152,13 +4152,11 @@ impl<'ctx> Codegen<'ctx> {
         // string carries its lengths in the value itself, so it prints
         // correctly even where the static hint is absent or too general to
         // name it.
-        if val.is_struct_value() && val.into_struct_value().get_type() == self.string_type() {
-            if quote_strings {
-                self.emit_print_string_quoted_to(val.into_struct_value(), output);
-            } else {
-                self.emit_print_string_to(val.into_struct_value(), output);
-            }
-        } else if matches!(hint, Type::Regex) {
+        // A regex prints as the string it carries, so it takes the same path as
+        // a value that is already a string.
+        if val.is_struct_value() && val.into_struct_value().get_type() == self.string_type()
+            || matches!(hint, Type::Regex)
+        {
             if quote_strings {
                 self.emit_print_string_quoted_to(val.into_struct_value(), output);
             } else {
@@ -5085,7 +5083,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_int_compare(
                 IntPredicate::SLT,
-                value.into(),
+                value,
                 i128_type.const_zero(),
                 "is_negative",
             )

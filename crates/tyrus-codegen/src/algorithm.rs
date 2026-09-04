@@ -1577,22 +1577,22 @@ impl<'ctx> Codegen<'ctx> {
                 .build_store(previous, self.llvm_type(&previous_ty).const_zero())
                 .map_err(|e| e.to_string())?;
             let mut call_args = Vec::new();
-            let params;
-            let fn_name;
-            if graph_input {
+            let (params, fn_name) = if graph_input {
                 call_args.extend([
                     self.emit_expr(&args[0])?,
                     start.ok_or("error: missing graph source vertex")?,
                     distances.into(),
                     previous.into(),
                 ]);
-                params = vec![
-                    pointer.into(),
-                    self.usize_type().into(),
-                    pointer.into(),
-                    pointer.into(),
-                ];
-                fn_name = format!("{runtime_name}_graph");
+                (
+                    vec![
+                        pointer.into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                        pointer.into(),
+                    ],
+                    format!("{runtime_name}_graph"),
+                )
             } else {
                 let (data, length) =
                     self.emit_path_array_argument(&args[0], &input_ty, "path.adj")?;
@@ -1605,16 +1605,18 @@ impl<'ctx> Codegen<'ctx> {
                     distances.into(),
                     previous.into(),
                 ]);
-                params = vec![
-                    pointer.into(),
-                    self.usize_type().into(),
-                    self.usize_type().into(),
-                    self.usize_type().into(),
-                    pointer.into(),
-                    pointer.into(),
-                ];
-                fn_name = runtime_name.to_string();
-            }
+                (
+                    vec![
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                        pointer.into(),
+                    ],
+                    runtime_name.to_string(),
+                )
+            };
             let metadata_args: Vec<BasicMetadataValueEnum<'ctx>> =
                 call_args.into_iter().map(Into::into).collect();
             let fn_val = self.declare_libc_fn(&fn_name, &params, None);
@@ -1671,12 +1673,12 @@ impl<'ctx> Codegen<'ctx> {
             None
         };
         let mut call_args = Vec::new();
-        let params;
-        let fn_name;
-        if graph_input {
+        let (params, fn_name) = if graph_input {
             call_args.push(graph.unwrap());
-            params = vec![pointer.into(), pointer.into()];
-            fn_name = format!("{runtime_name}_graph");
+            (
+                vec![pointer.into(), pointer.into()],
+                format!("{runtime_name}_graph"),
+            )
         } else if is_matrix {
             let matrix_ty = Type::Array(Box::new(Type::Array(Box::new(Type::Optional(Box::new(
                 Type::I32,
@@ -1684,8 +1686,10 @@ impl<'ctx> Codegen<'ctx> {
             let (data, length) =
                 self.emit_path_array_argument(&args[0], &matrix_ty, "path.matrix")?;
             call_args.extend([data, length, output.into()]);
-            params = vec![pointer.into(), self.usize_type().into(), pointer.into()];
-            fn_name = runtime_name.to_string();
+            (
+                vec![pointer.into(), self.usize_type().into(), pointer.into()],
+                runtime_name.to_string(),
+            )
         } else {
             let (data, length) = self.emit_path_array_argument(&args[0], &input_ty, "path.adj")?;
             call_args.extend([
@@ -1695,14 +1699,16 @@ impl<'ctx> Codegen<'ctx> {
                     .into(),
                 output.into(),
             ]);
-            params = vec![
-                pointer.into(),
-                self.usize_type().into(),
-                self.usize_type().into(),
-                pointer.into(),
-            ];
-            fn_name = runtime_name.to_string();
-        }
+            (
+                vec![
+                    pointer.into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    pointer.into(),
+                ],
+                runtime_name.to_string(),
+            )
+        };
         if graph_input && is_matrix {
             call_args.push(output.into());
         }
@@ -7256,7 +7262,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_pointer_value();
         let (closure, closure_params) =
-            self.emit_callback(callback, &[weight_ty.clone()], new_weight_ty)?;
+            self.emit_callback(callback, std::slice::from_ref(weight_ty), new_weight_ty)?;
         self.emit_forward_loop(edge_count, "graph.map_edges", |this, index| {
             let source = this.emit_graph_array_element(
                 source_data,
@@ -7347,7 +7353,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_pointer_value();
         let (closure, closure_params) =
-            self.emit_callback(callback, &[node_ty.clone()], new_node_ty)?;
+            self.emit_callback(callback, std::slice::from_ref(node_ty), new_node_ty)?;
         self.emit_forward_loop(node_count, "graph.map_nodes.add", |this, index| {
             let node =
                 this.emit_graph_array_element(node_data, node_ty, index, "graph.map_nodes.node");

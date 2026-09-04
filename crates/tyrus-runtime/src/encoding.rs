@@ -31,6 +31,13 @@ macro_rules! encoding_error {
         set_encoding_error($code, $message);
         return $fallback;
     }};
+    // The same, for a function that returns nothing. A separate arm rather than
+    // passing `()` as the fallback, because `return ()` is a unit expression
+    // clippy rejects and the bare `return` says the same thing.
+    ($code:expr, $message:expr) => {{
+        set_encoding_error($code, $message);
+        return;
+    }};
 }
 
 #[no_mangle]
@@ -102,16 +109,21 @@ unsafe fn input_string(value: &TyrusString) -> Result<&str, ()> {
 }
 
 fn utf16_from_bytes(bytes: &[u8], little_endian: bool) -> Result<Vec<u16>, ()> {
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return Err(());
     }
+    // `as_chunks` gives `[u8; 2]` directly, which is what `from_le_bytes` and
+    // `from_be_bytes` take: the pair's length is in the type, so there is no
+    // indexing left to bounds-check. The remainder is empty by the guard above.
     Ok(bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             if little_endian {
-                u16::from_le_bytes([pair[0], pair[1]])
+                u16::from_le_bytes(*pair)
             } else {
-                u16::from_be_bytes([pair[0], pair[1]])
+                u16::from_be_bytes(*pair)
             }
         })
         .collect())
@@ -141,17 +153,12 @@ fn encoding_string(value: Result<String, ()>) -> TyrusString {
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_encoding_utf8_encode(value: TyrusString, out: *mut TyrusArray) {
     let Ok(value) = (unsafe { input_string(&value) }) else {
-        encoding_error!(
-            c"ERR_ENCODING_INVALID_INPUT",
-            c"input string is invalid",
-            ()
-        );
+        encoding_error!(c"ERR_ENCODING_INVALID_INPUT", c"input string is invalid");
     };
     if unsafe { write_array(out, value.as_bytes()) }.is_err() {
         encoding_error!(
             c"ERR_ENCODING_ALLOCATION_FAILED",
-            c"could not allocate encoded bytes",
-            ()
+            c"could not allocate encoded bytes"
         );
     }
 }
@@ -193,29 +200,20 @@ pub unsafe extern "C" fn tyrus_encoding_utf8_decode_lossy(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_encoding_utf16_encode(value: TyrusString, out: *mut TyrusArray) {
     let Ok(value) = (unsafe { input_string(&value) }) else {
-        encoding_error!(
-            c"ERR_ENCODING_INVALID_INPUT",
-            c"input string is invalid",
-            ()
-        );
+        encoding_error!(c"ERR_ENCODING_INVALID_INPUT", c"input string is invalid");
     };
     let units: Vec<u16> = value.encode_utf16().collect();
     if unsafe { write_array(out, &units) }.is_err() {
         encoding_error!(
             c"ERR_ENCODING_ALLOCATION_FAILED",
-            c"could not allocate UTF-16 units",
-            ()
+            c"could not allocate UTF-16 units"
         );
     }
 }
 
 unsafe fn encode_utf16_bytes(value: TyrusString, out: *mut TyrusArray, little_endian: bool) {
     let Ok(value) = (unsafe { input_string(&value) }) else {
-        encoding_error!(
-            c"ERR_ENCODING_INVALID_INPUT",
-            c"input string is invalid",
-            ()
-        );
+        encoding_error!(c"ERR_ENCODING_INVALID_INPUT", c"input string is invalid");
     };
     let bytes: Vec<u8> = value
         .encode_utf16()
@@ -230,8 +228,7 @@ unsafe fn encode_utf16_bytes(value: TyrusString, out: *mut TyrusArray, little_en
     if unsafe { write_array(out, &bytes) }.is_err() {
         encoding_error!(
             c"ERR_ENCODING_ALLOCATION_FAILED",
-            c"could not allocate UTF-16 bytes",
-            ()
+            c"could not allocate UTF-16 bytes"
         );
     }
 }

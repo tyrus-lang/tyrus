@@ -3589,12 +3589,11 @@ pub fn run() {
                 Ok(Signal::Success(line)) => {
                     let trimmed = line.trim();
 
-                    if trimmed.starts_with(':') {
+                    if let Some(command) = trimmed.strip_prefix(':') {
                         if !multi.is_empty() {
                             multi.clear();
                         }
-                        let parts: Vec<&str> =
-                            trimmed[1..].splitn(2, char::is_whitespace).collect();
+                        let parts: Vec<&str> = command.splitn(2, char::is_whitespace).collect();
                         match parts[0] {
                             "help" => cmd_help(),
                             "clear" => {

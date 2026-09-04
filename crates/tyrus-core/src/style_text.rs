@@ -212,10 +212,9 @@ fn apply(style: Style, name: &str) -> Option<Style> {
         _ => {
             if let Some(color) = foreground(name) {
                 style.fg_color(Some(color.into()))
-            } else if let Some(color) = name.strip_prefix("bg").and_then(background) {
-                style.bg_color(Some(color.into()))
             } else {
-                return None;
+                let color = name.strip_prefix("bg").and_then(background)?;
+                style.bg_color(Some(color.into()))
             }
         }
     })

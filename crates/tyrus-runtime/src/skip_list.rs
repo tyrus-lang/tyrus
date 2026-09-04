@@ -42,7 +42,10 @@ struct SkipNode {
 /// are recycled through `free`, so memory stays bounded by the peak size even
 /// under repeated insert/remove cycles.
 pub struct TyrusSkipList {
-    nodes: Vec<Box<SkipNode>>,
+    // Not `Vec<Box<SkipNode>>`: every reference to a node goes through its
+    // index into this arena, and no address is held across a push, so the
+    // indirection bought nothing but an allocation per node.
+    nodes: Vec<SkipNode>,
     free: Vec<usize>,
     head: usize,
     level: usize,
@@ -81,17 +84,17 @@ impl TyrusSkipList {
     fn allocate_node(&mut self, key: &[u8], new_level: usize) -> usize {
         match self.free.pop() {
             Some(recycled) => {
-                *self.nodes[recycled] = SkipNode {
+                self.nodes[recycled] = SkipNode {
                     key: key.to_vec(),
                     next: vec![NONE; new_level + 1],
                 };
                 recycled
             }
             None => {
-                self.nodes.push(Box::new(SkipNode {
+                self.nodes.push(SkipNode {
                     key: key.to_vec(),
                     next: vec![NONE; new_level + 1],
-                }));
+                });
                 self.nodes.len() - 1
             }
         }
@@ -107,10 +110,10 @@ pub unsafe extern "C" fn tyrus_skip_list_new(
     element_size: usize,
     compare: Option<unsafe extern "C" fn(*const u8, *const u8) -> i32>,
 ) -> *mut TyrusSkipList {
-    let sentinel = Box::new(SkipNode {
+    let sentinel = SkipNode {
         key: Vec::new(),
         next: vec![NONE; MAX_LEVEL + 1],
-    });
+    };
     let seed = SEED.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed);
     let list = Box::new(TyrusSkipList {
         nodes: vec![sentinel],
@@ -132,6 +135,11 @@ pub unsafe extern "C" fn tyrus_skip_list_new(
 /// Inserts a copy of the element, returning true when it was newly added and
 /// false when the list already contained an equal element.
 #[no_mangle]
+// `i` is a skip-list level, not a position in one collection: the same index
+// selects a slot in `update`, a link in `nodes[..].next`, and the level being
+// rewritten. Iterating `update` would hand out one of the three and hide the
+// other two.
+#[allow(clippy::needless_range_loop)]
 pub unsafe extern "C" fn tyrus_skip_list_insert(
     list: *mut TyrusSkipList,
     element: *const u8,
@@ -174,6 +182,11 @@ pub unsafe extern "C" fn tyrus_skip_list_insert(
 
 /// Removes the given element, returning true when it was present.
 #[no_mangle]
+// `i` is a skip-list level, not a position in one collection: the same index
+// selects a slot in `update`, a link in `nodes[..].next`, and the level being
+// rewritten. Iterating `update` would hand out one of the three and hide the
+// other two.
+#[allow(clippy::needless_range_loop)]
 pub unsafe extern "C" fn tyrus_skip_list_remove(
     list: *mut TyrusSkipList,
     element: *const u8,
@@ -288,10 +301,10 @@ pub unsafe extern "C" fn tyrus_skip_list_clear(list: *mut TyrusSkipList) {
     let list = &mut *list;
     list.nodes.clear();
     list.free.clear();
-    list.nodes.push(Box::new(SkipNode {
+    list.nodes.push(SkipNode {
         key: Vec::new(),
         next: vec![NONE; MAX_LEVEL + 1],
-    }));
+    });
     list.level = 0;
     list.len = 0;
 }
