@@ -121,6 +121,21 @@ source.tyr
 clang ──────────────────── native binary (./target/<name>)
 ```
 
+### Array push fusion
+
+A local array grown by a straight run of `push` is compiled as the array literal it is equivalent to, which lets the escape analysis keep it on the stack instead of the heap:
+
+```typescript
+let values: i32[] = [];      // compiled as
+values.push(seed);           // let values: i32[] = [seed, seed + 1, seed + 2];
+values.push(seed + 1);
+values.push(seed + 2);
+```
+
+This matters because growing an array goes through a runtime call the optimizer cannot see through, so the allocation survives `--release` on its own. On a loop of 2 million iterations building a four-element array, the two forms measured **53.5 ms against 3.3 ms**.
+
+The rewrite is exact — same elements, same order, same length, and the array still grows afterwards. The run stops at the first statement that is not a `push` onto that array, and an element that reads the array being built is never moved ahead of it. Element types are limited to `Copy`.
+
 ### Release link-time optimization
 
 `tyrus build --release` optimizes across the boundary between your program and the runtime: the runtime staticlib carries bitcode, so the linker inlines runtime calls into the generated code and drops what is left unreachable. Development builds are untouched, the whole-program optimization takes the link from a fifth of a second to about eight, which does not belong in an edit-run loop.
@@ -242,6 +257,7 @@ Walks the AST and enforces Rust-style ownership and borrowing rules at compile t
 
 - Each value has exactly **one owner** at any point in the program
 - **Moved values** cannot be used again (the compiler tracks liveness)
+- Borrows are **non-lexical**: a stored borrow ends at its binding's last mention, not at the end of the block
 - `const` variables cannot be reassigned or mutably borrowed
 - You may have **N immutable borrows** (`&T`) **OR** **one mutable borrow** (`&mut T`), never both simultaneously
 - Variables of type `T?` must be handled before use with `??`, optional chaining, or an explicit unwrap
@@ -1156,19 +1172,30 @@ const m: &mut i32 = &mut counter;
 // console.log(counter); // ERROR: cannot use while mutably borrowed
 ```
 
-Temporary borrows end at the end of the statement, while borrows stored in a binding remain active until that binding leaves scope:
+Temporary borrows end at the end of the statement. A borrow stored in a binding ends at the last point that binding is mentioned — not at the closing brace — so the borrowed value becomes assignable again as soon as nothing can read the reference:
 
 ```typescript
 let name: string = "Ada";
 console.log(&name); // temporary borrow ends here
 name = "Grace"; // OK
 
-if (true) {
-    const borrowed: &string = &name;
-    console.log(borrowed);
-}
-// stored borrow ends here
-name = "Linus"; // OK
+const borrowed: &string = &name;
+console.log(borrowed); // last mention of `borrowed`, so its borrow ends here
+name = "Linus"; // OK — the binding is still in scope, but nothing reads it again
+```
+
+A mention inside a loop body or captured by a closure keeps the borrow alive for as long as that construct can run, because the reference can still be read there:
+
+```typescript
+let title: string = "Ada";
+const held: &string = &title;
+
+const show = (): void => {
+    console.log(held); // still reads through the borrow
+};
+
+// title = "Grace"; // ERROR: cannot assign to `title` while it is borrowed
+show();
 ```
 
 Reference lifetimes are inferred. A reference cannot outlive the value it points to, and the compiler rejects references that escape a local scope:

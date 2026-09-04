@@ -376,6 +376,182 @@ fn keeps_stored_borrows_until_binding_leaves_scope() {
 }
 
 #[test]
+fn releases_stored_borrows_after_their_last_use() {
+    // Non-lexical lifetimes: the borrow ends where `borrowed` stops being
+    // mentioned, not at the closing brace. Nothing reads the reference after
+    // the assignment, so nothing can observe a stale one.
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                let name: string = "Ada";
+                const borrowed: &string = &name;
+                console.log(borrowed);
+                name = "Grace";
+            };
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn keeps_a_borrow_alive_through_a_later_loop() {
+    // The last mention is inside the loop body, and the body runs again after
+    // the assignment. Shortening the borrow to "the assignment comes after the
+    // declaration textually" would accept this; liveness must see the whole
+    // loop as one statement of the enclosing block, which keeps the borrow live
+    // across it.
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                let name: string = "Ada";
+                const borrowed: &string = &name;
+                let index: i32 = 0;
+                while (index < 2) {
+                    name = "Grace";
+                    console.log(borrowed);
+                    index = index + 1;
+                }
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("while it is borrowed")),
+        "expected the borrow to outlive the loop, got {errors:?}"
+    );
+}
+
+#[test]
+fn keeps_a_borrow_alive_while_a_closure_still_captures_it() {
+    // The only mention after the assignment is inside a closure body. A walker
+    // that stopped at the closure boundary would end the borrow too early and
+    // accept this.
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                let name: string = "Ada";
+                const borrowed: &string = &name;
+                name = "Grace";
+                const show: () => void = (): void => {
+                    console.log(borrowed);
+                };
+                show();
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("while it is borrowed")),
+        "expected the capture to keep the borrow alive, got {errors:?}"
+    );
+}
+
+#[test]
+fn keeps_a_borrow_alive_while_a_closure_declared_earlier_still_holds_it() {
+    // The mirror of the test above, and the one that catches the harder bug:
+    // here the closure is created *before* the assignment, so the last textual
+    // mention of `borrowed` comes first and a purely textual liveness would
+    // have released the borrow and accepted this. `show` carries the reference
+    // to its own last use, and the borrow has to live that far.
+    let errors = errors_for(
+        r#"
+            const main = (): void => {
+                let name: string = "Ada";
+                const borrowed: &string = &name;
+                const show: () => void = (): void => {
+                    console.log(borrowed);
+                };
+                name = "Grace";
+                show();
+            };
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("while it is borrowed")),
+        "expected the closure to carry the borrow to its own last use, got {errors:?}"
+    );
+}
+
+#[test]
+fn keeps_a_borrow_alive_until_scope_exit_when_a_defer_reads_it() {
+    // A `defer` body runs on the way out of the block, not where it is written.
+    // Counting its mentions at the defer's own index would release the borrow
+    // before the assignment below, and the finalizer would then read through a
+    // reference to a value that had been replaced.
+    let errors = errors_for(
+        r#"
+            function work(): void {
+                let name: string = "Ada";
+                const borrowed: &string = &name;
+
+                defer { console.log(borrowed); }
+
+                name = "Grace";
+                return;
+            }
+        "#,
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("while it is borrowed")),
+        "expected the deferred read to hold the borrow to the closing brace, got {errors:?}"
+    );
+}
+
+#[test]
+fn a_defer_that_does_not_read_the_borrow_still_releases_it() {
+    // The other half: pinning to scope exit applies to what the finalizer
+    // actually names, not to every binding alive when a `defer` appears.
+    let errors = errors_for(
+        r#"
+            function work(): void {
+                let name: string = "Ada";
+                const borrowed: &string = &name;
+                console.log(borrowed);
+
+                defer { console.log("done"); }
+
+                name = "Grace";
+                return;
+            }
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn accepts_borrow_that_ends_before_await_without_a_nested_block() {
+    // The same shortening applies to the `await` rule: a borrow whose last
+    // mention precedes the suspension point is not held across it, so the
+    // borrow checker no longer objects to it.
+    //
+    // This is about the borrow checker alone. The program above still does not
+    // compile end to end, because a separate rule in the type checker
+    // (`async-owned-local-unsupported`) rejects any non-Copy local declared
+    // before the last lowerable `await` on the grounds that the async frame has
+    // nowhere to store it — a positional rule that shares a contract with code
+    // generation and knows nothing about liveness. Relaxing it the same way is
+    // a change to that contract, not to this file.
+    let errors = errors_for(
+        r#"
+            async function main(ready: Promise<void>): Promise<void> {
+                const name: string = "Ada";
+                const borrowed: &string = &name;
+                console.log(borrowed);
+                await ready;
+                console.log(name);
+            }
+        "#,
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
 fn releases_stored_borrows_after_branch_scope() {
     let errors = errors_for(
         r#"

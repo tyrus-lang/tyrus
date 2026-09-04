@@ -76,6 +76,13 @@ fn close_on_exec_every_pty_master() {
     }
 }
 
+/// How long the REPL must stay silent before the harness treats a prompt as
+/// finished drawing. See [`ReplSession::settle`].
+const QUIET_WINDOW: Duration = Duration::from_millis(120);
+
+/// A PTY session that answers cursor-position queries (DSR `ESC[6n`) so the
+/// reedline-based REPL stays responsive, exposing the small rexpect-like API
+/// (`send_line`, `exp_string`, `exp_eof`) the tests use.
 struct ReplSession {
     // Kept alive for the whole session so dropping the session kills the child.
     _process: PtyProcess,
@@ -200,6 +207,34 @@ impl ReplSession {
         }
     }
 
+    /// Reads and answers everything the REPL has to say until it falls silent
+    /// for [`QUIET_WINDOW`], so the next keystroke arrives at a prompt that has
+    /// finished drawing.
+    ///
+    /// This is not politeness, it is the difference between a test that passes
+    /// and one that loses its input. Reedline asks the terminal for the cursor
+    /// position (`ESC[6n`) while drawing a prompt and waits for the report
+    /// before reading a key; only this harness answers, and only while it is
+    /// inside `read_byte`. A test that writes the next line without reading
+    /// first leaves the REPL blocked on a report nobody is sending, and the
+    /// bytes it finally reads are consumed as part of that reply rather than as
+    /// input — the line vanishes with no error anywhere.
+    ///
+    /// The symptom was `repl_clear_then_undefined_error` and `repl_bench_basic`
+    /// timing out at `exp_eof` in roughly one run out of three, with a
+    /// transcript that simply stops after some earlier line: every statement
+    /// after the lost one, `:exit` included, was never seen, so the child never
+    /// exited and the PTY never closed.
+    fn settle(&mut self) {
+        let hard_deadline = Instant::now() + PROMPT_TIMEOUT;
+        while Instant::now() < hard_deadline {
+            let deadline = (Instant::now() + QUIET_WINDOW).min(hard_deadline);
+            if self.read_byte(deadline).is_err() {
+                return;
+            }
+        }
+    }
+
     /// Sends a line followed by Enter. The REPL runs the terminal in raw mode,
     /// where the Enter key arrives as `\r` (CR); `\n` (LF) would be read as a
     /// Ctrl+J character instead of submitting the line.
@@ -209,6 +244,7 @@ impl ReplSession {
     /// used to break the REPL under load. See `send_burst` for the same
     /// pressure applied in a single write.
     fn send_line(&mut self, line: &str) -> Result<(), String> {
+        self.settle();
         write!(self.master, "{line}\r").map_err(|e| e.to_string())
     }
 
@@ -225,6 +261,7 @@ impl ReplSession {
     /// Sends raw bytes to the REPL without any trailing Enter, for tests that
     /// need to interleave keystrokes (auto-close, skip, backspace) with echoes.
     fn send(&mut self, bytes: &str) -> Result<(), String> {
+        self.settle();
         write!(self.master, "{bytes}").map_err(|e| e.to_string())
     }
 
@@ -232,6 +269,7 @@ impl ReplSession {
     /// pastes multi-character input with paste bracketing enabled. The REPL
     /// turns it into a single literal insert, so it never auto-closes.
     fn paste_line(&mut self, body: &str) -> Result<(), String> {
+        self.settle();
         write!(self.master, "\x1b[200~{body}\x1b[201~\r").map_err(|e| e.to_string())
     }
 

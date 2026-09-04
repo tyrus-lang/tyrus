@@ -738,3 +738,88 @@ const main = (): void => {
     );
     assert_eq!(stdout, "erased\nERR_MEMORY_NOT_OWNED\n");
 }
+
+/// The fused and unfused forms must be the same program.
+///
+/// `array_literal_fusion` rewrites a straight run of `push` into the array
+/// literal it is equivalent to, and the whole claim is that "equivalent" is
+/// exact: same elements, same order, same length, and an array that still grows
+/// afterwards. This runs both forms in one program and checks they agree.
+#[test]
+fn fusing_a_run_of_pushes_preserves_elements_order_and_later_growth() {
+    let stdout = run_program(
+        "array-push-fusion-equivalence",
+        r#"const seed = (): i32 => {
+    return 10;
+};
+
+const main = (): void => {
+    // Fused: a straight run of pushes onto a fresh empty array.
+    let fused: i32[] = [];
+    fused.push(seed());
+    fused.push(seed() + 1);
+    fused.push(seed() + 2);
+
+    // Not fused: the second element reads the array being built, so the run
+    // stops at the first push.
+    let selfReading: i32[] = [];
+    selfReading.push(seed());
+    selfReading.push(selfReading[0] + 1);
+    selfReading.push(selfReading[1] + 1);
+
+    // Fused, then grown further: the literal must still accept a push.
+    let grown: i32[] = [];
+    grown.push(1);
+    grown.push(2);
+    grown.push(3);
+    grown.push(4);
+    grown[0] = 9;
+
+    console.log(`${fused[0]},${fused[1]},${fused[2]}`);
+    console.log(fused.length);
+    console.log(`${selfReading[0]},${selfReading[1]},${selfReading[2]}`);
+    console.log(selfReading.length);
+    console.log(`${grown[0]},${grown[1]},${grown[2]},${grown[3]}`);
+    console.log(grown.length);
+};
+"#,
+    );
+    assert_eq!(
+        stdout, "10,11,12\n3\n10,11,12\n3\n9,2,3,4\n4\n",
+        "the fused and unfused forms disagree"
+    );
+}
+
+/// Fusing must not smuggle an array onto a frame that dies before it does.
+///
+/// The rewrite exists so the escape analysis can put the array on the stack,
+/// and the safety of that rests on the analysis still seeing every way the
+/// array leaves. A returned array is the plainest of those: fused into a
+/// literal it looks exactly like the fixed-size local the analysis promotes, so
+/// this is the case where a promotion that ignored the `return` would hand the
+/// caller a pointer into a frame that is already gone.
+#[test]
+fn a_fused_array_that_is_returned_still_outlives_the_frame_that_built_it() {
+    let stdout = run_program(
+        "array-push-fusion-escape",
+        r#"const build = (seed: i32): i32[] => {
+    let values: i32[] = [];
+    values.push(seed);
+    values.push(seed + 1);
+    values.push(seed + 2);
+
+    return values;
+};
+
+const main = (): void => {
+    const first: i32[] = build(10);
+    const second: i32[] = build(20);
+
+    console.log(`${first[0]},${first[1]},${first[2]}`);
+    console.log(`${second[0]},${second[1]},${second[2]}`);
+    console.log(first.length + second.length);
+};
+"#,
+    );
+    assert_eq!(stdout, "10,11,12\n20,21,22\n6\n");
+}

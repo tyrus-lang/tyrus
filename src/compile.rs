@@ -526,13 +526,21 @@ mod tests {
     /// process and not to this thread — see `capture_stdout`. While the
     /// redirection is in place, a *different* test finishing writes its
     /// `test some::name ... ok` line into the same pipe, and it arrives here as
-    /// if the program had printed it. That is not a race this end can close:
-    /// the harness knows nothing about the capture. What it can do is drop what
-    /// only the harness writes.
+    /// if the program had printed it.
     ///
-    /// The check stays exact after the filtering. Asserting `contains` instead
-    /// would have passed for a program that printed `1042` where `42` was
-    /// expected.
+    /// `capture_stdout` now holds Rust's `io::stdout()` handle for the whole
+    /// redirected region, which blocks the harness — it prints through that
+    /// handle — so those lines should no longer reach the pipe at all. This
+    /// filter stays as the second line of defence, because the handle cannot
+    /// hold off a writer that goes straight to the descriptor, and because a
+    /// silent regression in the lock would otherwise turn back into a flaky
+    /// test rather than a failing one.
+    ///
+    /// The check stays exact after the filtering, which is what makes the
+    /// pairing safe: if the lock stops working, the filtered value is still
+    /// compared for equality rather than containment. Asserting `contains`
+    /// instead would have passed for a program that printed `1042` where `42`
+    /// was expected.
     fn program_output(captured: &str) -> String {
         captured
             .lines()

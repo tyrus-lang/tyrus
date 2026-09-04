@@ -13,6 +13,16 @@ Coleções em tyrus mantêm sintaxe familiar do TypeScript enquanto usam layouts
 
 Both `T[]` and `Array<T>` are accepted. Indexed reads and writes perform runtime bounds checks. Mutating methods require a `let` receiver. `length` follows the TypeScript API, while `capacity` is a read-only tyrus extension exposing reserved native storage.
 
+### Arrays construídos por uma sequência de `push`
+
+Um array local que começa vazio e é preenchido por uma sequência direta de `push` é compilado como o literal de array equivalente, o que permite que ele viva na pilha em vez do heap:
+
+<!-- @include: ../../.fragments/language/collections/push-run.md -->
+
+A reescrita é exata — mesmos elementos, mesma ordem, mesmo tamanho — e o array continua crescendo depois. Ela só se aplica enquanto nada puder ter observado o array no meio: a sequência para no primeiro statement que não é um `push` naquele array, um elemento que lê o array em construção nunca é movido para antes dele, e um elemento com spread desqualifica a sequência por contribuir com um número desconhecido de elementos. Os tipos de elemento se limitam aos copiados por valor.
+
+Nada disso é visível no comportamento, apenas em quanto o programa aloca. Crescer um array de outro modo aloca até em build de release, já que o crescimento é uma chamada dentro da qual o otimizador não consegue olhar.
+
 ### Checagens de limite que um laço já provou
 
 Toda leitura e escrita indexada é checada em tempo de execução, exceto onde um laço em volta já provou que a checagem não pode falhar. No formato de contagem abaixo o corpo só é alcançado quando `i < values.length`, e nada entre esse teste e o acesso ao elemento pode mudar qualquer um dos dois lados, então a comparação que o acesso emitiria é a condição do laço escrita uma segunda vez:
