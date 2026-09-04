@@ -108,6 +108,12 @@ Somente `body` é JSON escrito por quem envia. Path params, query, headers e coo
 
 <!-- @include: ../../.fragments/modules/http/request-channels.md -->
 
+## Requisições rejeitadas
+
+Uma requisição que não se encaixa nos seus schemas é respondida com `400` e um corpo que carrega `statusCode`, `code`, `message` e `issues`. A mensagem nomeia o canal que falhou, e cada issue nomeia o `field`, o `validator` que a rejeitou e o motivo. Uma requisição rejeitada antes de qualquer decoration rodar, como uma cujo corpo não é JSON, tem `issues` vazio.
+
+<!-- @include: ../../.fragments/modules/http/validation-issues.md -->
+
 ## Handlers em outro módulo
 
 Um handler declarado em outro lugar é referenciado por nome. O módulo que registra a rota resolve o handler pela assinatura dele, então todo tipo que essa assinatura nomeia precisa ser importado ali também, inclusive um alias de request que o arquivo de rotas nunca escreve. Quando uma rota declara mais de um status de resposta, o handler anota a união dos schemas declarados, em qualquer ordem.

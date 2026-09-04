@@ -34,6 +34,61 @@ fn is_query_method(method: &Method) -> bool {
     method == &query_method()
 }
 
+/// The response a route hands to generated code, with a lifetime independent of
+/// the request future.
+///
+/// An async handler writes into this slot after `invoke` has already returned
+/// its Promise, and `invoke`'s future can be dropped before that write lands: a
+/// client that disconnects mid-request cancels it. A slot owned by that future
+/// would be freed while the handler still held the pointer, so hanging up was
+/// enough to make the server write into memory it had returned. Sharing the
+/// slot with the task that waits for settlement is what keeps it alive for as
+/// long as any writer can reach it.
+struct ResponseSlot {
+    response: std::cell::UnsafeCell<HttpResponse>,
+}
+
+// SAFETY: the slot has one writer at a time. Generated code writes it until the
+// handler's Promise settles, and the response is read only after settlement,
+// which synchronizes those writes.
+unsafe impl Send for ResponseSlot {}
+unsafe impl Sync for ResponseSlot {}
+
+impl ResponseSlot {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            response: std::cell::UnsafeCell::new(HttpResponse::empty()),
+        })
+    }
+
+    fn as_ptr(&self) -> *mut HttpResponse {
+        self.response.get()
+    }
+
+    /// Removes the response, leaving an empty one behind. What the caller gets
+    /// it owns, and what stays has nothing left to release.
+    ///
+    /// # Safety
+    ///
+    /// Every writer must have finished.
+    unsafe fn take(&self) -> HttpResponse {
+        std::ptr::replace(self.response.get(), HttpResponse::empty())
+    }
+}
+
+impl Drop for ResponseSlot {
+    fn drop(&mut self) {
+        // A cancelled request never reaches `finalize_response`, so this is the
+        // only place its response and its reply metadata are released. The
+        // metadata matters twice over: a leftover entry grows the map without
+        // bound, and a later slot the allocator places at this address would
+        // inherit the headers of a request that was abandoned.
+        clear_reply_headers(self.response.get());
+        // SAFETY: the slot is being destroyed, so no writer remains.
+        unsafe { (*self.response.get()).release() };
+    }
+}
+
 /// Response headers are metadata owned by the native reply API, rather than a
 /// field in the public `HttpResponse` ABI. Keeping them out of the ABI avoids
 /// exposing a newline-delimited wire representation to generated programs.
@@ -343,12 +398,7 @@ async fn invoke(
             return omit_body_for_head(response, is_head);
         }
     };
-    let mut response = Box::new(HttpResponse {
-        status: 500,
-        body: HttpBody::empty_text(),
-        content_type: std::ptr::null(),
-        cookies: TyrusString::null(),
-    });
+    let slot = ResponseSlot::new();
     // Keep all request-side raw pointers in a scope that ends before the await.
     // Generated async handlers clone their request argument into the owned frame
     // before returning the Promise; only the heap response slot remains live.
@@ -378,16 +428,16 @@ async fn invoke(
         // Run the preHandler chain: the first one that produces a response
         // short-circuits and its response is served; the handler never runs.
         for pre_handler in &pre_handlers {
-            let mut pre_response = HttpResponse {
-                status: 500,
-                body: HttpBody::empty_text(),
-                content_type: std::ptr::null(),
-                cookies: TyrusString::null(),
-            };
+            // A pre-handler fills a response of its own. Its slot is this
+            // local, which is also the key any reply metadata it sets is filed
+            // under, so the key is read here rather than after the value moves.
+            let mut pre_response = HttpResponse::empty();
+            let pre_key: *const HttpResponse = &pre_response;
             let produced = unsafe { pre_handler(&request, &mut pre_response) };
             if produced != 0 {
                 return finalize_response(
-                    Box::new(pre_response),
+                    pre_response,
+                    pre_key,
                     is_head,
                     conditional_get,
                     if_none_match.as_deref(),
@@ -396,11 +446,18 @@ async fn invoke(
                 );
             }
         }
-        (unsafe { handler(&request, response.as_mut()) }) as usize
+        (unsafe { handler(&request, slot.as_ptr()) }) as usize
     };
     if promise_address != 0 {
-        let settled = tokio::task::spawn_blocking(move || unsafe {
-            wait_until_settled(promise_address as *mut TyrusPromise)
+        // The waiting task holds its own reference to the slot. `spawn_blocking`
+        // is not cancelled when the future awaiting it is dropped, so this
+        // reference outlives a cancelled request and keeps the slot alive for
+        // exactly as long as the handler can still write to it.
+        let writing = Arc::clone(&slot);
+        let settled = tokio::task::spawn_blocking(move || {
+            let state = unsafe { wait_until_settled(promise_address as *mut TyrusPromise) };
+            drop(writing);
+            state
         })
         .await;
         let promise = promise_address as *mut TyrusPromise;
@@ -408,7 +465,6 @@ async fn invoke(
             Ok(state) => state,
             Err(error) => {
                 unsafe { tyrus_promise_free(promise) };
-                clear_reply_headers(response.as_ref());
                 return omit_body_for_head(
                     internal_server_error_response(&format!(
                         "async handler wait task failed: {error}"
@@ -427,13 +483,16 @@ async fn invoke(
                 }
             };
             unsafe { tyrus_promise_free(promise) };
-            clear_reply_headers(response.as_ref());
             return omit_body_for_head(internal_server_error_response(&reason), is_head);
         }
         unsafe { tyrus_promise_free(promise) };
     }
+    // SAFETY: a synchronous handler has returned, and an async one settled its
+    // Promise above, so every write to the slot has happened.
+    let response = unsafe { slot.take() };
     finalize_response(
         response,
+        slot.as_ptr(),
         is_head,
         conditional_get,
         if_none_match.as_deref(),
@@ -445,7 +504,8 @@ async fn invoke(
 /// Serializes a handler/preHandler-filled [`HttpResponse`] into the outgoing HTTP
 /// response, validating the status and applying reply metadata.
 fn finalize_response(
-    mut response: Box<HttpResponse>,
+    mut response: HttpResponse,
+    header_key: *const HttpResponse,
     is_head: bool,
     conditional_get: bool,
     if_none_match: Option<&str>,
@@ -485,23 +545,17 @@ fn finalize_response(
         .filter(|cookie| !cookie.trim().is_empty())
         .filter_map(|cookie| HeaderValue::from_str(cookie).ok())
         .collect();
-    let mut headers = take_reply_headers(response.as_ref());
+    let mut headers = take_reply_headers(header_key);
 
-    // Which of the two fields was safe to reclaim used to be an open question:
-    // `.body` can hold text the handler allocated or text that lives in
-    // `.rodata`, and nothing in a bare pointer told the two apart — so freeing
-    // it unconditionally risked a crash and not freeing it leaked every
-    // allocated body. The ownership bit answers it: releasing a value that owns
-    // nothing is a no-op, so both can simply be released.
-    unsafe { response.body.release() };
-    if !response.content_type.is_null() {
-        unsafe {
-            let content_type = &mut *(response.content_type as *mut TyrusString);
-            std::mem::replace(content_type, TyrusString::null()).release();
-            libc::free(response.content_type.cast_mut().cast());
-        }
-    }
-    unsafe { response.cookies.release() };
+    // Which field was safe to reclaim used to be an open question: `.body` can
+    // hold text the handler allocated or text that lives in `.rodata`, and
+    // nothing in a bare pointer told the two apart — so freeing it
+    // unconditionally risked a crash and not freeing it leaked every allocated
+    // body. The ownership bit answers it: releasing a value that owns nothing is
+    // a no-op. This is the same release a cancelled request gets from the slot's
+    // `Drop`, which is why both paths call one function.
+    // SAFETY: every writer has finished, and the values were read above.
+    unsafe { response.release() };
 
     let Ok(body) = body else {
         return omit_body_for_head(
@@ -840,8 +894,8 @@ fn reject_reply(reason: std::fmt::Arguments<'_>) -> i32 {
     -1
 }
 
-fn reply_header_key(response: &HttpResponse) -> usize {
-    response as *const HttpResponse as usize
+fn reply_header_key(response: *const HttpResponse) -> usize {
+    response as usize
 }
 
 fn reply_headers_lock(
@@ -852,13 +906,20 @@ fn reply_headers_lock(
     }
 }
 
-fn take_reply_headers(response: &HttpResponse) -> Vec<(HeaderName, HeaderValue)> {
+fn take_reply_headers(response: *const HttpResponse) -> Vec<(HeaderName, HeaderValue)> {
     reply_headers_lock()
         .remove(&reply_header_key(response))
         .unwrap_or_default()
 }
 
-fn clear_reply_headers(response: &HttpResponse) {
+/// How many responses currently hold reply metadata. A request that ends,
+/// including one the client abandoned, must leave nothing behind here.
+#[cfg(test)]
+pub(crate) fn reply_headers_len() -> usize {
+    reply_headers_lock().len()
+}
+
+fn clear_reply_headers(response: *const HttpResponse) {
     let _ = reply_headers_lock().remove(&reply_header_key(response));
 }
 
@@ -1104,6 +1165,21 @@ pub unsafe extern "C" fn tyrus_http_router_listen(router: *mut HttpRouter, port:
     })
 }
 
+/// Allocates the optional `content_type` box the response ABI expects.
+///
+/// The field is freed with `free`, because generated code builds it with
+/// `malloc`. Allocating it here with `Box` instead would pair Rust's allocator
+/// with libc's: it happens to work while the global allocator is the system
+/// one, and is undefined behaviour the moment it is not.
+unsafe fn alloc_content_type(value: &'static str) -> *const TyrusString {
+    let storage = libc::malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
+    if storage.is_null() {
+        return std::ptr::null();
+    }
+    storage.write(TyrusString::literal(value));
+    storage
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_set_validation_error(
     response: *mut HttpResponse,
@@ -1114,20 +1190,35 @@ pub unsafe extern "C" fn tyrus_http_set_validation_error(
         return;
     };
     let message = text(&message).unwrap_or_else(|_| "validation failed".to_string());
-    let escaped =
-        serde_json::to_string(&message).unwrap_or_else(|_| "\"validation failed\"".to_string());
-    let body = format!(
-        "{{\"code\":\"validation\",\"issues\":[],\"message\":{escaped},\"statusCode\":{status}}}"
-    );
+    // The decorations that rejected the request recorded what failed as they
+    // ran, so the body can name the field and the rule instead of only saying
+    // that something was wrong. A rejection that never reached a decoration —
+    // malformed JSON, a field of the wrong type — has nothing to list, and the
+    // array is empty for the reason it says.
+    let issues = crate::validation::take_validation_issues()
+        .into_iter()
+        .map(|(field, validator, message)| {
+            serde_json::json!({
+                "field": field,
+                "validator": validator,
+                "message": message,
+            })
+        })
+        .collect::<Vec<_>>();
+    let body = serde_json::json!({
+        "code": "validation",
+        "issues": issues,
+        "message": message,
+        "statusCode": status,
+    })
+    .to_string();
     response.status = status;
     response.body = HttpBody::empty_text();
     unsafe {
         *response.body.payload.as_mut_ptr().cast::<TyrusString>() =
             crate::strings::alloc_string(&body);
     }
-    response.content_type = Box::into_raw(Box::new(TyrusString::literal(
-        "application/json; charset=utf-8",
-    )));
+    response.content_type = alloc_content_type("application/json; charset=utf-8");
 }
 
 #[no_mangle]

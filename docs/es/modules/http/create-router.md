@@ -108,6 +108,12 @@ Solo `body` es JSON escrito por quien envía. Los path params, la query, las cab
 
 <!-- @include: ../../.fragments/modules/http/request-channels.md -->
 
+## Peticiones rechazadas
+
+Una petición que no encaja con sus esquemas se responde con `400` y un cuerpo que lleva `statusCode`, `code`, `message` e `issues`. El mensaje nombra el canal que falló, y cada issue nombra el `field`, el `validator` que la rechazó y el motivo. Una petición rechazada antes de que se ejecutara cualquier decoration, como una cuyo cuerpo no es JSON, tiene `issues` vacío.
+
+<!-- @include: ../../.fragments/modules/http/validation-issues.md -->
+
 ## Handlers en otro módulo
 
 Un handler declarado en otro lugar se referencia por nombre. El módulo que registra la ruta resuelve el handler por su propia firma, así que todo tipo que esa firma nombra debe importarse allí también, incluido un alias de request que el archivo de rutas nunca escribe. Cuando una ruta declara más de un estado de respuesta, el handler anota la unión de los esquemas declarados, en cualquier orden.

@@ -230,6 +230,26 @@ unsafe extern "C" fn validation_error_handler(
     ptr::null_mut()
 }
 
+/// Mirrors what a generated route does: the decorations record what failed as
+/// they run, and the rejection reads them back.
+unsafe extern "C" fn recorded_issue_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    crate::validation::tyrus_validation_issues_begin();
+    crate::validation::tyrus_validation_issue_add(
+        TyrusString::literal("email"),
+        TyrusString::literal("@email()"),
+        TyrusString::literal("value must be a valid e-mail address"),
+    );
+    tyrus_http_set_validation_error(
+        response,
+        400,
+        TyrusString::literal("Invalid request body").borrow(),
+    );
+    ptr::null_mut()
+}
+
 unsafe extern "C" fn not_found_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
@@ -1453,4 +1473,134 @@ fn rejects_routes_without_an_absolute_path() {
         );
         tyrus_http_router_free(router);
     }
+}
+
+/// An async handler that records reply metadata and answers late, from a thread
+/// the request future does not own.
+unsafe extern "C" fn slow_labelled_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    assert_eq!(
+        tyrus_http_reply_header(
+            response,
+            TyrusString::literal("x-slow").borrow(),
+            TyrusString::literal("yes").borrow(),
+        ),
+        0
+    );
+    let promise = tyrus_promise_pending();
+    tyrus_promise_retain(promise);
+    let promise_address = promise as usize;
+    let response_address = response as usize;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let response = response_address as *mut HttpResponse;
+        let promise = promise_address as *mut TyrusPromise;
+        unsafe {
+            (*response).status = 200;
+            (*response).body = HttpBody::from_text(crate::strings::alloc_string(HEALTH_BODY_TEXT));
+            tyrus_promise_fulfill(promise, ptr::null_mut(), None);
+            tyrus_promise_free(promise);
+        }
+    });
+    promise
+}
+
+/// A client that hangs up mid-request drops the future serving it, and the
+/// handler goes on writing into the response from another thread. The slot has
+/// to outlive that write, and its reply metadata has to be released when the
+/// slot is: an entry left in the map is both unbounded growth and a set of
+/// headers a later response at the same address would inherit.
+#[tokio::test]
+async fn a_cancelled_request_outlives_its_handler_and_leaves_no_metadata() {
+    let router = tyrus_http_router_new();
+    let path = TyrusString::literal("/slow");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                path.borrow(),
+                Some(slow_labelled_handler),
+                -1,
+                -1,
+                -1,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+    let before = crate::http::reply_headers_len();
+
+    let call = app.oneshot(Request::builder().uri("/slow").body(Body::empty()).unwrap());
+    // Let the handler start and register its header, then abandon the request
+    // the way a disconnecting client does.
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(20), call)
+            .await
+            .is_err(),
+        "the handler was expected to still be running"
+    );
+
+    // Outlive the handler's write, which lands well after the request is gone.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(
+        crate::http::reply_headers_len(),
+        before,
+        "an abandoned request left reply metadata behind"
+    );
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+/// A rejected request names the field and the rule that rejected it. Without
+/// this, `issues` was an empty array in every `400` and a client was told only
+/// that something was wrong.
+#[tokio::test]
+async fn a_rejected_request_reports_the_field_and_rule_that_failed() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/users");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_post(
+                router,
+                route.borrow(),
+                Some(recorded_issue_handler),
+                -1,
+                -1,
+                -1,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/users")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(body.as_ref()).unwrap();
+    assert_eq!(
+        body["issues"],
+        serde_json::json!([{
+            "field": "email",
+            "validator": "@email()",
+            "message": "value must be a valid e-mail address",
+        }])
+    );
+    assert_eq!(body["statusCode"], 400);
+
+    unsafe { tyrus_http_router_free(router) };
 }

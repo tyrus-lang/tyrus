@@ -108,6 +108,12 @@ Only `body` is JSON written by the sender. Path params, query, headers and cooki
 
 <!-- @include: ../.fragments/modules/http/request-channels.md -->
 
+## Rejected requests
+
+A request that does not fit its schemas is answered with `400` and a body carrying `statusCode`, `code`, `message` and `issues`. The message names the channel that failed, and each issue names the `field`, the `validator` that rejected it, and why. A request rejected before any decoration ran, such as one whose body is not JSON, has an empty `issues`.
+
+<!-- @include: ../.fragments/modules/http/validation-issues.md -->
+
 ## Handlers in another module
 
 A handler declared elsewhere is referenced by name. The module that registers the route resolves the handler against its own signature, so every type that signature names must be imported there as well, including a request type alias the route file never writes. When a route declares more than one response status, the handler annotates the union of the declared schemas, in any order.

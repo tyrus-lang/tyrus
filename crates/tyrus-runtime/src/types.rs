@@ -79,6 +79,38 @@ pub struct HttpResponse {
     pub cookies: TyrusString,
 }
 
+impl HttpResponse {
+    /// The state a route starts from. The status is the one a handler that
+    /// never chose is answered with, which is why the checker requires
+    /// `status(...)` before `send(...)`.
+    pub const fn empty() -> Self {
+        Self {
+            status: 500,
+            body: HttpBody::empty_text(),
+            content_type: std::ptr::null(),
+            cookies: TyrusString::null(),
+        }
+    }
+
+    /// Releases everything this response owns, leaving it empty.
+    ///
+    /// # Safety
+    ///
+    /// No other writer may hold a pointer into this response.
+    pub unsafe fn release(&mut self) {
+        self.body.release();
+        if !self.content_type.is_null() {
+            let content_type = &mut *(self.content_type as *mut TyrusString);
+            std::mem::replace(content_type, TyrusString::null()).release();
+            // Allocated by `malloc`, matching the optional box generated code
+            // builds for the same field.
+            libc::free(self.content_type.cast_mut().cast());
+            self.content_type = std::ptr::null();
+        }
+        std::mem::replace(&mut self.cookies, TyrusString::null()).release();
+    }
+}
+
 // The HTTP runtime transfers this response slot across an await boundary only
 // while the generated handler owns exclusive write access. Promise settlement
 // synchronizes the worker writes before Axum reads the final fields.

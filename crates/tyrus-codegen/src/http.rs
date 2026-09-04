@@ -1474,6 +1474,9 @@ impl<'ctx> Codegen<'ctx> {
                 response_pointer,
                 &field.name,
             )?;
+            // Start a fresh issue list per channel: a rejection reports what
+            // this channel failed, not what an earlier one recorded.
+            self.emit_validation_issues_begin();
             let validator = self.ensure_named_object_validation_predicate_function(schema)?;
             let valid = self
                 .builder

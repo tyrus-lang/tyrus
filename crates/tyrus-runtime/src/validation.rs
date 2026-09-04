@@ -124,6 +124,26 @@ pub extern "C" fn tyrus_validation_issue_add(
     });
 }
 
+/// Drains the collected issues as `(target, validator, message)` triples.
+///
+/// The HTTP runtime reports them in a rejected request's body, which is what
+/// tells a client which field failed which rule instead of only that something
+/// did. Reading them here, rather than through a second collector of its own,
+/// is what keeps route validation and Validator Decorations one mechanism.
+pub(crate) fn take_validation_issues() -> Vec<(String, String, String)> {
+    VALIDATION_ISSUES.with(|issues| {
+        std::mem::take(&mut *issues.borrow_mut())
+            .into_iter()
+            .filter_map(|issue| {
+                let target = crate::types::text(&issue.target).ok()?;
+                let validator = crate::types::text(&issue.validator).ok()?;
+                let message = crate::types::text(&issue.message).ok()?;
+                Some((target, validator, message))
+            })
+            .collect()
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn tyrus_validation_issues_count() -> usize {
     VALIDATION_ISSUES.with(|issues| issues.borrow().len())
