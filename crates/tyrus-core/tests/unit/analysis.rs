@@ -2583,8 +2583,12 @@ fn call_site_range_spans_through_closing_paren() {
     assert_eq!(call.range, start..end);
 }
 
+/// This handler names `HttpRequest`, which the file never imports, so the route
+/// cannot resolve its signature. Naming that type is more useful than describing
+/// the shape the handler was supposed to have, and the diagnostic still anchors
+/// on the handler reference at the route rather than the start of the file.
 #[test]
-fn http_handler_mismatch_diagnostic_anchors_on_handler_name() {
+fn http_handler_with_an_unimported_type_names_it_and_anchors_on_the_handler() {
     let source = concat!(
         "interface OkResponse { ok: boolean; }\n",
         "enum HttpStatus { Ok = 200 }\n",
@@ -2598,9 +2602,36 @@ fn http_handler_mismatch_diagnostic_anchors_on_handler_name() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "E0308" && diagnostic.message.contains("HttpReply"))
+        .find(|diagnostic| diagnostic.code == "http-handler-type-not-imported")
+        .expect("expected an unimported handler type diagnostic");
+    assert!(
+        diagnostic.message.contains("`HttpRequest`"),
+        "{diagnostic:?}"
+    );
+    let start = source.rfind("badHandler").unwrap();
+    assert_eq!(diagnostic.range, start..start + "badHandler".len());
+}
+
+/// With every type resolved, a handler that does not fit the route still gets
+/// the shape mismatch, anchored the same way.
+#[test]
+fn http_handler_mismatch_diagnostic_anchors_on_handler_name() {
+    let source = concat!(
+        "interface HttpReply<T> {}\n",
+        "interface OkResponse { ok: boolean; }\n",
+        "enum HttpStatus { Ok = 200 }\n",
+        "const badHandler = (request: { }, reply: HttpReply<OkResponse>): boolean => {\n",
+        "    return true;\n",
+        "};\n",
+        "const app: HttpRouter = __tyrus_http_createRouter();\n",
+        "app.get(\"/x\", { response: { 200: OkResponse }, handler: badHandler });\n",
+    );
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.message.contains("HttpReply"))
         .expect("expected handler mismatch diagnostic");
-    // Anchored on the handler reference at the route, not the start of the file.
     let start = source.rfind("badHandler").unwrap();
     assert_eq!(diagnostic.range, start..start + "badHandler".len());
 }

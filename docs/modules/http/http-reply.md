@@ -58,6 +58,10 @@ export function listUsers(reply: HttpReply<UserResponse>): void {
 
 Header names and values are validated at the native boundary. Headers that control message framing (`connection`, `content-length`, and `transfer-encoding`) and `set-cookie` cannot be changed through the generic header API. Use `setCookie(name, value, options?)` and `clearCookie` for cookies. Cookie options can set `domain`, `path`, `maxAge`, `secure`, `httpOnly`, and `sameSite`; `sameSite: "none"` requires `secure: true`. JSON is the default content type when `type(...)` is not called.
 
+A `send` must be preceded by `status(...)`: the response slot starts at `500`, so sending without choosing a status would serve the success body under a failure status. The checker reports that at the `send` itself.
+
+Header and cookie names and values are validated. A name written as a literal is checked at compile time, with the error pointing at the literal; a name built at run time is checked at the native boundary, where a rejection is written to stderr and the header or cookie is not sent. Framing headers (`connection`, `content-length`, `transfer-encoding`) and `set-cookie` are protected: use the cookie methods for cookies.
+
 ## Conditional caching
 
 Pass cache metadata as the optional second argument of `send`. `HttpCacheOptions.etag` is the opaque validator value; Tyrus quotes and validates it. Set `weak: true` only when the validator is intentionally weak. `lastModified` accepts an `Instant` and is formatted as an HTTP date, while `control` becomes `Cache-Control`. When `If-None-Match` contains the same tag, including its weak form or a tag in a comma-separated list, Tyrus returns `304 Not Modified`, preserves the ETag, and omits the body.

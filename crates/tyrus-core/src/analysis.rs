@@ -2420,6 +2420,12 @@ fn checker_help(
                     .to_string(),
             ];
         }
+        "http-handler-type-not-imported" => {
+            return vec![
+                "add the type to this module's import from the handler's module; a route resolves a handler against its own signature, so every type that signature names must be visible here, even when this file never writes it"
+                    .to_string(),
+            ];
+        }
         "http-invalid-header-name" => {
             return vec![
                 "use only letters, digits and the characters `!#$%&'*+-.^_`|~`; a header name cannot contain a space, a colon or a control character"
@@ -2571,6 +2577,10 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
         }
         "http-missing-status" => Some(
             "insert `.status(HttpStatus.X)` before `.send(...)`, choosing the status declared for this response in the route"
+                .to_string(),
+        ),
+        "http-handler-type-not-imported" => Some(
+            "add the type to this module's import from the handler's module; a route resolves a handler against its own signature, so every type that signature names must be visible here, even when this file never writes it"
                 .to_string(),
         ),
         "http-invalid-header-name" => Some(

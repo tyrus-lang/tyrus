@@ -413,6 +413,39 @@ fn accepts_extension_methods_at_their_declared_receiver_type() {
     );
 }
 
+/// A named handler cannot spell a route's status map, so its annotation names
+/// the union of the schemas the route declares. An inline handler infers the
+/// map and matched already; the named one is what keeping controllers in their
+/// own module depends on.
+#[test]
+fn accepts_a_named_handler_whose_reply_unions_the_declared_responses() {
+    assert_well_typed(
+        r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
+            interface UserParams { id: string; }
+            interface UserResponse { id: string; }
+            interface ApiError { message: string; }
+            type GetUserRequest = { params: UserParams };
+            enum HttpStatus { Ok = 200, NotFound = 404 }
+            const getUser = (request: GetUserRequest, reply: HttpReply<UserResponse | ApiError>): void => {
+                if (request.params.id === "user-404") {
+                    return reply.status(HttpStatus.NotFound).send({ message: "User not found" });
+                }
+                reply.status(HttpStatus.Ok).send({ id: request.params.id });
+            };
+            const main = (): void => {
+                const app: HttpRouter = __tyrus_http_createRouter();
+                app.get("/users/:id", {
+                    params: UserParams,
+                    response: { 404: ApiError, 200: UserResponse },
+                    handler: getUser
+                });
+            };
+        "#,
+    );
+}
+
 #[test]
 fn accepts_http_router_configuration() {
     assert_well_typed(

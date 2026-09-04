@@ -102,6 +102,24 @@ app.delete("/users/:id", {
 app.listen(3000);
 ```
 
+## Canales de la petición
+
+Solo `body` es JSON escrito por quien envía. Los path params, la query, las cabeceras y las cookies llevan texto: `?limit=25` son dos caracteres en la red, y `/users/123` no dice si `123` es un identificador o un recuento. El esquema declarado decide cómo se lee ese texto, así que `id: string` acepta `/users/123` y `limit: i32` lee `?limit=25` como número. Un valor que el esquema no puede leer se rechaza con `400`, nombrando el canal que falló, como `Invalid request query`. Un cuerpo JSON sigue siendo estricto: `{"limit": "25"}` no satisface `limit: i32`.
+
+<!-- @include: ../../.fragments/modules/http/request-channels.md -->
+
+## Handlers en otro módulo
+
+Un handler declarado en otro lugar se referencia por nombre. El módulo que registra la ruta resuelve el handler por su propia firma, así que todo tipo que esa firma nombra debe importarse allí también, incluido un alias de request que el archivo de rutas nunca escribe. Cuando una ruta declara más de un estado de respuesta, el handler anota la unión de los esquemas declarados, en cualquier orden.
+
+<!-- @include: ../../.fragments/modules/http/named-handler.md -->
+
+## Ciclo de vida
+
+`app.listen(port)` bloquea hasta que el servidor se detiene. Un servidor que no puede hacer bind, o que se detiene por un error, escribe el motivo en stderr y termina el proceso con estado de fallo, de modo que un supervisor nunca lea un arranque fallido como una ejecución exitosa. Una configuración de `app.cors(...)` rechazada hace lo mismo, en vez de servir sin ninguna capa de CORS.
+
+`HEAD` responde lo que respondería el `GET` equivalente: el mismo estado, las mismas cabeceras, incluida una `Content-Length` que describe el cuerpo que se construyó y se retuvo, y ningún cuerpo.
+
 ## Pre-handlers
 
 Las opciones de ruta pueden incluir `preHandler`, un array literal de funciones síncronas nombradas. Importe `HttpRequest` y `HttpResponse` al declarar un pre-handler. Recibe el `HttpRequest` sin procesar y devuelve `HttpResponse | true`: `true` continúa al siguiente pre-handler o controller, mientras que un `HttpResponse` detiene la cadena y se envía inmediatamente. La cadena queda fija en tiempo de compilación y está disponible tanto en las rutas como en `fallback`.

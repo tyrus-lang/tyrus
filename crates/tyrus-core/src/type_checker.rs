@@ -14410,11 +14410,60 @@ impl TypeChecker {
             self.check_http_reply_flow(handler);
             return;
         }
+        // A handler declared in another module names its request type there.
+        // This file resolves the route against the handler's own signature, so
+        // a type it cannot see makes the parameter unresolvable and the
+        // comparison fail for a reason that has nothing to do with the shape
+        // the message describes. Naming the type is what makes the error
+        // actionable: the fix is one import, not a rewritten handler.
+        if let Some(unresolved) = self.unresolved_http_handler_type(&actual) {
+            self.error(
+                "http-handler-type-not-imported",
+                format!(
+                    "HTTP route `handler` names `{unresolved}`, which this module does not import"
+                ),
+                Some(handler_subject),
+            );
+            return;
+        }
         self.error(
             "E0308",
             "HTTP route `handler` must accept the inferred route request plus `HttpReply` and return `void` or `Promise<void>`".to_string(),
             Some(handler_subject),
         );
+    }
+
+    /// The first type named in a handler's signature that this module cannot
+    /// resolve, if any. See the call site.
+    fn unresolved_http_handler_type(&self, actual: &ValueType) -> Option<String> {
+        let ValueType::Known(Type::Function { params, ret }) = actual else {
+            return None;
+        };
+        params
+            .iter()
+            .chain(std::iter::once(ret.as_ref()))
+            .find_map(|ty| self.first_unresolved_type_name(ty))
+    }
+
+    fn first_unresolved_type_name(&self, ty: &Type) -> Option<String> {
+        match ty {
+            Type::Named(name) => (!self.type_name_exists(name)).then(|| name.clone()),
+            Type::Array(inner)
+            | Type::Optional(inner)
+            | Type::Ref(inner)
+            | Type::MutRef(inner)
+            | Type::Readonly(inner) => self.first_unresolved_type_name(inner),
+            Type::Apply { args, .. } => args
+                .iter()
+                .find_map(|ty| self.first_unresolved_type_name(ty)),
+            Type::Union(variants) | Type::Tuple(variants) => variants
+                .iter()
+                .find_map(|ty| self.first_unresolved_type_name(ty)),
+            Type::Object(fields) => fields
+                .iter()
+                .find_map(|field| self.first_unresolved_type_name(&field.ty)),
+            _ => None,
+        }
     }
 
     fn is_http_reply_handler_assignable(&self, expected: &Type, actual: &ValueType) -> bool {
@@ -14439,12 +14488,50 @@ impl TypeChecker {
             &actual_params[0],
             &ValueType::Known(expected_params[0].clone()),
         );
-        let reply_matches = self.is_assignable(
-            &expected_params[1],
-            &ValueType::Known(actual_params[1].clone()),
-        );
+        let reply_matches =
+            self.http_reply_parameter_matches(&expected_params[1], &actual_params[1]);
         let return_matches = transparent_type(expected_ret) == transparent_type(actual_ret);
         request_matches && reply_matches && return_matches
+    }
+
+    /// Whether a handler's declared `HttpReply<T>` describes this route's
+    /// responses.
+    ///
+    /// The route builds its expectation as a map from status to schema, which
+    /// is what an inline handler infers and therefore matches exactly. A named
+    /// handler writes its own annotation, and what it can write there is the
+    /// schema itself, or the union of the schemas when the route declares more
+    /// than one status: there is no way to spell the status map in source. So a
+    /// route with `response: { 200: User, 404: ApiError }` accepted an inline
+    /// handler and rejected the identical named one, which ruled out the whole
+    /// controller-per-module arrangement for any route with an error response.
+    fn http_reply_parameter_matches(&self, expected: &Type, actual: &Type) -> bool {
+        if self.is_assignable(expected, &ValueType::Known(actual.clone())) {
+            return true;
+        }
+        let (Some(expected_payload), Some(actual_payload)) =
+            (http_reply_payload(expected), http_reply_payload(actual))
+        else {
+            return false;
+        };
+        let Type::Object(statuses) = transparent_type(expected_payload) else {
+            return false;
+        };
+        let declared = statuses
+            .iter()
+            .map(|field| transparent_type(&field.ty).clone())
+            .collect::<Vec<_>>();
+        let written = match transparent_type(actual_payload) {
+            Type::Union(variants) => variants
+                .iter()
+                .map(|variant| transparent_type(variant).clone())
+                .collect::<Vec<_>>(),
+            single => vec![single.clone()],
+        };
+        // Order is not part of the contract: `A | B` and `B | A` name the same
+        // set of responses, and so does a route that lists 404 before 200.
+        declared.iter().all(|ty| written.contains(ty))
+            && written.iter().all(|ty| declared.contains(ty))
     }
 
     fn is_direct_http_route_handler(
@@ -17699,16 +17786,6 @@ fn native_function_type(name: &str) -> Option<Type> {
         "__tyrus_fs_watch" => Some(Type::Function {
             params: vec![Type::Str],
             ret: Box::new(Type::Named("FSWatcher".to_string())),
-        }),
-        "__tyrus_http_serve" => Some(Type::Function {
-            params: vec![
-                Type::I32,
-                Type::Function {
-                    params: vec![Type::Ref(Box::new(Type::Named("HttpRequest".to_string())))],
-                    ret: Box::new(Type::Named("HttpResponse".to_string())),
-                },
-            ],
-            ret: Box::new(Type::Void),
         }),
         "__tyrus_http_createRouter" => Some(Type::Function {
             params: Vec::new(),

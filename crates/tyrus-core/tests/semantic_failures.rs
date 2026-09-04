@@ -342,6 +342,10 @@ fn rejects_semantically_invalid_programs() {
             "http-missing-status",
         ),
         (
+            "interface HttpReply<T> {} interface Response { ok: boolean; } enum HttpStatus { Ok = 200 } const handler = (request: MissingRequest, reply: HttpReply<Response>): void => { reply.status(HttpStatus.Ok).send({ ok: true }); }; const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: handler });",
+            "http-handler-type-not-imported",
+        ),
+        (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.header('x demo', 'ok').status(HttpStatus.Ok).send({ ok: true }); } });",
             "http-invalid-header-name",
         ),

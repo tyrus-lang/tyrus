@@ -4984,3 +4984,34 @@ fn inferred_type_hint_keeps_a_signed_for_counter_as_i32() {
     let types: Vec<&str> = hints.iter().map(|(_, ty)| ty.as_str()).collect();
     assert_eq!(types, vec!["i32"]);
 }
+
+/// Editor support keeps its own tables of a module's exports, and a name that
+/// is in the module but not in those tables fails silently: no hover, no
+/// completion, no import example, and a build that still succeeds. That is how
+/// `HttpCacheOptions` and `HttpReplyOptions` shipped invisible.
+#[test]
+fn every_http_export_is_known_to_editor_support() {
+    let indexed = crate::native::native_exports()
+        .into_iter()
+        .map(|export| export.name)
+        .collect::<Vec<_>>();
+
+    for name in tyrus_core::module_loader::native_export_names("tyrus:http") {
+        assert!(
+            crate::native::native_import_type("tyrus:http", &name).is_some(),
+            "`{name}` is exported by `tyrus:http` but has no type for hover or completion"
+        );
+        assert!(
+            crate::native::native_import_detail("tyrus:http", &name).is_some(),
+            "`{name}` is exported by `tyrus:http` but has no signature detail"
+        );
+        assert!(
+            crate::native::native_import_example("tyrus:http", &name, &name).is_some(),
+            "`{name}` is exported by `tyrus:http` but has no import example"
+        );
+        assert!(
+            indexed.contains(&name),
+            "`{name}` is exported by `tyrus:http` but is missing from the export index"
+        );
+    }
+}

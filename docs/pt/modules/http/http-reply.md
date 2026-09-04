@@ -58,6 +58,10 @@ export function listUsers(reply: HttpReply<UserResponse>): void {
 
 Nomes e valores de headers são validados na fronteira nativa. Headers que controlam o framing da mensagem (`connection`, `content-length` e `transfer-encoding`) e `set-cookie` não podem ser alterados pela API genérica de headers. Use `setCookie(name, value, options?)` e `clearCookie` para cookies. As opções de cookie podem definir `domain`, `path`, `maxAge`, `secure`, `httpOnly` e `sameSite`; `sameSite: "none"` exige `secure: true`. JSON é o tipo de conteúdo padrão quando `type(...)` não é chamado.
 
+Um `send` precisa ser precedido por `status(...)`: o slot de resposta começa em `500`, então enviar sem escolher um status serviria o corpo de sucesso sob um status de falha. O checker reporta isso no próprio `send`.
+
+Nomes e valores de headers e cookies são validados. Um nome escrito como literal é verificado em compilação, com o erro apontando para o literal; um nome construído em tempo de execução é verificado na fronteira nativa, onde a rejeição é escrita em stderr e o header ou cookie não é enviado. Headers de framing (`connection`, `content-length`, `transfer-encoding`) e `set-cookie` são protegidos: use os métodos de cookie para cookies.
+
 ## Cache condicional
 
 Passe metadados de cache como o segundo argumento opcional de `send`. `HttpCacheOptions.etag` é o valor opaco do validador; o Tyrus coloca aspas e o valida. Defina `weak: true` somente quando o validador for intencionalmente fraco. `lastModified` aceita um `Instant` e é formatado como data HTTP, enquanto `control` se torna `Cache-Control`. Quando `If-None-Match` contém a mesma tag, incluindo sua forma fraca ou uma tag em uma lista separada por vírgulas, o Tyrus retorna `304 Not Modified`, preserva o ETag e omite o corpo.

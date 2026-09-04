@@ -102,6 +102,24 @@ app.delete("/users/:id", {
 app.listen(3000);
 ```
 
+## Request channels
+
+Only `body` is JSON written by the sender. Path params, query, headers and cookies carry text: `?limit=25` is two characters on the wire, and `/users/123` says nothing about whether `123` is an identifier or a count. The declared schema decides how that text is read, so `id: string` accepts `/users/123` and `limit: i32` reads `?limit=25` as a number. A value the schema cannot read is rejected with `400`, naming the channel that failed, such as `Invalid request query`. A JSON body stays strict: `{"limit": "25"}` does not satisfy `limit: i32`.
+
+<!-- @include: ../.fragments/modules/http/request-channels.md -->
+
+## Handlers in another module
+
+A handler declared elsewhere is referenced by name. The module that registers the route resolves the handler against its own signature, so every type that signature names must be imported there as well, including a request type alias the route file never writes. When a route declares more than one response status, the handler annotates the union of the declared schemas, in any order.
+
+<!-- @include: ../.fragments/modules/http/named-handler.md -->
+
+## Lifecycle
+
+`app.listen(port)` blocks until the server stops. A server that cannot bind, or that stops on an error, writes the reason to stderr and ends the process with a failure status, so a supervisor never reads a failed start as a successful run. A rejected `app.cors(...)` configuration does the same rather than serving with no CORS layer.
+
+`HEAD` answers what the equivalent `GET` would: the same status, the same headers including a `Content-Length` describing the body that was built and withheld, and no body.
+
 ## Pre-handlers
 
 Route options may include `preHandler`, an array literal of named synchronous functions. Import `HttpRequest` and `HttpResponse` when declaring a pre-handler. It receives the raw `HttpRequest` and returns `HttpResponse | true`: `true` continues to the next pre-handler or controller, while an `HttpResponse` stops the chain and is sent immediately. The chain is fixed at compile time and is available on both routes and `fallback`.

@@ -3943,7 +3943,6 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_http_serve" => return self.emit_http_serve(args),
                     "__tyrus_http_createRouter" => return self.emit_http_router_new(args),
                     "__tyrus_os_platform" => {
                         let platform = self.declare_libc_fn(

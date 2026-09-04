@@ -2464,6 +2464,20 @@ pub fn native_export_info(
     })
 }
 
+/// Every name a native module exports, sorted.
+///
+/// Editor support keeps its own tables of these names, and a name missing from
+/// one of them is invisible rather than wrong: no hover, no completion, no
+/// import snippet, and nothing fails to build. Listing the exports is what lets
+/// a test compare the two.
+pub fn native_export_names(source: &str) -> Vec<String> {
+    let mut names = native_builtins(source)
+        .map(|builtins| builtins.keys().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
 pub fn native_export_enum(source: &str, name: &str) -> Option<ResolvedEnum> {
     native_builtins(source).and_then(|builtins| {
         builtins

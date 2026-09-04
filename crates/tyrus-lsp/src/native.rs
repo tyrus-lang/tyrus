@@ -30,6 +30,8 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         ("tyrus:http", "HttpRouter") => Some(Type::Named("HttpRouter".to_string())),
         ("tyrus:http", "HttpRequest") => Some(Type::Named("HttpRequest".to_string())),
         ("tyrus:http", "HttpResponse") => Some(Type::Named("HttpResponse".to_string())),
+        ("tyrus:http", "HttpCacheOptions") => Some(Type::Named("HttpCacheOptions".to_string())),
+        ("tyrus:http", "HttpReplyOptions") => Some(Type::Named("HttpReplyOptions".to_string())),
         ("tyrus:http", "CorsOptions") => Some(Type::Named("CorsOptions".to_string())),
         ("tyrus:http", "CookieOptions") => Some(Type::Named("CookieOptions".to_string())),
         // `styleText` is polymorphic (three syntaxes), so it carries the marker
@@ -626,6 +628,8 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "HttpRouter") => Some("type HttpRouter"),
         ("tyrus:http", "HttpRequest") => Some("interface HttpRequest"),
         ("tyrus:http", "HttpResponse") => Some("interface HttpResponse"),
+        ("tyrus:http", "HttpCacheOptions") => Some("interface HttpCacheOptions"),
+        ("tyrus:http", "HttpReplyOptions") => Some("interface HttpReplyOptions"),
         ("tyrus:http", "CorsOptions") => Some("interface CorsOptions"),
         ("tyrus:http", "CookieOptions") => Some("interface CookieOptions"),
         ("tyrus:net", "udpBind") => Some("(address: string) => Promise<UdpSocket> throws NetError"),
@@ -1248,7 +1252,11 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:http", "HttpStatus") => &[][..],
         ("tyrus:http", "HttpReply") => &[][..],
         ("tyrus:http", "HttpRouter") => &[][..],
-        ("tyrus:http", "HttpRequest" | "HttpResponse" | "CorsOptions" | "CookieOptions") => &[][..],
+        (
+            "tyrus:http",
+            "HttpRequest" | "HttpResponse" | "CorsOptions" | "CookieOptions" | "HttpCacheOptions"
+            | "HttpReplyOptions",
+        ) => &[][..],
         ("tyrus:net", "udpBind") => &["address"][..],
         ("tyrus:net", "ping" | "traceroute") => &["address", "timeoutMs"][..],
         ("tyrus:net", "supportsIcmp") => &[][..],
@@ -1450,6 +1458,12 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:http", "HttpRouter") => Some(format!("const app: {local} = createRouter();")),
         ("tyrus:http", "HttpRequest") => Some(format!("const request: {local} = request;")),
         ("tyrus:http", "HttpResponse") => Some(format!("const response: {local} = {{ statusCode: HttpStatus.Ok, body: \"OK\", cookies: \"\" }};")),
+        ("tyrus:http", "HttpCacheOptions") => Some(format!(
+            "const cache: {local} = {{ etag: \"users-v1\", control: \"private, max-age=60\" }};"
+        )),
+        ("tyrus:http", "HttpReplyOptions") => {
+            Some(format!("const options: {local} = {{ cache }};"))
+        }
         ("tyrus:http", "CorsOptions") => Some(format!("const cors: {local} = {{ origin: [], methods: [], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 }};")),
         ("tyrus:http", "CookieOptions") => Some(format!("const options: {local} = {{ httpOnly: true, path: \"/\", sameSite: \"lax\" }};")),
         ("tyrus:utils", "figlet") => Some(format!("const banner: string = {local}(\"HELLO\", \"slant\");")),
@@ -1945,6 +1959,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:http", "HttpRouter"),
         ("tyrus:http", "HttpRequest"),
         ("tyrus:http", "HttpResponse"),
+        ("tyrus:http", "HttpCacheOptions"),
+        ("tyrus:http", "HttpReplyOptions"),
         ("tyrus:http", "CorsOptions"),
         ("tyrus:http", "CookieOptions"),
         ("tyrus:utils", "styleText"),

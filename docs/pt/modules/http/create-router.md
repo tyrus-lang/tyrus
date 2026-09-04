@@ -102,6 +102,24 @@ app.delete("/users/:id", {
 app.listen(3000);
 ```
 
+## Canais da requisição
+
+Somente `body` é JSON escrito por quem envia. Path params, query, headers e cookies carregam texto: `?limit=25` são dois caracteres na rede, e `/users/123` não diz se `123` é um identificador ou uma contagem. O schema declarado decide como esse texto é lido, então `id: string` aceita `/users/123` e `limit: i32` lê `?limit=25` como número. Um valor que o schema não consegue ler é rejeitado com `400`, nomeando o canal que falhou, como `Invalid request query`. Um corpo JSON permanece estrito: `{"limit": "25"}` não satisfaz `limit: i32`.
+
+<!-- @include: ../../.fragments/modules/http/request-channels.md -->
+
+## Handlers em outro módulo
+
+Um handler declarado em outro lugar é referenciado por nome. O módulo que registra a rota resolve o handler pela assinatura dele, então todo tipo que essa assinatura nomeia precisa ser importado ali também, inclusive um alias de request que o arquivo de rotas nunca escreve. Quando uma rota declara mais de um status de resposta, o handler anota a união dos schemas declarados, em qualquer ordem.
+
+<!-- @include: ../../.fragments/modules/http/named-handler.md -->
+
+## Ciclo de vida
+
+`app.listen(port)` bloqueia até o servidor parar. Um servidor que não consegue fazer bind, ou que para por erro, escreve o motivo em stderr e encerra o processo com status de falha, de modo que um supervisor nunca leia uma inicialização falha como execução bem-sucedida. Uma configuração de `app.cors(...)` rejeitada faz o mesmo, em vez de servir sem nenhuma camada de CORS.
+
+`HEAD` responde o que o `GET` equivalente responderia: mesmo status, mesmos headers, incluindo um `Content-Length` que descreve o corpo que foi construído e retido, e nenhum corpo.
+
 ## Pré-handlers
 
 As opções de rota podem incluir `preHandler`, um array literal de funções síncronas nomeadas. Importe `HttpRequest` e `HttpResponse` ao declarar um pre-handler. Ele recebe o `HttpRequest` bruto e retorna `HttpResponse | true`: `true` continua para o próximo pre-handler ou controller, enquanto um `HttpResponse` interrompe a cadeia e é enviado imediatamente. A cadeia é fixa em tempo de compilação e está disponível tanto nas rotas quanto em `fallback`.
