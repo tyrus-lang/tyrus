@@ -4,11 +4,26 @@ use super::*;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Instant;
+use std::time::{Instant as StdInstant, SystemTime, UNIX_EPOCH};
 use tyrus_string::TyrusString;
 
 const MAX_RATE_LIMIT_BUCKETS: usize = 10_000;
 const MIN_COMPRESSIBLE_RESPONSE_BYTES: usize = 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResponseEncoding {
+    Brotli,
+    Gzip,
+}
+
+impl ResponseEncoding {
+    fn header_value(self) -> &'static str {
+        match self {
+            Self::Brotli => "br",
+            Self::Gzip => "gzip",
+        }
+    }
+}
 
 fn query_method() -> Method {
     Method::from_bytes(b"QUERY").expect("QUERY is a valid HTTP method token")
@@ -26,7 +41,7 @@ static REPLY_HEADERS: LazyLock<Mutex<HashMap<usize, Vec<(HeaderName, HeaderValue
 
 #[derive(Clone, Copy)]
 struct RateLimitBucket {
-    started_at: Instant,
+    started_at: StdInstant,
     requests: u64,
 }
 
@@ -51,10 +66,10 @@ impl RateLimiter {
     }
 
     fn allow(&self, peer: IpAddr) -> Result<(), Duration> {
-        self.allow_at(peer, Instant::now())
+        self.allow_at(peer, StdInstant::now())
     }
 
-    fn allow_at(&self, peer: IpAddr, now: Instant) -> Result<(), Duration> {
+    fn allow_at(&self, peer: IpAddr, now: StdInstant) -> Result<(), Duration> {
         let mut buckets = match self.buckets.lock() {
             Ok(buckets) => buckets,
             Err(poisoned) => poisoned.into_inner(),
@@ -586,8 +601,10 @@ fn maybe_compress_response(
     content_type: Option<&str>,
     headers: &mut Vec<(HeaderName, HeaderValue)>,
 ) -> Vec<u8> {
-    if !gzip_is_acceptable(accept_encoding)
-        || body.len() < MIN_COMPRESSIBLE_RESPONSE_BYTES
+    let Some(encoding) = preferred_response_encoding(accept_encoding) else {
+        return body;
+    };
+    if body.len() < MIN_COMPRESSIBLE_RESPONSE_BYTES
         || !content_type.is_some_and(is_compressible_content_type)
         || headers
             .iter()
@@ -606,7 +623,7 @@ fn maybe_compress_response(
     // compression moves this work to dedicated workers once the public stream
     // contract supplies cancellation and backpressure; the buffered path must
     // also work on a current-thread Tokio runtime.
-    let compressed = match gzip_compress(&body) {
+    let compressed = match compress_body(&body, encoding) {
         Ok(compressed) => compressed,
         Err(_) => return body,
     };
@@ -618,9 +635,16 @@ fn maybe_compress_response(
     add_or_merge_vary_accept_encoding(headers);
     headers.push((
         axum::http::header::CONTENT_ENCODING,
-        HeaderValue::from_static("gzip"),
+        HeaderValue::from_static(encoding.header_value()),
     ));
     compressed
+}
+
+fn compress_body(body: &[u8], encoding: ResponseEncoding) -> std::io::Result<Vec<u8>> {
+    match encoding {
+        ResponseEncoding::Brotli => brotli_compress(body),
+        ResponseEncoding::Gzip => gzip_compress(body),
+    }
 }
 
 fn gzip_compress(body: &[u8]) -> std::io::Result<Vec<u8>> {
@@ -631,28 +655,60 @@ fn gzip_compress(body: &[u8]) -> std::io::Result<Vec<u8>> {
     encoder.finish()
 }
 
-fn gzip_is_acceptable(accept_encoding: Option<&str>) -> bool {
+fn brotli_compress(body: &[u8]) -> std::io::Result<Vec<u8>> {
+    use std::io::Write;
+
+    let mut encoder = brotli::CompressorWriter::new(Vec::new(), 4096, 5, 22);
+    encoder.write_all(body)?;
+    Ok(encoder.into_inner())
+}
+
+fn preferred_response_encoding(accept_encoding: Option<&str>) -> Option<ResponseEncoding> {
     let Some(accept_encoding) = accept_encoding else {
-        return false;
+        return None;
     };
     let mut wildcard_quality = None;
     let mut gzip_quality = None;
+    let mut brotli_quality = None;
     for entry in accept_encoding.split(',') {
         let mut parts = entry.split(';');
         let encoding = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
-        let quality = parts
-            .filter_map(|part| part.trim().strip_prefix("q="))
-            .find_map(|value| value.parse::<f32>().ok())
-            .unwrap_or(1.0);
+        let quality = accept_encoding_quality(parts);
         match encoding.as_str() {
             "gzip" => gzip_quality = Some(quality),
+            "br" => brotli_quality = Some(quality),
             "*" => wildcard_quality = Some(quality),
             _ => {}
         }
     }
-    gzip_quality
-        .or(wildcard_quality)
-        .is_some_and(|quality| quality > 0.0)
+    let gzip = gzip_quality.or(wildcard_quality).unwrap_or(0.0);
+    let brotli = brotli_quality.or(wildcard_quality).unwrap_or(0.0);
+    if brotli > 0.0 && brotli >= gzip {
+        Some(ResponseEncoding::Brotli)
+    } else if gzip > 0.0 {
+        Some(ResponseEncoding::Gzip)
+    } else {
+        None
+    }
+}
+
+fn accept_encoding_quality<'a>(parts: impl Iterator<Item = &'a str>) -> f32 {
+    for part in parts {
+        let Some((name, value)) = part.trim().split_once('=') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("q") {
+            continue;
+        }
+        let Ok(quality) = value.trim().parse::<f32>() else {
+            return 0.0;
+        };
+        return (0.0..=1.0)
+            .contains(&quality)
+            .then_some(quality)
+            .unwrap_or(0.0);
+    }
+    1.0
 }
 
 fn is_compressible_content_type(content_type: &str) -> bool {
@@ -1131,6 +1187,95 @@ pub unsafe extern "C" fn tyrus_http_reply_header(
     set_reply_header(response, name, value, false)
 }
 
+unsafe fn set_reply_etag(response: *mut HttpResponse, value: &TyrusString, weak: bool) -> i32 {
+    let (Some(response), Ok(value)) = (response.as_mut(), text(value)) else {
+        return -1;
+    };
+    if value
+        .bytes()
+        .any(|byte| byte < 0x21 || byte == b'"' || byte == 0x7f)
+    {
+        return -1;
+    }
+    let value = if weak {
+        format!("W/\"{value}\"")
+    } else {
+        format!("\"{value}\"")
+    };
+    let Ok(value) = HeaderValue::from_str(&value) else {
+        return -1;
+    };
+    let mut headers = reply_headers_lock();
+    let entries = headers.entry(reply_header_key(response)).or_default();
+    entries.retain(|(name, _)| *name != axum::http::header::ETAG);
+    entries.push((axum::http::header::ETAG, value));
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_reply_apply_options(
+    response: *mut HttpResponse,
+    options: *const HttpReplyOptions,
+) -> i32 {
+    let Some(options) = options.as_ref() else {
+        return 0;
+    };
+    let Some(cache) = options.cache.as_ref() else {
+        return 0;
+    };
+    let weak = cache.weak.as_ref().is_some_and(|weak| *weak);
+    if set_reply_etag(response, &cache.etag, weak) != 0 {
+        return -1;
+    }
+    if let Some(last_modified) = cache.last_modified.as_ref() {
+        if set_reply_last_modified(response, *last_modified) != 0 {
+            return -1;
+        }
+    }
+    if let Some(control) = cache.control.as_ref() {
+        if set_reply_cache_control(response, control) != 0 {
+            return -1;
+        }
+    }
+    0
+}
+
+unsafe fn set_reply_last_modified(response: *mut HttpResponse, value: Instant) -> i32 {
+    let timestamp = if value.seconds >= 0 {
+        UNIX_EPOCH.checked_add(Duration::from_secs(value.seconds as u64))
+    } else {
+        UNIX_EPOCH.checked_sub(Duration::from_secs(value.seconds.unsigned_abs()))
+    };
+    let Some(timestamp) = timestamp else {
+        return -1;
+    };
+    let Ok(header_value) = HeaderValue::from_str(&httpdate::fmt_http_date(timestamp)) else {
+        return -1;
+    };
+    let Some(response) = response.as_mut() else {
+        return -1;
+    };
+    let mut headers = reply_headers_lock();
+    let entries = headers.entry(reply_header_key(response)).or_default();
+    entries.retain(|(name, _)| *name != axum::http::header::LAST_MODIFIED);
+    entries.push((axum::http::header::LAST_MODIFIED, header_value));
+    0
+}
+
+unsafe fn set_reply_cache_control(response: *mut HttpResponse, value: &TyrusString) -> i32 {
+    let (Some(response), Ok(value)) = (response.as_mut(), text(value)) else {
+        return -1;
+    };
+    let Ok(value) = HeaderValue::from_str(&value) else {
+        return -1;
+    };
+    let mut headers = reply_headers_lock();
+    let entries = headers.entry(reply_header_key(response)).or_default();
+    entries.retain(|(name, _)| *name != axum::http::header::CACHE_CONTROL);
+    entries.push((axum::http::header::CACHE_CONTROL, value));
+    0
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_reply_append_header(
     response: *mut HttpResponse,
@@ -1366,6 +1511,15 @@ mod route_params_tests {
         assert_eq!(query["enabled"], true);
     }
 
+    #[test]
+    fn malformed_accept_encoding_quality_never_enables_a_coding() {
+        assert_eq!(
+            preferred_response_encoding(Some("br;q=invalid, gzip;q=0.5")),
+            Some(ResponseEncoding::Gzip)
+        );
+        assert_eq!(preferred_response_encoding(Some("br;q=2")), None);
+    }
+
     /// A static route answers with a constant instead of splitting two paths
     /// and building an empty object per request.
     #[test]
@@ -1415,7 +1569,7 @@ mod route_params_tests {
     fn rate_limiter_resets_after_its_fixed_window() {
         let limiter = RateLimiter::new(1, 1_000);
         let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
-        let start = Instant::now();
+        let start = StdInstant::now();
         assert!(limiter.allow_at(peer, start).is_ok());
         assert!(limiter
             .allow_at(peer, start + Duration::from_millis(999))

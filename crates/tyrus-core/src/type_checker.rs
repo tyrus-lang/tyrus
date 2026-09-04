@@ -14897,25 +14897,26 @@ impl TypeChecker {
                     None => (200, http_reply_payload(object_ty)?.clone()),
                 };
                 if http_status_forbids_body(status) {
-                    if !args.is_empty() {
+                    if args.len() > 1 {
                         self.error(
-                            "http-response-type-mismatch",
+                            "E0061",
                             format!(
-                                "`reply.send` for HTTP status `{status}` does not accept a body"
+                                "`reply.send` for HTTP status `{status}` expects 0 to 1 argument(s), but {} were provided",
+                                args.len()
                             ),
                             Some(method),
                         );
                     }
-                    for arg in args {
-                        self.check_expr(arg);
+                    if let Some(options) = args.first() {
+                        self.check_http_reply_options(options, method);
                     }
                     return Some(ValueType::Known(Type::Void));
                 }
-                if args.len() != 1 {
+                if !(1..=2).contains(&args.len()) {
                     self.error(
                         "E0061",
                         format!(
-                            "`reply.send` expects 1 argument(s), but {} were provided",
+                            "`reply.send` expects 1 to 2 argument(s), but {} were provided",
                             args.len()
                         ),
                         Some(method),
@@ -14937,6 +14938,9 @@ impl TypeChecker {
                         );
                     }
                 }
+                if let Some(options) = args.get(1) {
+                    self.check_http_reply_options(options, method);
+                }
                 Some(ValueType::Known(Type::Void))
             }
             _ => None,
@@ -14945,6 +14949,30 @@ impl TypeChecker {
 
     fn http_status_code_arg(&mut self, arg: &Expr) -> Option<u16> {
         self.http_status_code_arg_for(arg, "`reply.status` expects `HttpStatus.<Name>`")
+    }
+
+    fn check_http_reply_options(&mut self, options: &Expr, method: &str) {
+        let expected = Type::Named("HttpReplyOptions".to_string());
+        if !self.interfaces.contains_key("HttpReplyOptions") {
+            self.error(
+                "E0412",
+                "cannot find type `HttpReplyOptions` in this scope".to_string(),
+                expression_subject(options),
+            );
+            self.check_expr(options);
+            return;
+        }
+        let actual = self.check_expr_as(options, &expected);
+        if !self.is_assignable(&expected, &actual) {
+            self.error(
+                "E0308",
+                format!(
+                    "`reply.{method}` options expect `HttpReplyOptions`, found `{}`",
+                    actual.display()
+                ),
+                expression_subject(options),
+            );
+        }
     }
 
     fn http_status_code_arg_for(&mut self, arg: &Expr, expected_message: &str) -> Option<u16> {

@@ -106,6 +106,21 @@ pub struct CookieOptions {
     pub same_site: *const TyrusString,
 }
 
+/// Cache metadata supplied with `reply.send(body, { cache })`.
+#[repr(C)]
+pub struct HttpCacheOptions {
+    pub etag: TyrusString,
+    pub weak: *const bool,
+    pub last_modified: *const Instant,
+    pub control: *const TyrusString,
+}
+
+/// Optional response metadata supplied with `reply.send`.
+#[repr(C)]
+pub struct HttpReplyOptions {
+    pub cache: *const HttpCacheOptions,
+}
+
 /// A generated route wrapper. Synchronous handlers return null; asynchronous
 /// handlers return their owned `Promise<void>` handle for the HTTP runtime to await.
 pub type HttpHandler =

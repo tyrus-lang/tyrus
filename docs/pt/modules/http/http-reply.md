@@ -60,18 +60,27 @@ Nomes e valores de headers são validados na fronteira nativa. Headers que contr
 
 ## Cache condicional
 
-Defina um `etag` entre aspas com `header(...)` em uma resposta cacheável de `GET` ou `HEAD`. Quando `If-None-Match` contém a mesma tag, incluindo sua forma fraca ou uma tag em uma lista separada por vírgulas, o Tyrus retorna `304 Not Modified`, preserva o ETag e omite o corpo. ETags inválidos ou sem aspas nunca produzem uma resposta condicional.
+Passe metadados de cache como o segundo argumento opcional de `send`. `HttpCacheOptions.etag` é o valor opaco do validador; o Tyrus coloca aspas e o valida. Defina `weak: true` somente quando o validador for intencionalmente fraco. `lastModified` aceita um `Instant` e é formatado como data HTTP, enquanto `control` se torna `Cache-Control`. Quando `If-None-Match` contém a mesma tag, incluindo sua forma fraca ou uma tag em uma lista separada por vírgulas, o Tyrus retorna `304 Not Modified`, preserva o ETag e omite o corpo.
 
 Use uma data HTTP válida em `last-modified` quando a representação tiver um instante de modificação significativo. Na ausência de `If-None-Match`, `If-Modified-Since` igual ou posterior a esse instante também produz `304 Not Modified`. `If-None-Match` sempre tem precedência.
 
 ## Compressão de resposta
 
-O Tyrus negocia `gzip` automaticamente para respostas bufferizadas, compressíveis e com pelo menos 1024 bytes quando a requisição o aceita. Uma resposta comprimida inclui `Content-Encoding: gzip` e `Vary: Accept-Encoding`. Ele nunca recomprime um `Content-Encoding` explícito, formatos já compactados ou uma resposta com ETag forte, pois um validador forte identifica uma representação exata. Brotli e compressão por streaming são planejados separadamente.
+O Tyrus negocia `br` ou `gzip` automaticamente para respostas bufferizadas, compressíveis e com pelo menos 1024 bytes quando a requisição os aceita. Brotli vence quando ambos têm a mesma qualidade. Uma resposta comprimida inclui seu `Content-Encoding` e `Vary: Accept-Encoding`. Ele nunca recomprime um `Content-Encoding` explícito, formatos já compactados ou uma resposta com ETag forte, pois um validador forte identifica uma representação exata. Compressão por streaming é planejada separadamente.
 
 ```tyrus
-reply.header("etag", "\"users-v1\"").status(HttpStatus.Ok).send({
-    id: 1,
-});
+import { HttpCacheOptions, HttpReply, HttpReplyOptions, HttpStatus } from "tyrus:http";
+import { Instant, instantFrom } from "tyrus:temporal";
+
+interface UserResponse {
+    id: i64;
+}
+
+const modified: Instant = instantFrom("2026-09-03T12:00:00Z");
+const cache: HttpCacheOptions = { etag: "users-v1", lastModified: modified, control: "private, max-age=60" };
+const options: HttpReplyOptions = { cache };
+
+reply.status(HttpStatus.Ok).send({ id: 1 }, options);
 ```
 
 ```tyrus

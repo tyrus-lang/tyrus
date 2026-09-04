@@ -21,14 +21,20 @@ unsafe extern "C" fn etag_handler(
 ) -> *mut TyrusPromise {
     (*response).status = 200;
     (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
-    assert_eq!(
-        tyrus_http_reply_header(
-            response,
-            TyrusString::literal("etag"),
-            TyrusString::literal("\"users-v1\""),
-        ),
-        0
-    );
+    let weak = false;
+    let last_modified = Instant {
+        seconds: 0,
+        nanoseconds: 0,
+    };
+    let control = TyrusString::literal("private, max-age=60");
+    let cache = HttpCacheOptions {
+        etag: TyrusString::literal("users-v1"),
+        weak: &weak,
+        last_modified: &last_modified,
+        control: &control,
+    };
+    let options = HttpReplyOptions { cache: &cache };
+    assert_eq!(tyrus_http_reply_apply_options(response, &options), 0);
     ptr::null_mut()
 }
 
@@ -812,6 +818,8 @@ async fn if_none_match_returns_304_without_a_body_and_preserves_the_etag() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
     assert_eq!(response.headers().get("etag").unwrap(), "\"users-v1\"");
+    assert_eq!(response.headers().get("last-modified").unwrap(), "Thu, 01 Jan 1970 00:00:00 GMT");
+    assert_eq!(response.headers().get("cache-control").unwrap(), "private, max-age=60");
     assert!(to_bytes(response.into_body(), 1024)
         .await
         .unwrap()
@@ -902,7 +910,7 @@ async fn gzip_is_negotiated_only_when_accepted_and_beneficial() {
         .oneshot(
             Request::builder()
                 .uri("/compressed")
-                .header("accept-encoding", "br, gzip;q=0.8")
+                .header("accept-encoding", "gzip;q=0.8")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -928,7 +936,7 @@ async fn gzip_is_negotiated_only_when_accepted_and_beneficial() {
         .oneshot(
             Request::builder()
                 .uri("/compressed")
-                .header("accept-encoding", "gzip;q=0, *;q=1")
+                .header("accept-encoding", "gzip;q=0, identity")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -936,6 +944,50 @@ async fn gzip_is_negotiated_only_when_accepted_and_beneficial() {
         .unwrap();
     assert!(response.headers().get("content-encoding").is_none());
     assert!(response.headers().get("vary").is_none());
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn brotli_is_preferred_when_the_client_accepts_it() {
+    use std::io::Read;
+
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/brotli");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                route.borrow(),
+                Some(compressible_handler),
+                -1,
+                -1,
+                -1,
+                std::ptr::null(),
+                0
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/brotli")
+                .header("accept-encoding", "gzip, br")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.headers().get("content-encoding").unwrap(), "br");
+    let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+    let mut text = String::new();
+    brotli::Decompressor::new(bytes.as_ref(), 4096)
+        .read_to_string(&mut text)
+        .unwrap();
+    assert_eq!(text, "tyrus compression ".repeat(160));
 
     unsafe { tyrus_http_router_free(router) };
 }

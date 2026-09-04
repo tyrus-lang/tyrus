@@ -966,6 +966,25 @@ pub fn http_response_fields() -> Vec<Field> {
     ]
 }
 
+/// Cache metadata applied atomically when a reply is sent. `etag` is the
+/// opaque validator value: the HTTP runtime supplies the required quotes.
+pub fn http_cache_options_fields() -> Vec<Field> {
+    vec![
+        field("etag", Type::Str),
+        optional_field("weak", Type::Bool),
+        optional_field("lastModified", Type::Named("Instant".to_string())),
+        optional_field("control", Type::Str),
+    ]
+}
+
+/// Optional metadata passed as the second argument of `reply.send`.
+pub fn http_reply_options_fields() -> Vec<Field> {
+    vec![optional_field(
+        "cache",
+        Type::Named("HttpCacheOptions".to_string()),
+    )]
+}
+
 pub fn cors_options_fields() -> Vec<Field> {
     vec![
         field("origin", Type::Array(Box::new(Type::Str))),
@@ -1054,6 +1073,8 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     let mut interfaces = ambient_builtin_interfaces();
     interfaces.insert("HttpRequest".to_string(), http_request_fields());
     interfaces.insert("HttpResponse".to_string(), http_response_fields());
+    interfaces.insert("HttpCacheOptions".to_string(), http_cache_options_fields());
+    interfaces.insert("HttpReplyOptions".to_string(), http_reply_options_fields());
     interfaces.insert("CorsOptions".to_string(), cors_options_fields());
     interfaces.insert("CookieOptions".to_string(), cookie_options_fields());
     interfaces.insert("UserInfo".to_string(), user_info_fields());

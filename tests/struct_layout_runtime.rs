@@ -261,7 +261,7 @@ fn every_field_survives_an_http_round_trip() {
     fs::write(
         root.join("src/main.tyr"),
         format!(
-            r#"import {{ createRouter, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus }} from "tyrus:http";
+            r#"import {{ createRouter, HttpCacheOptions, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpStatus }} from "tyrus:http";
 
 export interface Padded {{
     flag: boolean;
@@ -310,7 +310,7 @@ export const paddedHandler = (request: EmptyRequest, reply: HttpReply<Padded>): 
         ok: false,
         count: 77,
         label: "edge",
-    }});
+    }}, {{ cache: {{ etag: "padded-v1" }} }});
 }};
 
 export const tagHandler = (request: {{ body: TagRequest }}, reply: HttpReply<TagResponse>): void => {{

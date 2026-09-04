@@ -60,18 +60,27 @@ Header names and values are validated at the native boundary. Headers that contr
 
 ## Conditional caching
 
-Set a quoted `etag` with `header(...)` for a cacheable `GET` or `HEAD` response. When `If-None-Match` contains the same tag, including its weak form or a tag in a comma-separated list, Tyrus returns `304 Not Modified`, preserves the ETag, and omits the body. Invalid or unquoted ETags never produce a conditional response.
+Pass cache metadata as the optional second argument of `send`. `HttpCacheOptions.etag` is the opaque validator value; Tyrus quotes and validates it. Set `weak: true` only when the validator is intentionally weak. `lastModified` accepts an `Instant` and is formatted as an HTTP date, while `control` becomes `Cache-Control`. When `If-None-Match` contains the same tag, including its weak form or a tag in a comma-separated list, Tyrus returns `304 Not Modified`, preserves the ETag, and omits the body.
 
 Use a valid HTTP date in `last-modified` when the representation has a meaningful modification time. In the absence of `If-None-Match`, `If-Modified-Since` at or after that time also produces `304 Not Modified`. `If-None-Match` always has precedence.
 
 ## Response compression
 
-Tyrus negotiates `gzip` automatically for buffered, compressible responses of at least 1024 bytes when the request accepts it. A compressed response includes `Content-Encoding: gzip` and `Vary: Accept-Encoding`. It never recompresses an explicit `Content-Encoding`, formats that are already compressed, or a response with a strong ETag, because a strong validator identifies one exact representation. Brotli and streaming compression are planned separately.
+Tyrus negotiates `br` or `gzip` automatically for buffered, compressible responses of at least 1024 bytes when the request accepts them. Brotli wins when both have the same quality. A compressed response includes its `Content-Encoding` and `Vary: Accept-Encoding`. It never recompresses an explicit `Content-Encoding`, formats that are already compressed, or a response with a strong ETag, because a strong validator identifies one exact representation. Streaming compression is planned separately.
 
 ```tyrus
-reply.header("etag", "\"users-v1\"").status(HttpStatus.Ok).send({
-    id: 1,
-});
+import { HttpCacheOptions, HttpReply, HttpReplyOptions, HttpStatus } from "tyrus:http";
+import { Instant, instantFrom } from "tyrus:temporal";
+
+interface UserResponse {
+    id: i64;
+}
+
+const modified: Instant = instantFrom("2026-09-03T12:00:00Z");
+const cache: HttpCacheOptions = { etag: "users-v1", lastModified: modified, control: "private, max-age=60" };
+const options: HttpReplyOptions = { cache };
+
+reply.status(HttpStatus.Ok).send({ id: 1 }, options);
 ```
 
 ```tyrus

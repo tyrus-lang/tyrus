@@ -856,6 +856,30 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "HttpCacheOptions".to_string(),
+            ExportInfo {
+                target: "HttpCacheOptions".to_string(),
+                ty: Type::Named("HttpCacheOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::http_cache_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpReplyOptions".to_string(),
+            ExportInfo {
+                target: "HttpReplyOptions".to_string(),
+                ty: Type::Named("HttpReplyOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::http_reply_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "CorsOptions".to_string(),
             ExportInfo {
                 target: "CorsOptions".to_string(),

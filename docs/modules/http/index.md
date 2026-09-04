@@ -10,7 +10,7 @@ description: Native HTTP APIs for tyrus services and generated API projects.
 ## Imports
 
 ```tyrus
-import { CookieOptions, CorsOptions, createRouter, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
+import { CookieOptions, CorsOptions, createRouter, HttpCacheOptions, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
 ```
 
 ## Exported Items
@@ -23,6 +23,8 @@ import { CookieOptions, CorsOptions, createRouter, HttpReply, HttpRequest, HttpR
 | `HttpRouter` | `type HttpRouter` | Native router returned by `createRouter`. |
 | `HttpRequest` | `interface HttpRequest` | Raw request available to pre-handlers and raw routes. |
 | [`HttpResponse`](./http-response.md) | `interface HttpResponse` | Raw response used by pre-handlers and raw routes. |
+| `HttpCacheOptions` | `interface HttpCacheOptions` | ETag configuration passed through `HttpReplyOptions`. |
+| `HttpReplyOptions` | `interface HttpReplyOptions` | Optional response metadata passed as the second `reply.send` argument. |
 | [`CorsOptions`](./cors-options.md) | `interface CorsOptions` | Complete configuration passed to `app.cors(...)`. |
 | [`CookieOptions`](./cookie-options.md) | `interface CookieOptions` | Optional attributes passed to `reply.setCookie(...)`. |
 

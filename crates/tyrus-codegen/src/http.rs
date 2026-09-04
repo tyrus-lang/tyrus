@@ -461,16 +461,25 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let reply = self.emit_http_reply_receiver(object)?;
-        let body = if args.is_empty() {
-            self.const_string_abi("", "http.reply.empty.body")
-                .into_struct_value()
-        } else {
-            let [value] = args else {
+        let body_forbidden = self
+            .http_reply_send_status(object)
+            .is_some_and(|status| matches!(status, 100..=199 | 204 | 205 | 304));
+        let (body_argument, options) = match args {
+            [] => (None, None),
+            [options] if body_forbidden => (None, Some(options)),
+            [body] => (Some(body), None),
+            [body, options] => (Some(body), Some(options)),
+            _ => {
                 return Err(format!(
-                    "error: `reply.send` expects 0 or 1 argument, found {}",
+                    "error: `reply.send` expects 0 to 2 argument(s), found {}",
                     args.len()
                 ));
-            };
+            }
+        };
+        if let Some(options) = options {
+            self.emit_http_reply_send_options(reply, options)?;
+        }
+        let body = if let Some(value) = body_argument {
             let (_status, schema) = self
                 .http_reply_send_contract(object)
                 .ok_or_else(|| "error: cannot infer HttpReply response schema".to_string())?;
@@ -495,6 +504,9 @@ impl<'ctx> Codegen<'ctx> {
                 "Invalid response body",
             );
             self.emit_http_schema_response_json(&schema, response)?
+        } else {
+            self.const_string_abi("", "http.reply.empty.body")
+                .into_struct_value()
         };
         let response_type = self
             .llvm_type(&Type::Named("HttpResponse".to_string()))
@@ -529,6 +541,34 @@ impl<'ctx> Codegen<'ctx> {
             .build_store(content_type_ptr, content_type)
             .map_err(|error| error.to_string())?;
         Ok(self.context.i32_type().const_zero().into())
+    }
+
+    fn emit_http_reply_send_options(
+        &mut self,
+        reply: PointerValue<'ctx>,
+        options: &Expr,
+    ) -> Result<(), String> {
+        let options_type = Type::Named("HttpReplyOptions".to_string());
+        let options = self.emit_expr_as(options, &options_type)?;
+        let options_slot = self
+            .builder
+            .build_alloca(self.llvm_type(&options_type), "http.reply.options")
+            .map_err(|error| error.to_string())?;
+        self.builder.build_store(options_slot, options).unwrap();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.declare_libc_fn(
+            "tyrus_http_reply_apply_options",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        self.builder
+            .build_call(
+                function,
+                &[reply.into(), options_slot.into()],
+                "http.reply.apply_options",
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
     }
 
     /// Lowers a fluent reply chain iteratively. Calling `emit_expr` for every
@@ -604,6 +644,22 @@ impl<'ctx> Codegen<'ctx> {
                     _ => None,
                 }
             }
+            _ => None,
+        }
+    }
+
+    fn http_reply_send_status(&self, object: &Expr) -> Option<u16> {
+        match self.expr_type_hint(object)? {
+            Type::Apply { name, args } if name == "__HttpReplyStatus" && args.len() == 2 => {
+                let Type::Lit(status) = args.first()? else {
+                    return None;
+                };
+                let ExprKind::IntLit(status) = status.kind() else {
+                    return None;
+                };
+                u16::try_from(*status).ok()
+            }
+            Type::Apply { name, .. } if name == "HttpReply" => Some(200),
             _ => None,
         }
     }

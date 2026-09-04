@@ -8152,8 +8152,8 @@ fn emits_http_inline_declarative_route_handlers() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
 
     assert!(ir.contains("@__tyrus_http_inline_handler_"));
-    assert!(ir.contains("@tyrus_json_get_string"));
-    assert!(ir.contains("@tyrus_json_get_bool"));
+    assert!(ir.contains("@tyrus_json_document_get_string"));
+    assert!(ir.contains("@tyrus_json_document_get_bool"));
     assert!(ir.contains("@tyrus_validate_UserParams_ok"));
     assert!(ir.contains("@tyrus_validate_UserQuery_ok"));
     assert!(ir.contains("@tyrus_validate_AuthHeaders_ok"));
