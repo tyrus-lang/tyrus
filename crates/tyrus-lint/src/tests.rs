@@ -133,7 +133,7 @@ fn project_lint_resolves_native_enums_and_imported_http_handlers() {
     .unwrap();
     std::fs::write(
         src.join("server.tyr"),
-        "import { createRouter } from \"tyrus:http\";\n\
+        "import { createRouter, HttpRouter } from \"tyrus:http\";\n\
          import { HealthResponse, healthHandler } from \"./handler\";\n\n\
          export const startServer = (): void => {\n\
              const app: HttpRouter = createRouter();\n\

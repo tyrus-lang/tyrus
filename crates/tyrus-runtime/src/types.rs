@@ -1,6 +1,7 @@
 //! Stable C-compatible layouts shared by runtime subsystems.
 
 use super::*;
+use crate::temporal::Instant;
 use std::ffi::c_void;
 use tyrus_string::TyrusString;
 

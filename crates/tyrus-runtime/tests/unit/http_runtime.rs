@@ -1,4 +1,5 @@
 use super::*;
+use crate::temporal::Instant;
 use axum::body::to_bytes;
 use tower::ServiceExt;
 use tyrus_string::TyrusString;
@@ -818,8 +819,14 @@ async fn if_none_match_returns_304_without_a_body_and_preserves_the_etag() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
     assert_eq!(response.headers().get("etag").unwrap(), "\"users-v1\"");
-    assert_eq!(response.headers().get("last-modified").unwrap(), "Thu, 01 Jan 1970 00:00:00 GMT");
-    assert_eq!(response.headers().get("cache-control").unwrap(), "private, max-age=60");
+    assert_eq!(
+        response.headers().get("last-modified").unwrap(),
+        "Thu, 01 Jan 1970 00:00:00 GMT"
+    );
+    assert_eq!(
+        response.headers().get("cache-control").unwrap(),
+        "private, max-age=60"
+    );
     assert!(to_bytes(response.into_body(), 1024)
         .await
         .unwrap()

@@ -1,10 +1,11 @@
 //! Native HTTP routing, handler dispatch, and server lifecycle.
 
 use super::*;
+use crate::temporal::Instant;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Instant as StdInstant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant as StdInstant, UNIX_EPOCH};
 use tyrus_string::TyrusString;
 
 const MAX_RATE_LIMIT_BUCKETS: usize = 10_000;
