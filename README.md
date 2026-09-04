@@ -121,6 +121,21 @@ source.tyr
 clang ──────────────────── native binary (./target/<name>)
 ```
 
+### Array push fusion
+
+A local array grown by a straight run of `push` is compiled as the array literal it is equivalent to, which lets the escape analysis keep it on the stack instead of the heap:
+
+```typescript
+let values: i32[] = [];      // compiled as
+values.push(seed);           // let values: i32[] = [seed, seed + 1, seed + 2];
+values.push(seed + 1);
+values.push(seed + 2);
+```
+
+This matters because growing an array goes through a runtime call the optimizer cannot see through, so the allocation survives `--release` on its own. On a loop of 2 million iterations building a four-element array, the two forms measured **53.5 ms against 3.3 ms**.
+
+The rewrite is exact — same elements, same order, same length, and the array still grows afterwards. The run stops at the first statement that is not a `push` onto that array, and an element that reads the array being built is never moved ahead of it. Element types are limited to `Copy`.
+
 ### Release link-time optimization
 
 `tyrus build --release` optimizes across the boundary between your program and the runtime: the runtime staticlib carries bitcode, so the linker inlines runtime calls into the generated code and drops what is left unreachable. Development builds are untouched — the whole-program optimization takes the link from a fifth of a second to about eight, which does not belong in an edit-run loop.

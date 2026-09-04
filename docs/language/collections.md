@@ -13,6 +13,16 @@ tyrus collections keep TypeScript-like syntax while using native memory layouts 
 
 Both `T[]` and `Array<T>` are accepted. Indexed reads and writes perform runtime bounds checks. Mutating methods require a `let` receiver. `length` follows the TypeScript API, while `capacity` is a read-only tyrus extension exposing reserved native storage.
 
+### Arrays built by a run of `push`
+
+A local array that starts empty and is filled by a straight run of `push` is compiled as the array literal it is equivalent to, which lets it live on the stack instead of the heap:
+
+<!-- @include: ../.fragments/language/collections/push-run.md -->
+
+The rewrite is exact — same elements, same order, same length — and the array still grows afterwards. It applies only while nothing can have observed the array in between: the run stops at the first statement that is not a `push` onto that array, an element that reads the array being built is never moved ahead of it, and a spread element disqualifies the run because it contributes an unknown number of elements. Element types are limited to those copied by value.
+
+Nothing about this is visible in behaviour, only in how much the program allocates. Growing an array otherwise allocates even in a release build, since the growth is a call the optimizer cannot look inside.
+
 ### Bounds checks a loop already proved
 
 Every indexed read and write is checked at run time, except where a surrounding loop already proved the check cannot fail. In the counting shape below the body is only reached when `i < values.length`, and nothing between that test and the element access can change either side of it, so the comparison the access would emit is the loop condition written a second time:

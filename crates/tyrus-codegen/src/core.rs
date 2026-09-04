@@ -3946,6 +3946,12 @@ impl<'ctx> Codegen<'ctx> {
             &mut program,
             &std::collections::HashMap::new(),
         );
+        // Last rewrite before anything is emitted, and deliberately after every
+        // semantic pass: a straight run of `push` into a fresh local array
+        // becomes the array literal it is equivalent to, which the escape
+        // analysis below can then promote to the stack. Placed here so the
+        // analyses that follow and the emitter itself all see one program.
+        tyrus_core::array_literal_fusion::fuse(&mut program);
         let program = &program;
         // Asked once for the whole program, before anything is emitted: the
         // question is about a declaration's whole function, which the

@@ -23,6 +23,7 @@
 
 pub mod algorithm;
 pub mod analysis;
+pub mod array_literal_fusion;
 pub mod ast;
 pub mod async_shapes;
 pub mod async_types;
@@ -42,6 +43,7 @@ pub mod figlet;
 pub mod http_config;
 pub mod keywords;
 pub mod lexer;
+mod mentions;
 pub mod module_loader;
 pub mod net;
 pub mod os;
