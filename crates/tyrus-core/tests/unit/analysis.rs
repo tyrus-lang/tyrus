@@ -300,6 +300,84 @@ fn caught_object_update_validation_has_no_unhandled_effect() {
     );
 }
 
+/// The response slot starts at 500 and only `status(...)` moves it, so a chain
+/// that sends without one serves the success body under a failure status. The
+/// diagnostic points at the `send` that would do it, not at the route object.
+#[test]
+fn missing_reply_status_diagnostic_uses_the_send_range() {
+    let source = concat!(
+        "enum HttpStatus { Ok = 200 }\n",
+        "interface Response { ok: boolean; }\n",
+        "const app: HttpRouter = __tyrus_http_createRouter();\n",
+        "app.get('/users', {\n",
+        "    response: { 200: Response },\n",
+        "    handler: (request, reply) => { reply.header('x-demo', 'ok').send({ ok: true }); },\n",
+        "});\n",
+    );
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "http-missing-status")
+        .expect("expected a missing reply status diagnostic");
+    let start = source.find(".send(").unwrap() + 1;
+    assert_eq!(diagnostic.range, start..start + "send".len());
+    assert_eq!(
+        diagnostic.message,
+        "`reply.send(...)` must be preceded by `reply.status(HttpStatus.X)`"
+    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains(".status(HttpStatus.X)")));
+}
+
+/// A rejected header is a header that never existed, and the generated program
+/// discards the runtime's rejection, so a name written in the source is caught
+/// where it was written.
+#[test]
+fn rejected_reply_header_names_are_diagnosed_at_the_literal() {
+    let source = concat!(
+        "enum HttpStatus { Ok = 200 }\n",
+        "interface Response { ok: boolean; }\n",
+        "const app: HttpRouter = __tyrus_http_createRouter();\n",
+        "app.get('/users', {\n",
+        "    response: { 200: Response },\n",
+        "    handler: (request, reply) => {\n",
+        "        reply.header('x demo', 'ok');\n",
+        "        reply.header('set-cookie', 'a=b');\n",
+        "        reply.status(HttpStatus.Ok).send({ ok: true });\n",
+        "    },\n",
+        "});\n",
+    );
+    let analysis = analyze(source);
+
+    let invalid = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "http-invalid-header-name")
+        .expect("expected an invalid header name diagnostic");
+    let start = source.find("'x demo'").unwrap();
+    assert_eq!(invalid.range, start..start + "'x demo'".len());
+    assert_eq!(invalid.message, "`x demo` is not a valid HTTP header name");
+    assert!(invalid
+        .help
+        .iter()
+        .any(|help| help.contains("cannot contain a space")));
+
+    let protected = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "http-protected-header")
+        .expect("expected a protected header diagnostic");
+    let start = source.find("'set-cookie'").unwrap();
+    assert_eq!(protected.range, start..start + "'set-cookie'".len());
+    assert!(protected
+        .help
+        .iter()
+        .any(|help| help.contains("reply.setCookie")));
+}
+
 #[test]
 fn integer_overflow_diagnostic_uses_literal_range() {
     let source = "const tooLarge = 340_282_366_920_938_463_463_374_607_431_768_211_456;\n";

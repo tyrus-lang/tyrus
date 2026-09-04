@@ -734,8 +734,11 @@ async fn exposes_route_request_parts_as_json() {
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), 4096).await.unwrap();
     let body = std::str::from_utf8(body.as_ref()).unwrap();
-    assert!(body.contains(r#""params":{"id":42}"#));
-    assert!(body.contains(r#""query":{"active":true,"page":2}"#));
+    // Every text channel reaches the schema as text. `42` here is the two
+    // characters the request sent, not a decision that the route wanted a
+    // number: that decision belongs to the schema the route declares.
+    assert!(body.contains(r#""params":{"id":"42"}"#));
+    assert!(body.contains(r#""query":{"active":"true","page":"2"}"#));
     assert!(body.contains(r#""authorization":"Bearer token""#));
     assert!(body.contains(r#""cookies":{"session":"abc","theme":"dark"}"#));
 
@@ -777,6 +780,13 @@ async fn head_response_preserves_headers_without_a_body() {
     assert_eq!(
         response.headers().get("content-type").unwrap(),
         "text/plain; charset=utf-8"
+    );
+    // HEAD answers what a GET would, so the length describes the body that was
+    // built and withheld, not the empty one that goes on the wire. A client
+    // that asks HEAD for a size and reads `0` was told the resource is empty.
+    assert_eq!(
+        response.headers().get("content-length").unwrap(),
+        HEALTH_BODY_TEXT.len().to_string().as_str()
     );
     assert!(to_bytes(response.into_body(), 1024)
         .await
@@ -1048,6 +1058,9 @@ async fn head_rate_limit_error_preserves_headers_without_a_body() {
         response.headers().get("content-type").unwrap(),
         "application/json; charset=utf-8"
     );
+    // An early error answers HEAD the same way a route does: the length of the
+    // body it would have sent, and no body.
+    assert_ne!(response.headers().get("content-length").unwrap(), "0");
     assert!(to_bytes(response.into_body(), 1024)
         .await
         .unwrap()

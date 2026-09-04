@@ -102,24 +102,11 @@ fn empty_json_object() -> String {
     "{}".to_string()
 }
 
+/// Path params, query, headers and cookies carry text, so that is what reaches
+/// the schema. Deciding the JSON type from the characters is what used to make
+/// `?name=123` fail against `name: string`: the route's schema, not the request,
+/// is what says how those bytes should be read, and the reader applies it.
 fn http_text_value(value: &str) -> serde_json::Value {
-    if value == "true" {
-        return serde_json::Value::Bool(true);
-    }
-    if value == "false" {
-        return serde_json::Value::Bool(false);
-    }
-    if let Ok(value) = value.parse::<i64>() {
-        return serde_json::Value::Number(value.into());
-    }
-    if let Ok(value) = value.parse::<u64>() {
-        return serde_json::Value::Number(value.into());
-    }
-    if let Ok(value) = value.parse::<f64>() {
-        if let Some(number) = serde_json::Number::from_f64(value) {
-            return serde_json::Value::Number(number);
-        }
-    }
     serde_json::Value::String(value.to_string())
 }
 
@@ -265,14 +252,12 @@ fn http_error_json(status: i32, code: &str, message: &str) -> String {
 
 fn internal_server_error_response(reason: &str) -> Response<Body> {
     eprintln!("error: internal HTTP handler error: {reason}");
+    let body = http_error_json(500, "internal_server_error", "Internal server error");
     Response::builder()
         .status(StatusCode::INTERNAL_SERVER_ERROR)
         .header("content-type", "application/json; charset=utf-8")
-        .body(Body::from(http_error_json(
-            500,
-            "internal_server_error",
-            "Internal server error",
-        )))
+        .header("content-length", body.len())
+        .body(Body::from(body))
         .unwrap()
 }
 
@@ -281,15 +266,13 @@ fn rate_limited_response(retry_after: Duration) -> Response<Body> {
         .as_secs()
         .saturating_add(u64::from(retry_after.subsec_nanos() != 0))
         .max(1);
+    let body = http_error_json(429, "rate_limit_exceeded", "Too many requests");
     Response::builder()
         .status(StatusCode::TOO_MANY_REQUESTS)
         .header("content-type", "application/json; charset=utf-8")
         .header("retry-after", retry_after_seconds.to_string())
-        .body(Body::from(http_error_json(
-            429,
-            "rate_limit_exceeded",
-            "Too many requests",
-        )))
+        .header("content-length", body.len())
+        .body(Body::from(body))
         .unwrap()
 }
 
@@ -350,14 +333,12 @@ async fn invoke(
     let body = match to_bytes(request.into_body(), effective_body_limit(body_limit)).await {
         Ok(body) => body,
         Err(_) => {
+            let body = http_error_json(413, "payload_too_large", "Request body is too large");
             let response = Response::builder()
                 .status(StatusCode::PAYLOAD_TOO_LARGE)
                 .header("content-type", "application/json; charset=utf-8")
-                .body(Body::from(http_error_json(
-                    413,
-                    "payload_too_large",
-                    "Request body is too large",
-                )))
+                .header("content-length", body.len())
+                .body(Body::from(body))
                 .unwrap();
             return omit_body_for_head(response, is_head);
         }
@@ -548,7 +529,10 @@ fn finalize_response(
     }
     let bodyless = http_status_forbids_body(status);
     let content_type = response_content_type(&headers, content_type, binary_body);
-    let body = if bodyless || is_head {
+    // HEAD asks what a GET would answer, so the body is still built and still
+    // negotiated: it is only left unsent. Skipping the work would change the
+    // headers that describe it, starting with the length.
+    let body = if bodyless {
         body
     } else {
         maybe_compress_response(body, accept_encoding, content_type.as_deref(), &mut headers)
@@ -560,6 +544,9 @@ fn finalize_response(
             .any(|(name, _)| *name == axum::http::header::CONTENT_TYPE)
     {
         builder = builder.header("content-type", content_type.unwrap_or_default());
+    }
+    if is_head && !bodyless {
+        builder = builder.header(axum::http::header::CONTENT_LENGTH, body.len());
     }
     let mut response = builder
         .body(if bodyless || is_head {
@@ -839,6 +826,20 @@ fn if_modified_since_matches(
     last_modified <= if_modified_since
 }
 
+/// Reports a rejected reply call and returns the failure code.
+///
+/// These calls validate a name, a value or an attribute before it reaches the
+/// wire, and a rejection used to be invisible: the generated program discards
+/// the code, so a cookie the handler believed it had set simply never arrived
+/// and no line anywhere said why. Until the module has a recoverable
+/// `HttpError` to carry the reason back into the program, stderr is what makes
+/// the rejection observable. It never aborts: one malformed value on one
+/// request must not end the server.
+fn reject_reply(reason: std::fmt::Arguments<'_>) -> i32 {
+    eprintln!("error: HTTP reply rejected: {reason}");
+    -1
+}
+
 fn reply_header_key(response: &HttpResponse) -> usize {
     response as *const HttpResponse as usize
 }
@@ -863,10 +864,16 @@ fn clear_reply_headers(response: &HttpResponse) {
 
 /// HEAD preserves the equivalent response status and headers, but never sends
 /// a message body. Apply this to early errors as well as normal responses.
+///
+/// "Headers" includes `Content-Length`, which must stay the length the body
+/// would have had: a client that asks HEAD for a size and reads `0` was told
+/// the resource is empty. So the length is recorded before the body is dropped.
 fn omit_body_for_head(response: Response<Body>, is_head: bool) -> Response<Body> {
     if !is_head {
         return response;
     }
+    // The runtime's own error responses record their length when they are
+    // built, so dropping the body here leaves that header intact.
     let (parts, _) = response.into_parts();
     Response::from_parts(parts, Body::empty())
 }
@@ -1131,10 +1138,17 @@ pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
 ) -> i32 {
     let (Some(response), Ok(name), Ok(value)) = (response.as_mut(), text(&name), text(&value))
     else {
-        return -1;
+        return reject_reply(format_args!(
+            "`setCookie` received an unreadable name or value"
+        ));
     };
-    if !valid_cookie_name(&name) || invalid_cookie_value(&value) {
-        return -1;
+    if !valid_cookie_name(&name) {
+        return reject_reply(format_args!("`{name}` is not a valid cookie name"));
+    }
+    if invalid_cookie_value(&value) {
+        return reject_reply(format_args!(
+            "the value of cookie `{name}` contains a character a cookie cannot carry"
+        ));
     }
     append_cookie(response, format!("{name}={value}"));
     0
@@ -1149,13 +1163,24 @@ pub unsafe extern "C" fn tyrus_http_reply_set_cookie_with_options(
 ) -> i32 {
     let (Some(response), Ok(name), Ok(value)) = (response.as_mut(), text(&name), text(&value))
     else {
-        return -1;
+        return reject_reply(format_args!(
+            "`setCookie` received an unreadable name or value"
+        ));
     };
-    if !valid_cookie_name(&name) || invalid_cookie_value(&value) {
-        return -1;
+    if !valid_cookie_name(&name) {
+        return reject_reply(format_args!("`{name}` is not a valid cookie name"));
+    }
+    if invalid_cookie_value(&value) {
+        return reject_reply(format_args!(
+            "the value of cookie `{name}` contains a character a cookie cannot carry"
+        ));
     }
     let Ok(cookie) = format_cookie_with_options(&name, &value, options) else {
-        return -1;
+        return reject_reply(format_args!(
+            "the options of cookie `{name}` are not a valid combination; \
+             `sameSite: \"none\"` requires `secure: true`, `maxAge` cannot be negative, \
+             and `domain` and `path` must be well formed"
+        ));
     };
     append_cookie(response, cookie);
     0
@@ -1167,10 +1192,10 @@ pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
     name: TyrusString,
 ) -> i32 {
     let (Some(response), Ok(name)) = (response.as_mut(), text(&name)) else {
-        return -1;
+        return reject_reply(format_args!("`clearCookie` received an unreadable name"));
     };
     if !valid_cookie_name(&name) {
-        return -1;
+        return reject_reply(format_args!("`{name}` is not a valid cookie name"));
     }
     append_cookie(
         response,
@@ -1190,13 +1215,16 @@ pub unsafe extern "C" fn tyrus_http_reply_header(
 
 unsafe fn set_reply_etag(response: *mut HttpResponse, value: &TyrusString, weak: bool) -> i32 {
     let (Some(response), Ok(value)) = (response.as_mut(), text(value)) else {
-        return -1;
+        return reject_reply(format_args!("the cache options carry an unreadable ETag"));
     };
     if value
         .bytes()
         .any(|byte| byte < 0x21 || byte == b'"' || byte == 0x7f)
     {
-        return -1;
+        return reject_reply(format_args!(
+            "`{value}` is not a valid ETag; the runtime supplies the quotes, so the value \
+             itself cannot contain a quote, a space or a control character"
+        ));
     }
     let value = if weak {
         format!("W/\"{value}\"")
@@ -1204,7 +1232,7 @@ unsafe fn set_reply_etag(response: *mut HttpResponse, value: &TyrusString, weak:
         format!("\"{value}\"")
     };
     let Ok(value) = HeaderValue::from_str(&value) else {
-        return -1;
+        return reject_reply(format_args!("`{value}` is not a valid ETag header value"));
     };
     let mut headers = reply_headers_lock();
     let entries = headers.entry(reply_header_key(response)).or_default();
@@ -1248,13 +1276,15 @@ unsafe fn set_reply_last_modified(response: *mut HttpResponse, value: Instant) -
         UNIX_EPOCH.checked_sub(Duration::from_secs(value.seconds.unsigned_abs()))
     };
     let Some(timestamp) = timestamp else {
-        return -1;
+        return reject_reply(format_args!(
+            "`lastModified` is outside the range an HTTP date can express"
+        ));
     };
     let Ok(header_value) = HeaderValue::from_str(&httpdate::fmt_http_date(timestamp)) else {
-        return -1;
+        return reject_reply(format_args!("`lastModified` is not a valid HTTP date"));
     };
     let Some(response) = response.as_mut() else {
-        return -1;
+        return reject_reply(format_args!("`lastModified` has no response to apply to"));
     };
     let mut headers = reply_headers_lock();
     let entries = headers.entry(reply_header_key(response)).or_default();
@@ -1265,10 +1295,14 @@ unsafe fn set_reply_last_modified(response: *mut HttpResponse, value: Instant) -
 
 unsafe fn set_reply_cache_control(response: *mut HttpResponse, value: &TyrusString) -> i32 {
     let (Some(response), Ok(value)) = (response.as_mut(), text(value)) else {
-        return -1;
+        return reject_reply(format_args!(
+            "the cache options carry an unreadable `control` value"
+        ));
     };
     let Ok(value) = HeaderValue::from_str(&value) else {
-        return -1;
+        return reject_reply(format_args!(
+            "`{value}` is not a valid `Cache-Control` header value"
+        ));
     };
     let mut headers = reply_headers_lock();
     let entries = headers.entry(reply_header_key(response)).or_default();
@@ -1292,13 +1326,15 @@ pub unsafe extern "C" fn tyrus_http_reply_remove_header(
     name: TyrusString,
 ) -> i32 {
     let (Some(response), Ok(name)) = (response.as_mut(), text(&name)) else {
-        return -1;
+        return reject_reply(format_args!("`removeHeader` received an unreadable name"));
     };
     let Ok(name) = HeaderName::from_bytes(name.as_bytes()) else {
-        return -1;
+        return reject_reply(format_args!("`{name}` is not a valid header name"));
     };
     if protected_reply_header(&name) {
-        return -1;
+        return reject_reply(format_args!(
+            "`{name}` is set by the runtime and cannot be removed by a handler"
+        ));
     }
     let mut headers = reply_headers_lock();
     if let Some(entries) = headers.get_mut(&reply_header_key(response)) {
@@ -1323,16 +1359,23 @@ unsafe fn set_reply_header(
 ) -> i32 {
     let (Some(response), Ok(name), Ok(value)) = (response.as_mut(), text(&name), text(&value))
     else {
-        return -1;
+        return reject_reply(format_args!(
+            "a reply header has an unreadable name or value"
+        ));
     };
-    let (Ok(name), Ok(value)) = (
-        HeaderName::from_bytes(name.as_bytes()),
-        HeaderValue::from_str(&value),
-    ) else {
-        return -1;
+    let Ok(header_name) = HeaderName::from_bytes(name.as_bytes()) else {
+        return reject_reply(format_args!("`{name}` is not a valid header name"));
     };
+    let Ok(value) = HeaderValue::from_str(&value) else {
+        return reject_reply(format_args!(
+            "the value of header `{name}` contains a character a header cannot carry"
+        ));
+    };
+    let name = header_name;
     if protected_reply_header(&name) {
-        return -1;
+        return reject_reply(format_args!(
+            "`{name}` is set by the runtime and cannot be set by a handler"
+        ));
     }
     let mut headers = reply_headers_lock();
     let entries = headers.entry(reply_header_key(response)).or_default();
@@ -1501,15 +1544,19 @@ mod route_params_tests {
         assert_eq!(query["space"], "hello world");
     }
 
+    /// Repetition is the one thing a query string does say by itself, so it
+    /// still becomes an array. What it does not say is a type: `limit=25` and
+    /// `enabled=true` stay text here, and the schema that declares `i32` or
+    /// `boolean` is what reads them as one.
     #[test]
-    fn repeated_query_keys_are_preserved_as_json_arrays() {
+    fn repeated_query_keys_are_preserved_as_arrays_of_text() {
         let query: serde_json::Value = serde_json::from_str(&query_json(
             "tag=rust&tag=llvm&tag=wasm&limit=25&enabled=true",
         ))
         .unwrap();
         assert_eq!(query["tag"], serde_json::json!(["rust", "llvm", "wasm"]));
-        assert_eq!(query["limit"], 25);
-        assert_eq!(query["enabled"], true);
+        assert_eq!(query["limit"], "25");
+        assert_eq!(query["enabled"], "true");
     }
 
     #[test]

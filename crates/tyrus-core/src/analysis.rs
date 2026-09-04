@@ -2414,6 +2414,24 @@ fn checker_help(
         "http-missing-send" => {
             return vec!["append `.send(value)` to the `reply.status(...)` call".to_string()];
         }
+        "http-missing-status" => {
+            return vec![
+                "insert `.status(HttpStatus.X)` before `.send(...)`, choosing the status declared for this response in the route"
+                    .to_string(),
+            ];
+        }
+        "http-invalid-header-name" => {
+            return vec![
+                "use only letters, digits and the characters `!#$%&'*+-.^_`|~`; a header name cannot contain a space, a colon or a control character"
+                    .to_string(),
+            ];
+        }
+        "http-protected-header" => {
+            return vec![
+                "remove the call: `connection`, `content-length` and `transfer-encoding` describe the message the runtime sends, and `set-cookie` is written with `reply.setCookie(name, value, options?)`"
+                    .to_string(),
+            ];
+        }
         "http-response-already-sent" => {
             return vec![
                 "keep a single `reply.status(...).send(...)` finalization for each handler path"
@@ -2551,6 +2569,18 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
         "http-missing-send" => {
             Some("append `.send(value)` to the `reply.status(...)` call".to_string())
         }
+        "http-missing-status" => Some(
+            "insert `.status(HttpStatus.X)` before `.send(...)`, choosing the status declared for this response in the route"
+                .to_string(),
+        ),
+        "http-invalid-header-name" => Some(
+            "use only letters, digits and the characters `!#$%&'*+-.^_`|~`; a header name cannot contain a space, a colon or a control character"
+                .to_string(),
+        ),
+        "http-protected-header" => Some(
+            "remove the call: `connection`, `content-length` and `transfer-encoding` describe the message the runtime sends, and `set-cookie` is written with `reply.setCookie(name, value, options?)`"
+                .to_string(),
+        ),
         "http-response-already-sent" => Some(
             "keep a single `reply.status(...).send(...)` finalization for each handler path"
                 .to_string(),

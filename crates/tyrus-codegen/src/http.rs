@@ -704,13 +704,20 @@ impl<'ctx> Codegen<'ctx> {
                 &[pointer.into(), pointer.into()],
                 Some(i32_type.into()),
             );
-            return Ok(self
+            let status = self
                 .builder
                 .build_call(function, &[router.into(), options_slot.into()], "http_cors")
                 .unwrap()
                 .try_as_basic_value()
                 .basic()
-                .unwrap());
+                .unwrap()
+                .into_int_value();
+            // A rejected CORS configuration used to leave the server running
+            // with no CORS layer at all: the program asked for a restriction
+            // and got none, which is the one outcome a security setting must
+            // never fail into. The runtime already explained the rejection.
+            self.emit_http_exit_if_negative(status, "http.cors")?;
+            return Ok(status.into());
         }
         if method == "listen" {
             let port = self.emit_expr_as(&args[0], &Type::I32)?.into_int_value();
@@ -719,13 +726,20 @@ impl<'ctx> Codegen<'ctx> {
                 &[pointer.into(), i32_type.into()],
                 Some(i32_type.into()),
             );
-            return Ok(self
+            let status = self
                 .builder
                 .build_call(function, &[router.into(), port.into()], "http_listen")
                 .unwrap()
                 .try_as_basic_value()
                 .basic()
-                .unwrap());
+                .unwrap()
+                .into_int_value();
+            // A server that could not bind, or that stopped on an error, has
+            // not done what the program asked. Exiting zero there tells every
+            // supervisor the run succeeded, so the process reports the failure
+            // it had. The runtime already wrote the reason to stderr.
+            self.emit_http_exit_if_negative(status, "http.listen")?;
+            return Ok(status.into());
         }
 
         let (path, handler_index, symbol) = match method {
@@ -1454,8 +1468,12 @@ impl<'ctx> Codegen<'ctx> {
                 ));
             };
             let source = self.http_raw_request_source(raw_request, &field.name)?;
-            let value =
-                self.emit_http_schema_request_from_json(schema, source, response_pointer)?;
+            let value = self.emit_http_schema_request_from_json(
+                schema,
+                source,
+                response_pointer,
+                &field.name,
+            )?;
             let validator = self.ensure_named_object_validation_predicate_function(schema)?;
             let valid = self
                 .builder
@@ -1482,13 +1500,22 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
+    /// Reads one request channel into its declared schema.
+    ///
+    /// `channel` is the route field the values came from (`body`, `params`,
+    /// `query`, `headers` or `cookies`). It decides two things: which parser
+    /// reads the document, because only `body` is JSON written by the sender
+    /// while the rest is text the runtime collected, and which channel a
+    /// rejection names, so `?limit=x` no longer reports an invalid body.
     fn emit_http_schema_request_from_json(
         &mut self,
         name: &str,
         body: StructValue<'ctx>,
         response_pointer: PointerValue<'ctx>,
+        channel: &str,
     ) -> Result<StructValue<'ctx>, String> {
         let schema_type = Type::Named(name.to_string());
+        let invalid_message = http_invalid_channel_message(channel);
         // Read in declared order — the order a rejected request's fields are
         // reported in — and written to wherever each field is stored.
         let fields = self
@@ -1497,7 +1524,11 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let status_slot = self.entry_alloca(self.context.i32_type(), "http.json.status")?;
         let parse = self.declare_libc_fn(
-            "tyrus_json_document_parse",
+            if channel == "body" {
+                "tyrus_json_document_parse"
+            } else {
+                "tyrus_json_document_parse_text"
+            },
             &[self.string_abi_type(), pointer.into()],
             Some(pointer.into()),
         );
@@ -1521,7 +1552,7 @@ impl<'ctx> Codegen<'ctx> {
             parsed,
             response_pointer,
             400,
-            "Invalid request body",
+            &invalid_message,
         );
         let known_fields = fields
             .iter()
@@ -1550,6 +1581,7 @@ impl<'ctx> Codegen<'ctx> {
             known,
             response_pointer,
             document,
+            &invalid_message,
         );
         let result_slot = self.entry_alloca(self.llvm_type(&schema_type), "http.json.result")?;
         self.builder
@@ -1566,6 +1598,7 @@ impl<'ctx> Codegen<'ctx> {
                 &field.name,
                 &storage_type,
                 field.optional,
+                &invalid_message,
             )?;
             result = self
                 .builder
@@ -1595,6 +1628,7 @@ impl<'ctx> Codegen<'ctx> {
         field: &str,
         ty: &Type,
         optional: bool,
+        invalid_message: &str,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         if matches!(transparent_codegen_type(ty), Type::Optional(_)) || optional {
             return Err(format!(
@@ -1627,6 +1661,7 @@ impl<'ctx> Codegen<'ctx> {
                     result_slot,
                     schema_type,
                     Some((value, ty)),
+                    invalid_message,
                 )?;
                 return Ok(value);
             }
@@ -1643,6 +1678,7 @@ impl<'ctx> Codegen<'ctx> {
                     result_slot,
                     schema_type,
                     Some((value, ty)),
+                    invalid_message,
                 )?;
                 return Ok(value);
             }
@@ -1689,6 +1725,7 @@ impl<'ctx> Codegen<'ctx> {
             result_slot,
             schema_type,
             Some((value, ty)),
+            invalid_message,
         )?;
         Ok(value)
     }
@@ -1701,6 +1738,7 @@ impl<'ctx> Codegen<'ctx> {
         result_slot: PointerValue<'ctx>,
         schema_type: &Type,
         current_value: Option<(BasicValueEnum<'ctx>, &Type)>,
+        invalid_message: &str,
     ) -> Result<(), String> {
         let current_function = self
             .builder
@@ -1754,7 +1792,7 @@ impl<'ctx> Codegen<'ctx> {
             None,
         );
         let message = self
-            .const_string_abi("Invalid request body", "http.json.invalid.message")
+            .const_string_abi(invalid_message, "http.json.invalid.message")
             .into_struct_value();
         self.builder
             .build_call(
@@ -1779,6 +1817,7 @@ impl<'ctx> Codegen<'ctx> {
         valid: IntValue<'ctx>,
         response_pointer: PointerValue<'ctx>,
         document: PointerValue<'ctx>,
+        invalid_message: &str,
     ) {
         let current_function = self
             .builder
@@ -1810,7 +1849,7 @@ impl<'ctx> Codegen<'ctx> {
             None,
         );
         let message = self
-            .const_string_abi("Invalid request body", "http.json.invalid.message")
+            .const_string_abi(invalid_message, "http.json.invalid.message")
             .into_struct_value();
         self.builder
             .build_call(
@@ -2745,6 +2784,44 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    /// Ends the process with a failure status when a native HTTP call reports
+    /// one. The runtime writes the reason to stderr before returning, so this
+    /// adds the exit code and nothing else: no `perror`, whose errno would
+    /// describe an unrelated syscall.
+    fn emit_http_exit_if_negative(
+        &self,
+        status: IntValue<'ctx>,
+        label: &str,
+    ) -> Result<(), String> {
+        let current_function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: HTTP status check outside function")?;
+        let failed_block = self
+            .context
+            .append_basic_block(current_function, &format!("{label}.failed"));
+        let continue_block = self
+            .context
+            .append_basic_block(current_function, &format!("{label}.ok"));
+        let failed = self
+            .builder
+            .build_int_compare(
+                IntPredicate::SLT,
+                status,
+                self.context.i32_type().const_zero(),
+                &format!("{label}.is_failure"),
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(failed, failed_block, continue_block)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(failed_block);
+        self.emit_exit_failure();
+        self.builder.position_at_end(continue_block);
+        Ok(())
+    }
+
     pub(super) fn emit_exit_failure(&self) {
         let i32_type = self.context.i32_type();
         let exit = self.declare_libc_fn("exit", &[i32_type.into()], None);
@@ -2753,6 +2830,13 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         self.builder.build_unreachable().unwrap();
     }
+}
+
+/// The message a rejected request channel reports. Naming the channel is what
+/// separates "the body is not valid JSON" from "the query does not fit its
+/// schema"; both used to say `Invalid request body`.
+fn http_invalid_channel_message(channel: &str) -> String {
+    format!("Invalid request {channel}")
 }
 
 fn http_response_schema_name(schema: &Type, status: u16) -> Option<String> {

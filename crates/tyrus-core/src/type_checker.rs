@@ -14505,6 +14505,52 @@ impl TypeChecker {
         }
     }
 
+    /// Reports a header name written as a literal that the runtime will reject.
+    ///
+    /// The native reply calls validate every name, but a generated program
+    /// discards their result, so a rejected header is a header that silently
+    /// never existed. A name written in the source is knowable here, which
+    /// turns that runtime rejection into an error at the literal that caused
+    /// it. A name computed at run time still relies on the runtime's check.
+    fn check_http_header_name_literal(&mut self, arg: &Expr, method: &str) {
+        let ExprKind::StrLit(name) = arg.kind() else {
+            return;
+        };
+        if !is_http_header_name(name) {
+            self.error_at(
+                "http-invalid-header-name",
+                format!("`{name}` is not a valid HTTP header name"),
+                arg.span,
+            );
+            return;
+        }
+        if is_runtime_owned_http_header(name) {
+            self.error_at(
+                "http-protected-header",
+                format!(
+                    "`{}` is set by the runtime and cannot be changed by `reply.{method}`",
+                    name.to_ascii_lowercase()
+                ),
+                arg.span,
+            );
+        }
+    }
+
+    /// Reports a finalization chain that sends without choosing a status.
+    ///
+    /// See [`http_reply_chain_sets_status`]: without it the response goes out
+    /// with the slot's initial 500 and a success body.
+    fn check_http_reply_chain_status(&mut self, expr: &Expr, reply_name: &str) {
+        if http_reply_chain_sets_status(expr, reply_name) {
+            return;
+        }
+        let message = "`reply.send(...)` must be preceded by `reply.status(HttpStatus.X)`";
+        match http_reply_send_span(expr, reply_name) {
+            Some(span) => self.error_at("http-missing-status", message.to_string(), span),
+            None => self.error("http-missing-status", message.to_string(), Some("send")),
+        }
+    }
+
     fn analyze_http_reply_flow_block(
         &mut self,
         body: &[Stmt],
@@ -14520,6 +14566,7 @@ impl TypeChecker {
                     if http_reply_finalization_chain_count(expr, reply_name) > 0 =>
                 {
                     let send_count = http_reply_finalization_chain_count(expr, reply_name);
+                    self.check_http_reply_chain_status(expr, reply_name);
                     let mut reported = false;
                     for path in paths.iter_mut().filter(|path| path.open) {
                         if (path.sent || send_count > 1) && !reported {
@@ -14569,6 +14616,7 @@ impl TypeChecker {
                     }
                     if returns_reply_send {
                         let send_count = http_reply_finalization_chain_count(expr, reply_name);
+                        self.check_http_reply_chain_status(expr, reply_name);
                         let mut reported = false;
                         for path in paths.iter_mut().filter(|path| path.open) {
                             if (path.sent || send_count > 1) && !reported {
@@ -14795,6 +14843,9 @@ impl TypeChecker {
                             expression_subject(arg),
                         );
                     }
+                    if index == 0 {
+                        self.check_http_header_name_literal(arg, method);
+                    }
                 }
                 Some(optional_value_type(
                     ValueType::Known(object_ty.clone()),
@@ -14834,6 +14885,9 @@ impl TypeChecker {
                             ),
                             expression_subject(arg),
                         );
+                    }
+                    if method == "removeHeader" {
+                        self.check_http_header_name_literal(arg, method);
                     }
                 }
                 Some(optional_value_type(
@@ -18493,6 +18547,85 @@ fn http_reply_status_expr(expr: &Expr, reply_name: &str) -> bool {
     match expr.kind() {
         ExprKind::MethodCall { object, method, .. } if method == "status" => {
             http_reply_chain_rooted_expr(object, reply_name)
+        }
+        _ => false,
+    }
+}
+
+/// Whether a name is a header field name: RFC 9110 tokens, which is what the
+/// runtime accepts and what a header can carry without reframing the message.
+fn is_http_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+}
+
+/// Headers the runtime owns. `content-length`, `connection` and
+/// `transfer-encoding` frame the message, so a handler that rewrites one
+/// describes a message the server is not sending; `set-cookie` has its own
+/// API, which validates the attributes a raw header would not.
+fn is_runtime_owned_http_header(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "connection" | "content-length" | "set-cookie" | "transfer-encoding"
+    )
+}
+
+/// The span of the `send` that finalizes a chain, so a diagnostic about the
+/// chain points at the call that sends rather than at the whole route object.
+fn http_reply_send_span(expr: &Expr, reply_name: &str) -> Option<Span> {
+    match expr.kind() {
+        ExprKind::MethodCall {
+            object,
+            method,
+            method_span,
+            ..
+        } if method == "send" || method == "error" => http_reply_send_span(object, reply_name)
+            .or_else(|| {
+                (http_reply_chain_rooted_expr(object, reply_name) && !method_span.is_dummy())
+                    .then_some(*method_span)
+            }),
+        ExprKind::OptionalMethodCall { object, method, .. }
+            if method == "send" || method == "error" =>
+        {
+            http_reply_send_span(object, reply_name)
+        }
+        _ => None,
+    }
+}
+
+/// Whether a finalization chain sets the response status before it sends.
+///
+/// The status is not decoration. The response slot the runtime hands a handler
+/// starts at 500, and only `status(...)` moves it, so `reply.send(value)` serves
+/// the success payload under a failure status: the client sees a complete body
+/// and a 500, and every proxy, retry policy and alert downstream believes the
+/// request failed. The flow checker already rejects a `status(...)` that never
+/// reaches `send(...)`; this is the same chain read from the other end.
+fn http_reply_chain_sets_status(expr: &Expr, reply_name: &str) -> bool {
+    match expr.kind() {
+        ExprKind::MethodCall { object, method, .. }
+        | ExprKind::OptionalMethodCall { object, method, .. } => {
+            (method == "status" && http_reply_chain_rooted_expr(object, reply_name))
+                || http_reply_chain_sets_status(object, reply_name)
         }
         _ => false,
     }

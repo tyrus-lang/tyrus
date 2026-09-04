@@ -996,6 +996,32 @@ pub fn cors_options_fields() -> Vec<Field> {
     ]
 }
 
+/// The same interface as the runtime lays it out.
+///
+/// A union of string literals is not a string in memory: codegen gives it the
+/// payload-free representation, a single tag byte naming the variant, because
+/// the tag already says which literal it is. That is the right representation
+/// for a value the program keeps, and the wrong one for a value crossing into a
+/// native call, where the runtime reads a `TyrusString`. Reading a tag byte as a
+/// string array is what made `app.cors` fault on `methods: ["GET"]` and made a
+/// cookie with `sameSite` vanish.
+///
+/// So the two sides describe the field differently on purpose. The type checker
+/// keeps the union, which is what restricts the value, drives completion and
+/// names the alternatives on hover. Code generation, which is what decides the
+/// layout of the struct handed to the runtime, sees the type those literals
+/// belong to.
+pub fn cors_options_abi_fields() -> Vec<Field> {
+    vec![
+        field("origin", Type::Array(Box::new(Type::Str))),
+        field("methods", Type::Array(Box::new(Type::Str))),
+        field("allowedHeaders", Type::Array(Box::new(Type::Str))),
+        field("exposedHeaders", Type::Array(Box::new(Type::Str))),
+        field("credentials", Type::Bool),
+        field("maxAge", Type::I32),
+    ]
+}
+
 pub fn cookie_options_fields() -> Vec<Field> {
     vec![
         optional_field("domain", Type::Str),
@@ -1004,6 +1030,20 @@ pub fn cookie_options_fields() -> Vec<Field> {
         optional_field("secure", Type::Bool),
         optional_field("httpOnly", Type::Bool),
         optional_field("sameSite", cookie_same_site_type()),
+    ]
+}
+
+/// The same interface as the runtime lays it out. See
+/// [`cors_options_abi_fields`] for why `sameSite` is a `string` here and a
+/// union of literals for the type checker.
+pub fn cookie_options_abi_fields() -> Vec<Field> {
+    vec![
+        optional_field("domain", Type::Str),
+        optional_field("path", Type::Str),
+        optional_field("maxAge", Type::I64),
+        optional_field("secure", Type::Bool),
+        optional_field("httpOnly", Type::Bool),
+        optional_field("sameSite", Type::Str),
     ]
 }
 
@@ -1075,8 +1115,11 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("HttpResponse".to_string(), http_response_fields());
     interfaces.insert("HttpCacheOptions".to_string(), http_cache_options_fields());
     interfaces.insert("HttpReplyOptions".to_string(), http_reply_options_fields());
-    interfaces.insert("CorsOptions".to_string(), cors_options_fields());
-    interfaces.insert("CookieOptions".to_string(), cookie_options_fields());
+    // The ABI variants: this map is what code generation lays structs out
+    // from, and a struct crossing into the runtime must match what the runtime
+    // reads. See `cors_options_abi_fields`.
+    interfaces.insert("CorsOptions".to_string(), cors_options_abi_fields());
+    interfaces.insert("CookieOptions".to_string(), cookie_options_abi_fields());
     interfaces.insert("UserInfo".to_string(), user_info_fields());
     interfaces.insert("CpuInfo".to_string(), cpu_info_fields());
     interfaces.insert("BatteryInfo".to_string(), battery_info_fields());
@@ -1246,4 +1289,68 @@ pub fn builtin_enums() -> HashMap<String, ResolvedEnum> {
         ),
         ("TimeZone".to_string(), crate::temporal::time_zone_enum()),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A union whose variants are all literals: codegen represents it as the
+    /// tag alone, because the tag names the variant and the variant is the
+    /// value. A union with a payload (`string | u8[]`, which the runtime reads
+    /// as a tagged `HttpBody`) is a different shape and is fine here.
+    fn contains_literal_union(ty: &Type) -> bool {
+        match ty {
+            Type::Union(variants) => {
+                !variants.is_empty()
+                    && variants
+                        .iter()
+                        .all(|variant| matches!(variant, Type::Lit(_)))
+            }
+            Type::Array(element) | Type::Optional(element) => contains_literal_union(element),
+            Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner) => {
+                contains_literal_union(inner)
+            }
+            _ => false,
+        }
+    }
+
+    /// A struct handed to a native call has the layout the runtime reads, and
+    /// codegen derives that layout from this map. A union of string literals is
+    /// a tag byte there, not a `TyrusString`, so leaving one in a field the
+    /// runtime reads as text makes it read past the value: `app.cors` faulted on
+    /// `methods: ["GET"]` and a cookie carrying `sameSite` was dropped without a
+    /// word. The union belongs to the type checker's view of the same interface.
+    #[test]
+    fn no_interface_codegen_lays_out_carries_a_literal_union() {
+        for (name, fields) in builtin_interfaces() {
+            for field in fields {
+                assert!(
+                    !contains_literal_union(&field.ty),
+                    "`{name}.{}` reaches codegen as a union; give the interface an ABI \
+                     variant whose field uses the type the union's literals belong to",
+                    field.name
+                );
+            }
+        }
+    }
+
+    /// The two views of an interface differ only in how a field is spelled, so
+    /// they must still describe the same fields, in the same order, with the
+    /// same optionality. Anything else is a layout mismatch waiting to happen.
+    #[test]
+    fn abi_interface_variants_match_their_checker_fields() {
+        for (checker, abi) in [
+            (cors_options_fields(), cors_options_abi_fields()),
+            (cookie_options_fields(), cookie_options_abi_fields()),
+        ] {
+            let names = |fields: &[Field]| {
+                fields
+                    .iter()
+                    .map(|field| (field.name.clone(), field.optional, field.readonly))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(names(&checker), names(&abi));
+        }
+    }
 }
