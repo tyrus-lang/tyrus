@@ -106,25 +106,25 @@ app.listen(3000);
 
 Only `body` is JSON written by the sender. Path params, query, headers and cookies carry text: `?limit=25` is two characters on the wire, and `/users/123` says nothing about whether `123` is an identifier or a count. The declared schema decides how that text is read, so `id: string` accepts `/users/123` and `limit: i32` reads `?limit=25` as a number. A value the schema cannot read is rejected with `400`, naming the channel that failed, such as `Invalid request query`. A JSON body stays strict: `{"limit": "25"}` does not satisfy `limit: i32`.
 
-<!-- @include: ../.fragments/modules/http/request-channels.md -->
+<!-- @include: ../../.fragments/modules/http/request-channels.md -->
 
 ## Rejected requests
 
 A request that does not fit its schemas is answered with `400` and a body carrying `statusCode`, `code`, `message` and `issues`. The message names the channel that failed, and each issue names the `field`, the `validator` that rejected it, and why. A request rejected before any decoration ran, such as one whose body is not JSON, has an empty `issues`.
 
-<!-- @include: ../.fragments/modules/http/validation-issues.md -->
+<!-- @include: ../../.fragments/modules/http/validation-issues.md -->
 
 ## Handlers in another module
 
 A handler declared elsewhere is referenced by name. The module that registers the route resolves the handler against its own signature, so every type that signature names must be imported there as well, including a request type alias the route file never writes. When a route declares more than one response status, the handler annotates the union of the declared schemas, in any order.
 
-<!-- @include: ../.fragments/modules/http/named-handler.md -->
+<!-- @include: ../../.fragments/modules/http/named-handler.md -->
 
 ## Client address and trusted proxies
 
 A route's rate limit is keyed by the client's address, and that address is the connection's peer. `app.trustedProxies([...])` lists the peers whose forwarding headers the server believes, as addresses (`10.0.0.1`) or networks in CIDR form (`10.0.0.0/8`).
 
-<!-- @include: ../.fragments/modules/http/trusted-proxies.md -->
+<!-- @include: ../../.fragments/modules/http/trusted-proxies.md -->
 
 Behind a listed proxy the server reads `Forwarded`, or `X-Forwarded-For`, instead: it walks the chain from the right and skips hops that are themselves trusted, so the first address that is not is the closest one the trusted chain vouched for. From any other peer those headers are ignored, because a client can write them, and believing them would let one caller present a new address per request and never reach a limit. One malformed entry rejects the whole list rather than silently dropping a network, and the server stops instead of starting with the wrong policy.
 
@@ -134,7 +134,7 @@ Behind a listed proxy the server reads `Forwarded`, or `X-Forwarded-For`, instea
 
 `app.listen(port, options)` takes a `ServerOptions` literal. `host` is the address to bind, defaulting to every interface. `requestTimeout` bounds one request end to end, covering the body read and the handler; past it the client receives `503` and the handler is abandoned. `maxConcurrentRequests` bounds how many requests run at once, and an arriving request waits for a permit rather than being refused, with `requestTimeout` keeping that wait finite. The options are written inline because their duration format is parsed during compilation.
 
-<!-- @include: ../.fragments/modules/http/server-options.md -->
+<!-- @include: ../../.fragments/modules/http/server-options.md -->
 
 `HEAD` answers what the equivalent `GET` would: the same status, the same headers including a `Content-Length` describing the body that was built and withheld, and no body.
 

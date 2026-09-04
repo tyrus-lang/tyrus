@@ -386,18 +386,6 @@ impl<'ctx> Codegen<'ctx> {
     ) {
         let validator = validator_display(decorator);
         let detail = validator_message(decorator).unwrap_or_else(|| "value is invalid".to_string());
-        self.emit_return_false_if_recording(invalid, Some((target, &validator, &detail)));
-    }
-
-    fn emit_return_false_if(&self, invalid: IntValue<'ctx>) {
-        self.emit_return_false_if_recording(invalid, None);
-    }
-
-    fn emit_return_false_if_recording(
-        &self,
-        invalid: IntValue<'ctx>,
-        issue: Option<(&str, &str, &str)>,
-    ) {
         let current_function = self
             .builder
             .get_insert_block()
@@ -413,30 +401,28 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(invalid, failed, passed)
             .unwrap();
         self.builder.position_at_end(failed);
-        if let Some((target, validator, detail)) = issue {
-            let target = self.validation_target(target);
-            let target = self
-                .const_string_abi(&target, "validation.target")
-                .into_struct_value();
-            let validator = self
-                .const_string_abi(validator, "validation.validator")
-                .into_struct_value();
-            let detail = self
-                .const_string_abi(detail, "validation.detail")
-                .into_struct_value();
-            let add = self.declare_libc_fn(
-                "tyrus_validation_issue_add",
-                &[
-                    self.string_abi_type(),
-                    self.string_abi_type(),
-                    self.string_abi_type(),
-                ],
-                None,
-            );
-            self.builder
-                .build_call(add, &[target.into(), validator.into(), detail.into()], "")
-                .unwrap();
-        }
+        let target = self.validation_target(target);
+        let target = self
+            .const_string_abi(&target, "validation.target")
+            .into_struct_value();
+        let validator = self
+            .const_string_abi(&validator, "validation.validator")
+            .into_struct_value();
+        let detail = self
+            .const_string_abi(&detail, "validation.detail")
+            .into_struct_value();
+        let add = self.declare_libc_fn(
+            "tyrus_validation_issue_add",
+            &[
+                self.string_abi_type(),
+                self.string_abi_type(),
+                self.string_abi_type(),
+            ],
+            None,
+        );
+        self.builder
+            .build_call(add, &[target.into(), validator.into(), detail.into()], "")
+            .unwrap();
         self.builder
             .build_return(Some(&self.context.bool_type().const_zero()))
             .unwrap();

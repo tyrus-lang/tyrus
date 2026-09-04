@@ -106,25 +106,25 @@ app.listen(3000);
 
 Somente `body` é JSON escrito por quem envia. Path params, query, headers e cookies carregam texto: `?limit=25` são dois caracteres na rede, e `/users/123` não diz se `123` é um identificador ou uma contagem. O schema declarado decide como esse texto é lido, então `id: string` aceita `/users/123` e `limit: i32` lê `?limit=25` como número. Um valor que o schema não consegue ler é rejeitado com `400`, nomeando o canal que falhou, como `Invalid request query`. Um corpo JSON permanece estrito: `{"limit": "25"}` não satisfaz `limit: i32`.
 
-<!-- @include: ../../.fragments/modules/http/request-channels.md -->
+<!-- @include: ../../../.fragments/modules/http/request-channels.md -->
 
 ## Requisições rejeitadas
 
 Uma requisição que não se encaixa nos seus schemas é respondida com `400` e um corpo que carrega `statusCode`, `code`, `message` e `issues`. A mensagem nomeia o canal que falhou, e cada issue nomeia o `field`, o `validator` que a rejeitou e o motivo. Uma requisição rejeitada antes de qualquer decoration rodar, como uma cujo corpo não é JSON, tem `issues` vazio.
 
-<!-- @include: ../../.fragments/modules/http/validation-issues.md -->
+<!-- @include: ../../../.fragments/modules/http/validation-issues.md -->
 
 ## Handlers em outro módulo
 
 Um handler declarado em outro lugar é referenciado por nome. O módulo que registra a rota resolve o handler pela assinatura dele, então todo tipo que essa assinatura nomeia precisa ser importado ali também, inclusive um alias de request que o arquivo de rotas nunca escreve. Quando uma rota declara mais de um status de resposta, o handler anota a união dos schemas declarados, em qualquer ordem.
 
-<!-- @include: ../../.fragments/modules/http/named-handler.md -->
+<!-- @include: ../../../.fragments/modules/http/named-handler.md -->
 
 ## Endereço do cliente e proxies confiáveis
 
 O rate limit de uma rota é chaveado pelo endereço do cliente, e esse endereço é o peer da conexão. `app.trustedProxies([...])` lista os peers cujos headers de encaminhamento o servidor acredita, como endereços (`10.0.0.1`) ou redes em formato CIDR (`10.0.0.0/8`).
 
-<!-- @include: ../../.fragments/modules/http/trusted-proxies.md -->
+<!-- @include: ../../../.fragments/modules/http/trusted-proxies.md -->
 
 Atrás de um proxy listado o servidor lê `Forwarded`, ou `X-Forwarded-For`, no lugar: ele percorre a cadeia da direita para a esquerda e pula hops que também são confiáveis, então o primeiro endereço que não é será o mais próximo pelo qual a cadeia confiável respondeu. Vindos de qualquer outro peer, esses headers são ignorados, porque um cliente pode escrevê-los, e acreditar neles deixaria um chamador apresentar um endereço novo por requisição e nunca alcançar um limite. Uma entrada malformada rejeita a lista inteira em vez de descartar uma rede em silêncio, e o servidor para em vez de subir com a política errada.
 
@@ -134,7 +134,7 @@ Atrás de um proxy listado o servidor lê `Forwarded`, ou `X-Forwarded-For`, no 
 
 `app.listen(port, options)` recebe um literal de `ServerOptions`. `host` é o endereço do bind, cujo padrão é todas as interfaces. `requestTimeout` limita uma requisição de ponta a ponta, cobrindo a leitura do corpo e o handler; passado esse tempo o cliente recebe `503` e o handler é abandonado. `maxConcurrentRequests` limita quantas requisições rodam ao mesmo tempo, e uma requisição que chega espera por uma vaga em vez de ser recusada, com `requestTimeout` mantendo essa espera finita. As opções são escritas inline porque o formato de duração delas é analisado em tempo de compilação.
 
-<!-- @include: ../../.fragments/modules/http/server-options.md -->
+<!-- @include: ../../../.fragments/modules/http/server-options.md -->
 
 `HEAD` responde o que o `GET` equivalente responderia: mesmo status, mesmos headers, incluindo um `Content-Length` que descreve o corpo que foi construído e retido, e nenhum corpo.
 

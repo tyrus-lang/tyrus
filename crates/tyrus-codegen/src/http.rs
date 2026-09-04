@@ -2305,44 +2305,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    pub(super) fn emit_http_handler_call(
-        &self,
-        handler_name: &str,
-        request: BasicValueEnum<'ctx>,
-    ) -> Result<inkwell::values::StructValue<'ctx>, String> {
-        let call = if let Some(handler) = self.fns.get(handler_name).copied() {
-            self.builder
-                .build_call(handler, &[request.into()], "http_response")
-                .unwrap()
-        } else {
-            let (slot, ty) = self
-                .load_var(handler_name)
-                .ok_or_else(|| format!("error: HTTP handler `{handler_name}` was not found"))?;
-            let Type::Function { params, ret } = &ty else {
-                return Err(format!(
-                    "error: HTTP handler `{handler_name}` is not callable"
-                ));
-            };
-            let pointer = self
-                .builder
-                .build_load(self.llvm_type(&ty), slot, handler_name)
-                .unwrap()
-                .into_pointer_value();
-            self.builder
-                .build_indirect_call(
-                    self.llvm_fn_type(params, ret),
-                    pointer,
-                    &[request.into()],
-                    "http_response",
-                )
-                .unwrap()
-        };
-        call.try_as_basic_value()
-            .basic()
-            .ok_or_else(|| "error: HTTP handler must return `HttpResponse`".to_string())
-            .map(BasicValueEnum::into_struct_value)
-    }
-
     pub(super) fn emit_abort_if_negative(
         &self,
         value: IntValue<'ctx>,

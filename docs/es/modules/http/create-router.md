@@ -106,25 +106,25 @@ app.listen(3000);
 
 Solo `body` es JSON escrito por quien envía. Los path params, la query, las cabeceras y las cookies llevan texto: `?limit=25` son dos caracteres en la red, y `/users/123` no dice si `123` es un identificador o un recuento. El esquema declarado decide cómo se lee ese texto, así que `id: string` acepta `/users/123` y `limit: i32` lee `?limit=25` como número. Un valor que el esquema no puede leer se rechaza con `400`, nombrando el canal que falló, como `Invalid request query`. Un cuerpo JSON sigue siendo estricto: `{"limit": "25"}` no satisface `limit: i32`.
 
-<!-- @include: ../../.fragments/modules/http/request-channels.md -->
+<!-- @include: ../../../.fragments/modules/http/request-channels.md -->
 
 ## Peticiones rechazadas
 
 Una petición que no encaja con sus esquemas se responde con `400` y un cuerpo que lleva `statusCode`, `code`, `message` e `issues`. El mensaje nombra el canal que falló, y cada issue nombra el `field`, el `validator` que la rechazó y el motivo. Una petición rechazada antes de que se ejecutara cualquier decoration, como una cuyo cuerpo no es JSON, tiene `issues` vacío.
 
-<!-- @include: ../../.fragments/modules/http/validation-issues.md -->
+<!-- @include: ../../../.fragments/modules/http/validation-issues.md -->
 
 ## Handlers en otro módulo
 
 Un handler declarado en otro lugar se referencia por nombre. El módulo que registra la ruta resuelve el handler por su propia firma, así que todo tipo que esa firma nombra debe importarse allí también, incluido un alias de request que el archivo de rutas nunca escribe. Cuando una ruta declara más de un estado de respuesta, el handler anota la unión de los esquemas declarados, en cualquier orden.
 
-<!-- @include: ../../.fragments/modules/http/named-handler.md -->
+<!-- @include: ../../../.fragments/modules/http/named-handler.md -->
 
 ## Dirección del cliente y proxies de confianza
 
 El rate limit de una ruta se indexa por la dirección del cliente, y esa dirección es el peer de la conexión. `app.trustedProxies([...])` lista los peers cuyas cabeceras de reenvío el servidor cree, como direcciones (`10.0.0.1`) o redes en formato CIDR (`10.0.0.0/8`).
 
-<!-- @include: ../../.fragments/modules/http/trusted-proxies.md -->
+<!-- @include: ../../../.fragments/modules/http/trusted-proxies.md -->
 
 Detrás de un proxy listado el servidor lee `Forwarded`, o `X-Forwarded-For`, en su lugar: recorre la cadena desde la derecha y salta los saltos que también son de confianza, así que la primera dirección que no lo es será la más cercana por la que respondió la cadena de confianza. Desde cualquier otro peer esas cabeceras se ignoran, porque un cliente puede escribirlas, y creerlas dejaría a un llamante presentar una dirección nueva por petición y nunca alcanzar un límite. Una entrada malformada rechaza la lista entera en vez de descartar una red en silencio, y el servidor se detiene en vez de arrancar con la política equivocada.
 
@@ -134,7 +134,7 @@ Detrás de un proxy listado el servidor lee `Forwarded`, o `X-Forwarded-For`, en
 
 `app.listen(port, options)` recibe un literal de `ServerOptions`. `host` es la dirección del bind, cuyo valor por defecto son todas las interfaces. `requestTimeout` limita una petición de extremo a extremo, cubriendo la lectura del cuerpo y el handler; pasado ese tiempo el cliente recibe `503` y el handler se abandona. `maxConcurrentRequests` limita cuántas peticiones se ejecutan a la vez, y una petición que llega espera un permiso en vez de ser rechazada, con `requestTimeout` manteniendo esa espera finita. Las opciones se escriben inline porque su formato de duración se analiza en tiempo de compilación.
 
-<!-- @include: ../../.fragments/modules/http/server-options.md -->
+<!-- @include: ../../../.fragments/modules/http/server-options.md -->
 
 `HEAD` responde lo que respondería el `GET` equivalente: el mismo estado, las mismas cabeceras, incluida una `Content-Length` que describe el cuerpo que se construyó y se retuvo, y ningún cuerpo.
 

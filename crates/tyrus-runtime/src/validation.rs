@@ -130,6 +130,11 @@ pub extern "C" fn tyrus_validation_issue_add(
 /// tells a client which field failed which rule instead of only that something
 /// did. Reading them here, rather than through a second collector of its own,
 /// is what keeps route validation and Validator Decorations one mechanism.
+// This module is shared with the WASM runtime through `#[path]`, and the only
+// caller is the HTTP server, which has no counterpart there: the sandbox has no
+// network. So the function is unused in that crate however it is built, which
+// is a fact about which runtime includes a server rather than dead code.
+#[allow(dead_code)]
 pub(crate) fn take_validation_issues() -> Vec<(String, String, String)> {
     VALIDATION_ISSUES.with(|issues| {
         std::mem::take(&mut *issues.borrow_mut())
