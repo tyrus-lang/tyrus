@@ -2558,7 +2558,15 @@ fn completes_http_router_methods() {
         Some("app")
     );
     let items = http_router_completion_items();
-    assert_eq!(items.len(), 12);
+    assert_eq!(items.len(), 13);
+    let trusted = items
+        .iter()
+        .find(|item| item.label == "trustedProxies")
+        .expect("trustedProxies is part of the router surface");
+    assert_eq!(
+        trusted.detail.as_deref(),
+        Some("(proxies: string[]) => void")
+    );
     let get = items.iter().find(|item| item.label == "get").unwrap();
     assert_eq!(get.kind, Some(CompletionItemKind::METHOD));
     assert_eq!(

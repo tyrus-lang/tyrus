@@ -2333,6 +2333,11 @@ pub(super) fn http_router_completion_items() -> Vec<CompletionItem> {
             &["path", "options"][..],
         ),
         ("cors", "(options: CorsOptions) => void", &["options"][..]),
+        (
+            "trustedProxies",
+            "(proxies: string[]) => void",
+            &["proxies"][..],
+        ),
         ("listen", "(port: i32) => void", &["port"][..]),
     ]
     .into_iter()

@@ -120,6 +120,14 @@ A handler declared elsewhere is referenced by name. The module that registers th
 
 <!-- @include: ../.fragments/modules/http/named-handler.md -->
 
+## Client address and trusted proxies
+
+A route's rate limit is keyed by the client's address, and that address is the connection's peer. `app.trustedProxies([...])` lists the peers whose forwarding headers the server believes, as addresses (`10.0.0.1`) or networks in CIDR form (`10.0.0.0/8`).
+
+<!-- @include: ../.fragments/modules/http/trusted-proxies.md -->
+
+Behind a listed proxy the server reads `Forwarded`, or `X-Forwarded-For`, instead: it walks the chain from the right and skips hops that are themselves trusted, so the first address that is not is the closest one the trusted chain vouched for. From any other peer those headers are ignored, because a client can write them, and believing them would let one caller present a new address per request and never reach a limit. One malformed entry rejects the whole list rather than silently dropping a network, and the server stops instead of starting with the wrong policy.
+
 ## Lifecycle
 
 `app.listen(port)` blocks until the server stops. A server that cannot bind, or that stops on an error, writes the reason to stderr and ends the process with a failure status, so a supervisor never reads a failed start as a successful run. A rejected `app.cors(...)` configuration does the same rather than serving with no CORS layer.

@@ -719,6 +719,37 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_http_exit_if_negative(status, "http.cors")?;
             return Ok(status.into());
         }
+        if method == "trustedProxies" {
+            let proxies_type = Type::Array(Box::new(Type::Str));
+            let proxies = self.emit_expr_as(&args[0], &proxies_type)?;
+            let proxies_slot = self
+                .builder
+                .build_alloca(self.llvm_type(&proxies_type), "http.trusted_proxies")
+                .map_err(|error| error.to_string())?;
+            self.builder.build_store(proxies_slot, proxies).unwrap();
+            let function = self.declare_libc_fn(
+                "tyrus_http_router_trusted_proxies",
+                &[pointer.into(), pointer.into()],
+                Some(i32_type.into()),
+            );
+            let status = self
+                .builder
+                .build_call(
+                    function,
+                    &[router.into(), proxies_slot.into()],
+                    "http_trusted_proxies",
+                )
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or("internal: trustedProxies did not return a status")?
+                .into_int_value();
+            // A rejected list would leave every client behind the proxy sharing
+            // one rate limit bucket, which is the failure this setting exists
+            // to prevent, so it is not something to continue past.
+            self.emit_http_exit_if_negative(status, "http.trusted_proxies")?;
+            return Ok(status.into());
+        }
         if method == "listen" {
             let port = self.emit_expr_as(&args[0], &Type::I32)?.into_int_value();
             let function = self.declare_libc_fn(

@@ -132,8 +132,21 @@ impl RateLimiter {
         };
         if !buckets.contains_key(&peer) && buckets.len() >= MAX_RATE_LIMIT_BUCKETS {
             buckets.retain(|_, bucket| now.duration_since(bucket.started_at) < self.window);
-            if buckets.len() >= MAX_RATE_LIMIT_BUCKETS {
-                return Err(self.window);
+            // Every bucket is still inside its window, so nothing expired. The
+            // oldest one gives way. Refusing the new client instead would turn
+            // the limiter into the attack: filling the table from many
+            // addresses would answer 429 to every address the server had not
+            // seen yet, which is a denial of service delivered by the defence.
+            // Losing the oldest window costs that one client its history.
+            while buckets.len() >= MAX_RATE_LIMIT_BUCKETS {
+                let Some(oldest) = buckets
+                    .iter()
+                    .min_by_key(|(_, bucket)| bucket.started_at)
+                    .map(|(peer, _)| *peer)
+                else {
+                    break;
+                };
+                buckets.remove(&oldest);
             }
         }
         let bucket = buckets.entry(peer).or_insert(RateLimitBucket {
@@ -331,6 +344,86 @@ fn rate_limited_response(retry_after: Duration) -> Response<Body> {
         .unwrap()
 }
 
+/// The address a request is attributed to, which is what its rate limit bucket
+/// is keyed by.
+///
+/// The connection's peer is the only address the server observes directly, so
+/// it is the default and the answer whenever the peer is not a proxy the
+/// operator listed. Behind a listed proxy every request arrives from one
+/// address, which would put every client in a single bucket, so the forwarding
+/// header is read instead. It is walked from the right, skipping hops that are
+/// themselves trusted: the first address that is not is the closest one the
+/// trusted chain vouched for. Anything further left was written by a caller and
+/// is not evidence of anything.
+fn client_address(
+    peer: IpAddr,
+    headers: &axum::http::HeaderMap,
+    config: &std::sync::RwLock<HttpServerConfig>,
+) -> IpAddr {
+    let trusted = match config.read() {
+        Ok(config) => config.trusted_proxies.clone(),
+        Err(poisoned) => poisoned.into_inner().trusted_proxies.clone(),
+    };
+    if trusted.is_empty() || !trusted.iter().any(|proxy| proxy.contains(peer)) {
+        return peer;
+    }
+    let forwarded = forwarded_addresses(headers);
+    forwarded
+        .iter()
+        .rev()
+        .find(|address| !trusted.iter().any(|proxy| proxy.contains(**address)))
+        .copied()
+        .unwrap_or(peer)
+}
+
+/// The addresses a request's forwarding headers claim, left to right.
+///
+/// `Forwarded` is the standard spelling and wins when both are present;
+/// `X-Forwarded-For` is the one deployments actually emit.
+fn forwarded_addresses(headers: &axum::http::HeaderMap) -> Vec<IpAddr> {
+    let standard = headers
+        .get_all(axum::http::header::FORWARDED)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .filter_map(forwarded_element_address)
+        .collect::<Vec<_>>();
+    if !standard.is_empty() {
+        return standard;
+    }
+    headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .filter_map(|value| parse_forwarded_address(value.trim()))
+        .collect()
+}
+
+fn forwarded_element_address(element: &str) -> Option<IpAddr> {
+    element.split(';').find_map(|pair| {
+        let (name, value) = pair.split_once('=')?;
+        name.trim().eq_ignore_ascii_case("for").then(|| ())?;
+        parse_forwarded_address(value.trim().trim_matches('"'))
+    })
+}
+
+/// Reads one forwarded address, tolerating the shapes these headers carry: a
+/// bare address, a bracketed IPv6 literal, and either with a port.
+fn parse_forwarded_address(value: &str) -> Option<IpAddr> {
+    let value = value.trim();
+    if let Some(rest) = value.strip_prefix('[') {
+        let (address, _) = rest.split_once(']')?;
+        return address.parse().ok();
+    }
+    if let Ok(address) = value.parse::<IpAddr>() {
+        return Some(address);
+    }
+    // A v4 address with a port; a bare v6 address has colons of its own and
+    // parsed above.
+    value.rsplit_once(':')?.0.parse().ok()
+}
+
 /// Resolves the per-route body limit encoding coming from codegen into the byte
 /// count passed to `to_bytes`. `-1` (or any negative value) means "use the server
 /// default"; `0` means the limit is disabled (`bodyLimit: "off"`); a positive
@@ -349,6 +442,7 @@ async fn invoke(
     body_limit: i64,
     rate_limiter: Option<Arc<RateLimiter>>,
     pre_handlers: Vec<HttpPreHandler>,
+    config: Arc<std::sync::RwLock<HttpServerConfig>>,
     request: Request,
 ) -> Response<Body> {
     let is_head = request.method() == Method::HEAD;
@@ -373,8 +467,9 @@ async fn invoke(
         .get::<axum::extract::ConnectInfo<SocketAddr>>()
         .map(|peer| peer.0.ip())
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    let client = client_address(peer, request.headers(), &config);
     if let Some(rate_limiter) = rate_limiter {
-        if let Err(retry_after) = rate_limiter.allow(peer) {
+        if let Err(retry_after) = rate_limiter.allow(client) {
             return omit_body_for_head(rate_limited_response(retry_after), is_head);
         }
     }
@@ -955,6 +1050,7 @@ pub extern "C" fn tyrus_http_router_new() -> *mut HttpRouter {
     Box::into_raw(Box::new(HttpRouter {
         router: Router::new(),
         cors: None,
+        config: Arc::new(std::sync::RwLock::new(HttpServerConfig::default())),
     }))
 }
 
@@ -999,9 +1095,11 @@ unsafe fn add_route(
     let rate_limiter = (rate_limit_max >= 0 && rate_limit_window_millis >= 0)
         .then(|| RateLimiter::new(rate_limit_max, rate_limit_window_millis));
     let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
+    let config = Arc::clone(&router.config);
     let query_route_params = route_params.clone();
     let query_rate_limiter = rate_limiter.clone();
     let query_pre_handlers = pre_handlers.clone();
+    let query_config = Arc::clone(&config);
     let service = move |request| {
         invoke(
             handler,
@@ -1009,6 +1107,7 @@ unsafe fn add_route(
             body_limit,
             rate_limiter.clone(),
             pre_handlers.clone(),
+            Arc::clone(&config),
             request,
         )
     };
@@ -1021,6 +1120,7 @@ unsafe fn add_route(
                 let route_params = query_route_params.clone();
                 let rate_limiter = query_rate_limiter.clone();
                 let pre_handlers = query_pre_handlers.clone();
+                let config = Arc::clone(&query_config);
                 async move {
                     if is_query_method(request.method()) {
                         invoke(
@@ -1029,6 +1129,7 @@ unsafe fn add_route(
                             body_limit,
                             rate_limiter,
                             pre_handlers,
+                            config,
                             request,
                         )
                         .await
@@ -1097,6 +1198,51 @@ route_function!(tyrus_http_router_connect, Method::CONNECT);
 route_function!(tyrus_http_router_query, query_method());
 route_function!(tyrus_http_router_trace, Method::TRACE);
 
+/// Records the peers whose forwarding headers this server believes.
+///
+/// See [`HttpServerConfig::trusted_proxies`]. Rejecting the whole list when one
+/// entry is malformed is deliberate: a typo that silently dropped one network
+/// would leave those clients sharing the proxy's bucket, which is the failure
+/// this setting exists to prevent.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_router_trusted_proxies(
+    router: *mut HttpRouter,
+    proxies: *const TyrusStringArray,
+) -> i32 {
+    let (Some(router), Some(proxies)) = (router.as_mut(), proxies.as_ref()) else {
+        return -1;
+    };
+    let length = proxies.length;
+    if length > proxies.capacity || (length > 0 && proxies.data.is_null()) {
+        eprintln!("error: trustedProxies array has an invalid native layout");
+        return -1;
+    }
+    let values = if length == 0 {
+        &[][..]
+    } else {
+        std::slice::from_raw_parts(proxies.data, length)
+    };
+    let mut parsed = Vec::with_capacity(values.len());
+    for value in values {
+        let Ok(value) = text(value) else {
+            eprintln!("error: trustedProxies contains invalid UTF-8");
+            return -1;
+        };
+        let Some(proxy) = TrustedProxy::parse(&value) else {
+            eprintln!(
+                "error: `{value}` is not a valid trusted proxy; use an address like `10.0.0.1` or a network like `10.0.0.0/8`"
+            );
+            return -1;
+        };
+        parsed.push(proxy);
+    }
+    match router.config.write() {
+        Ok(mut config) => config.trusted_proxies = parsed,
+        Err(poisoned) => poisoned.into_inner().trusted_proxies = parsed,
+    }
+    0
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_fallback(
     router: *mut HttpRouter,
@@ -1109,6 +1255,7 @@ pub unsafe extern "C" fn tyrus_http_router_fallback(
     };
     let current = std::mem::take(&mut router.router);
     let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
+    let config = Arc::clone(&router.config);
     router.router = current.fallback(move |request| {
         invoke(
             handler,
@@ -1116,6 +1263,7 @@ pub unsafe extern "C" fn tyrus_http_router_fallback(
             -1,
             None,
             pre_handlers.clone(),
+            Arc::clone(&config),
             request,
         )
     });
@@ -1702,6 +1850,113 @@ mod route_params_tests {
             worker.join().unwrap();
         }
         assert_eq!(accepted.load(Ordering::Relaxed), 32);
+    }
+
+    /// A full table must not answer 429 to a client it has never seen. Filling
+    /// it from many addresses would otherwise be a denial of service delivered
+    /// by the limiter itself.
+    #[test]
+    fn a_full_rate_limiter_still_serves_a_new_client() {
+        let limiter = RateLimiter::new(1, 60_000);
+        let start = StdInstant::now();
+        for index in 0..MAX_RATE_LIMIT_BUCKETS {
+            let peer = IpAddr::V4(Ipv4Addr::from((index as u32).to_be_bytes()));
+            assert!(limiter.allow_at(peer, start).is_ok());
+        }
+        let newcomer = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9));
+        assert!(
+            limiter.allow_at(newcomer, start).is_ok(),
+            "a full table refused a client it had never seen"
+        );
+    }
+
+    #[test]
+    fn a_trusted_proxy_matches_only_its_own_network() {
+        let network = TrustedProxy::parse("10.0.0.0/8").unwrap();
+        assert!(network.contains("10.1.2.3".parse().unwrap()));
+        assert!(!network.contains("11.0.0.1".parse().unwrap()));
+
+        let single = TrustedProxy::parse("192.168.0.7").unwrap();
+        assert!(single.contains("192.168.0.7".parse().unwrap()));
+        assert!(!single.contains("192.168.0.8".parse().unwrap()));
+
+        // A prefix that ends inside a byte still compares that byte.
+        let partial = TrustedProxy::parse("192.168.128.0/17").unwrap();
+        assert!(partial.contains("192.168.200.1".parse().unwrap()));
+        assert!(!partial.contains("192.168.127.1".parse().unwrap()));
+
+        // A v6 network never matches a v4 address.
+        let v6 = TrustedProxy::parse("::1/128").unwrap();
+        assert!(v6.contains("::1".parse().unwrap()));
+        assert!(!v6.contains("127.0.0.1".parse().unwrap()));
+
+        assert!(TrustedProxy::parse("10.0.0.0/33").is_none());
+        assert!(TrustedProxy::parse("not-an-address").is_none());
+    }
+
+    /// The header is evidence only when the machine that sent it is one the
+    /// operator listed. Otherwise a caller could present a new address per
+    /// request and never reach a limit.
+    #[test]
+    fn a_forwarded_client_is_read_only_from_a_trusted_peer() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
+
+        let untrusted = std::sync::RwLock::new(HttpServerConfig::default());
+        let peer: IpAddr = "127.0.0.1".parse().unwrap();
+        assert_eq!(client_address(peer, &headers, &untrusted), peer);
+
+        let trusted = std::sync::RwLock::new(HttpServerConfig {
+            trusted_proxies: vec![TrustedProxy::parse("127.0.0.0/8").unwrap()],
+        });
+        assert_eq!(
+            client_address(peer, &headers, &trusted),
+            "203.0.113.9".parse::<IpAddr>().unwrap()
+        );
+    }
+
+    /// Only the hops the trusted chain vouched for count. Anything further left
+    /// was written by the caller.
+    #[test]
+    fn forwarded_chains_stop_at_the_first_untrusted_hop() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            "1.2.3.4, 203.0.113.9, 10.0.0.5".parse().unwrap(),
+        );
+        let config = std::sync::RwLock::new(HttpServerConfig {
+            trusted_proxies: vec![
+                TrustedProxy::parse("127.0.0.0/8").unwrap(),
+                TrustedProxy::parse("10.0.0.0/8").unwrap(),
+            ],
+        });
+        assert_eq!(
+            client_address("127.0.0.1".parse().unwrap(), &headers, &config),
+            "203.0.113.9".parse::<IpAddr>().unwrap()
+        );
+    }
+
+    /// `Forwarded` is the standard spelling and wins, and both forms tolerate a
+    /// port and a bracketed IPv6 literal.
+    #[test]
+    fn forwarded_addresses_are_read_in_every_shape_they_arrive_in() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-forwarded-for", "198.51.100.1".parse().unwrap());
+        headers.insert(
+            axum::http::header::FORWARDED,
+            r#"for="[2001:db8::1]:8080";proto=https"#.parse().unwrap(),
+        );
+        assert_eq!(
+            forwarded_addresses(&headers),
+            vec!["2001:db8::1".parse::<IpAddr>().unwrap()]
+        );
+
+        let mut ports = axum::http::HeaderMap::new();
+        ports.insert("x-forwarded-for", "198.51.100.1:4321".parse().unwrap());
+        assert_eq!(
+            forwarded_addresses(&ports),
+            vec!["198.51.100.1".parse::<IpAddr>().unwrap()]
+        );
     }
 
     #[test]

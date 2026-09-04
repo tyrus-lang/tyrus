@@ -1604,3 +1604,139 @@ async fn a_rejected_request_reports_the_field_and_rule_that_failed() {
 
     unsafe { tyrus_http_router_free(router) };
 }
+
+/// A forwarding header is evidence only when the machine that sent it is one
+/// the operator listed. Without that rule a caller presents a new address per
+/// request and never reaches a limit; with it, and with no proxy configured,
+/// every request from one connection shares one bucket no matter what the
+/// header claims.
+#[tokio::test]
+async fn a_forged_forwarding_header_does_not_escape_the_rate_limit() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/who");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                route.borrow(),
+                Some(health_handler),
+                -1,
+                2,
+                30_000,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let mut statuses = Vec::new();
+    for index in 0..4 {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/who")
+                    .header("x-forwarded-for", format!("203.0.113.{index}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        statuses.push(response.status());
+    }
+    assert_eq!(
+        statuses,
+        vec![
+            StatusCode::OK,
+            StatusCode::OK,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::TOO_MANY_REQUESTS,
+        ],
+        "a forged header created a bucket per request"
+    );
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+/// With the peer listed as a proxy, each forwarded client gets its own budget
+/// instead of every client behind the proxy sharing one.
+#[tokio::test]
+async fn a_trusted_proxy_gives_each_forwarded_client_its_own_budget() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/who");
+    // Exactly the peer a `oneshot` request arrives from, and nothing else: a
+    // list wide enough to also cover the forwarded clients would make every hop
+    // trusted, leaving no address the chain vouched for.
+    let proxies = [TyrusString::literal("0.0.0.0/32")];
+    let array = native_array(&proxies);
+    unsafe {
+        assert_eq!(tyrus_http_router_trusted_proxies(router, &array), 0);
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                route.borrow(),
+                Some(health_handler),
+                -1,
+                1,
+                30_000,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    for client in ["203.0.113.1", "203.0.113.2", "203.0.113.3"] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/who")
+                    .header("x-forwarded-for", client)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "client {client}");
+    }
+
+    // The same client a second time is over its own limit of one.
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/who")
+                .header("x-forwarded-for", "203.0.113.1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+/// One malformed entry rejects the whole list: a silently dropped network would
+/// leave those clients sharing the proxy's bucket, which is what the setting
+/// exists to prevent.
+#[test]
+fn a_malformed_trusted_proxy_rejects_the_whole_list() {
+    let router = tyrus_http_router_new();
+    let proxies = [
+        TyrusString::literal("10.0.0.0/8"),
+        TyrusString::literal("10.0.0.0/33"),
+    ];
+    let array = native_array(&proxies);
+    unsafe {
+        assert_eq!(tyrus_http_router_trusted_proxies(router, &array), -1);
+        assert!(
+            (*router).config.read().unwrap().trusted_proxies.is_empty(),
+            "a rejected list must not be partially applied"
+        );
+        tyrus_http_router_free(router);
+    }
+}

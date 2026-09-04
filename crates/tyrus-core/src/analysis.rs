@@ -2420,6 +2420,9 @@ fn checker_help(
                     .to_string(),
             ];
         }
+        "http-invalid-trusted-proxy" => {
+            return vec!["use an address like `10.0.0.1` or a network in CIDR form like `10.0.0.0/8`; the prefix cannot exceed 32 for IPv4 or 128 for IPv6".to_string()];
+        }
         "http-handler-type-not-imported" => {
             return vec![
                 "add the type to this module's import from the handler's module; a route resolves a handler against its own signature, so every type that signature names must be visible here, even when this file never writes it"
@@ -2579,6 +2582,7 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
             "insert `.status(HttpStatus.X)` before `.send(...)`, choosing the status declared for this response in the route"
                 .to_string(),
         ),
+        "http-invalid-trusted-proxy" => Some("use an address like `10.0.0.1` or a network in CIDR form like `10.0.0.0/8`; the prefix cannot exceed 32 for IPv4 or 128 for IPv6".to_string()),
         "http-handler-type-not-imported" => Some(
             "add the type to this module's import from the handler's module; a route resolves a handler against its own signature, so every type that signature names must be visible here, even when this file never writes it"
                 .to_string(),

@@ -167,6 +167,85 @@ pub type HttpPreHandler = unsafe extern "C" fn(*const HttpRequest, *mut HttpResp
 pub struct HttpRouter {
     pub(super) router: Router,
     pub(super) cors: Option<CorsLayer>,
+    /// Server-wide settings the routes read per request.
+    ///
+    /// Shared rather than copied into each route because a route is registered
+    /// before the server is fully configured: `app.trustedProxies(...)` may
+    /// follow `app.get(...)` in the source, and a route that captured a copy
+    /// would keep the empty one.
+    pub(super) config: std::sync::Arc<std::sync::RwLock<HttpServerConfig>>,
+}
+
+/// Settings that belong to the server rather than to one route.
+#[derive(Default)]
+pub struct HttpServerConfig {
+    /// The peers whose forwarding headers are believed.
+    ///
+    /// A request's client address decides its rate limit bucket, and
+    /// `X-Forwarded-For` is a header any client can write. Believing it
+    /// unconditionally would let one caller present a new address per request
+    /// and never reach a limit; ignoring it always would put every client
+    /// behind a proxy into a single bucket. So it is believed exactly when the
+    /// machine that opened the connection is one the operator listed here.
+    pub(super) trusted_proxies: Vec<TrustedProxy>,
+}
+
+/// A trusted peer: a single address, or a network in CIDR form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrustedProxy {
+    network: std::net::IpAddr,
+    prefix: u8,
+}
+
+impl TrustedProxy {
+    /// Parses `10.0.0.1` or `10.0.0.0/8`. A bare address is the network that
+    /// contains only itself.
+    pub fn parse(value: &str) -> Option<Self> {
+        let (address, prefix) = match value.split_once('/') {
+            Some((address, prefix)) => (address, Some(prefix)),
+            None => (value, None),
+        };
+        let network: std::net::IpAddr = address.trim().parse().ok()?;
+        let full = if network.is_ipv4() { 32 } else { 128 };
+        let prefix = match prefix {
+            None => full,
+            Some(prefix) => {
+                let prefix: u8 = prefix.trim().parse().ok()?;
+                if prefix > full {
+                    return None;
+                }
+                prefix
+            }
+        };
+        Some(Self { network, prefix })
+    }
+
+    pub fn contains(&self, address: std::net::IpAddr) -> bool {
+        match (self.network, address) {
+            (std::net::IpAddr::V4(network), std::net::IpAddr::V4(address)) => {
+                Self::same_prefix(&network.octets(), &address.octets(), self.prefix)
+            }
+            (std::net::IpAddr::V6(network), std::net::IpAddr::V6(address)) => {
+                Self::same_prefix(&network.octets(), &address.octets(), self.prefix)
+            }
+            // A v4 address is not in a v6 network and the reverse, so a mapped
+            // address never matches by accident.
+            _ => false,
+        }
+    }
+
+    fn same_prefix(network: &[u8], address: &[u8], prefix: u8) -> bool {
+        let whole = usize::from(prefix / 8);
+        if network[..whole] != address[..whole] {
+            return false;
+        }
+        let bits = prefix % 8;
+        if bits == 0 {
+            return true;
+        }
+        let mask = 0xffu8 << (8 - bits);
+        network[whole] & mask == address[whole] & mask
+    }
 }
 
 pub(super) fn text(value: &TyrusString) -> Result<String, ()> {

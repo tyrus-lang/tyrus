@@ -120,6 +120,14 @@ Un handler declarado en otro lugar se referencia por nombre. El módulo que regi
 
 <!-- @include: ../../.fragments/modules/http/named-handler.md -->
 
+## Dirección del cliente y proxies de confianza
+
+El rate limit de una ruta se indexa por la dirección del cliente, y esa dirección es el peer de la conexión. `app.trustedProxies([...])` lista los peers cuyas cabeceras de reenvío el servidor cree, como direcciones (`10.0.0.1`) o redes en formato CIDR (`10.0.0.0/8`).
+
+<!-- @include: ../../.fragments/modules/http/trusted-proxies.md -->
+
+Detrás de un proxy listado el servidor lee `Forwarded`, o `X-Forwarded-For`, en su lugar: recorre la cadena desde la derecha y salta los saltos que también son de confianza, así que la primera dirección que no lo es será la más cercana por la que respondió la cadena de confianza. Desde cualquier otro peer esas cabeceras se ignoran, porque un cliente puede escribirlas, y creerlas dejaría a un llamante presentar una dirección nueva por petición y nunca alcanzar un límite. Una entrada malformada rechaza la lista entera en vez de descartar una red en silencio, y el servidor se detiene en vez de arrancar con la política equivocada.
+
 ## Ciclo de vida
 
 `app.listen(port)` bloquea hasta que el servidor se detiene. Un servidor que no puede hacer bind, o que se detiene por un error, escribe el motivo en stderr y termina el proceso con estado de fallo, de modo que un supervisor nunca lea un arranque fallido como una ejecución exitosa. Una configuración de `app.cors(...)` rechazada hace lo mismo, en vez de servir sin ninguna capa de CORS.

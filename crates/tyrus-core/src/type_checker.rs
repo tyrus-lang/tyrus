@@ -11092,8 +11092,14 @@ impl TypeChecker {
             let expected = match method {
                 "cors" => Some(vec![Type::Named("CorsOptions".to_string())]),
                 "listen" => Some(vec![Type::I32]),
+                "trustedProxies" => Some(vec![Type::Array(Box::new(Type::Str))]),
                 _ => None,
             };
+            if method == "trustedProxies" {
+                if let Some(arg) = args.first() {
+                    self.check_http_trusted_proxy_literals(arg);
+                }
+            }
             let Some(expected) = expected else {
                 self.error(
                     "E0599",
@@ -14589,6 +14595,30 @@ impl TypeChecker {
                 "HTTP route handler must send a response with `reply.status(...).send(...)` on every success path".to_string(),
                 Some(&reply_name),
             );
+        }
+    }
+
+    /// Reports a trusted proxy written as a literal that the runtime will reject.
+    ///
+    /// The whole list is refused at run time when one entry is malformed,
+    /// because a silently dropped network would leave those clients sharing the
+    /// proxy's rate limit bucket. A literal is knowable here, so the typo is
+    /// reported at the entry that has it instead of at startup.
+    fn check_http_trusted_proxy_literals(&mut self, arg: &Expr) {
+        let ExprKind::ArrayLit(values) = arg.kind() else {
+            return;
+        };
+        for value in values {
+            let ExprKind::StrLit(proxy) = value.kind() else {
+                continue;
+            };
+            if parse_trusted_proxy(proxy).is_none() {
+                self.error_at(
+                    "http-invalid-trusted-proxy",
+                    format!("`{proxy}` is not a valid trusted proxy address or network"),
+                    value.span,
+                );
+            }
         }
     }
 
@@ -18627,6 +18657,31 @@ fn http_reply_status_expr(expr: &Expr, reply_name: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether a trusted proxy entry parses: an address, or a network in CIDR form.
+///
+/// Kept beside the checker because the runtime's own parser is the authority on
+/// what it accepts, and the two must agree or a literal the checker allows is
+/// refused at startup.
+fn parse_trusted_proxy(value: &str) -> Option<(std::net::IpAddr, u8)> {
+    let (address, prefix) = match value.split_once('/') {
+        Some((address, prefix)) => (address, Some(prefix)),
+        None => (value, None),
+    };
+    let network: std::net::IpAddr = address.trim().parse().ok()?;
+    let full = if network.is_ipv4() { 32 } else { 128 };
+    let prefix = match prefix {
+        None => full,
+        Some(prefix) => {
+            let prefix: u8 = prefix.trim().parse().ok()?;
+            if prefix > full {
+                return None;
+            }
+            prefix
+        }
+    };
+    Some((network, prefix))
 }
 
 /// Whether a name is a header field name: RFC 9110 tokens, which is what the
