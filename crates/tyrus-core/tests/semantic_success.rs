@@ -500,7 +500,8 @@ fn accepts_narrowing_an_optional_field_through_an_immutable_root() {
 fn accepts_http_router_configuration() {
     assert_well_typed(
         r#"
-            interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; }
+            interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; rateLimit?: RateLimit; }
+            interface RateLimit { max: i32; timeWindow: string; }
             interface HttpError { code: string; message: string; }
             interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; }
             interface HttpReply<T> {}
@@ -537,7 +538,7 @@ fn accepts_http_router_configuration() {
                 handler: health
             });
             try {
-                app.listen(3000, { host: "127.0.0.1", requestTimeout: "30s", maxConcurrentRequests: 1024 });
+                app.listen(3000, { host: "127.0.0.1", requestTimeout: "30s", maxConcurrentRequests: 1024, rateLimit: { max: 100, timeWindow: "1 minute" } });
             } catch (error: HttpError) {
                 console.log(error.code);
             }

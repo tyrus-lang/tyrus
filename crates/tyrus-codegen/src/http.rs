@@ -77,9 +77,6 @@ struct HttpRouteOptions<'a> {
 struct HttpRouteRateLimit<'a> {
     max: &'a Expr,
     window_millis: i64,
-    /// The header whose value identifies the caller, or `None` to count by
-    /// address.
-    key: Option<&'a str>,
 }
 
 /// Lowers `config.bodyLimit` (already validated by the type checker) to the i64
@@ -155,21 +152,7 @@ fn http_route_rate_limit<'a>(fields: &'a [(String, Expr)]) -> Option<HttpRouteRa
         .as_millis()
         .try_into()
         .unwrap_or(i64::MAX);
-    let key = match rate_limit.iter().find(|(field, _)| field == "key") {
-        Some((
-            _,
-            Expr {
-                kind: ExprKind::StrLit(header),
-                ..
-            },
-        )) => Some(header.as_str()),
-        _ => None,
-    };
-    Some(HttpRouteRateLimit {
-        max,
-        window_millis,
-        key,
-    })
+    Some(HttpRouteRateLimit { max, window_millis })
 }
 
 impl<'ctx> Codegen<'ctx> {
@@ -253,6 +236,8 @@ impl<'ctx> Codegen<'ctx> {
                 i64_type.into(),
                 i64_type.into(),
                 i64_type.into(),
+                i64_type.into(),
+                i64_type.into(),
             ],
             false,
         );
@@ -293,6 +278,24 @@ impl<'ctx> Codegen<'ctx> {
                     i64_type.const_all_ones(),
                     3,
                     "http.server.options.no_shutdown_deadline",
+                )
+                .map_err(|error| error.to_string())?;
+            let absent = self
+                .builder
+                .build_insert_value(
+                    absent,
+                    i64_type.const_all_ones(),
+                    4,
+                    "http.server.options.no_rate_limit_max",
+                )
+                .map_err(|error| error.to_string())?;
+            let absent = self
+                .builder
+                .build_insert_value(
+                    absent,
+                    i64_type.const_all_ones(),
+                    5,
+                    "http.server.options.no_rate_limit_window",
                 )
                 .map_err(|error| error.to_string())?;
             self.builder
@@ -359,6 +362,47 @@ impl<'ctx> Codegen<'ctx> {
             },
             None => -1i64,
         };
+        // The whole `rateLimit` object is read here, like every other option:
+        // the duration format is parsed during compilation so a malformed one is
+        // a compiler error rather than a server that starts without the limit
+        // the program asked for.
+        let (rate_limit_max, rate_limit_window) = match fields
+            .iter()
+            .find(|(name, _)| name == "rateLimit")
+        {
+            Some((_, value)) => {
+                let ExprKind::ObjectLit(rate_limit) = value.kind() else {
+                    return Err(
+                            "error: `rateLimit` must be an object literal like `{ max: 100, timeWindow: \"1 minute\" }`"
+                                .to_string(),
+                        );
+                };
+                let Some((_, ExprKind::IntLit(max))) = rate_limit
+                    .iter()
+                    .find(|(name, _)| name == "max")
+                    .map(|(name, value)| (name, value.kind()))
+                else {
+                    return Err("error: `rateLimit.max` must be an integer literal".to_string());
+                };
+                let Some((_, ExprKind::StrLit(window))) = rate_limit
+                    .iter()
+                    .find(|(name, _)| name == "timeWindow")
+                    .map(|(name, value)| (name, value.kind()))
+                else {
+                    return Err(
+                            "error: `rateLimit.timeWindow` must be a string literal like `\"1 minute\"`"
+                                .to_string(),
+                        );
+                };
+                let window = tyrus_core::http_config::parse_time_window(window)
+                    .map_err(|reason| format!("error: {reason}"))?
+                    .as_millis()
+                    .try_into()
+                    .unwrap_or(i64::MAX);
+                (i64::try_from(*max).unwrap_or(i64::MAX), window)
+            }
+            None => (-1i64, -1i64),
+        };
         let value = self
             .builder
             .build_insert_value(
@@ -393,6 +437,24 @@ impl<'ctx> Codegen<'ctx> {
                 i64_type.const_int(shutdown_timeout as u64, true),
                 3,
                 "http.server.options.shutdown_deadline",
+            )
+            .map_err(|error| error.to_string())?;
+        let value = self
+            .builder
+            .build_insert_value(
+                value,
+                i64_type.const_int(rate_limit_max as u64, true),
+                4,
+                "http.server.options.rate_limit_max",
+            )
+            .map_err(|error| error.to_string())?;
+        let value = self
+            .builder
+            .build_insert_value(
+                value,
+                i64_type.const_int(rate_limit_window as u64, true),
+                5,
+                "http.server.options.rate_limit_window",
             )
             .map_err(|error| error.to_string())?;
         self.builder
@@ -933,25 +995,6 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_http_exit_if_negative(status, "http.cors")?;
             return Ok(status.into());
         }
-        if method == "securityHeaders" {
-            if !args.is_empty() {
-                return Err("error: `securityHeaders` does not accept arguments".to_string());
-            }
-            let function = self.declare_libc_fn(
-                "tyrus_http_router_security_headers",
-                &[pointer.into()],
-                Some(i32_type.into()),
-            );
-            let status = self
-                .builder
-                .build_call(function, &[router.into()], "http_security_headers")
-                .map_err(|error| error.to_string())?
-                .try_as_basic_value()
-                .basic()
-                .ok_or("internal: securityHeaders did not return a status")?
-                .into_int_value();
-            return Ok(status.into());
-        }
         if method == "trustedProxies" {
             let proxies_type = Type::Array(Box::new(Type::Str));
             let proxies = self.emit_expr_as(&args[0], &proxies_type)?;
@@ -1081,22 +1124,10 @@ impl<'ctx> Codegen<'ctx> {
                 i64_type.const_int((-1_i64) as u64, true),
             ),
         };
-        // Empty means "count by address", which is what a route without a key
-        // asks for and what the runtime reads an absent string as.
-        let rate_limit_key = self
-            .const_string_abi(
-                route
-                    .rate_limit
-                    .as_ref()
-                    .and_then(|rate_limit| rate_limit.key)
-                    .unwrap_or_default(),
-                "http.route.rate_limit_key",
-            )
-            .into_struct_value();
         let (pre_handlers_ptr, pre_handlers_len) = self.emit_http_pre_handlers(&route)?;
         let params = if path.is_some() {
             // (router, path, callback, body_limit, rate_limit_max,
-            //  rate_limit_window_millis, rate_limit_key, route_flags,
+            //  rate_limit_window_millis, route_flags,
             //  pre_handlers, pre_handlers_len)
             vec![
                 pointer.into(),
@@ -1105,7 +1136,6 @@ impl<'ctx> Codegen<'ctx> {
                 i64_type.into(),
                 i64_type.into(),
                 i64_type.into(),
-                self.string_abi_type(),
                 i64_type.into(),
                 pointer.into(),
                 usize_type.into(),
@@ -1129,7 +1159,6 @@ impl<'ctx> Codegen<'ctx> {
             values.push(i64_type.const_int(route.body_limit as u64, true).into());
             values.push(rate_limit_max.into());
             values.push(rate_limit_window_millis.into());
-            values.push(rate_limit_key.into());
             // Bit 0 says the route reads a JSON body, which is what lets the
             // runtime answer `415` to content in another format instead of
             // handing it to a parser that can only report it as bad data.

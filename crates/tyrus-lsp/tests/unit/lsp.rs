@@ -2618,7 +2618,11 @@ fn completes_http_router_methods() {
         Some("app")
     );
     let items = http_router_completion_items();
-    assert_eq!(items.len(), 15);
+    assert_eq!(items.len(), 14);
+    assert!(
+        !items.iter().any(|item| item.label == "securityHeaders"),
+        "security headers are written with `reply.header`, not by a router method"
+    );
     let start = items
         .iter()
         .find(|item| item.label == "start")
@@ -4306,6 +4310,68 @@ fn style_text_completion_offers_all_styles() {
     assert!(style_text_completion_items(text_arg, text_arg.len()).is_none());
     let member = "const a = foo.";
     assert!(style_text_completion_items(member, member.len()).is_none());
+}
+
+/// Security headers are written like any other header, so the editor is where
+/// a program learns which ones exist and what they are for.
+#[test]
+fn response_header_completion_offers_the_security_headers() {
+    use crate::completion::response_header_completion_items;
+    let source = "reply.header(\"";
+    let items = response_header_completion_items(source, source.len())
+        .expect("header names inside `reply.header(\"`");
+    let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+    for header in [
+        "x-content-type-options",
+        "referrer-policy",
+        "x-frame-options",
+        "cross-origin-resource-policy",
+    ] {
+        assert!(labels.contains(&header), "`{header}` is not offered");
+    }
+    // The security set leads: it is the part a program is most likely to get
+    // wrong by leaving out.
+    assert_eq!(labels[0], "x-content-type-options");
+
+    // Inside the quotes the name goes in bare; before them it brings its own,
+    // and the value the header almost always takes comes with it.
+    let inside = |source: &str, label: &str| -> String {
+        response_header_completion_items(source, source.len())
+            .expect("header names")
+            .into_iter()
+            .find(|item| item.label == label)
+            .and_then(|item| item.insert_text)
+            .expect("an insert text")
+    };
+    assert_eq!(
+        inside("reply.header(\"", "x-frame-options"),
+        "x-frame-options"
+    );
+    assert_eq!(
+        inside("reply.header(", "x-frame-options"),
+        "\"x-frame-options\", \"DENY\""
+    );
+    // A policy this server would have invented is offered with no value: what
+    // it should say is the application's to decide.
+    assert_eq!(
+        inside("reply.header(", "content-security-policy"),
+        "\"content-security-policy\""
+    );
+
+    // `appendHeader` and `removeHeader` name headers too.
+    for method in ["appendHeader", "removeHeader"] {
+        let source = format!("reply.{method}(\"");
+        assert!(
+            response_header_completion_items(&source, source.len()).is_some(),
+            "`{method}` offers no header names"
+        );
+    }
+    // The second argument is a value, not a name.
+    let value = "reply.header(\"etag\", \"";
+    assert!(response_header_completion_items(value, value.len()).is_none());
+    // A closed call is not a place for a header name either.
+    let closed = "reply.header(\"etag\") ";
+    assert!(response_header_completion_items(closed, closed.len()).is_none());
 }
 
 #[test]

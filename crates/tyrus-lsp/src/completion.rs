@@ -127,6 +127,151 @@ pub(super) fn figlet_font_completion_items(
     )
 }
 
+/// Response headers offered in the first argument of `reply.header(...)`, with
+/// the value the editor fills in beside each one.
+///
+/// The security set leads the list because it is the part a program is most
+/// likely to get wrong by omission, and because each entry is a narrow, well
+/// understood instruction to a browser that no client can break by ignoring:
+///
+/// - `x-content-type-options: nosniff` stops a browser from second-guessing the
+///   content type, which is what turns a JSON response into executed script.
+/// - `referrer-policy: no-referrer` keeps request paths, which for an API carry
+///   identifiers, out of the `Referer` of whatever a response links to.
+/// - `x-frame-options: DENY` refuses framing, so a response cannot be used as
+///   the invisible layer of a clickjacking page.
+/// - `cross-origin-resource-policy: same-origin` refuses embedding by another
+///   origin, which is the modern form of the same refusal.
+///
+/// `content-security-policy` is offered with an empty value rather than a
+/// suggested one: a policy generic enough for every application is either so
+/// loose it protects nothing or so strict it breaks the page, so the value is
+/// the application's to write. `strict-transport-security` is a promise about
+/// TLS, and its documentation says so, because sending it over plain HTTP asks
+/// a browser to refuse the connection that works.
+///
+/// None of these makes an application safe from cross-site scripting. They
+/// reduce what a browser does with a response; they say nothing about what the
+/// application puts in one.
+const RESPONSE_HEADER_NAMES: &[(&str, &str, &str)] = &[
+    (
+        "x-content-type-options",
+        "nosniff",
+        "Stops content-type sniffing, which is what turns a JSON response into executed script.",
+    ),
+    (
+        "referrer-policy",
+        "no-referrer",
+        "Keeps request paths out of the `Referer` sent to whatever the response links to.",
+    ),
+    (
+        "x-frame-options",
+        "DENY",
+        "Refuses framing, so the response cannot be the invisible layer of a clickjacking page.",
+    ),
+    (
+        "cross-origin-resource-policy",
+        "same-origin",
+        "Refuses embedding by another origin: the modern form of the same refusal.",
+    ),
+    (
+        "content-security-policy",
+        "",
+        "What a page may load and run. The value is the application's to write: a policy generic enough for every application either protects nothing or breaks the page.",
+    ),
+    (
+        "strict-transport-security",
+        "max-age=31536000",
+        "A promise that this origin is reachable over TLS. Send it only from behind TLS: over plain HTTP it asks a browser to refuse the connection that works.",
+    ),
+    (
+        "cache-control",
+        "no-store",
+        "How caches may keep the response. `no-store` is what a response carrying anything private needs.",
+    ),
+    (
+        "content-type",
+        "application/json; charset=utf-8",
+        "The media type of the response body.",
+    ),
+    (
+        "content-disposition",
+        "attachment; filename=\"report.csv\"",
+        "Whether the body is shown or downloaded, and under what filename.",
+    ),
+    (
+        "retry-after",
+        "60",
+        "How long the client should wait before trying again.",
+    ),
+    (
+        "location",
+        "/",
+        "Where a redirect points, or where a created resource now lives.",
+    ),
+    ("etag", "", "A version tag a later request can revalidate against."),
+    (
+        "vary",
+        "accept-encoding",
+        "Which request headers change this response, so a cache does not serve one variant for another.",
+    ),
+];
+
+/// Suggests response header names inside `reply.header("...")`.
+pub(super) fn response_header_completion_items(
+    source: &str,
+    offset: usize,
+) -> Option<Vec<CompletionItem>> {
+    let needs_quotes = response_header_context(source, offset)?;
+    Some(
+        RESPONSE_HEADER_NAMES
+            .iter()
+            .enumerate()
+            .map(|(index, (name, value, documentation))| {
+                // The value is offered beside the name because a header the
+                // program did not know it wanted is one it also does not know
+                // the value for, and half of these have exactly one sane value.
+                let insert = match (needs_quotes, value.is_empty()) {
+                    (true, true) => format!("\"{name}\""),
+                    (true, false) => format!("\"{name}\", \"{value}\""),
+                    (false, _) => (*name).to_string(),
+                };
+                CompletionItem {
+                    label: (*name).to_string(),
+                    kind: Some(CompletionItemKind::CONSTANT),
+                    detail: Some(if value.is_empty() {
+                        "response header".to_string()
+                    } else {
+                        format!("response header: {value}")
+                    }),
+                    documentation: Some(Documentation::String((*documentation).to_string())),
+                    insert_text: Some(insert),
+                    sort_text: Some(format!("0_response_header_{index:03}")),
+                    ..CompletionItem::default()
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Whether the cursor is in the first argument of a header-setting reply
+/// method, and whether the inserted name needs surrounding quotes.
+fn response_header_context(source: &str, offset: usize) -> Option<bool> {
+    let prefix = source.get(..offset)?;
+    let rest = ["header(", "appendHeader(", "removeHeader("]
+        .iter()
+        .filter_map(|method| prefix.rsplit_once(method).map(|(_, rest)| rest))
+        // The shortest tail is the innermost call: `appendHeader(` also ends
+        // with `header(`, and the nearer opening paren is the one the cursor is
+        // actually inside.
+        .min_by_key(|rest| rest.len())?;
+    if rest.contains(')') || top_level_comma(rest).is_some() {
+        return None;
+    }
+    let odd_quotes = rest.matches(['"', '\'']).count() % 2 == 1;
+    Some(!odd_quotes)
+}
+
 /// Whether the cursor is in the second argument of `figlet(...)`, and whether
 /// the inserted font needs surrounding quotes.
 fn figlet_font_context(source: &str, offset: usize) -> Option<bool> {
@@ -2333,7 +2478,6 @@ pub(super) fn http_router_completion_items() -> Vec<CompletionItem> {
             &["path", "options"][..],
         ),
         ("cors", "(options: CorsOptions) => void", &["options"][..]),
-        ("securityHeaders", "() => void", &[][..]),
         (
             "trustedProxies",
             "(proxies: string[]) => void",

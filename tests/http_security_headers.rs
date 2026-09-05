@@ -1,14 +1,11 @@
-//! The response header set `app.securityHeaders()` adds.
+//! Security headers, written the way every other response header is.
 //!
-//! These headers only matter on responses a browser sees, and they have to
-//! reach every response, not only the ones a handler produced: a `404` is as
-//! framable as a `200`. Only a real client can show that, because the layer
-//! that adds them sits outside the handler.
-//!
-//! The set is deliberately small. There is no `Content-Security-Policy`, since
-//! a generic one either protects nothing or breaks the page, and no
-//! `Strict-Transport-Security`, since that is a promise about TLS this server
-//! does not yet terminate.
+//! There is no preset that adds them: `reply.header` is the whole mechanism, so
+//! what a program sends is what it wrote. This test is what says the ordinary
+//! header path carries them verbatim, and it also pins the limitation that
+//! comes with the choice: a response the router produced on its own, such as a
+//! `404` for an unmatched path, ran no handler and so carries no headers a
+//! handler would have set.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -85,7 +82,7 @@ fn wait_until_serving(port: u16, path: &str) -> String {
 }
 
 #[test]
-fn the_security_header_set_reaches_every_response() {
+fn a_handler_sends_the_security_headers_it_writes() {
     let root = project_root("http-security-headers");
     let port = test_port();
     fs::write(
@@ -100,10 +97,13 @@ interface Health {{
 
 const main = (): void => {{
     const app: HttpRouter = createRouter();
-    app.securityHeaders();
     app.get("/health", {{
         response: {{ 200: Health }},
         handler: (request, reply): void => {{
+            reply.header("x-content-type-options", "nosniff");
+            reply.header("referrer-policy", "no-referrer");
+            reply.header("x-frame-options", "DENY");
+            reply.header("cross-origin-resource-policy", "same-origin");
             reply.status(HttpStatus.Ok).send({{ ok: true }});
         }},
     }});
@@ -146,7 +146,7 @@ const main = (): void => {{
     let answered = wait_until_serving(port, "/health");
     // A response the router produced on its own, with no handler involved.
     let missing = send(port, "/nope");
-    // A handler that set one of these itself keeps its own value.
+    // A route that wrote a different value for one of them sends that value.
     let overridden = send(port, "/own");
 
     let _ = server.kill();
@@ -168,38 +168,42 @@ const main = (): void => {{
     let missing = missing.expect("the unmatched route was answered");
     assert!(missing.contains("404"), "unexpected response:\n{missing}");
     assert!(
-        missing.contains("x-frame-options: deny"),
-        "a response the router produced itself must carry the set too:\n{missing}"
+        !missing.contains("x-frame-options"),
+        "a response with no handler cannot carry a header a handler sets; if this \
+         ever changes, the documented limitation changes with it:\n{missing}"
     );
 
-    // Neither a `Content-Security-Policy` this server invented, nor an HSTS
-    // promise about TLS it does not terminate.
+    // Nothing the handler did not write. A `Content-Security-Policy` belongs to
+    // the application, and HSTS is a promise about TLS this server does not
+    // terminate: sending either on the program's behalf would be the server
+    // deciding something only the program can.
     assert!(
         !answered.contains("content-security-policy"),
-        "the preset must not invent a policy for the application:\n{answered}"
+        "a header no handler wrote was sent:\n{answered}"
     );
     assert!(
         !answered.contains("strict-transport-security"),
-        "HSTS over plain HTTP asks a browser to refuse the only connection that works:\n{answered}"
+        "a header no handler wrote was sent:\n{answered}"
     );
 
-    let overridden = overridden.expect("the overriding route was answered");
+    let overridden = overridden.expect("the other route was answered");
     assert!(
         overridden.contains("referrer-policy: origin"),
-        "a handler that set the header itself must keep its own value:\n{overridden}"
+        "a route sends the value it wrote:\n{overridden}"
     );
     assert!(
         !overridden.contains("referrer-policy: no-referrer"),
-        "the preset must not add a second value beside the handler's:\n{overridden}"
+        "one route's headers leaked into another route's response:\n{overridden}"
     );
 }
 
-/// The set is opt-in: a server that never asked for it must not carry it.
+/// A route that writes none of them sends none of them.
 ///
-/// Without this, a preset that was always on would pass every assertion in the
-/// test above while quietly making the opt-in meaningless.
+/// Without this, a set added behind the program's back would pass every
+/// assertion in the test above while making the choice above meaningless: what
+/// a program sends has to be what it wrote.
 #[test]
-fn a_server_that_did_not_opt_in_carries_none_of_the_set() {
+fn a_route_that_writes_no_headers_sends_none() {
     let root = project_root("http-no-security-headers");
     let port = test_port();
     fs::write(
@@ -263,7 +267,7 @@ const main = (): void => {{
     ] {
         assert!(
             !answered.contains(header),
-            "`{header}` was sent by a server that never opted in:\n{answered}"
+            "`{header}` was sent by a route that never wrote it:\n{answered}"
         );
     }
 }

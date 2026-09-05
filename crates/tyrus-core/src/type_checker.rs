@@ -11180,7 +11180,6 @@ impl TypeChecker {
             let expected = match method {
                 "cors" => Some(vec![Type::Named("CorsOptions".to_string())]),
                 "trustedProxies" => Some(vec![Type::Array(Box::new(Type::Str))]),
-                "securityHeaders" => Some(Vec::new()),
                 _ => None,
             };
             if method == "trustedProxies" {
@@ -14248,7 +14247,7 @@ impl TypeChecker {
                     self.check_http_config_body_limit(value);
                 }
                 "rateLimit" => {
-                    self.check_http_route_rate_limit(value);
+                    self.check_http_rate_limit(value, "HTTP route config");
                 }
                 _ => {
                     self.check_expr(value);
@@ -14262,7 +14261,9 @@ impl TypeChecker {
         }
     }
 
-    fn check_http_route_rate_limit(&mut self, value: &Expr) {
+    /// `subject` names where the limit was written, so the same check serves
+    /// a route's `config` and the `listen` options that cover every route.
+    fn check_http_rate_limit(&mut self, value: &Expr, subject: &str) {
         let Expr {
             kind: ExprKind::ObjectLit(fields),
             ..
@@ -14271,7 +14272,7 @@ impl TypeChecker {
             self.check_expr(value);
             self.error(
                 "E0308",
-                "HTTP route config `rateLimit` must be an object literal".to_string(),
+                format!("{subject} `rateLimit` must be an object literal"),
                 Some("rateLimit"),
             );
             return;
@@ -14287,52 +14288,23 @@ impl TypeChecker {
                     if matches!(value.kind(), ExprKind::IntLit(number) if *number <= 0)
                         || matches!(value.kind(), ExprKind::UIntLit(number) if *number == 0)
                     {
-                        self.error(
+                        self.error_at_with_help(
                             "E0707",
-                            "HTTP route config `rateLimit.max` must be greater than zero"
-                                .to_string(),
-                            expression_subject(value),
+                            format!("{subject} `rateLimit.max` must be greater than zero"),
+                            value.span,
+                            vec!["a limit of zero would refuse every request; leave `rateLimit` out to impose no limit".to_string()],
                         );
                     }
                 }
                 "timeWindow" => {
                     seen_time_window = true;
-                    self.check_http_config_time_window(value);
-                }
-                // The header that identifies the caller. Written inline because
-                // the runtime matches it against the request headers, and a
-                // name it cannot be sent as would silently never match.
-                "key" => {
-                    let actual = self.check_expr(value);
-                    self.require_assignable(&Type::Str, &actual, "key", "E0308");
-                    let ExprKind::StrLit(header) = value.kind() else {
-                        self.error_at_with_help(
-                            "http-invalid-rate-limit-key",
-                            "HTTP route config `rateLimit.key` must be a string literal"
-                                .to_string(),
-                            value.span,
-                            vec!["write the header name inline, as `key: \"authorization\"`"
-                                .to_string()],
-                        );
-                        continue;
-                    };
-                    if !is_http_header_name(header) {
-                        self.error_at_with_help(
-                            "http-invalid-rate-limit-key",
-                            format!("`{header}` is not a valid header name"),
-                            value.span,
-                            vec![
-                                "a header name may contain letters, digits and `!#$%&'*+-.^_`|~`"
-                                    .to_string(),
-                            ],
-                        );
-                    }
+                    self.check_http_config_time_window_in(value, subject);
                 }
                 _ => {
                     self.check_expr(value);
                     self.error(
                         "E0609",
-                        format!("unknown HTTP route rateLimit option `{field}`"),
+                        format!("unknown {subject} rateLimit option `{field}`"),
                         Some(field),
                     );
                 }
@@ -14341,14 +14313,14 @@ impl TypeChecker {
         if !seen_max {
             self.error(
                 "E2741",
-                "HTTP route config `rateLimit` is missing required field `max`".to_string(),
+                format!("{subject} `rateLimit` is missing required field `max`"),
                 Some("rateLimit"),
             );
         }
         if !seen_time_window {
             self.error(
                 "E2741",
-                "HTTP route config `rateLimit` is missing required field `timeWindow`".to_string(),
+                format!("{subject} `rateLimit` is missing required field `timeWindow`"),
                 Some("rateLimit"),
             );
         }
@@ -14399,32 +14371,33 @@ impl TypeChecker {
     }
 
     /// `timeWindow` is a string literal like `"1m"`, `"30s"`, or `"10 seconds"`.
-    fn check_http_config_time_window(&mut self, value: &Expr) {
+    fn check_http_config_time_window_in(&mut self, value: &Expr, subject: &str) {
         let Expr {
             kind: ExprKind::StrLit(text),
             ..
         } = value
         else {
             self.check_expr(value);
-            self.error(
+            self.error_at(
                 "E0308",
-                "HTTP route config `timeWindow` must be a string literal like `\"1m\"` or `\"30s\"`"
-                    .to_string(),
-                Some("timeWindow"),
+                format!(
+                    "{subject} `timeWindow` must be a string literal like `\"1m\"` or `\"30s\"`"
+                ),
+                value.span,
             );
             return;
         };
         match crate::http_config::parse_time_window(text) {
-            Ok(duration) if duration.is_zero() => self.error(
+            Ok(duration) if duration.is_zero() => self.error_at(
                 "E0707",
-                "HTTP route config `rateLimit.timeWindow` must be greater than zero".to_string(),
-                expression_subject(value),
+                format!("{subject} `rateLimit.timeWindow` must be greater than zero"),
+                value.span,
             ),
             Ok(_) => {}
-            Err(message) => self.error(
+            Err(message) => self.error_at(
                 "http-config-invalid-time-window",
                 format!("invalid `timeWindow`: {message}"),
-                Some("timeWindow"),
+                value.span,
             ),
         }
     }
@@ -14788,9 +14761,39 @@ impl TypeChecker {
             self.check_expr(options);
             return;
         }
+        // `rateLimit` carries a named type of its own, so a file that writes the
+        // literal without importing `RateLimit` would otherwise fail as a plain
+        // mismatch against `ServerOptions`, which names neither the field nor
+        // the missing import. Reporting the missing type here also gives the
+        // editor the import code action it already offers for `E0412`.
+        if self
+            .http_listen_options_field(options, "rateLimit")
+            .is_some()
+            && !self.interfaces.contains_key("RateLimit")
+        {
+            let span = self.current_span();
+            self.diagnostics.push(CheckDiagnostic {
+                code: "E0412",
+                severity: CheckSeverity::Error,
+                message: "cannot find type `RateLimit` in this scope".to_string(),
+                span,
+                subject: Some("rateLimit".to_string()),
+                help: vec!["add `RateLimit` to the import from `tyrus:http`".to_string()],
+                prefer_declaration: false,
+            });
+            self.check_expr(options);
+            return;
+        }
         let expected = Type::Named("ServerOptions".to_string());
         let actual = self.check_expr_as(options, &expected);
-        if !self.is_assignable(&expected, &actual) {
+        // The per-option checks run first because they name the option and the
+        // reason: `rateLimit` written without `timeWindow` should say which
+        // field is missing, not that the whole literal is not a `ServerOptions`.
+        // The generic mismatch is only worth reporting when nothing more
+        // specific was found.
+        let before = self.diagnostics.len();
+        self.check_http_server_option_literals(options);
+        if self.diagnostics.len() == before && !self.is_assignable(&expected, &actual) {
             self.error(
                 "E0308",
                 format!(
@@ -14799,9 +14802,18 @@ impl TypeChecker {
                 ),
                 expression_subject(options),
             );
-            return;
         }
-        self.check_http_server_option_literals(options);
+    }
+
+    /// One field of a `listen` options literal, when it is written as one.
+    fn http_listen_options_field<'a>(&self, options: &'a Expr, name: &str) -> Option<&'a Expr> {
+        let ExprKind::ObjectLit(fields) = options.kind() else {
+            return None;
+        };
+        fields
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, value)| value)
     }
 
     /// `listen` options are read at compile time, so they are written inline.
@@ -14848,6 +14860,9 @@ impl TypeChecker {
                             value.span,
                         );
                     }
+                }
+                "rateLimit" => {
+                    self.check_http_rate_limit(value, "`listen` options");
                 }
                 "maxConcurrentRequests" => {
                     let ExprKind::IntLit(limit) = value.kind() else {

@@ -1,10 +1,10 @@
-//! Counting requests against the caller rather than the address.
+//! Where a rate limit is written: `listen` options cover every route, and a
+//! route's own `config.rateLimit` replaces that default for itself.
 //!
-//! The address is the only thing every request has, and it gets two cases
-//! wrong: many callers behind one address share a bucket, and one caller that
-//! rotates addresses escapes its own. `rateLimit.key` names the header that
-//! identifies the caller instead. Only a real client can show the difference,
-//! because both callers here come from the same address.
+//! Only a real client shows the difference. A limit that has to be repeated on
+//! every route is a limit some route will be missing, so the server-wide form
+//! is the one a program reaches for; the per-route form exists for the route
+//! that needs a different number, in either direction.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -26,7 +26,7 @@ fn project_root(name: &str) -> std::path::PathBuf {
     "name": "{name}",
     "version": "0.1.0",
     "authors": [],
-    "description": "http rate limit key test"
+    "description": "http rate limit scope test"
   }},
   "dependencies": {{}}
 }}
@@ -53,21 +53,15 @@ fn test_port() -> u16 {
         .port()
 }
 
-fn get(port: u16, authorization: Option<&str>) -> Option<u16> {
+fn get(port: u16, path: &str) -> Option<u16> {
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
-    let credential = match authorization {
-        Some(value) => format!("Authorization: {value}\r\n"),
-        None => String::new(),
-    };
     stream
         .write_all(
-            format!(
-                "GET /health HTTP/1.1\r\nHost: localhost\r\n{credential}Connection: close\r\n\r\n"
-            )
-            .as_bytes(),
+            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
         )
         .ok()?;
     let mut raw = String::new();
@@ -75,10 +69,10 @@ fn get(port: u16, authorization: Option<&str>) -> Option<u16> {
     raw.split_whitespace().nth(1).and_then(|c| c.parse().ok())
 }
 
-fn wait_until_serving(port: u16, authorization: Option<&str>) -> u16 {
+fn wait_until_serving(port: u16, path: &str) -> u16 {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
-        if let Some(status) = get(port, authorization) {
+        if let Some(status) = get(port, path) {
             return status;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -87,14 +81,14 @@ fn wait_until_serving(port: u16, authorization: Option<&str>) -> u16 {
 }
 
 #[test]
-fn a_keyed_route_counts_each_caller_separately_from_one_address() {
-    let root = project_root("http-rate-limit-key");
+fn the_listen_limit_covers_a_route_and_the_route_can_replace_it() {
+    let root = project_root("http-rate-limit-scope");
     let port = test_port();
     fs::write(
         root.join("src").join("main.tyr"),
         format!(
             r#"
-import {{ createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions }} from "tyrus:http";
+import {{ createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, RateLimit, ServerOptions }} from "tyrus:http";
 
 interface Health {{
     readonly ok: boolean;
@@ -104,13 +98,22 @@ const main = (): void => {{
     const app: HttpRouter = createRouter();
     app.get("/health", {{
         response: {{ 200: Health }},
-        config: {{ rateLimit: {{ max: 2, timeWindow: "1 minute", key: "authorization" }} }},
+        handler: (request, reply): void => {{
+            reply.status(HttpStatus.Ok).send({{ ok: true }});
+        }},
+    }});
+    app.get("/open", {{
+        response: {{ 200: Health }},
+        config: {{ rateLimit: {{ max: 5, timeWindow: "1 minute" }} }},
         handler: (request, reply): void => {{
             reply.status(HttpStatus.Ok).send({{ ok: true }});
         }},
     }});
     try {{
-        app.listen({port}, {{ host: "127.0.0.1" }});
+        app.listen({port}, {{
+            host: "127.0.0.1",
+            rateLimit: {{ max: 2, timeWindow: "1 minute" }},
+        }});
     }} catch (error: HttpError) {{
         console.error(`${{error.code}}: ${{error.message}}`);
     }}
@@ -132,22 +135,22 @@ const main = (): void => {{
         String::from_utf8_lossy(&build.stderr)
     );
 
-    let mut server = Command::new(root.join("target").join("http-rate-limit-key"))
+    let mut server = Command::new(root.join("target").join("http-rate-limit-scope"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
 
-    // Two requests spend the whole allowance for this caller, the third is
-    // refused. Every request here comes from the same address.
-    let first = wait_until_serving(port, Some("Bearer alice"));
-    let second = get(port, Some("Bearer alice"));
-    let third = get(port, Some("Bearer alice"));
-    // A different identity from the same address has its own allowance.
-    let other = get(port, Some("Bearer bob"));
-    // No credential at all falls back to the address, which has not been
-    // counted yet because both requests above were counted by identity.
-    let anonymous = get(port, None);
+    // `/health` declares no limit of its own, so it counts against the two the
+    // `listen` options allow.
+    let first = wait_until_serving(port, "/health");
+    let second = get(port, "/health");
+    let third = get(port, "/health");
+    // `/open` declares five, which replaces the server-wide two rather than
+    // adding to it: three requests still pass after the default is exhausted.
+    let open_first = get(port, "/open");
+    let open_second = get(port, "/open");
+    let open_third = get(port, "/open");
 
     let _ = server.kill();
     let _ = server.wait();
@@ -155,15 +158,16 @@ const main = (): void => {{
 
     assert_eq!(first, 200);
     assert_eq!(second, Some(200));
-    assert_eq!(third, Some(429), "the caller's own limit was not enforced");
     assert_eq!(
-        other,
-        Some(200),
-        "one caller reaching its limit spent another caller's allowance"
+        third,
+        Some(429),
+        "the `listen` rate limit did not reach a route without its own"
     );
+    assert_eq!(open_first, Some(200));
+    assert_eq!(open_second, Some(200));
     assert_eq!(
-        anonymous,
+        open_third,
         Some(200),
-        "a request without the header must fall back to its address, not share one bucket with the identities"
+        "a route's own limit must replace the server-wide default, not add to it"
     );
 }

@@ -916,6 +916,18 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "RateLimit".to_string(),
+            ExportInfo {
+                target: "RateLimit".to_string(),
+                ty: Type::Named("RateLimit".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::rate_limit_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "CorsOptions".to_string(),
             ExportInfo {
                 target: "CorsOptions".to_string(),

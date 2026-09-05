@@ -596,6 +596,12 @@ impl LanguageServer for Backend {
         if let Some(items) = figlet_font_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
+        // Response header names, before the generic string-literal suppression
+        // below: `reply.header("` is one of the few string arguments where the
+        // set of useful values is known.
+        if let Some(items) = response_header_completion_items(&source, offset) {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
         if let Some(receiver) = object_projection_key_completion_receiver(&source, offset) {
             if let Some(fields) = object_fields_for_receiver(&analysis, &receiver) {
                 return Ok(Some(CompletionResponse::Array(

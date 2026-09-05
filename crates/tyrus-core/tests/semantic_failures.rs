@@ -385,6 +385,28 @@ fn rejects_semantically_invalid_programs() {
             "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { maxConcurrentRequests: 0 });",
             "http-invalid-server-option",
         ),
+        // The server-wide rate limit is checked exactly like a route's own.
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; rateLimit?: RateLimit; } interface RateLimit { max: i32; timeWindow: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { rateLimit: { max: 20 } });",
+            "E2741",
+        ),
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; rateLimit?: RateLimit; } interface RateLimit { max: i32; timeWindow: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { rateLimit: { max: 0, timeWindow: '1 minute' } });",
+            "E0707",
+        ),
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; rateLimit?: RateLimit; } interface RateLimit { max: i32; timeWindow: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { rateLimit: { max: 20, timeWindow: '2 fortnights' } });",
+            "http-config-invalid-time-window",
+        ),
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; rateLimit?: RateLimit; } interface RateLimit { max: i32; timeWindow: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { rateLimit: { max: 20, timeWindow: '1 minute', key: 'authorization' } });",
+            "E0609",
+        ),
+        // A route no longer keys its limit by a header either.
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { rateLimit: { max: 20, timeWindow: '1 minute', key: 'authorization' } }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0609",
+        ),
         (
             "const app: HttpRouter = __tyrus_http_createRouter(); app.trustedProxies(['not-an-address']);",
             "http-invalid-trusted-proxy",

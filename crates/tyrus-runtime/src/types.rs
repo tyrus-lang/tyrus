@@ -167,12 +167,6 @@ pub type HttpPreHandler = unsafe extern "C" fn(*const HttpRequest, *mut HttpResp
 pub struct HttpRouter {
     pub(super) router: Router,
     pub(super) cors: Option<CorsLayer>,
-    /// Whether the conservative response header set is applied.
-    ///
-    /// Opt in rather than on by default: these headers change how a browser
-    /// treats every response, and a server that only answers other programs
-    /// gains nothing from them.
-    pub(super) security_headers: bool,
     /// Server-wide settings the routes read per request.
     ///
     /// Shared rather than copied into each route because a route is registered
@@ -194,6 +188,8 @@ pub struct HttpServerOptions {
     pub request_timeout_millis: i64,
     pub max_concurrent_requests: i64,
     pub shutdown_timeout_millis: i64,
+    pub rate_limit_max: i64,
+    pub rate_limit_window_millis: i64,
 }
 
 /// Settings that belong to the server rather than to one route.
@@ -229,6 +225,13 @@ pub struct HttpServerConfig {
     /// taken run in tasks of their own. This counter is the only thing that
     /// knows when the server is really idle.
     pub(super) in_flight: std::sync::Arc<InFlight>,
+    /// The limit every route counts against unless it declares its own.
+    ///
+    /// Written in `listen` options rather than per route because a limit that
+    /// has to be repeated on every route is a limit some route will be missing.
+    /// A route that declares `config.rateLimit` counts against that one instead
+    /// of this one, so the server-wide value is a default and not a ceiling.
+    pub(super) rate_limit: Option<std::sync::Arc<crate::http::RateLimiter>>,
 }
 
 /// Requests currently being served.

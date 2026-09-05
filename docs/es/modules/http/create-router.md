@@ -156,7 +156,7 @@ Detrás de un proxy listado el servidor lee `Forwarded`, o `X-Forwarded-For`, en
 
 <!-- @include: ../../../.fragments/modules/http/listen-error-codes.md -->
 
-`app.listen(port, options)` recibe un literal de `ServerOptions`. `host` es la dirección del bind, cuyo valor por defecto son todas las interfaces. `requestTimeout` limita una petición de extremo a extremo, cubriendo la lectura del cuerpo y el handler; pasado ese tiempo el cliente recibe `503` y el handler se abandona. `maxConcurrentRequests` limita cuántas peticiones se ejecutan a la vez, y una petición que llega espera un permiso en vez de ser rechazada, con `requestTimeout` manteniendo esa espera finita. `shutdownTimeout` limita cuánto tiempo espera un cierre por las peticiones que siguen en curso. Las opciones se escriben inline porque su formato de duración se analiza en tiempo de compilación.
+`app.listen(port, options)` recibe un literal de `ServerOptions`. `host` es la dirección del bind, cuyo valor por defecto son todas las interfaces. `requestTimeout` limita una petición de extremo a extremo, cubriendo la lectura del cuerpo y el handler; pasado ese tiempo el cliente recibe `503` y el handler se abandona. `maxConcurrentRequests` limita cuántas peticiones se ejecutan a la vez, y una petición que llega espera un permiso en vez de ser rechazada, con `requestTimeout` manteniendo esa espera finita. `shutdownTimeout` limita cuánto tiempo espera un cierre por las peticiones que siguen en curso. `rateLimit` declara `max` y `timeWindow` y cubre toda ruta que no declara un límite propio; su tipo es `RateLimit`, importado de `tyrus:http` como cualquier otro tipo que el módulo exporta. Las opciones se escriben inline porque su formato de duración se analiza en tiempo de compilación.
 
 <!-- @include: ../../../.fragments/modules/http/server-options.md -->
 
@@ -184,27 +184,26 @@ Las opciones de ruta pueden incluir `config`, un objeto tipado de ajustes por ru
 
 `rateLimit` declara `max`, un recuento entero de peticiones, y `timeWindow`, una cadena de duración como `"1m"`, `"30s"`, `"500ms"` o la forma verbosa `"10 seconds"`; ambas son obligatorias cuando `rateLimit` está presente. El límite es una ventana fija por ruta, aplicada antes de leer el cuerpo, y una ventana agotada responde `429` con `Retry-After`. La tabla de cubos está acotada, y una tabla llena descarta la ventana más antigua en vez de rechazar a un cliente que nunca ha visto, así que llenarla desde muchas direcciones no convierte al limitador en la denegación de servicio que existe para evitar.
 
-`rateLimit.key` es opcional y nombra la cabecera cuyo valor identifica a quien llama. Sin ella la ruta cuenta por dirección del cliente, lo que falla en dos casos: muchos llamantes tras una dirección comparten un cubo, y uno que rota direcciones escapa del suyo. Con `key: "authorization"` cada llamante se cuenta por separado. Una petición que no lleva la cabecera vuelve a contarse por su dirección, en vez de entrar en un cubo anónimo compartido que un solo llamante podría agotar para todos los demás. El valor se pasa por hash para formar la clave del cubo y nunca se almacena: la cabecera que identifica a quien llama normalmente es su credencial.
+El `rateLimit` de una ruta sustituye la opción del mismo nombre de `listen` para esa ruta, en vez de sumarse a ella, así que una ruta puede ser tan más laxa como más estricta que el valor por defecto del servidor. Escribir el límite en `listen` es su lugar habitual: un límite que hay que repetir en cada ruta es un límite que alguna ruta acabará sin tener.
 
-Los formatos de `bodyLimit`, `timeWindow` y `key` se validan en tiempo de compilación, así que se escriben inline.
+Los formatos de `bodyLimit` y `timeWindow` se validan en tiempo de compilación, así que se escriben inline.
 
 ## Cabeceras de seguridad
 
-`app.securityHeaders()` añade un conjunto pequeño y fijo de cabeceras a toda respuesta, incluidas las que el propio router produce, como un `404`.
+Las cabeceras de seguridad se escriben como cualquier otra cabecera de respuesta, con `reply.header(name, value)`. No hay un conjunto predefinido que las añada: lo que el navegador recibe es lo que el handler escribió, y el editor ofrece las cuatro por nombre, con sus valores, dentro de `reply.header("`.
 
 <!-- @include: ../../../.fragments/modules/http/security-headers.md -->
 
 <!-- @include: ../../../.fragments/modules/http/security-headers-table.md -->
 
-Cada una es una instrucción estrecha para el navegador, y un cliente que la ignora no se ve afectado: `nosniff` impide que el navegador adivine el tipo de contenido, que es lo que convierte una respuesta JSON en script ejecutado; `no-referrer` mantiene las rutas de las peticiones, que en una API llevan identificadores, fuera del `Referer` de aquello a lo que la respuesta enlaza; y las dos últimas rechazan el enmarcado y la incrustación desde otro origen, las dos formas de la misma defensa contra el clickjacking.
+Cada una es una instrucción estrecha para el navegador, y un cliente que la ignora no se ve afectado.
 
-Un handler que define una de estas cabeceras por su cuenta conserva su valor, así que el conjunto es un suelo, no una imposición.
-
-No hay `Content-Security-Policy` aquí, a propósito. Una lo bastante genérica para toda aplicación o es tan laxa que no protege nada o es tan estricta que rompe la página, y en ambos casos sería una política que el servidor inventó en lugar de la aplicación. Tampoco hay `Strict-Transport-Security`: es una promesa sobre TLS, y enviarla sobre HTTP plano pide al navegador que rechace la conexión que funciona.
+El editor también ofrece `content-security-policy` y `strict-transport-security`, y deja el valor de ambas a la aplicación. Una política lo bastante genérica para toda aplicación o es tan laxa que no protege nada o es tan estricta que rompe la página, así que lo que debe decir es decisión de la aplicación. `strict-transport-security` es una promesa sobre TLS: envíala solo desde detrás de TLS, porque sobre HTTP plano pide al navegador que rechace la conexión que funciona.
 
 Nada de esto hace que una aplicación sea segura frente a cross-site scripting. Estas cabeceras reducen lo que el navegador hace con una respuesta; no dicen nada sobre lo que la aplicación pone en ella.
 
-El conjunto es opt-in porque solo importa para respuestas que ve un navegador. Un servidor que atiende a otros programas no gana nada con él.
+Una respuesta que el propio router produjo, como un `404` para una ruta sin coincidencia, no pasó por ningún handler y por eso no lleva ninguna de ellas.
+
 
 ## Pre-handlers
 

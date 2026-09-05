@@ -156,7 +156,7 @@ Behind a listed proxy the server reads `Forwarded`, or `X-Forwarded-For`, instea
 
 <!-- @include: ../../.fragments/modules/http/listen-error-codes.md -->
 
-`app.listen(port, options)` takes a `ServerOptions` literal. `host` is the address to bind, defaulting to every interface. `requestTimeout` bounds one request end to end, covering the body read and the handler; past it the client receives `503` and the handler is abandoned. `maxConcurrentRequests` bounds how many requests run at once, and an arriving request waits for a permit rather than being refused, with `requestTimeout` keeping that wait finite. `shutdownTimeout` bounds how long a close waits for the requests still running. The options are written inline because their duration format is parsed during compilation.
+`app.listen(port, options)` takes a `ServerOptions` literal. `host` is the address to bind, defaulting to every interface. `requestTimeout` bounds one request end to end, covering the body read and the handler; past it the client receives `503` and the handler is abandoned. `maxConcurrentRequests` bounds how many requests run at once, and an arriving request waits for a permit rather than being refused, with `requestTimeout` keeping that wait finite. `shutdownTimeout` bounds how long a close waits for the requests still running. `rateLimit` declares `max` and `timeWindow` and covers every route that does not declare a limit of its own; its type is `RateLimit`, imported from `tyrus:http` like any other type the module exports. The options are written inline because their duration format is parsed during compilation.
 
 <!-- @include: ../../.fragments/modules/http/server-options.md -->
 
@@ -184,27 +184,25 @@ Route options may include `config`, a typed object of per-route settings. Both `
 
 `rateLimit` declares `max`, an integer request count, and `timeWindow`, a duration string such as `"1m"`, `"30s"`, `"500ms"` or the verbose `"10 seconds"`; both are required when `rateLimit` is present. The limit is a fixed window per route, enforced before the request body is read, and an exhausted window answers `429` with `Retry-After`. The bucket table is bounded, and a full one evicts its oldest window rather than refusing a client it has never seen, so filling it from many addresses cannot turn the limiter into the denial of service it exists to prevent.
 
-`rateLimit.key` is optional and names the header whose value identifies the caller. Without it a route counts by client address, which gets two cases wrong: many callers behind one address share a bucket, and one caller that rotates addresses escapes its own. With `key: "authorization"` each caller is counted separately. A request that does not carry the header falls back to its address rather than joining one shared anonymous bucket, which a single caller could otherwise exhaust for all the others. The value is hashed for the bucket key and never stored: the header that identifies a caller is normally its credential.
+A route's `rateLimit` replaces the `listen` option of the same name for that route rather than adding to it, so a route can be looser as easily as stricter than the server-wide default. Writing the limit in `listen` is the usual place for it: a limit that has to be repeated on every route is one some route will end up missing.
 
-The `bodyLimit`, `timeWindow` and `key` formats are validated during compilation, so they are written inline.
+The `bodyLimit` and `timeWindow` formats are validated during compilation, so they are written inline.
 
 ## Security headers
 
-`app.securityHeaders()` adds a small, fixed set of response headers to every response, including the ones the router produces on its own, such as a `404`.
+Security headers are written the way every other response header is, with `reply.header(name, value)`. There is no preset that adds them, so what a browser receives is what the handler wrote, and the editor offers all four by name, with their values, inside `reply.header("`.
 
 <!-- @include: ../../.fragments/modules/http/security-headers.md -->
 
 <!-- @include: ../../.fragments/modules/http/security-headers-table.md -->
 
-Each one is a narrow instruction to a browser, and a client that ignores it is unaffected: `nosniff` stops a browser from second-guessing the content type, which is what turns a JSON response into executed script; `no-referrer` keeps request paths, which for an API carry identifiers, out of the `Referer` of whatever a response links to; and the last two refuse framing and cross-origin embedding, the two forms of the same clickjacking defence.
+Each one is a narrow instruction to a browser, and a client that ignores it is unaffected.
 
-A handler that sets one of these itself keeps its own value, so the set is a floor rather than an override.
-
-There is deliberately no `Content-Security-Policy`. One generic enough for every application is either so loose it protects nothing or so strict it breaks the page, and either way it would be a policy the server invented on the application's behalf. There is no `Strict-Transport-Security` either: it is a promise about TLS, and sending it over plain HTTP asks a browser to refuse the connection that works.
+The editor also offers `content-security-policy` and `strict-transport-security`, and leaves the value of both to the application. A policy generic enough for every application is either so loose it protects nothing or so strict it breaks the page, so what it should say is the application's to decide. `strict-transport-security` is a promise about TLS: send it only from behind TLS, because over plain HTTP it asks a browser to refuse the connection that works.
 
 None of this makes an application safe from cross-site scripting. These headers reduce what a browser does with a response; they say nothing about what the application puts in one.
 
-The set is opt-in because it only matters for responses a browser sees. A server that answers other programs gains nothing from it.
+A response the router produced on its own, such as a `404` for an unmatched path, ran no handler and so carries none of them.
 
 ## Pre-handlers
 

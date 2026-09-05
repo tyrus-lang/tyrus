@@ -1,5 +1,5 @@
 ```tyrus
-import { createRouter, HttpError, HttpRouter, ServerOptions } from "tyrus:http";
+import { createRouter, HttpError, HttpRouter, RateLimit, ServerOptions } from "tyrus:http";
 
 const app: HttpRouter = createRouter();
 
@@ -9,6 +9,7 @@ try {
         requestTimeout: "30s",
         maxConcurrentRequests: 1024,
         shutdownTimeout: "10s",
+        rateLimit: { max: 300, timeWindow: "1 minute" },
     });
 } catch (error: HttpError) {
     console.error(`${error.code}: ${error.message}`);
