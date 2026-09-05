@@ -151,6 +151,13 @@ pub struct Codegen<'ctx> {
     var_concrete_types: Vec<HashMap<String, Type>>,
     /// Variables known to be non-zero from validator facts in the current scope.
     non_zero_vars: Vec<HashSet<String>>,
+    /// Field paths an enclosing condition proved present, mirroring `vars`.
+    ///
+    /// Narrowing a binding replaces the type recorded for its name, which a
+    /// path has none of: `request.query.name` is not a name the scope holds.
+    /// The checker records the same paths, and the two must agree — a read the
+    /// checker types as the payload has to be emitted as the payload.
+    narrowed_paths: Vec<HashSet<String>>,
     /// Heap closure environments owned by bindings in each lexical scope.
     owned_closure_vars: Vec<HashSet<String>>,
     /// Typed environment destructors for closures with recursively-owned captures.

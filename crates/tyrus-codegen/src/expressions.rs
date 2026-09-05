@@ -2644,7 +2644,7 @@ impl<'ctx> Codegen<'ctx> {
                 {
                     return self.emit_set_size(object);
                 }
-                match transparent_codegen_type(&object_type) {
+                let extracted = match transparent_codegen_type(&object_type) {
                     Type::Named(name) => {
                         let index = self
                             .interfaces
@@ -2670,7 +2670,8 @@ impl<'ctx> Codegen<'ctx> {
                             .map_err(|error| error.to_string())
                     }
                     _ => Err("error: field access requires an object value".to_string()),
-                }
+                }?;
+                self.emit_narrowed_field_payload(expr, &object_type, field, extracted)
             }
             Expr {
                 kind: ExprKind::IndexAccess { object, index },
@@ -9738,6 +9739,40 @@ impl<'ctx> Codegen<'ctx> {
             crate::ReleasePlan::Value,
         );
         Ok(result)
+    }
+
+    /// Reads the payload of a field an enclosing condition proved present.
+    ///
+    /// The checker types such a read as the payload, so the value has to be one
+    /// too. The field itself holds the boxed optional — a pointer that is null
+    /// when absent — and handing that pointer on where a value is expected is
+    /// how a checker-only narrowing produces invalid IR.
+    fn emit_narrowed_field_payload(
+        &mut self,
+        expr: &Expr,
+        object_type: &Type,
+        field: &str,
+        extracted: BasicValueEnum<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let Some(path) = super::statements::codegen_expression_path(expr) else {
+            return Ok(extracted);
+        };
+        if !self.path_is_narrowed(&path) {
+            return Ok(extracted);
+        }
+        let Some(Type::Optional(inner)) = self.field_type_on(object_type, field) else {
+            return Ok(extracted);
+        };
+        if !extracted.is_pointer_value() {
+            return Ok(extracted);
+        }
+        self.builder
+            .build_load(
+                self.llvm_type(&inner),
+                extracted.into_pointer_value(),
+                "narrowed.field.payload",
+            )
+            .map_err(|error| error.to_string())
     }
 
     pub(super) fn emit_optional_box(

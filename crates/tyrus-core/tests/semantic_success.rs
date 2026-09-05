@@ -476,6 +476,26 @@ fn accepts_optional_scalar_fields_in_a_request_schema() {
     );
 }
 
+/// A condition that tests a field proves that field present, the same way it
+/// does for a binding. Without it a schema could declare an optional field and
+/// no `if` could ever make it usable.
+#[test]
+fn accepts_narrowing_an_optional_field_through_an_immutable_root() {
+    assert_well_typed(
+        r#"
+            interface Inner { name?: string; }
+            interface Outer { inner: Inner; }
+            const take = (value: string): string => value;
+            const main = (): void => {
+                const outer: Outer = { inner: { name: "Ada" } };
+                if (outer.inner.name) {
+                    console.log(take(outer.inner.name));
+                }
+            };
+        "#,
+    );
+}
+
 #[test]
 fn accepts_http_router_configuration() {
     assert_well_typed(

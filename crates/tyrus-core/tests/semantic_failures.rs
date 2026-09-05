@@ -345,6 +345,12 @@ fn rejects_semantically_invalid_programs() {
             "const app: HttpRouter = __tyrus_http_createRouter(); app.trustedProxies(['10.0.0.0/33']);",
             "http-invalid-trusted-proxy",
         ),
+        // A mutable root can be reassigned between the test and the read, so
+        // the field is not proved present and stays optional.
+        (
+            "interface Q { name?: string; } const take = (value: string): string => value; const main = (): void => { let q: Q = { name: 'Ada' }; if (q.name) { console.log(take(q.name)); } };",
+            "E0308",
+        ),
         (
             "interface HttpReply<T> {} interface Tag { name: string; } interface CreateBody { name: string; tags?: Tag[]; } interface Created { name: string; } enum HttpStatus { Created = 201 } const app: HttpRouter = __tyrus_http_createRouter(); app.post('/users', { body: CreateBody, response: { 201: Created }, handler: (request, reply) => { reply.status(HttpStatus.Created).send({ name: 'x' }); } });",
             "E0308",

@@ -303,6 +303,13 @@ pub struct TypeChecker {
     /// still passes it explicitly through `error_at`.
     span_stack: Vec<Span>,
     scopes: Vec<HashMap<String, Symbol>>,
+    /// Field paths an enclosing condition proved present, mirroring `scopes`.
+    ///
+    /// Narrowing a binding replaces its symbol, which a path has none of:
+    /// `request.query.name` is not a name the scope holds. Recording the path
+    /// instead is what lets `if (request.query.name)` give the body a `string`
+    /// where the schema declares `string?`.
+    narrowed_paths: Vec<HashSet<String>>,
     /// How many function bodies deep each binding was declared, mirroring
     /// `scopes`. Closure conversion can only reach one function outwards, so a
     /// capture has to know how far up its binding lives.
@@ -452,6 +459,7 @@ impl TypeChecker {
             item_span: None,
             span_stack: Vec::new(),
             scopes: vec![HashMap::new()],
+            narrowed_paths: vec![HashSet::new()],
             declaration_depths: vec![HashMap::new()],
             import_targets: HashMap::new(),
             entry_point: false,
@@ -5580,7 +5588,17 @@ impl TypeChecker {
                     }
                 }
                 let object_ty = self.check_expr(object);
-                self.check_field_on_value(object_ty, field)
+                let field_ty = self.check_field_on_value(object_ty, field);
+                // A condition that proved this exact path present makes the
+                // value here the payload rather than the optional wrapping it.
+                match (&field_ty, expression_path(expr)) {
+                    (ValueType::Known(Type::Optional(inner)), Some(path))
+                        if self.path_is_narrowed(&path) =>
+                    {
+                        ValueType::Known(inner.as_ref().clone())
+                    }
+                    _ => field_ty,
+                }
             }
             ExprKind::OptionalFieldAccess { object, field } => {
                 let object_ty = self.check_expr(object);
@@ -11712,6 +11730,9 @@ impl TypeChecker {
     ) {
         self.push_scope();
         if let Some((name, non_null_in_then)) = null_narrowing {
+            if *non_null_in_then == then_branch && name.contains('.') {
+                self.narrow_field_path(name);
+            }
             if *non_null_in_then == then_branch {
                 if let Some(symbol) = self.lookup(name).cloned() {
                     if let ValueType::Known(Type::Optional(inner)) = symbol.ty.clone() {
@@ -15223,14 +15244,19 @@ impl TypeChecker {
                     let expected = schema.clone();
                     let actual = self.check_expr_as(arg, &expected);
                     if !self.is_assignable(&expected, &actual) {
-                        self.error(
+                        // Anchored on the value, which is what has to change.
+                        // `expression_subject` resolves a name, and the value
+                        // here is usually an object literal with no name to
+                        // resolve, so the diagnostic fell back to the whole
+                        // `reply.status(...).send(...)` chain.
+                        self.error_at(
                             "http-response-type-mismatch",
                             format!(
                                 "`reply.send` expects `{}`, found `{}`",
                                 expected,
                                 actual.display()
                             ),
-                            expression_subject(arg),
+                            arg.span,
                         );
                     }
                 }
@@ -15674,6 +15700,7 @@ impl TypeChecker {
 
     fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
+        self.narrowed_paths.push(HashSet::new());
         self.declaration_depths.push(HashMap::new());
         self.validator_facts.push(HashMap::new());
         self.joined_handle_names.push(HashMap::new());
@@ -15682,7 +15709,36 @@ impl TypeChecker {
         self.finalizer_scopes.push(Vec::new());
     }
 
+    /// Whether a field path was proved present by an enclosing condition.
+    fn path_is_narrowed(&self, path: &str) -> bool {
+        self.narrowed_paths.iter().any(|scope| scope.contains(path))
+    }
+
+    /// Records that `path` holds a value inside the block being checked.
+    ///
+    /// Only for a path rooted in a binding nothing can assign through. With a
+    /// mutable root the value the condition tested and the value the body reads
+    /// need not be the same one, and narrowing it would let the body treat an
+    /// absent value as present. An immutable root cannot be reassigned, and the
+    /// checker already refuses assignment to a field reached through it, so the
+    /// value tested is the value read.
+    fn narrow_field_path(&mut self, path: &str) {
+        let Some((root, _)) = path.split_once('.') else {
+            return;
+        };
+        let Some(symbol) = self.lookup(root) else {
+            return;
+        };
+        if symbol.mutable {
+            return;
+        }
+        if let Some(scope) = self.narrowed_paths.last_mut() {
+            scope.insert(path.to_string());
+        }
+    }
+
     fn pop_scope(&mut self) {
+        self.narrowed_paths.pop();
         debug_assert_eq!(self.finalizer_scopes.len(), self.scopes.len());
         let finalizers = self
             .finalizer_scopes
@@ -20134,6 +20190,19 @@ fn is_template_value(ty: &ValueType) -> bool {
     is_console_value(ty) || matches!(ty, ValueType::Null)
 }
 
+/// The dotted path an expression reads, when it is a chain of field reads over
+/// a binding. `request.query.name` becomes `"request.query.name"`; anything
+/// with a call or an index in it has no stable path and yields `None`.
+fn expression_path(expr: &Expr) -> Option<String> {
+    match expr.kind() {
+        ExprKind::Ident(name) => Some(name.clone()),
+        ExprKind::FieldAccess { object, field } => {
+            Some(format!("{}.{field}", expression_path(object)?))
+        }
+        _ => None,
+    }
+}
+
 fn expression_subject(expr: &Expr) -> Option<&str> {
     match expr.kind() {
         ExprKind::Ident(name) | ExprKind::Borrow { name, .. } => Some(name),
@@ -21021,8 +21090,8 @@ fn tuple_index_type(elements: &[Type], index_expr: &Expr, checker: &mut TypeChec
 }
 
 fn null_narrowing(condition: &Expr) -> Option<(String, bool)> {
-    if let ExprKind::Ident(name) = condition.kind() {
-        return Some((name.clone(), true));
+    if let Some(path) = expression_path(condition) {
+        return Some((path, true));
     }
     let Expr {
         kind: ExprKind::BinOp {

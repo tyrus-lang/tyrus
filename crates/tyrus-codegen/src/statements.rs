@@ -3489,6 +3489,8 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         let typeof_narrowing = Self::detect_typeof_narrowing(cond);
         let optional_narrowing = Self::detect_optional_presence_narrowing(cond);
+        let optional_path_narrowing =
+            codegen_expression_path(cond).filter(|path| path.contains('.'));
         let result_narrowing = Self::detect_result_narrowing(cond);
         let discriminant_narrowing = self.detect_discriminant_narrowing(cond);
         let cond_val = if let Some(narrowing) = &discriminant_narrowing {
@@ -3533,6 +3535,14 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(name) = &optional_narrowing {
             if let Some(concrete) = self.optional_present_type(name) {
                 self.store_concrete_type(name, concrete);
+            }
+        }
+        if let Some(path) = &optional_path_narrowing {
+            // Matches what the checker recorded for the same condition. Its
+            // guard on an immutable root is what makes this sound; here the
+            // path only has to be read back.
+            if let Some(scope) = self.narrowed_paths.last_mut() {
+                scope.insert(path.clone());
             }
         }
         if let Some((name, success_in_then)) = &result_narrowing {
@@ -3670,6 +3680,11 @@ impl<'ctx> Codegen<'ctx> {
             },
             _ => None,
         }
+    }
+
+    /// Whether a field path was proved present by an enclosing condition.
+    pub(super) fn path_is_narrowed(&self, path: &str) -> bool {
+        self.narrowed_paths.iter().any(|scope| scope.contains(path))
     }
 
     pub(super) fn optional_present_type(&self, name: &str) -> Option<Type> {
@@ -6358,4 +6373,17 @@ fn assign_op_binop(op: &AssignOp) -> Option<BinOp> {
         | AssignOp::OrAssign
         | AssignOp::NullCoalesceAssign => return None,
     })
+}
+
+/// The dotted path an expression reads, when it is a chain of field reads over
+/// a binding. Mirrors the checker's own `expression_path`, which decides which
+/// reads it narrows.
+pub(super) fn codegen_expression_path(expr: &Expr) -> Option<String> {
+    match expr.kind() {
+        ExprKind::Ident(name) => Some(name.clone()),
+        ExprKind::FieldAccess { object, field } => {
+            Some(format!("{}.{field}", codegen_expression_path(object)?))
+        }
+        _ => None,
+    }
 }

@@ -65,6 +65,7 @@ impl<'ctx> Codegen<'ctx> {
             vars: vec![HashMap::new()],
             var_concrete_types: vec![HashMap::new()],
             non_zero_vars: vec![HashSet::new()],
+            narrowed_paths: vec![HashSet::new()],
             owned_closure_vars: vec![HashSet::new()],
             owned_closure_drop_fns: vec![HashMap::new()],
             owned_native_vars: vec![HashMap::new()],
@@ -203,6 +204,7 @@ impl<'ctx> Codegen<'ctx> {
         self.vars.push(HashMap::new());
         self.var_concrete_types.push(HashMap::new());
         self.non_zero_vars.push(HashSet::new());
+        self.narrowed_paths.push(HashSet::new());
         self.owned_closure_vars.push(HashSet::new());
         self.owned_closure_drop_fns.push(HashMap::new());
         self.owned_native_vars.push(HashMap::new());
@@ -234,6 +236,7 @@ impl<'ctx> Codegen<'ctx> {
         self.vars.pop();
         self.var_concrete_types.pop();
         self.non_zero_vars.pop();
+        self.narrowed_paths.pop();
         self.owned_closure_vars.pop();
         self.owned_closure_drop_fns.pop();
         self.owned_native_vars.pop();

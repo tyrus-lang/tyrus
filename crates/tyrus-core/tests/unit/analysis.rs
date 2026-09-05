@@ -378,6 +378,34 @@ fn rejected_reply_header_names_are_diagnosed_at_the_literal() {
         .any(|help| help.contains("reply.setCookie")));
 }
 
+/// The value is what has to change, so that is where the diagnostic points.
+/// `expression_subject` resolves a name, and a response is usually an object
+/// literal with no name to resolve, which left the range on the whole
+/// `reply.status(...).send(...)` chain.
+#[test]
+fn a_rejected_response_value_is_diagnosed_at_the_value() {
+    let source = concat!(
+        "enum HttpStatus { Ok = 200 }\n",
+        "interface UserResponse { id: string; }\n",
+        "const app: HttpRouter = __tyrus_http_createRouter();\n",
+        "app.get('/u', {\n",
+        "    response: { 200: UserResponse },\n",
+        "    handler: (request, reply) => {\n",
+        "        reply.status(HttpStatus.Ok).send({ wrong: 1 });\n",
+        "    },\n",
+        "});\n",
+    );
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "http-response-type-mismatch")
+        .expect("expected a response type mismatch");
+    let value = "{ wrong: 1 }";
+    let start = source.find(value).unwrap();
+    assert_eq!(diagnostic.range, start..start + value.len());
+}
+
 #[test]
 fn integer_overflow_diagnostic_uses_literal_range() {
     let source = "const tooLarge = 340_282_366_920_938_463_463_374_607_431_768_211_456;\n";
