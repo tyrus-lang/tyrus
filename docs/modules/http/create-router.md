@@ -104,6 +104,8 @@ app.listen(3000);
 
 ## Request channels
 
+A route that declares `body` reads JSON, so a request whose `Content-Type` is another media type is refused with `415` and an `Accept: application/json` header. A vendor type that still carries JSON, such as `application/vnd.api+json`, is read. A request that declares no content type is read as before, and a route with no `body` schema does not inspect the media type at all.
+
 Only `body` is JSON written by the sender. Path params, query, headers and cookies carry text: `?limit=25` is two characters on the wire, and `/users/123` says nothing about whether `123` is an identifier or a count. The declared schema decides how that text is read, so `id: string` accepts `/users/123` and `limit: i32` reads `?limit=25` as a number. A value the schema cannot read is rejected with `400`, naming the channel that failed, such as `Invalid request query`. A JSON body stays strict: `{"limit": "25"}` does not satisfy `limit: i32`.
 
 <!-- @include: ../../.fragments/modules/http/request-channels.md -->

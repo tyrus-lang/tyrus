@@ -343,6 +343,7 @@ async fn dispatches_registered_routes_and_fallbacks() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -356,6 +357,7 @@ async fn dispatches_registered_routes_and_fallbacks() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -429,6 +431,7 @@ async fn waits_for_async_handler_before_finalizing_response() {
                 -1,
                 -1,
                 -1,
+                0,
                 ptr::null(),
                 0,
             ),
@@ -466,6 +469,7 @@ async fn enforces_per_route_body_limit() {
                 10,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -479,6 +483,7 @@ async fn enforces_per_route_body_limit() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -535,6 +540,7 @@ async fn rate_limit_rejects_before_reading_the_request_body() {
                 10,
                 1,
                 60_000,
+                0,
                 std::ptr::null(),
                 0,
             ),
@@ -597,6 +603,7 @@ async fn pre_handler_chain_short_circuits() {
                 -1,
                 -1,
                 -1,
+                0,
                 deny_chain.as_ptr(),
                 deny_chain.len()
             ),
@@ -610,6 +617,7 @@ async fn pre_handler_chain_short_circuits() {
                 -1,
                 -1,
                 -1,
+                0,
                 allow_chain.as_ptr(),
                 allow_chain.len()
             ),
@@ -694,6 +702,7 @@ async fn no_content_response_discards_a_native_callback_body() {
                 -1,
                 -1,
                 -1,
+                0,
                 chain.as_ptr(),
                 chain.len()
             ),
@@ -732,6 +741,7 @@ async fn exposes_route_request_parts_as_json() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -778,6 +788,7 @@ async fn head_response_preserves_headers_without_a_body() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -829,6 +840,7 @@ async fn if_none_match_returns_304_without_a_body_and_preserves_the_etag() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -878,6 +890,7 @@ async fn if_modified_since_returns_304_and_if_none_match_has_precedence() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -934,6 +947,7 @@ async fn gzip_is_negotiated_only_when_accepted_and_beneficial() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -1000,6 +1014,7 @@ async fn brotli_is_preferred_when_the_client_accepts_it() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -1042,6 +1057,7 @@ async fn head_rate_limit_error_preserves_headers_without_a_body() {
                 -1,
                 1,
                 60_000,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -1102,6 +1118,7 @@ async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -1147,6 +1164,7 @@ async fn sends_reply_cookie_options_and_rejects_insecure_samesite_none() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -1191,6 +1209,7 @@ async fn sends_validated_reply_headers_without_exposing_response_abi_metadata() 
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -1253,6 +1272,7 @@ async fn sends_reply_error_as_standard_json() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -1293,6 +1313,7 @@ async fn hides_unexpected_handler_errors_behind_internal_server_error() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -1333,6 +1354,7 @@ async fn sends_http_validation_errors_as_standard_json() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -1390,6 +1412,7 @@ async fn handles_cors_preflight_requests() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -1466,6 +1489,7 @@ fn rejects_routes_without_an_absolute_path() {
                 -1,
                 -1,
                 -1,
+                0,
                 std::ptr::null(),
                 0
             ),
@@ -1525,6 +1549,7 @@ async fn a_cancelled_request_outlives_its_handler_and_leaves_no_metadata() {
                 -1,
                 -1,
                 -1,
+                0,
                 ptr::null(),
                 0,
             ),
@@ -1571,6 +1596,7 @@ async fn a_rejected_request_reports_the_field_and_rule_that_failed() {
                 -1,
                 -1,
                 -1,
+                0,
                 ptr::null(),
                 0,
             ),
@@ -1623,6 +1649,7 @@ async fn a_forged_forwarding_header_does_not_escape_the_rate_limit() {
                 -1,
                 2,
                 30_000,
+                0,
                 ptr::null(),
                 0,
             ),
@@ -1681,6 +1708,7 @@ async fn a_trusted_proxy_gives_each_forwarded_client_its_own_budget() {
                 -1,
                 1,
                 30_000,
+                0,
                 ptr::null(),
                 0,
             ),
@@ -1768,6 +1796,7 @@ async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
                 -1,
                 -1,
                 -1,
+                0,
                 ptr::null(),
                 0,
             ),
@@ -1781,6 +1810,7 @@ async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
                 -1,
                 -1,
                 -1,
+                0,
                 ptr::null(),
                 0,
             ),
@@ -1837,6 +1867,7 @@ async fn a_server_at_its_concurrency_limit_answers_instead_of_queueing_forever()
                 -1,
                 -1,
                 -1,
+                0,
                 ptr::null(),
                 0,
             ),
@@ -1862,6 +1893,143 @@ async fn a_server_at_its_concurrency_limit_answers_instead_of_queueing_forever()
         .unwrap();
     assert_eq!(second.status(), StatusCode::SERVICE_UNAVAILABLE);
     let _ = first.await;
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+/// A route that reads a JSON body cannot read content written in another
+/// format. Saying so with `415` names the disagreement; letting it reach the
+/// parser would answer `400`, which blames the sender's data instead.
+#[tokio::test]
+async fn a_json_route_refuses_content_in_another_media_type() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/users");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_post(
+                router,
+                route.borrow(),
+                Some(health_handler),
+                -1,
+                -1,
+                -1,
+                1,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let accepted = ["application/json", "application/json; charset=utf-8"];
+    for content_type in accepted {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/users")
+                    .header("content-type", content_type)
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{content_type}");
+    }
+
+    // A vendor media type that still carries JSON is readable.
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/users")
+                .header("content-type", "application/vnd.api+json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    for content_type in ["text/plain", "application/x-www-form-urlencoded"] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/users")
+                    .header("content-type", content_type)
+                    .body(Body::from("name=Ada"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "{content_type}"
+        );
+        assert_eq!(
+            response.headers().get("accept").unwrap(),
+            "application/json"
+        );
+    }
+
+    // A request that declares nothing is read as it always was: an empty body
+    // is an empty document, not content in the wrong format.
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/users")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+/// A route with no body schema reads no body, so the media type is not its
+/// business and a `text/plain` request reaches the handler.
+#[tokio::test]
+async fn a_route_without_a_body_schema_ignores_the_media_type() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/ping");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_post(
+                router,
+                route.borrow(),
+                Some(health_handler),
+                -1,
+                -1,
+                -1,
+                0,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/ping")
+                .header("content-type", "text/plain")
+                .body(Body::from("anything"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
 
     unsafe { tyrus_http_router_free(router) };
 }

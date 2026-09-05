@@ -952,11 +952,13 @@ impl<'ctx> Codegen<'ctx> {
         let (pre_handlers_ptr, pre_handlers_len) = self.emit_http_pre_handlers(&route)?;
         let params = if path.is_some() {
             // (router, path, callback, body_limit, rate_limit_max,
-            //  rate_limit_window_millis, pre_handlers, pre_handlers_len)
+            //  rate_limit_window_millis, route_flags, pre_handlers,
+            //  pre_handlers_len)
             vec![
                 pointer.into(),
                 self.string_abi_type(),
                 pointer.into(),
+                i64_type.into(),
                 i64_type.into(),
                 i64_type.into(),
                 i64_type.into(),
@@ -982,6 +984,17 @@ impl<'ctx> Codegen<'ctx> {
             values.push(i64_type.const_int(route.body_limit as u64, true).into());
             values.push(rate_limit_max.into());
             values.push(rate_limit_window_millis.into());
+            // Bit 0 says the route reads a JSON body, which is what lets the
+            // runtime answer `415` to content in another format instead of
+            // handing it to a parser that can only report it as bad data.
+            let route_flags = i64::from(
+                route
+                    .contract
+                    .request_schemas
+                    .iter()
+                    .any(|schema| schema.part == "body"),
+            );
+            values.push(i64_type.const_int(route_flags as u64, true).into());
             values.push(pre_handlers_ptr.into());
             values.push(usize_type.const_int(pre_handlers_len as u64, false).into());
         } else {

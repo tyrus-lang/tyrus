@@ -411,6 +411,45 @@ async fn acquire_permit(
     }
 }
 
+/// The media type a request says its content is in, when it says anything.
+///
+/// A request with no content declares nothing, and a route reads an empty body
+/// as an empty document rather than as the wrong format.
+fn declared_request_content_type(request: &Request) -> Option<String> {
+    request
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+}
+
+/// Whether a media type carries JSON. The `+json` suffix is what makes a
+/// vendor-specific type such as `application/vnd.api+json` readable too.
+fn is_json_content_type(content_type: &str) -> bool {
+    let media_type = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    media_type == "application/json" || media_type.ends_with("+json")
+}
+
+fn unsupported_media_type_response() -> Response<Body> {
+    let body = http_error_json(
+        415,
+        "unsupported_media_type",
+        "Request body must be application/json",
+    );
+    Response::builder()
+        .status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
+        .header("content-type", "application/json; charset=utf-8")
+        .header("accept", "application/json")
+        .header("content-length", body.len())
+        .body(Body::from(body))
+        .unwrap()
+}
+
 fn overloaded_response() -> Response<Body> {
     let body = http_error_json(503, "server_overloaded", "Server is at capacity");
     Response::builder()
@@ -534,6 +573,7 @@ async fn invoke_with_timeout(
     handler: HttpHandler,
     route_params: std::sync::Arc<RouteParams>,
     body_limit: i64,
+    route_flags: i64,
     rate_limiter: Option<Arc<RateLimiter>>,
     pre_handlers: Vec<HttpPreHandler>,
     config: Arc<std::sync::RwLock<HttpServerConfig>>,
@@ -548,6 +588,7 @@ async fn invoke_with_timeout(
         handler,
         route_params,
         body_limit,
+        route_flags,
         rate_limiter,
         pre_handlers,
         config,
@@ -567,6 +608,7 @@ async fn invoke(
     handler: HttpHandler,
     route_params: std::sync::Arc<RouteParams>,
     body_limit: i64,
+    route_flags: i64,
     rate_limiter: Option<Arc<RateLimiter>>,
     pre_handlers: Vec<HttpPreHandler>,
     config: Arc<std::sync::RwLock<HttpServerConfig>>,
@@ -614,6 +656,17 @@ async fn invoke(
     let query = query_json(&query);
     let headers = headers_json(request.headers());
     let cookies = cookies_json(request.headers());
+    // A route that declares a JSON body cannot read one written in another
+    // format. Refusing it as `415` says the format is the problem; letting it
+    // reach the parser would answer `400`, which blames the sender's data for
+    // what is a disagreement about the media type.
+    if route_flags & ROUTE_EXPECTS_JSON_BODY != 0 {
+        if let Some(content_type) = declared_request_content_type(&request) {
+            if !is_json_content_type(&content_type) {
+                return omit_body_for_head(unsupported_media_type_response(), is_head);
+            }
+        }
+    }
     // Waiting for a permit is backpressure, and the request clock is what keeps
     // that wait bounded: a server at its limit answers 503 instead of queueing
     // without end.
@@ -1217,6 +1270,12 @@ unsafe fn collect_pre_handlers(
     std::slice::from_raw_parts(pre_handlers, pre_handlers_len).to_vec()
 }
 
+/// A route declares a JSON `body` schema, so a request carrying content in some
+/// other format cannot be read and is refused with `415` rather than parsed
+/// into a validation failure that blames the sender's data.
+const ROUTE_EXPECTS_JSON_BODY: i64 = 1;
+
+#[allow(clippy::too_many_arguments)]
 unsafe fn add_route(
     router: *mut HttpRouter,
     path: TyrusString,
@@ -1224,6 +1283,7 @@ unsafe fn add_route(
     body_limit: i64,
     rate_limit_max: i64,
     rate_limit_window_millis: i64,
+    route_flags: i64,
     pre_handlers: *const HttpPreHandler,
     pre_handlers_len: usize,
     method: Method,
@@ -1249,6 +1309,7 @@ unsafe fn add_route(
             handler,
             route_params.clone(),
             body_limit,
+            route_flags,
             rate_limiter.clone(),
             pre_handlers.clone(),
             Arc::clone(&config),
@@ -1271,6 +1332,7 @@ unsafe fn add_route(
                             handler,
                             route_params,
                             body_limit,
+                            route_flags,
                             rate_limiter,
                             pre_handlers,
                             config,
@@ -1306,6 +1368,7 @@ unsafe fn add_route(
 macro_rules! route_function {
     ($name:ident, $method:expr) => {
         #[no_mangle]
+        #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C" fn $name(
             router: *mut HttpRouter,
             path: TyrusString,
@@ -1313,6 +1376,7 @@ macro_rules! route_function {
             body_limit: i64,
             rate_limit_max: i64,
             rate_limit_window_millis: i64,
+            route_flags: i64,
             pre_handlers: *const HttpPreHandler,
             pre_handlers_len: usize,
         ) -> i32 {
@@ -1323,6 +1387,7 @@ macro_rules! route_function {
                 body_limit,
                 rate_limit_max,
                 rate_limit_window_millis,
+                route_flags,
                 pre_handlers,
                 pre_handlers_len,
                 $method,
@@ -1405,6 +1470,7 @@ pub unsafe extern "C" fn tyrus_http_router_fallback(
             handler,
             std::sync::Arc::new(RouteParams::default()),
             -1,
+            0,
             None,
             pre_handlers.clone(),
             Arc::clone(&config),

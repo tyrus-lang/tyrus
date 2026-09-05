@@ -104,6 +104,8 @@ app.listen(3000);
 
 ## Canales de la petición
 
+Una ruta que declara `body` lee JSON, así que una petición cuyo `Content-Type` es otro media type se rechaza con `415` y una cabecera `Accept: application/json`. Un tipo de proveedor que aún lleva JSON, como `application/vnd.api+json`, sí se lee. Una petición que no declara content type se lee como antes, y una ruta sin esquema de `body` no inspecciona el media type.
+
 Solo `body` es JSON escrito por quien envía. Los path params, la query, las cabeceras y las cookies llevan texto: `?limit=25` son dos caracteres en la red, y `/users/123` no dice si `123` es un identificador o un recuento. El esquema declarado decide cómo se lee ese texto, así que `id: string` acepta `/users/123` y `limit: i32` lee `?limit=25` como número. Un valor que el esquema no puede leer se rechaza con `400`, nombrando el canal que falló, como `Invalid request query`. Un cuerpo JSON sigue siendo estricto: `{"limit": "25"}` no satisface `limit: i32`.
 
 <!-- @include: ../../../.fragments/modules/http/request-channels.md -->
