@@ -556,6 +556,41 @@ fn accepts_http_router_configuration() {
 }
 
 #[test]
+fn accepts_the_http_server_lifecycle_handle() {
+    assert_well_typed(
+        r#"
+            interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; shutdownTimeout?: string; }
+            interface HttpError { code: string; message: string; }
+            interface HttpServer {}
+            interface HttpReply<T> {}
+            interface HttpRouter {}
+            interface HealthResponse { status: string; }
+            enum HttpStatus { Ok = 200 }
+            const health = (request: HealthRequest, reply: HttpReply<HealthResponse>): void => {
+                reply.status(HttpStatus.Ok).send({ status: "ok" });
+            };
+            interface HealthRequest {}
+            const start = (): HttpServer => {
+                const app: HttpRouter = __tyrus_http_createRouter();
+                app.get("/health", { response: { 200: HealthResponse }, handler: health });
+                try {
+                    return app.start(3000, { host: "127.0.0.1", shutdownTimeout: "10s" });
+                } catch (error: HttpError) {
+                    console.error(error.code);
+                    process.exit(1);
+                }
+            };
+            const run = async (): Promise<void> => {
+                const server: HttpServer = start();
+                console.log(server.port());
+                await server.closed();
+                await server.close();
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_http_route_pre_handlers() {
     assert_well_typed(
         r#"

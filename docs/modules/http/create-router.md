@@ -154,9 +154,21 @@ Behind a listed proxy the server reads `Forwarded`, or `X-Forwarded-For`, instea
 
 <!-- @include: ../../.fragments/modules/http/listen-error-codes.md -->
 
-`app.listen(port, options)` takes a `ServerOptions` literal. `host` is the address to bind, defaulting to every interface. `requestTimeout` bounds one request end to end, covering the body read and the handler; past it the client receives `503` and the handler is abandoned. `maxConcurrentRequests` bounds how many requests run at once, and an arriving request waits for a permit rather than being refused, with `requestTimeout` keeping that wait finite. The options are written inline because their duration format is parsed during compilation.
+`app.listen(port, options)` takes a `ServerOptions` literal. `host` is the address to bind, defaulting to every interface. `requestTimeout` bounds one request end to end, covering the body read and the handler; past it the client receives `503` and the handler is abandoned. `maxConcurrentRequests` bounds how many requests run at once, and an arriving request waits for a permit rather than being refused, with `requestTimeout` keeping that wait finite. `shutdownTimeout` bounds how long a close waits for the requests still running. The options are written inline because their duration format is parsed during compilation.
 
 <!-- @include: ../../.fragments/modules/http/server-options.md -->
+
+### Starting without blocking
+
+`app.start(port, options?)` binds the same way `listen` does, and fails the same way, but returns an `HttpServer` instead of blocking. That handle is what makes a server stoppable from inside the program.
+
+<!-- @include: ../../.fragments/modules/http/server-handle.md -->
+
+`server.port()` is the port actually bound, which is the only way to learn it after asking for `0`. `server.close()` stops accepting new connections and settles once the requests already running have finished. `server.closed()` settles the same way without asking for the close, so one part of a program can wait for a stop another part decides.
+
+`shutdownTimeout` bounds how long `close` waits. Past it the close settles anyway; the requests still running are not cut off, because the connections belong to the server layer and there is no way to end them from here. A program that must not outlive its deadline ends the process itself.
+
+Releasing the handle does not stop the server. Stopping is something a program asks for, so a handle that goes out of scope leaves the process serving, exactly as `listen` does.
 
 `HEAD` answers what the equivalent `GET` would: the same status, the same headers including a `Content-Length` describing the body that was built and withheld, and no body.
 

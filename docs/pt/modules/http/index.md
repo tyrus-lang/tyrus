@@ -10,7 +10,7 @@ description: APIs HTTP nativas para services tyrus e projetos API gerados.
 ## Imports
 
 ```tyrus
-import { CookieOptions, CorsOptions, createRouter, HttpCacheOptions, HttpError, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpStatus, ServerOptions } from "tyrus:http";
+import { CookieOptions, CorsOptions, createRouter, HttpCacheOptions, HttpError, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions } from "tyrus:http";
 ```
 
 ## Itens exportados
@@ -29,6 +29,7 @@ import { CookieOptions, CorsOptions, createRouter, HttpCacheOptions, HttpError, 
 | [`CookieOptions`](./cookie-options.md) | `interface CookieOptions` | Atributos opcionais passados para `reply.setCookie(...)`. |
 | `ServerOptions` | `interface ServerOptions` | Host, timeout de requisição e limite de concorrência passados para `app.listen(...)`. |
 | `HttpError` | `interface HttpError` | Falha recuperável lançada por `app.listen(...)`, com um `code` estável e uma `message` legível. |
+| `HttpServer` | `type HttpServer` | Servidor em execução devolvido por `app.start(...)`, com `port()`, `close()` e `closed()`. |
 
 ## Início rápido
 

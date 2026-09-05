@@ -3582,6 +3582,7 @@ impl<'ctx> Codegen<'ctx> {
                 .into(),
             Type::Named(name) => {
                 if name == "HttpRouter"
+                    || name == "HttpServer"
                     || name == "DigestStream"
                     || name == "FSWatcher"
                     || name == "TcpStream"
@@ -3855,7 +3856,7 @@ impl<'ctx> Codegen<'ctx> {
                     .iter(),
             ),
             Type::Named(name) => {
-                if name == "HttpRouter" || name == "DigestStream" {
+                if name == "HttpRouter" || name == "HttpServer" || name == "DigestStream" {
                     return (8, 8);
                 }
                 let Some(fields) = self.interfaces.get(name) else {
@@ -15485,7 +15486,7 @@ impl<'ctx> Codegen<'ctx> {
                             ) && args.len() == 1
                     ) || matches!(
                         transparent_codegen_type(&resolved),
-                        Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit")
+                        Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit" | "HttpServer")
                     );
                     // A borrow owns nothing, so the frame stores its bytes and
                     // releases none of them. This arm comes first for that
@@ -17985,6 +17986,28 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.builder.build_store(destination, retained).unwrap();
             }
+            Type::Named(name) if name == "HttpServer" => {
+                // Refcounted like `Semaphore`: the frame takes its own
+                // reference so releasing it later cannot free a handle the
+                // caller still holds.
+                let retain = self.declare_libc_fn(
+                    "tyrus_http_server_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.http_server.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
             Type::Named(name) if name == "SemaphorePermit" => {
                 // Unique, move-only resource, like `MutexGuard<T>` above.
                 self.builder.build_store(destination, value).unwrap();
@@ -19010,6 +19033,18 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|error| error.to_string())?
                     .into_pointer_value();
                 let free = self.declare_libc_fn("tyrus_semaphore_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Named(name) if name == "HttpServer" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.http_server")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                // Releasing the handle does not stop the server: it drops one
+                // reference, and a program that wanted the server stopped says
+                // so with `close()`.
+                let free = self.declare_libc_fn("tyrus_http_server_free", &[pointer.into()], None);
                 self.builder.build_call(free, &[value.into()], "").unwrap();
             }
             Type::Named(name) if name == "SemaphorePermit" => {

@@ -2558,7 +2558,15 @@ fn completes_http_router_methods() {
         Some("app")
     );
     let items = http_router_completion_items();
-    assert_eq!(items.len(), 13);
+    assert_eq!(items.len(), 14);
+    let start = items
+        .iter()
+        .find(|item| item.label == "start")
+        .expect("`start` is part of the router surface");
+    assert_eq!(
+        start.detail.as_deref(),
+        Some("(port: i32, options?: ServerOptions) => HttpServer")
+    );
     let trusted = items
         .iter()
         .find(|item| item.label == "trustedProxies")

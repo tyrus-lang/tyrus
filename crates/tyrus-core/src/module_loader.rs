@@ -880,6 +880,18 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "HttpServer".to_string(),
+            ExportInfo {
+                target: "HttpServer".to_string(),
+                ty: Type::Named("HttpServer".to_string()),
+                interface_fields: Some(Vec::new()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "HttpError".to_string(),
             ExportInfo {
                 target: "HttpError".to_string(),

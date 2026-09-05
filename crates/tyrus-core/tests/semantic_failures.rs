@@ -355,6 +355,10 @@ fn rejects_semantically_invalid_programs() {
             "interface HttpReply<T> {} interface Tag { name: string; } interface CreateBody { name: string; tags?: Tag[]; } interface Created { name: string; } enum HttpStatus { Created = 201 } const app: HttpRouter = __tyrus_http_createRouter(); app.post('/users', { body: CreateBody, response: { 201: Created }, handler: (request, reply) => { reply.status(HttpStatus.Created).send({ name: 'x' }); } });",
             "E0308",
         ),
+        (
+            "interface HttpServer {} const app: HttpRouter = __tyrus_http_createRouter(); const run = (): void => { const server: HttpServer = app.start(3000); server.stop(); };",
+            "E0599",
+        ),
         // Binding can fail for reasons the environment decides, so a `listen`
         // whose failure nobody handles is refused before it can start.
         (

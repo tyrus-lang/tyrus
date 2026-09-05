@@ -14621,6 +14621,22 @@ impl<'ctx> Codegen<'ctx> {
                         };
                     }
                 }
+                if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "HttpRouter")
+                    && method == "start"
+                {
+                    return Some(Type::Named("HttpServer".to_string()));
+                }
+                if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "HttpServer")
+                {
+                    return match method.as_str() {
+                        "close" | "closed" => Some(Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![Type::Void],
+                        }),
+                        "port" => Some(Type::I32),
+                        _ => None,
+                    };
+                }
                 if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "Semaphore")
                 {
                     let permit = Type::Named("SemaphorePermit".to_string());

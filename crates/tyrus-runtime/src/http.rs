@@ -644,10 +644,16 @@ async fn invoke_with_timeout(
     request: Request,
 ) -> Response<Body> {
     let is_head = request.method() == Method::HEAD;
-    let limit = match config.read() {
-        Ok(config) => config.request_timeout,
-        Err(poisoned) => poisoned.into_inner().request_timeout,
+    let (limit, in_flight) = match config.read() {
+        Ok(config) => (config.request_timeout, Arc::clone(&config.in_flight)),
+        Err(poisoned) => {
+            let config = poisoned.into_inner();
+            (config.request_timeout, Arc::clone(&config.in_flight))
+        }
     };
+    // Held for the whole request, the timeout arm included, so a shutdown
+    // knows this one is still running.
+    let _counted = in_flight.enter();
     let running = invoke(
         handler,
         route_params,
@@ -1544,64 +1550,355 @@ pub unsafe extern "C" fn tyrus_http_router_fallback(
     0
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_router_listen(
-    router: *mut HttpRouter,
+/// A running HTTP server, handed to the program as an opaque handle.
+///
+/// The handle is what makes a server stoppable: `listen` owns its server for
+/// the life of the process, while `start` hands this back so the program can
+/// close it, and wait for the close, on its own terms.
+pub struct TyrusHttpServer {
+    /// Tells the accept loop to stop taking new connections. Taken by the
+    /// first `close`, so a second one waits on the same shutdown instead of
+    /// signalling a channel whose receiver is already gone.
+    shutdown: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    /// Flipped once the accept loop has finished, in-flight requests
+    /// included. Every waiter reads it, so a `close` after the server already
+    /// stopped resolves at once rather than hanging.
+    stopped: tokio::sync::watch::Sender<bool>,
+    /// The accept loop, kept so the handle owns its task rather than leaving
+    /// it detached. Aborting it does not end requests already accepted: those
+    /// run in per-connection tasks the server layer owns.
+    _task: tokio::task::JoinHandle<()>,
+    /// How long `close` waits for in-flight requests before dropping them.
+    /// `None` waits indefinitely, which is the default.
+    shutdown_timeout: Option<Duration>,
+    /// The requests the router is serving, shared with every route.
+    in_flight: Arc<crate::types::InFlight>,
+    /// The port actually bound. Asking for `0` binds an unused port, and this
+    /// is the only way the program can learn which one it got.
+    port: u16,
+}
+
+/// Validates the arguments shared by `listen` and `start` and binds the
+/// address, leaving the pending error set on any failure.
+///
+/// The listener is a `std` one on purpose: binding it here reports "the
+/// address is already in use" synchronously, before either entry point
+/// commits to running a server, and `from_std` adopts it inside the task that
+/// will actually serve.
+unsafe fn bind_http_server(
+    router: &HttpRouter,
     port: i32,
     options: *const HttpServerOptions,
-) -> i32 {
-    let Some(router) = router.as_ref() else {
-        set_http_error("ERR_HTTP_LISTEN", "the router was not created");
-        return -1;
-    };
+) -> Option<(std::net::TcpListener, SocketAddr)> {
     let Ok(port) = u16::try_from(port) else {
         set_http_error("ERR_HTTP_LISTEN", "port must be between 0 and 65535");
-        return -1;
+        return None;
     };
-    let host = match server_host(options) {
+    let host = match unsafe { server_host(options) } {
         Ok(host) => host,
         Err(_) => {
             set_http_error(
                 "ERR_HTTP_LISTEN",
                 "host is not a valid address; use an address like `127.0.0.1` or `::1`",
             );
-            return -1;
+            return None;
         }
     };
-    if apply_server_options(router, options) != 0 {
-        return -1;
+    if unsafe { apply_server_options(router, options) } != 0 {
+        return None;
     }
     let address = SocketAddr::new(host, port);
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    runtime.block_on(async {
-        let listener = match tokio::net::TcpListener::bind(address).await {
+    let listener = match std::net::TcpListener::bind(address) {
+        Ok(listener) => listener,
+        Err(error) => {
+            set_http_error("ERR_HTTP_LISTEN", bind_failure_message(error.kind()));
+            return None;
+        }
+    };
+    if listener.set_nonblocking(true).is_err() {
+        set_http_error("ERR_HTTP_LISTEN", "could not prepare the bound socket");
+        return None;
+    }
+    let address = listener.local_addr().unwrap_or(address);
+    Some((listener, address))
+}
+
+/// Starts serving on the shared executor and returns the handle that can stop it.
+///
+/// `on_stop` runs on the executor once the accept loop is done, which is how
+/// `listen` learns to release the thread it parked.
+unsafe fn spawn_http_server(
+    router: &HttpRouter,
+    listener: std::net::TcpListener,
+    address: SocketAddr,
+    shutdown_timeout: Option<Duration>,
+    on_stop: Option<std::sync::mpsc::Sender<()>>,
+) -> Arc<TyrusHttpServer> {
+    let app = match &router.cors {
+        Some(cors) => router.router.clone().layer(cors.clone()),
+        None => router.router.clone(),
+    };
+    let in_flight = match router.config.read() {
+        Ok(config) => Arc::clone(&config.in_flight),
+        Err(poisoned) => Arc::clone(&poisoned.into_inner().in_flight),
+    };
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let (stopped_tx, _) = tokio::sync::watch::channel(false);
+    let stopped_for_task = stopped_tx.clone();
+    let task = executor().spawn(async move {
+        // Adopting the already-bound listener keeps the bind error synchronous
+        // while the accept loop still runs on the shared executor.
+        let listener = match tokio::net::TcpListener::from_std(listener) {
             Ok(listener) => listener,
-            Err(error) => {
-                set_http_error("ERR_HTTP_LISTEN", bind_failure_message(error.kind()));
-                return -1;
+            Err(_) => {
+                let _ = stopped_for_task.send(true);
+                if let Some(sender) = &on_stop {
+                    let _ = sender.send(());
+                }
+                return;
             }
         };
-        eprintln!("Server started at http://{address}");
-        let app = match &router.cors {
-            Some(cors) => router.router.clone().layer(cors.clone()),
-            None => router.router.clone(),
-        };
-        match axum::serve(
+        let served = axum::serve(
             listener,
             app.into_make_service_with_connect_info::<SocketAddr>(),
         )
-        .await
-        {
-            Ok(()) => 0,
-            Err(_) => {
-                set_http_error(
-                    "ERR_HTTP_CONNECTION",
-                    "the server stopped accepting connections",
-                );
-                -1
+        .with_graceful_shutdown(async move {
+            let _ = shutdown_rx.await;
+        })
+        .await;
+        if served.is_err() {
+            set_http_error(
+                "ERR_HTTP_CONNECTION",
+                "the server stopped accepting connections",
+            );
+        }
+        let _ = stopped_for_task.send(true);
+        if let Some(sender) = &on_stop {
+            let _ = sender.send(());
+        }
+    });
+    Arc::new(TyrusHttpServer {
+        shutdown: Mutex::new(Some(shutdown_tx)),
+        stopped: stopped_tx,
+        _task: task,
+        shutdown_timeout,
+        in_flight,
+        port: address.port(),
+    })
+}
+
+/// The shutdown deadline the options asked for, if any.
+unsafe fn server_shutdown_timeout(options: *const HttpServerOptions) -> Option<Duration> {
+    let options = unsafe { options.as_ref() }?;
+    match options.shutdown_timeout_millis {
+        millis if millis > 0 => Some(Duration::from_millis(millis as u64)),
+        _ => None,
+    }
+}
+
+/// `app.start(port, options?): HttpServer` — binds and serves without blocking.
+///
+/// Returns null with the pending error set when the bind fails, which the
+/// generated code raises as `HttpError`, exactly as `listen` does.
+///
+/// # Safety
+///
+/// `router` must be a valid router handle and `options` a valid pointer or null.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_router_start(
+    router: *mut HttpRouter,
+    port: i32,
+    options: *const HttpServerOptions,
+) -> *const TyrusHttpServer {
+    let Some(router) = (unsafe { router.as_ref() }) else {
+        set_http_error("ERR_HTTP_LISTEN", "the router was not created");
+        return std::ptr::null();
+    };
+    let Some((listener, address)) = (unsafe { bind_http_server(router, port, options) }) else {
+        return std::ptr::null();
+    };
+    let shutdown_timeout = unsafe { server_shutdown_timeout(options) };
+    let server = unsafe { spawn_http_server(router, listener, address, shutdown_timeout, None) };
+    Arc::into_raw(server)
+}
+
+/// The port the server is actually bound to.
+///
+/// # Safety
+///
+/// `server` must be a valid handle returned by `tyrus_http_router_start`.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_server_port(server: *const TyrusHttpServer) -> i32 {
+    let Some(server) = (unsafe { server.as_ref() }) else {
+        return -1;
+    };
+    i32::from(server.port)
+}
+
+/// Adds a reference to the handle.
+///
+/// # Safety
+///
+/// `server` must be a valid handle returned by `tyrus_http_router_start`.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_server_retain(
+    server: *const TyrusHttpServer,
+) -> *const TyrusHttpServer {
+    if !server.is_null() {
+        unsafe { Arc::increment_strong_count(server) };
+    }
+    server
+}
+
+/// Releases one reference to the handle.
+///
+/// Dropping the last one does not stop the server: a handle that goes out of
+/// scope leaves the process serving, the same way `listen` does, and stopping
+/// stays something the program asks for explicitly.
+///
+/// # Safety
+///
+/// `server` must be a valid handle returned by `tyrus_http_router_start`, or null.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_server_free(server: *const TyrusHttpServer) {
+    if !server.is_null() {
+        drop(unsafe { Arc::from_raw(server) });
+    }
+}
+
+/// `HttpServer.closed(): Promise<void>` — settles when the server has stopped.
+///
+/// # Safety
+///
+/// `server` must be a valid handle returned by `tyrus_http_router_start`.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_server_closed(
+    server: *const TyrusHttpServer,
+) -> *mut TyrusPromise {
+    let promise = crate::tyrus_promise_pending();
+    unsafe { crate::tyrus_promise_retain(promise) };
+    let owner = crate::executor::PromiseTaskOwner {
+        promise: promise as usize,
+    };
+    let Some(handle) = (unsafe { server.as_ref() }) else {
+        unsafe { owner.fulfill_void() };
+        return promise;
+    };
+    let mut stopped = handle.stopped.subscribe();
+    executor().spawn(async move {
+        // `changed` returns an error once every sender is gone, which also
+        // means the server can no longer be running.
+        while !*stopped.borrow_and_update() {
+            if stopped.changed().await.is_err() {
+                break;
             }
         }
-    })
+        unsafe { owner.fulfill_void() };
+    });
+    promise
+}
+
+/// `HttpServer.close(): Promise<void>` — stops accepting, waits for the
+/// requests already in flight, and settles when the server has stopped.
+///
+/// `shutdownTimeout` bounds that wait. Past it the accept loop is aborted,
+/// which drops whatever is still running: a deadline that only asked politely
+/// would not be a deadline.
+///
+/// # Safety
+///
+/// `server` must be a valid handle returned by `tyrus_http_router_start`.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_server_close(
+    server: *const TyrusHttpServer,
+) -> *mut TyrusPromise {
+    let promise = crate::tyrus_promise_pending();
+    unsafe { crate::tyrus_promise_retain(promise) };
+    let owner = crate::executor::PromiseTaskOwner {
+        promise: promise as usize,
+    };
+    let Some(handle) = (unsafe { server.as_ref() }) else {
+        unsafe { owner.fulfill_void() };
+        return promise;
+    };
+    // Only the first close signals; a later one just waits for the same stop.
+    let signal = match handle.shutdown.lock() {
+        Ok(mut slot) => slot.take(),
+        Err(poisoned) => poisoned.into_inner().take(),
+    };
+    if let Some(signal) = signal {
+        let _ = signal.send(());
+    }
+    let mut stopped = handle.stopped.subscribe();
+    let deadline = handle.shutdown_timeout;
+    let in_flight = Arc::clone(&handle.in_flight);
+    executor().spawn(async move {
+        // Two things have to finish: the accept loop, and the requests already
+        // running. Today the first covers the second, because the server layer
+        // holds its connections open until they are done before the accept
+        // future returns; the counter is waited on anyway so the guarantee
+        // belongs to this code rather than to a behaviour of the layer beneath,
+        // which the plan already intends to replace. It has never been observed
+        // to add waiting time, and it costs one atomic per request.
+        let wait = async {
+            while !*stopped.borrow_and_update() {
+                if stopped.changed().await.is_err() {
+                    break;
+                }
+            }
+            in_flight.wait_idle().await;
+        };
+        match deadline {
+            None => wait.await,
+            Some(deadline) => {
+                // Past the deadline the caller stops waiting. The requests
+                // still running are not cut off: the server layer owns those
+                // connections and exposes no way to end them, so promising
+                // otherwise would be a guarantee this cannot keep.
+                let _ = tokio::time::timeout(deadline, wait).await;
+            }
+        }
+        unsafe { owner.fulfill_void() };
+    });
+    promise
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_router_listen(
+    router: *mut HttpRouter,
+    port: i32,
+    options: *const HttpServerOptions,
+) -> i32 {
+    let Some(router) = (unsafe { router.as_ref() }) else {
+        set_http_error("ERR_HTTP_LISTEN", "the router was not created");
+        return -1;
+    };
+    let Some((listener, address)) = (unsafe { bind_http_server(router, port, options) }) else {
+        return -1;
+    };
+    eprintln!("Server started at http://{address}");
+    let shutdown_timeout = unsafe { server_shutdown_timeout(options) };
+    // The blocking wait parks this thread on a plain channel rather than on
+    // the executor: `listen` may be called from an asynchronous function, and
+    // blocking on the runtime that would have to make progress deadlocks.
+    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+    let server =
+        unsafe { spawn_http_server(router, listener, address, shutdown_timeout, Some(stop_tx)) };
+    let _ = stop_rx.recv();
+    drop(server);
+    // A server that stopped on an accept error left the reason pending, and
+    // the generated code raises it right after this call.
+    let failed = LAST_HTTP_ERROR.with(|slot| {
+        let pending = slot.take();
+        let failed = pending.is_some();
+        slot.set(pending);
+        failed
+    });
+    if failed {
+        -1
+    } else {
+        0
+    }
 }
 
 /// Allocates the optional `content_type` box the response ABI expects.

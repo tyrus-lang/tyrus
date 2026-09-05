@@ -11078,6 +11078,41 @@ impl TypeChecker {
             }
             return optional_value_type(ValueType::Known(return_type), optional_receiver);
         }
+        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpServer") {
+            let return_type = match method {
+                "close" | "closed" => Some(Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Void],
+                }),
+                "port" => Some(Type::I32),
+                _ => None,
+            };
+            let Some(return_type) = return_type else {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for type `HttpServer`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            };
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`{method}` expects 0 argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Known(return_type);
+        }
         if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpRouter") {
             let is_route = matches!(
                 method,
@@ -11106,6 +11141,23 @@ impl TypeChecker {
                     self.check_expr(arg);
                 }
                 return ValueType::Error;
+            }
+            if method == "start" {
+                self.check_http_listen(args);
+                if !self.interfaces.contains_key("HttpServer") {
+                    self.error(
+                        "E0412",
+                        "cannot find type `HttpServer` in this scope".to_string(),
+                        Some(method),
+                    );
+                    return ValueType::Error;
+                }
+                self.check_unhandled_effect(
+                    &Type::Named("HttpError".to_string()),
+                    "call to `start`",
+                    method_span.unwrap_or(object.span),
+                );
+                return ValueType::Known(Type::Named("HttpServer".to_string()));
             }
             if method == "listen" {
                 self.check_http_listen(args);
@@ -14728,7 +14780,7 @@ impl TypeChecker {
         };
         for (name, value) in fields {
             match name.as_str() {
-                "requestTimeout" => {
+                "requestTimeout" | "shutdownTimeout" => {
                     let ExprKind::StrLit(window) = value.kind() else {
                         continue;
                     };
@@ -21601,6 +21653,16 @@ fn block_always_returns(body: &[Stmt], exhaustive: &HashSet<Span>) -> bool {
 fn stmt_always_returns(statement: &Stmt, exhaustive: &HashSet<Span>) -> bool {
     match statement.kind() {
         StmtKind::Return(_) | StmtKind::Throw(_) => true,
+        // `process.exit(code)` ends the process, so nothing after it runs and
+        // the path it is on owes no return value. Without this, the natural way
+        // to handle a fatal startup error ("report it and exit") was rejected
+        // by E0310 in any function with a return type.
+        StmtKind::Expr(Expr {
+            kind: ExprKind::MethodCall { object, method, .. },
+            ..
+        }) => {
+            method == "exit" && matches!(object.kind(), ExprKind::Ident(name) if name == "process")
+        }
         StmtKind::Expr(Expr {
             kind:
                 ExprKind::If {

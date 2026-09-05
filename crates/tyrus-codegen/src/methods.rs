@@ -1075,6 +1075,11 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_http_router_method(object, method, args);
         }
 
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpServer")
+        {
+            return self.emit_http_server_method(object, method);
+        }
+
         if matches!(&self.expr_type_hint(object), Some(Type::Named(name)) if name == "FSWatcher")
             && method == "close"
             && args.is_empty()

@@ -1736,7 +1736,7 @@ try {
 
 `app.listen(port)` blocks until the server stops. Binding a port fails for reasons a program can see coming (the address is taken, the port is privileged), so a failed start throws `HttpError` rather than ending the process, and the caller decides between another port and giving up. `HttpError` carries a stable `code` to compare against and a readable `message` that is never parsed; both are fixed text, so neither allocates on the failure path. The codes are `ERR_HTTP_LISTEN` for a start that never bound and `ERR_HTTP_CONNECTION` for a server that stopped accepting connections. Import `HttpError` to catch it. A rejected `app.cors(...)` configuration still ends the process, because serving with no CORS layer is not a state the caller can choose.
 
-`app.listen(port, options)` takes a `ServerOptions` literal. `host` is the address to bind, defaulting to every interface; `"127.0.0.1"` is how a program that should only answer locally says so. `requestTimeout` is a duration string bounding one request end to end, covering the body read and the handler, after which the client receives `503` and the handler is abandoned. `maxConcurrentRequests` bounds how many requests run at once; an arriving request waits for a permit, and `requestTimeout` is what keeps that wait finite. The options are written inline because the duration format is parsed during compilation, next to `bodyLimit` and `rateLimit.timeWindow`.
+`app.listen(port, options)` takes a `ServerOptions` literal. `host` is the address to bind, defaulting to every interface; `"127.0.0.1"` is how a program that should only answer locally says so. `requestTimeout` is a duration string bounding one request end to end, covering the body read and the handler, after which the client receives `503` and the handler is abandoned. `maxConcurrentRequests` bounds how many requests run at once; an arriving request waits for a permit, and `requestTimeout` is what keeps that wait finite. `shutdownTimeout` bounds how long a close waits for the requests still running. The options are written inline because the duration format is parsed during compilation, next to `bodyLimit` and `rateLimit.timeWindow`.
 
 ```typescript
 app.listen(3000, {
@@ -1744,6 +1744,27 @@ app.listen(3000, {
     requestTimeout: "30s",
     maxConcurrentRequests: 1024,
 });
+```
+
+`app.start(port, options?)` binds the same way and fails the same way, but returns an `HttpServer` instead of blocking, which is what makes a server stoppable from inside the program. `server.port()` is the port actually bound, the only way to learn it after asking for `0`; `server.close()` stops accepting new connections and settles once the requests already running have finished; `server.closed()` settles the same way without asking for the close. `shutdownTimeout` bounds how long `close` waits, after which it settles anyway: the requests still running are not cut off, because those connections belong to the server layer. Releasing the handle does not stop the server, so a handle that goes out of scope leaves the process serving, exactly as `listen` does.
+
+```typescript
+const startServer = (): HttpServer => {
+    const app: HttpRouter = createRouter();
+
+    try {
+        return app.start(3000, { host: "127.0.0.1", shutdownTimeout: "10s" });
+    } catch (error: HttpError) {
+        console.error(`${error.code}: ${error.message}`);
+        process.exit(1);
+    }
+};
+
+const main = async (): Promise<void> => {
+    const server: HttpServer = startServer();
+    console.log(server.port());
+    await server.close();
+};
 ```
 
 `HttpStatus` is a native enum exported by `tyrus:http`. It provides named HTTP status constants such as `HttpStatus.Ok`, `HttpStatus.Created`, `HttpStatus.NoContent`, `HttpStatus.BadRequest`, `HttpStatus.NotFound`, and `HttpStatus.InternalServerError`.

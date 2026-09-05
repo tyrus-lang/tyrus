@@ -187,6 +187,7 @@ pub struct HttpServerOptions {
     pub host: TyrusString,
     pub request_timeout_millis: i64,
     pub max_concurrent_requests: i64,
+    pub shutdown_timeout_millis: i64,
 }
 
 /// Settings that belong to the server rather than to one route.
@@ -215,6 +216,64 @@ pub struct HttpServerConfig {
     /// a permit is backpressure; the request timeout is what stops that wait
     /// from being unbounded.
     pub(super) concurrency: Option<std::sync::Arc<tokio::sync::Semaphore>>,
+    /// How many requests are running right now.
+    ///
+    /// A graceful shutdown has to outlive the requests it interrupted, and the
+    /// accept loop stopping says nothing about them: the connections already
+    /// taken run in tasks of their own. This counter is the only thing that
+    /// knows when the server is really idle.
+    pub(super) in_flight: std::sync::Arc<InFlight>,
+}
+
+/// Requests currently being served.
+///
+/// `Notify` rather than a channel because the waiters are transient: a
+/// `close` subscribes once, waits for zero, and goes away.
+#[derive(Default)]
+pub struct InFlight {
+    count: std::sync::atomic::AtomicUsize,
+    idle: tokio::sync::Notify,
+}
+
+/// Counts one request for as long as it is being served.
+///
+/// A guard rather than a pair of calls so that every way out of a request
+/// (an early rejection, a panic, a timeout that drops the future) still
+/// decrements. A leaked count would make `close` wait forever.
+pub struct InFlightGuard(std::sync::Arc<InFlight>);
+
+impl InFlight {
+    pub(super) fn enter(self: &std::sync::Arc<Self>) -> InFlightGuard {
+        self.count.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        InFlightGuard(std::sync::Arc::clone(self))
+    }
+
+    /// Resolves once no request is running.
+    pub(super) async fn wait_idle(&self) {
+        loop {
+            // Registered before the check: a request that finishes in between
+            // would otherwise notify nobody and leave this waiting for a
+            // decrement that already happened.
+            let idle = self.idle.notified();
+            if self.count.load(std::sync::atomic::Ordering::Acquire) == 0 {
+                return;
+            }
+            idle.await;
+        }
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if self
+            .0
+            .count
+            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel)
+            == 1
+        {
+            self.0.idle.notify_waiters();
+        }
+    }
 }
 
 /// A trusted peer: a single address, or a network in CIDR form.

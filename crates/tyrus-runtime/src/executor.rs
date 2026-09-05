@@ -179,8 +179,8 @@ pub(crate) fn schedule_runtime_callback(
     });
 }
 
-struct PromiseTaskOwner {
-    promise: usize,
+pub(crate) struct PromiseTaskOwner {
+    pub(crate) promise: usize,
 }
 
 impl Drop for PromiseTaskOwner {
@@ -195,7 +195,7 @@ impl PromiseTaskOwner {
     /// Reading `self.promise` into a local allowed non-lexical lifetimes to
     /// drop the guard before the native call. If the caller had released its
     /// handle meanwhile, the completion path then dereferenced freed memory.
-    unsafe fn fulfill_void(&self) {
+    pub(crate) unsafe fn fulfill_void(&self) {
         unsafe {
             crate::tyrus_promise_fulfill(
                 self.promise as *mut TyrusPromise,

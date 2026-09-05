@@ -154,9 +154,21 @@ Detrás de un proxy listado el servidor lee `Forwarded`, o `X-Forwarded-For`, en
 
 <!-- @include: ../../../.fragments/modules/http/listen-error-codes.md -->
 
-`app.listen(port, options)` recibe un literal de `ServerOptions`. `host` es la dirección del bind, cuyo valor por defecto son todas las interfaces. `requestTimeout` limita una petición de extremo a extremo, cubriendo la lectura del cuerpo y el handler; pasado ese tiempo el cliente recibe `503` y el handler se abandona. `maxConcurrentRequests` limita cuántas peticiones se ejecutan a la vez, y una petición que llega espera un permiso en vez de ser rechazada, con `requestTimeout` manteniendo esa espera finita. Las opciones se escriben inline porque su formato de duración se analiza en tiempo de compilación.
+`app.listen(port, options)` recibe un literal de `ServerOptions`. `host` es la dirección del bind, cuyo valor por defecto son todas las interfaces. `requestTimeout` limita una petición de extremo a extremo, cubriendo la lectura del cuerpo y el handler; pasado ese tiempo el cliente recibe `503` y el handler se abandona. `maxConcurrentRequests` limita cuántas peticiones se ejecutan a la vez, y una petición que llega espera un permiso en vez de ser rechazada, con `requestTimeout` manteniendo esa espera finita. `shutdownTimeout` limita cuánto tiempo espera un cierre por las peticiones que siguen en curso. Las opciones se escriben inline porque su formato de duración se analiza en tiempo de compilación.
 
 <!-- @include: ../../../.fragments/modules/http/server-options.md -->
+
+### Arrancar sin bloquear
+
+`app.start(port, options?)` hace el bind igual que `listen`, y falla igual, pero devuelve un `HttpServer` en vez de bloquear. Ese handle es lo que permite detener el servidor desde dentro del programa.
+
+<!-- @include: ../../../.fragments/modules/http/server-handle.md -->
+
+`server.port()` es el puerto realmente vinculado, y es la única forma de conocerlo tras pedir `0`. `server.close()` deja de aceptar conexiones nuevas y se resuelve cuando terminan las peticiones que ya estaban en curso. `server.closed()` se resuelve igual sin pedir el cierre, así una parte del programa puede esperar una parada que decide otra.
+
+`shutdownTimeout` limita cuánto espera `close`. Pasado ese plazo el cierre se resuelve igualmente; las peticiones que siguen en curso no se cortan, porque las conexiones pertenecen a la capa de servidor y no hay manera de terminarlas desde aquí. Un programa que no puede exceder su plazo termina el proceso por su cuenta.
+
+Liberar el handle no detiene el servidor. Detenerlo es algo que el programa pide, así que un handle que sale de ámbito deja el proceso sirviendo, igual que hace `listen`.
 
 `HEAD` responde lo que respondería el `GET` equivalente: el mismo estado, las mismas cabeceras, incluida una `Content-Length` que describe el cuerpo que se construyó y se retuvo, y ningún cuerpo.
 

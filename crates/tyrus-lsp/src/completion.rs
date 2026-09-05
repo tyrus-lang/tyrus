@@ -2338,7 +2338,16 @@ pub(super) fn http_router_completion_items() -> Vec<CompletionItem> {
             "(proxies: string[]) => void",
             &["proxies"][..],
         ),
-        ("listen", "(port: i32) => void", &["port"][..]),
+        (
+            "listen",
+            "(port: i32, options?: ServerOptions) => void",
+            &["port"][..],
+        ),
+        (
+            "start",
+            "(port: i32, options?: ServerOptions) => HttpServer",
+            &["port"][..],
+        ),
     ]
     .into_iter()
     .map(|(name, detail, parameters)| {

@@ -1774,6 +1774,7 @@ fn server_options(request_timeout_millis: i64, max_concurrent_requests: i64) -> 
         host: TyrusString::null(),
         request_timeout_millis,
         max_concurrent_requests,
+        shutdown_timeout_millis: -1,
     }
 }
 

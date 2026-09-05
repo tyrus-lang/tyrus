@@ -1036,6 +1036,7 @@ pub fn server_options_fields() -> Vec<Field> {
         optional_field("host", Type::Str),
         optional_field("requestTimeout", Type::Str),
         optional_field("maxConcurrentRequests", Type::I32),
+        optional_field("shutdownTimeout", Type::Str),
     ]
 }
 

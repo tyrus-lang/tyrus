@@ -193,13 +193,50 @@ impl<'ctx> Codegen<'ctx> {
     /// format is parsed here, beside `bodyLimit` and `rateLimit.timeWindow`, so
     /// there is one parser rather than one on each side that could disagree.
     /// `-1` marks a field the program left out.
+    /// Emits `close()`, `closed()` and `port()` on a running server handle.
+    ///
+    /// The handle itself is never freed, exactly as the router it came from is
+    /// never freed: both are process-lifetime objects, and `start` is not
+    /// something a program calls in a loop.
+    pub(super) fn emit_http_server_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let server = self.emit_expr(object)?.into_pointer_value();
+        let symbol = match method {
+            "close" => "tyrus_http_server_close",
+            "closed" => "tyrus_http_server_closed",
+            "port" => "tyrus_http_server_port",
+            _ => return Err(format!("error: unsupported HttpServer method `{method}`")),
+        };
+        let returns = if method == "port" {
+            self.context.i32_type().into()
+        } else {
+            pointer.into()
+        };
+        let function = self.declare_libc_fn(symbol, &[pointer.into()], Some(returns));
+        self.builder
+            .build_call(function, &[server.into()], &format!("http_server_{method}"))
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| format!("internal: `{method}` did not return a value"))
+    }
+
     fn emit_http_server_options(
         &mut self,
         options: Option<&Expr>,
     ) -> Result<PointerValue<'ctx>, String> {
         let i64_type = self.context.i64_type();
         let options_type = self.context.struct_type(
-            &[self.string_abi_type(), i64_type.into(), i64_type.into()],
+            &[
+                self.string_abi_type(),
+                i64_type.into(),
+                i64_type.into(),
+                i64_type.into(),
+            ],
             false,
         );
         // Allocated in the current block, like the CORS options beside it: an
@@ -232,6 +269,15 @@ impl<'ctx> Codegen<'ctx> {
                     "http.server.options.no_limit",
                 )
                 .map_err(|error| error.to_string())?;
+            let absent = self
+                .builder
+                .build_insert_value(
+                    absent,
+                    i64_type.const_all_ones(),
+                    3,
+                    "http.server.options.no_shutdown_deadline",
+                )
+                .map_err(|error| error.to_string())?;
             self.builder
                 .build_store(slot, absent.into_struct_value())
                 .map_err(|error| error.to_string())?;
@@ -255,6 +301,22 @@ impl<'ctx> Codegen<'ctx> {
                 let ExprKind::StrLit(window) = value.kind() else {
                     return Err(
                         "error: `requestTimeout` must be a string literal like `\"30s\"`"
+                            .to_string(),
+                    );
+                };
+                tyrus_core::http_config::parse_time_window(window)
+                    .map_err(|reason| format!("error: {reason}"))?
+                    .as_millis()
+                    .try_into()
+                    .unwrap_or(i64::MAX)
+            }
+            None => -1i64,
+        };
+        let shutdown_timeout = match fields.iter().find(|(name, _)| name == "shutdownTimeout") {
+            Some((_, value)) => {
+                let ExprKind::StrLit(window) = value.kind() else {
+                    return Err(
+                        "error: `shutdownTimeout` must be a string literal like `\"10s\"`"
                             .to_string(),
                     );
                 };
@@ -305,6 +367,15 @@ impl<'ctx> Codegen<'ctx> {
                 i64_type.const_int(max_concurrent as u64, true),
                 2,
                 "http.server.options.limit",
+            )
+            .map_err(|error| error.to_string())?;
+        let value = self
+            .builder
+            .build_insert_value(
+                value,
+                i64_type.const_int(shutdown_timeout as u64, true),
+                3,
+                "http.server.options.shutdown_deadline",
             )
             .map_err(|error| error.to_string())?;
         self.builder
@@ -875,6 +946,30 @@ impl<'ctx> Codegen<'ctx> {
             // to prevent, so it is not something to continue past.
             self.emit_http_exit_if_negative(status, "http.trusted_proxies")?;
             return Ok(status.into());
+        }
+        if method == "start" {
+            let port = self.emit_expr_as(&args[0], &Type::I32)?.into_int_value();
+            let options_slot = self.emit_http_server_options(args.get(1))?;
+            let function = self.declare_libc_fn(
+                "tyrus_http_router_start",
+                &[pointer.into(), i32_type.into(), pointer.into()],
+                Some(pointer.into()),
+            );
+            let handle = self
+                .builder
+                .build_call(
+                    function,
+                    &[router.into(), port.into(), options_slot.into()],
+                    "http_start",
+                )
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or("internal: start did not return a server handle")?;
+            // The bind failed exactly when the handle is null, and the reason
+            // is already in the runtime's pending slot.
+            self.guard_http_runtime_error()?;
+            return Ok(handle);
         }
         if method == "listen" {
             let port = self.emit_expr_as(&args[0], &Type::I32)?.into_int_value();
