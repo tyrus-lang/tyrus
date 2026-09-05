@@ -10,7 +10,7 @@ description: Use os contratos brutos de requisição, resposta e CORS de tyrus:h
 `HttpRequest` expõe o método, o caminho e os canais string brutos `body`, `params`, `query`, `headers` e `cookies`. Veja [HttpResponse](./http-response.md), [CorsOptions](./cors-options.md) e [CookieOptions](./cookie-options.md) para os contratos dedicados.
 
 ```tyrus
-import { CorsOptions, createRouter, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
+import { CorsOptions, createRouter, HttpError, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface HealthResponse {
     ok: boolean;
@@ -42,5 +42,9 @@ app.get("/health", {
     },
 });
 
-app.listen(3333);
+try {
+    app.listen(3333);
+} catch (error: HttpError) {
+    console.error(`${error.code}: ${error.message}`);
+}
 ```

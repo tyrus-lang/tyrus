@@ -56,6 +56,13 @@ pub struct OsErrorTaken {
     pub message: TyrusString,
 }
 
+/// A pending `tyrus:http` error, moved out by `tyrus_http_take_error`.
+#[repr(C)]
+pub struct HttpErrorTaken {
+    pub code: TyrusString,
+    pub message: TyrusString,
+}
+
 /// A pending `tyrus:fs` error, moved out by `tyrus_fs_take_error`.
 #[repr(C)]
 pub struct FsErrorTaken {

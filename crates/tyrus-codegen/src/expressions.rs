@@ -15487,48 +15487,84 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Checks for a pending `tyrus:os` error right after a call that may have
     /// set one (`openUrl`/`trash`), and throws an `OsError` built from it if
-    /// so. Mirrors `guard_crypto_runtime_error` in `crypto.rs` — the
-    /// established pattern for a native call that fails recoverably instead
-    /// of aborting, just with two fields (`code`, `message`) instead of one.
+    /// so.
     fn guard_os_runtime_error(&mut self) -> Result<(), String> {
+        self.guard_module_runtime_error("os", "OsError")
+    }
+
+    /// Checks for a pending `tyrus:http` error right after a call that may
+    /// have set one (`listen`), and throws an `HttpError` built from it.
+    pub(super) fn guard_http_runtime_error(&mut self) -> Result<(), String> {
+        self.guard_module_runtime_error("http", "HttpError")
+    }
+
+    /// Raises the `<Module>Error` a native call left pending, if it left one.
+    ///
+    /// Mirrors `guard_crypto_runtime_error` in `crypto.rs` (the established
+    /// pattern for a native call that fails recoverably instead of aborting),
+    /// generalized over the two-field `code`/`message` shape every module
+    /// error shares. `module` names the `tyrus_<module>_take_error` symbol and
+    /// the IR value prefix; `error_type` is the interface the thrown value is
+    /// laid out as.
+    fn guard_module_runtime_error(&mut self, module: &str, error_type: &str) -> Result<(), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let taken_ty = self
             .context
             .struct_type(&[self.string_abi_type(), self.string_abi_type()], false);
         let taken_slot = self
             .builder
-            .build_alloca(taken_ty, "os.error.taken")
+            .build_alloca(taken_ty, &format!("{module}.error.taken"))
             .unwrap();
         self.builder
             .build_store(taken_slot, taken_ty.const_zero())
             .unwrap();
-        let take = self.declare_libc_fn("tyrus_os_take_error", &[pointer.into()], None);
+        let take = self.declare_libc_fn(
+            &format!("tyrus_{module}_take_error"),
+            &[pointer.into()],
+            None,
+        );
         self.builder
             .build_call(take, &[taken_slot.into()], "")
             .unwrap();
         let code_field = self
             .builder
-            .build_struct_gep(taken_ty, taken_slot, 0, "os.error.code_field")
+            .build_struct_gep(
+                taken_ty,
+                taken_slot,
+                0,
+                &format!("{module}.error.code_field"),
+            )
             .unwrap();
         let code = self
             .builder
-            .build_load(self.string_abi_type(), code_field, "os.error.code")
+            .build_load(
+                self.string_abi_type(),
+                code_field,
+                &format!("{module}.error.code"),
+            )
             .unwrap()
             .into_struct_value();
         // An absent error leaves the slot zeroed, so the null string is what
-        // says "no error" — read from the value's own pointer.
+        // says "no error": read from the value's own pointer.
         let failed = self
             .builder
-            .build_not(self.string_is_null(code)?, "os.error.present")
+            .build_not(
+                self.string_is_null(code)?,
+                &format!("{module}.error.present"),
+            )
             .map_err(|error| error.to_string())?;
 
         let function = self
             .builder
             .get_insert_block()
             .and_then(|block| block.get_parent())
-            .ok_or_else(|| "error: os call is not inside a function".to_string())?;
-        let failure = self.context.append_basic_block(function, "os.error");
-        let success = self.context.append_basic_block(function, "os.ok");
+            .ok_or_else(|| format!("error: {module} call is not inside a function"))?;
+        let failure = self
+            .context
+            .append_basic_block(function, &format!("{module}.error"));
+        let success = self
+            .context
+            .append_basic_block(function, &format!("{module}.ok"));
         self.builder
             .build_conditional_branch(failed, failure, success)
             .map_err(|error| error.to_string())?;
@@ -15536,25 +15572,34 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(failure);
         let message_field = self
             .builder
-            .build_struct_gep(taken_ty, taken_slot, 1, "os.error.message_field")
+            .build_struct_gep(
+                taken_ty,
+                taken_slot,
+                1,
+                &format!("{module}.error.message_field"),
+            )
             .unwrap();
         let message = self
             .builder
-            .build_load(self.string_abi_type(), message_field, "os.error.message")
+            .build_load(
+                self.string_abi_type(),
+                message_field,
+                &format!("{module}.error.message"),
+            )
             .unwrap();
-        let error_type = Type::Named("OsError".to_string());
+        let error_type = Type::Named(error_type.to_string());
         let error = self
             .builder
             .build_insert_value(
                 self.llvm_type(&error_type).into_struct_type().const_zero(),
                 code,
                 0,
-                "os.error.value.code",
+                &format!("{module}.error.value.code"),
             )
             .map_err(|error| error.to_string())?;
         let error = self
             .builder
-            .build_insert_value(error, message, 1, "os.error.value.message")
+            .build_insert_value(error, message, 1, &format!("{module}.error.value.message"))
             .map_err(|error| error.to_string())?
             .into_struct_value();
         let async_throw = self
@@ -15601,7 +15646,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_struct_value();
         // An absent error leaves the slot zeroed, so the null string is what
-        // says "no error" — read from the value's own pointer.
+        // says "no error": read from the value's own pointer.
         let failed = self
             .builder
             .build_not(self.string_is_null(code)?, "temporal.error.present")

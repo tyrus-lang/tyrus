@@ -501,6 +501,7 @@ fn accepts_http_router_configuration() {
     assert_well_typed(
         r#"
             interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; }
+            interface HttpError { code: string; message: string; }
             interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; }
             interface HttpReply<T> {}
             interface HttpRouter {}
@@ -535,13 +536,21 @@ fn accepts_http_router_configuration() {
                 config: { bodyLimit: "off" },
                 handler: health
             });
-            app.listen(3000, { host: "127.0.0.1", requestTimeout: "30s", maxConcurrentRequests: 1024 });
+            try {
+                app.listen(3000, { host: "127.0.0.1", requestTimeout: "30s", maxConcurrentRequests: 1024 });
+            } catch (error: HttpError) {
+                console.log(error.code);
+            }
             app.head("/health", { response: { 200: HealthResponse }, handler: health });
             app.options("/health", { response: { 200: HealthResponse }, handler: health });
             app.connect("/health", { response: { 200: HealthResponse }, handler: health });
             app.query("/health", { response: { 200: HealthResponse }, handler: health });
             app.trace("/health", { response: { 200: HealthResponse }, handler: health });
-            app.listen(3000);
+            try {
+                app.listen(3000);
+            } catch (error: HttpError) {
+                console.log(error.message);
+            }
         "#,
     );
 }

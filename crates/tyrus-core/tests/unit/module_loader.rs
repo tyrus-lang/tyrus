@@ -601,7 +601,7 @@ fn resolves_native_http_router_import() {
     fs::write(
         root.join("main.tyr"),
         r#"
-            import { createRouter, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
+            import { createRouter, HttpError, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
             interface HealthRequest {}
             interface HealthResponse {
                 status: string;
@@ -611,7 +611,11 @@ fn resolves_native_http_router_import() {
             };
             const app: HttpRouter = createRouter();
             app.get("/health", { response: { 200: HealthResponse }, handler: handler });
-            app.listen(3000);
+            try {
+                app.listen(3000);
+            } catch (error: HttpError) {
+                console.error(error.code);
+            }
         "#,
     )
     .unwrap();

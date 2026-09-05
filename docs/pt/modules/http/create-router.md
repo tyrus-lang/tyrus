@@ -16,7 +16,7 @@ description: Crie um router HTTP por tyrus:http.
 
 
 ```tyrus
-import { CorsOptions, createRouter, HttpRouter, HttpStatus } from "tyrus:http";
+import { CorsOptions, createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface HealthResponse {
     ok: boolean;
@@ -43,14 +43,18 @@ app.get("/health", {
     }
 });
 
-app.listen(3333);
+try {
+    app.listen(3333);
+} catch (error: HttpError) {
+    console.error(`${error.code}: ${error.message}`);
+}
 ```
 ## Padrões de rota
 
 O router suporta métodos HTTP padrão e parâmetros de path:
 
 ```tyrus
-import { createRouter, HttpRouter, HttpStatus } from "tyrus:http";
+import { createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface UserResponse {
     id: i64;
@@ -99,7 +103,11 @@ app.delete("/users/:id", {
     },
 });
 
-app.listen(3000);
+try {
+    app.listen(3000);
+} catch (error: HttpError) {
+    console.error(`${error.code}: ${error.message}`);
+}
 ```
 
 ## Canais da requisição
@@ -138,7 +146,13 @@ Atrás de um proxy listado o servidor lê `Forwarded`, ou `X-Forwarded-For`, no 
 
 ## Ciclo de vida
 
-`app.listen(port)` bloqueia até o servidor parar. Um servidor que não consegue fazer bind, ou que para por erro, escreve o motivo em stderr e encerra o processo com status de falha, de modo que um supervisor nunca leia uma inicialização falha como execução bem-sucedida. Uma configuração de `app.cors(...)` rejeitada faz o mesmo, em vez de servir sem nenhuma camada de CORS.
+`app.listen(port)` bloqueia até o servidor parar. Fazer bind numa porta falha por motivos que o programa consegue prever (o endereço está ocupado, a porta é privilegiada), então uma inicialização que falha lança `HttpError` em vez de encerrar o processo: quem chamou decide entre outra porta e desistir. Importe `HttpError` para capturá-lo. Uma configuração de `app.cors(...)` rejeitada continua encerrando o processo, porque servir sem nenhuma camada de CORS não é um estado que quem chamou possa escolher.
+
+<!-- @include: ../../../.fragments/modules/http/listen-catch.md -->
+
+`code` é um identificador estável para comparar; `message` é a metade legível e nunca é analisada. Ambos são texto fixo, então nenhum dos dois aloca no caminho de falha.
+
+<!-- @include: ../../../.fragments/modules/http/listen-error-codes.md -->
 
 `app.listen(port, options)` recebe um literal de `ServerOptions`. `host` é o endereço do bind, cujo padrão é todas as interfaces. `requestTimeout` limita uma requisição de ponta a ponta, cobrindo a leitura do corpo e o handler; passado esse tempo o cliente recebe `503` e o handler é abandonado. `maxConcurrentRequests` limita quantas requisições rodam ao mesmo tempo, e uma requisição que chega espera por uma vaga em vez de ser recusada, com `requestTimeout` mantendo essa espera finita. As opções são escritas inline porque o formato de duração delas é analisado em tempo de compilação.
 
@@ -155,7 +169,7 @@ As opções de rota podem incluir `preHandler`, um array literal de funções s�
 Declare o corpo de erro na aplicação e mapeie um erro de domínio na fronteira do controller para o status HTTP escolhido. O status HTTP já está disponível ao cliente como status da resposta e não precisa ser duplicado no JSON.
 
 ```tyrus
-import { createRouter, HttpRouter, HttpStatus } from "tyrus:http";
+import { createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface ApiError {
     message: string;
@@ -175,5 +189,9 @@ app.get("/items/:id", {
     },
 });
 
-app.listen(3000);
+try {
+    app.listen(3000);
+} catch (error: HttpError) {
+    console.error(`${error.code}: ${error.message}`);
+}
 ```

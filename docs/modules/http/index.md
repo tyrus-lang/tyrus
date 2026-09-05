@@ -10,7 +10,7 @@ description: Native HTTP APIs for tyrus services and generated API projects.
 ## Imports
 
 ```tyrus
-import { CookieOptions, CorsOptions, createRouter, HttpCacheOptions, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
+import { CookieOptions, CorsOptions, createRouter, HttpCacheOptions, HttpError, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpStatus, ServerOptions } from "tyrus:http";
 ```
 
 ## Exported Items
@@ -27,13 +27,15 @@ import { CookieOptions, CorsOptions, createRouter, HttpCacheOptions, HttpReply, 
 | `HttpReplyOptions` | `interface HttpReplyOptions` | Optional response metadata passed as the second `reply.send` argument. |
 | [`CorsOptions`](./cors-options.md) | `interface CorsOptions` | Complete configuration passed to `app.cors(...)`. |
 | [`CookieOptions`](./cookie-options.md) | `interface CookieOptions` | Optional attributes passed to `reply.setCookie(...)`. |
+| `ServerOptions` | `interface ServerOptions` | Host, request timeout and concurrency limit passed to `app.listen(...)`. |
+| `HttpError` | `interface HttpError` | Recoverable failure thrown by `app.listen(...)`, with a stable `code` and a readable `message`. |
 
 ## Quick Start
 
 A minimal REST API with typed responses and validation:
 
 ```tyrus
-import { createRouter, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
+import { createRouter, HttpError, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface TodoItem {
     id: i64;
@@ -76,7 +78,11 @@ app.post("/todos", {
     },
 });
 
-app.listen(3000);
+try {
+    app.listen(3000);
+} catch (error: HttpError) {
+    console.error(`${error.code}: ${error.message}`);
+}
 ```
 
 ::: warning Keep layers separated

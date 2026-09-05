@@ -261,7 +261,7 @@ fn every_field_survives_an_http_round_trip() {
     fs::write(
         root.join("src/main.tyr"),
         format!(
-            r#"import {{ createRouter, HttpCacheOptions, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpStatus }} from "tyrus:http";
+            r#"import {{ createRouter, HttpCacheOptions, HttpError, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpStatus }} from "tyrus:http";
 
 export interface Padded {{
     flag: boolean;
@@ -353,7 +353,11 @@ function main(): void {{
         preHandler: [binaryGuard],
         handler: ignoredBinaryHandler,
     }});
-    app.listen({port});
+    try {{
+        app.listen({port});
+    }} catch (error: HttpError) {{
+        console.error(error.code);
+    }}
 }}
 "#
         ),

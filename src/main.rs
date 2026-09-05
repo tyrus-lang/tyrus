@@ -531,13 +531,17 @@ fn write_target_sources(root: &Path, target: Target) {
             fs::write(
                 root.join("src/main.tyr"),
                 concat!(
-                    "import { createRouter } from \"tyrus:http\";\n",
+                    "import { createRouter, HttpError, HttpRouter } from \"tyrus:http\";\n",
                     "import { registerUserRoutes } from \"./routes/user\";\n",
                     "\n",
                     "const main = (): void => {\n",
                     "    const app: HttpRouter = createRouter();\n",
                     "    registerUserRoutes(app);\n",
-                    "    app.listen(3000);\n",
+                    "    try {\n",
+                    "        app.listen(3000);\n",
+                    "    } catch (error: HttpError) {\n",
+                    "        console.error(`${error.code}: ${error.message}`);\n",
+                    "    }\n",
                     "};\n",
                 ),
             )

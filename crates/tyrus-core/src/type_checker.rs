@@ -11109,6 +11109,14 @@ impl TypeChecker {
             }
             if method == "listen" {
                 self.check_http_listen(args);
+                // Binding a port fails for reasons the program can see coming
+                // (the address is taken, the port is privileged), so it is a
+                // recoverable `HttpError` rather than an abort.
+                self.check_unhandled_effect(
+                    &Type::Named("HttpError".to_string()),
+                    "call to `listen`",
+                    method_span.unwrap_or(object.span),
+                );
                 return ValueType::Known(Type::Void);
             }
             let expected = match method {
@@ -14649,6 +14657,19 @@ impl TypeChecker {
                 format!("`listen` port expects `i32`, found `{}`", actual.display()),
                 expression_subject(port),
             );
+        }
+        // A literal outside the port range can only ever fail, so it fails now
+        // rather than at run time. A port computed at run time is still checked
+        // by the runtime, which reports it as `ERR_HTTP_LISTEN`.
+        if let ExprKind::IntLit(value) = port.kind() {
+            if !(0..=65535).contains(value) {
+                self.error_at_with_help(
+                    "http-invalid-port",
+                    format!("`{value}` is not a valid port; a port is between 0 and 65535"),
+                    port.span,
+                    vec!["write a port in the range 0 to 65535, such as `3000`".to_string()],
+                );
+            }
         }
         let Some(options) = args.get(1) else {
             return;

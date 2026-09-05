@@ -32,6 +32,7 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         ("tyrus:http", "HttpResponse") => Some(Type::Named("HttpResponse".to_string())),
         ("tyrus:http", "HttpCacheOptions") => Some(Type::Named("HttpCacheOptions".to_string())),
         ("tyrus:http", "HttpReplyOptions") => Some(Type::Named("HttpReplyOptions".to_string())),
+        ("tyrus:http", "HttpError") => Some(Type::Named("HttpError".to_string())),
         ("tyrus:http", "ServerOptions") => Some(Type::Named("ServerOptions".to_string())),
         ("tyrus:http", "CorsOptions") => Some(Type::Named("CorsOptions".to_string())),
         ("tyrus:http", "CookieOptions") => Some(Type::Named("CookieOptions".to_string())),
@@ -631,6 +632,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "HttpResponse") => Some("interface HttpResponse"),
         ("tyrus:http", "HttpCacheOptions") => Some("interface HttpCacheOptions"),
         ("tyrus:http", "HttpReplyOptions") => Some("interface HttpReplyOptions"),
+        ("tyrus:http", "HttpError") => Some("interface HttpError"),
         ("tyrus:http", "ServerOptions") => Some("interface ServerOptions"),
         ("tyrus:http", "CorsOptions") => Some("interface CorsOptions"),
         ("tyrus:http", "CookieOptions") => Some("interface CookieOptions"),
@@ -1257,7 +1259,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         (
             "tyrus:http",
             "HttpRequest" | "HttpResponse" | "CorsOptions" | "CookieOptions" | "HttpCacheOptions"
-            | "HttpReplyOptions" | "ServerOptions",
+            | "HttpReplyOptions" | "ServerOptions" | "HttpError",
         ) => &[][..],
         ("tyrus:net", "udpBind") => &["address"][..],
         ("tyrus:net", "ping" | "traceroute") => &["address", "timeoutMs"][..],
@@ -1466,6 +1468,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:http", "HttpReplyOptions") => {
             Some(format!("const options: {local} = {{ cache }};"))
         }
+        ("tyrus:http", "HttpError") => Some(format!(
+            "try {{ app.listen(3000); }} catch (error: {local}) {{ console.error(error.code); }}"
+        )),
         ("tyrus:http", "ServerOptions") => Some(format!(
             "const options: {local} = {{ host: \"127.0.0.1\", requestTimeout: \"30s\", maxConcurrentRequests: 1024 }};"
         )),
@@ -1964,6 +1969,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:http", "HttpRouter"),
         ("tyrus:http", "HttpRequest"),
         ("tyrus:http", "HttpResponse"),
+        ("tyrus:http", "HttpError"),
         ("tyrus:http", "ServerOptions"),
         ("tyrus:http", "HttpCacheOptions"),
         ("tyrus:http", "HttpReplyOptions"),

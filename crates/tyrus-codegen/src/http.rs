@@ -896,11 +896,12 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .unwrap()
                 .into_int_value();
-            // A server that could not bind, or that stopped on an error, has
-            // not done what the program asked. Exiting zero there tells every
-            // supervisor the run succeeded, so the process reports the failure
-            // it had. The runtime already wrote the reason to stderr.
-            self.emit_http_exit_if_negative(status, "http.listen")?;
+            // A server that could not bind has not done what the program
+            // asked, and the reasons are ones a program can act on: the port
+            // is taken, or it is privileged. The runtime leaves the reason in
+            // its pending-error slot and this raises it as `HttpError`, so the
+            // caller chooses between another port and giving up.
+            self.guard_http_runtime_error()?;
             return Ok(status.into());
         }
 

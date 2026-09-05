@@ -1703,7 +1703,7 @@ The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keep
 The native `tyrus:http` module provides a method-aware router. Routes use declarative option objects: schemas live in ordinary tyrus interfaces, the route points at those schemas, and the native runtime handles routing and concurrent HTTP connections asynchronously.
 
 ```typescript
-import { CorsOptions, createRouter, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
+import { CorsOptions, createRouter, HttpError, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface HealthResponse {
     status: string;
@@ -1727,10 +1727,14 @@ app.get("/health", {
         reply.status(HttpStatus.Ok).send({ status: "ok" });
     }
 });
-app.listen(3333);
+try {
+    app.listen(3333);
+} catch (error: HttpError) {
+    console.error(`${error.code}: ${error.message}`);
+}
 ```
 
-`app.listen(port)` blocks until the server stops. A server that cannot bind, or that stops on an error, writes the reason to stderr and ends the process with a failure status, so a supervisor never reads a failed start as a successful run. A rejected `app.cors(...)` configuration does the same rather than serving with no CORS layer.
+`app.listen(port)` blocks until the server stops. Binding a port fails for reasons a program can see coming (the address is taken, the port is privileged), so a failed start throws `HttpError` rather than ending the process, and the caller decides between another port and giving up. `HttpError` carries a stable `code` to compare against and a readable `message` that is never parsed; both are fixed text, so neither allocates on the failure path. The codes are `ERR_HTTP_LISTEN` for a start that never bound and `ERR_HTTP_CONNECTION` for a server that stopped accepting connections. Import `HttpError` to catch it. A rejected `app.cors(...)` configuration still ends the process, because serving with no CORS layer is not a state the caller can choose.
 
 `app.listen(port, options)` takes a `ServerOptions` literal. `host` is the address to bind, defaulting to every interface; `"127.0.0.1"` is how a program that should only answer locally says so. `requestTimeout` is a duration string bounding one request end to end, covering the body read and the handler, after which the client receives `503` and the handler is abandoned. `maxConcurrentRequests` bounds how many requests run at once; an arriving request waits for a permit, and `requestTimeout` is what keeps that wait finite. The options are written inline because the duration format is parsed during compilation, next to `bodyLimit` and `rateLimit.timeWindow`.
 

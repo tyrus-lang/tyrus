@@ -16,7 +16,7 @@ description: Create an HTTP router through tyrus:http.
 
 
 ```tyrus
-import { CorsOptions, createRouter, HttpRouter, HttpStatus } from "tyrus:http";
+import { CorsOptions, createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface HealthResponse {
     ok: boolean;
@@ -43,14 +43,18 @@ app.get("/health", {
     }
 });
 
-app.listen(3333);
+try {
+    app.listen(3333);
+} catch (error: HttpError) {
+    console.error(`${error.code}: ${error.message}`);
+}
 ```
 ## Route Patterns
 
 The router supports standard HTTP methods and path parameters:
 
 ```tyrus
-import { createRouter, HttpRouter, HttpStatus } from "tyrus:http";
+import { createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface UserResponse {
     id: i64;
@@ -99,7 +103,11 @@ app.delete("/users/:id", {
     },
 });
 
-app.listen(3000);
+try {
+    app.listen(3000);
+} catch (error: HttpError) {
+    console.error(`${error.code}: ${error.message}`);
+}
 ```
 
 ## Request channels
@@ -138,7 +146,13 @@ Behind a listed proxy the server reads `Forwarded`, or `X-Forwarded-For`, instea
 
 ## Lifecycle
 
-`app.listen(port)` blocks until the server stops. A server that cannot bind, or that stops on an error, writes the reason to stderr and ends the process with a failure status, so a supervisor never reads a failed start as a successful run. A rejected `app.cors(...)` configuration does the same rather than serving with no CORS layer.
+`app.listen(port)` blocks until the server stops. Binding a port fails for reasons a program can see coming (the address is taken, the port is privileged), so a failed start throws `HttpError` rather than ending the process: the caller decides between another port and giving up. Import `HttpError` to catch it. A rejected `app.cors(...)` configuration still ends the process, because serving with no CORS layer is not a state the caller can choose.
+
+<!-- @include: ../../.fragments/modules/http/listen-catch.md -->
+
+`code` is a stable identifier to compare against; `message` is the readable half and is never parsed. Both are fixed text, so neither allocates on the failure path.
+
+<!-- @include: ../../.fragments/modules/http/listen-error-codes.md -->
 
 `app.listen(port, options)` takes a `ServerOptions` literal. `host` is the address to bind, defaulting to every interface. `requestTimeout` bounds one request end to end, covering the body read and the handler; past it the client receives `503` and the handler is abandoned. `maxConcurrentRequests` bounds how many requests run at once, and an arriving request waits for a permit rather than being refused, with `requestTimeout` keeping that wait finite. The options are written inline because their duration format is parsed during compilation.
 
@@ -155,7 +169,7 @@ Route options may include `preHandler`, an array literal of named synchronous fu
 Declare the error body in the application, then map a domain error at the controller boundary to the selected HTTP status. The HTTP status is available to clients as the response status; it does not need to be duplicated in JSON.
 
 ```tyrus
-import { createRouter, HttpRouter, HttpStatus } from "tyrus:http";
+import { createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface ApiError {
     message: string;
@@ -175,5 +189,9 @@ app.get("/items/:id", {
     },
 });
 
-app.listen(3000);
+try {
+    app.listen(3000);
+} catch (error: HttpError) {
+    console.error(`${error.code}: ${error.message}`);
+}
 ```

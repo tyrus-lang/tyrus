@@ -10,7 +10,7 @@ description: Use los contratos sin procesar de solicitud, respuesta y CORS de ty
 `HttpRequest` expone el método de solicitud, la ruta y los canales string sin procesar `body`, `params`, `query`, `headers` y `cookies`. Consulte [HttpResponse](./http-response.md), [CorsOptions](./cors-options.md) y [CookieOptions](./cookie-options.md) para los contratos dedicados.
 
 ```tyrus
-import { CorsOptions, createRouter, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
+import { CorsOptions, createRouter, HttpError, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface HealthResponse {
     ok: boolean;
@@ -42,5 +42,9 @@ app.get("/health", {
     },
 });
 
-app.listen(3333);
+try {
+    app.listen(3333);
+} catch (error: HttpError) {
+    console.error(`${error.code}: ${error.message}`);
+}
 ```

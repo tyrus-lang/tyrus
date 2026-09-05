@@ -113,7 +113,7 @@ fn every_request_channel_is_read_and_rejected_on_its_own() {
         root.join("src").join("main.tyr"),
         format!(
             r#"
-import {{ createRouter, HttpReply, HttpRouter, HttpStatus, ServerOptions }} from "tyrus:http";
+import {{ createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions }} from "tyrus:http";
 
 interface UserParams {{
     @minLength(3)
@@ -184,7 +184,11 @@ const main = (): void => {{
         response: {{ 201: CreatedResponse }},
         handler: createUser,
     }});
-    app.listen({port}, {{ host: "127.0.0.1" }});
+    try {{
+        app.listen({port}, {{ host: "127.0.0.1" }});
+    }} catch (error: HttpError) {{
+        console.error(error.code);
+    }}
 }};
 "#
         ),

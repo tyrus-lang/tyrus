@@ -1,0 +1,21 @@
+{
+  "project": {
+    "name": "httpex",
+    "version": "0.1.0",
+    "authors": [],
+    "description": "",
+    "target": "script"
+  },
+  "scripts": {
+    "fmt": "tyrus fmt",
+    "lint": "tyrus lint"
+  },
+  "security": {
+    "envFile": ".env",
+    "envSealed": false
+  },
+  "imports": {
+    "#": "./src"
+  },
+  "dependencies": {}
+}

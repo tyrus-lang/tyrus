@@ -344,6 +344,50 @@ fn rate_limited_response(retry_after: Duration) -> Response<Body> {
         .unwrap()
 }
 
+thread_local! {
+    static LAST_HTTP_ERROR: std::cell::Cell<Option<(&'static str, &'static str)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Records a recoverable `tyrus:http` failure for the generated caller to
+/// raise as an `HttpError`. Both halves are static text: a `code` that changed
+/// between runs would stop being comparable, and the error path is exactly
+/// where the process may already be out of memory, so it must not allocate.
+fn set_http_error(code: &'static str, message: &'static str) {
+    LAST_HTTP_ERROR.with(|slot| slot.set(Some((code, message))));
+}
+
+#[no_mangle]
+pub extern "C" fn tyrus_http_clear_error() {
+    LAST_HTTP_ERROR.with(|slot| slot.set(None));
+}
+
+/// Consumes this thread's pending `tyrus:http` error, if any, filling `out`.
+///
+/// Leaves `out` untouched when nothing is pending, so the caller decides
+/// success by reading `out->code` from its own pre-zeroed slot rather than by
+/// a `bool` return whose ABI width is not worth depending on. The strings
+/// point into process-lifetime storage: the caller may retain them and must
+/// not free them. Mirrors `tyrus_os_take_error`.
+///
+/// # Safety
+///
+/// `out` must point at a writable, zeroed `HttpErrorTaken`, or be null (a null
+/// `out` still consumes the pending error, discarding it).
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_take_error(out: *mut crate::abi::HttpErrorTaken) {
+    LAST_HTTP_ERROR.with(|slot| {
+        if let Some((code, message)) = slot.take() {
+            if !out.is_null() {
+                unsafe {
+                    (*out).code = TyrusString::literal(code);
+                    (*out).message = TyrusString::literal(message);
+                }
+            }
+        }
+    })
+}
+
 /// The address the server binds to.
 ///
 /// The default is every interface, which is what a container or a process
@@ -361,6 +405,20 @@ unsafe fn server_host(options: *const HttpServerOptions) -> Result<IpAddr, Strin
 
 /// Moves the request clock and the concurrency limit into the shared server
 /// config, where the routes read them per request.
+/// Static text for a bind failure. The message never carries the address or
+/// the raw OS error: `code`/`message` are literals by contract, and the
+/// address is already known to the program that passed it.
+fn bind_failure_message(kind: std::io::ErrorKind) -> &'static str {
+    match kind {
+        std::io::ErrorKind::AddrInUse => "the address is already in use",
+        std::io::ErrorKind::AddrNotAvailable => "the address is not available on this host",
+        std::io::ErrorKind::PermissionDenied => {
+            "permission denied for this address; ports below 1024 usually require elevated privileges"
+        }
+        _ => "could not bind the server address",
+    }
+}
+
 pub(crate) unsafe fn apply_server_options(
     router: &HttpRouter,
     options: *const HttpServerOptions,
@@ -374,7 +432,10 @@ pub(crate) unsafe fn apply_server_options(
     let request_timeout = match options.request_timeout_millis {
         millis if millis > 0 => Some(Duration::from_millis(millis as u64)),
         0 => {
-            eprintln!("error: `requestTimeout` must be greater than zero");
+            set_http_error(
+                "ERR_HTTP_LISTEN",
+                "`requestTimeout` must be greater than zero",
+            );
             return -1;
         }
         _ => None,
@@ -385,7 +446,10 @@ pub(crate) unsafe fn apply_server_options(
             Some(std::sync::Arc::new(tokio::sync::Semaphore::new(limit)))
         }
         0 => {
-            eprintln!("error: `maxConcurrentRequests` must be greater than zero");
+            set_http_error(
+                "ERR_HTTP_LISTEN",
+                "`maxConcurrentRequests` must be greater than zero",
+            );
             return -1;
         }
         _ => None,
@@ -1487,17 +1551,19 @@ pub unsafe extern "C" fn tyrus_http_router_listen(
     options: *const HttpServerOptions,
 ) -> i32 {
     let Some(router) = router.as_ref() else {
+        set_http_error("ERR_HTTP_LISTEN", "the router was not created");
         return -1;
     };
     let Ok(port) = u16::try_from(port) else {
-        eprintln!("error: invalid HTTP port {port}");
+        set_http_error("ERR_HTTP_LISTEN", "port must be between 0 and 65535");
         return -1;
     };
     let host = match server_host(options) {
         Ok(host) => host,
-        Err(value) => {
-            eprintln!(
-                "error: `{value}` is not a valid host address; use an address like `127.0.0.1` or `::1`"
+        Err(_) => {
+            set_http_error(
+                "ERR_HTTP_LISTEN",
+                "host is not a valid address; use an address like `127.0.0.1` or `::1`",
             );
             return -1;
         }
@@ -1510,12 +1576,8 @@ pub unsafe extern "C" fn tyrus_http_router_listen(
     runtime.block_on(async {
         let listener = match tokio::net::TcpListener::bind(address).await {
             Ok(listener) => listener,
-            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-                eprintln!("error: http://{address} is already in use");
-                return -1;
-            }
             Err(error) => {
-                eprintln!("error: could not start HTTP server: {error}");
+                set_http_error("ERR_HTTP_LISTEN", bind_failure_message(error.kind()));
                 return -1;
             }
         };
@@ -1531,8 +1593,11 @@ pub unsafe extern "C" fn tyrus_http_router_listen(
         .await
         {
             Ok(()) => 0,
-            Err(error) => {
-                eprintln!("error: HTTP server failed: {error}");
+            Err(_) => {
+                set_http_error(
+                    "ERR_HTTP_CONNECTION",
+                    "the server stopped accepting connections",
+                );
                 -1
             }
         }

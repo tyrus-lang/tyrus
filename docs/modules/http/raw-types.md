@@ -10,7 +10,7 @@ description: Use raw tyrus:http request, response, and CORS contracts.
 `HttpRequest` exposes the request method, path, and raw string channels `body`, `params`, `query`, `headers`, and `cookies`. See [HttpResponse](./http-response.md), [CorsOptions](./cors-options.md), and [CookieOptions](./cookie-options.md) for their dedicated contracts.
 
 ```tyrus
-import { CorsOptions, createRouter, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
+import { CorsOptions, createRouter, HttpError, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface HealthResponse {
     ok: boolean;
@@ -42,5 +42,9 @@ app.get("/health", {
     },
 });
 
-app.listen(3333);
+try {
+    app.listen(3333);
+} catch (error: HttpError) {
+    console.error(`${error.code}: ${error.message}`);
+}
 ```
