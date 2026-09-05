@@ -8208,6 +8208,54 @@ fn registers_an_async_inline_handler_from_inside_a_function() {
     std::fs::remove_file(ir_path).unwrap();
 }
 
+/// An absent optional field is an answer, not a failure. The read branches
+/// three ways so the runtime's "no such field" status becomes the empty value
+/// rather than a rejected request.
+#[test]
+fn emits_a_three_way_read_for_an_optional_request_field() {
+    let source = r#"
+        enum HttpStatus { Created = 201 }
+        interface CreateBody {
+            name: string;
+            nickname?: string;
+            age?: i32;
+        }
+        interface CreatedResponse {
+            name: string;
+        }
+        const main = (): void => {
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.post("/users", {
+                body: CreateBody,
+                response: { 201: CreatedResponse },
+                handler: (request, reply) => {
+                    reply.status(HttpStatus.Created).send({ name: request.body.name });
+                }
+            });
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-http-optional-field-test-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "http_optional_field_test",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("http.json.optional.present"));
+    assert!(ir.contains("http.json.optional.absent"));
+    assert!(ir.contains("http.json.optional.invalid"));
+    assert!(ir.contains("@tyrus_json_document_get_i32"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
 #[test]
 fn emits_http_reply_status_send_handlers() {
     let source = r#"

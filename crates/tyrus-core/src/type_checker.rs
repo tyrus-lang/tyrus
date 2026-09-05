@@ -12488,17 +12488,17 @@ impl TypeChecker {
     }
 
     fn is_supported_http_schema(&self, name: &str) -> bool {
-        self.is_supported_http_interface(name, false, &mut HashSet::new())
+        self.is_supported_http_interface(name, HttpSchemaUse::Read, &mut HashSet::new())
     }
 
     fn is_supported_http_response_schema(&self, name: &str) -> bool {
-        self.is_supported_http_interface(name, true, &mut HashSet::new())
+        self.is_supported_http_interface(name, HttpSchemaUse::Write, &mut HashSet::new())
     }
 
     fn is_supported_http_interface(
         &self,
         name: &str,
-        allow_optional_fields: bool,
+        usage: HttpSchemaUse,
         visiting: &mut HashSet<String>,
     ) -> bool {
         if !visiting.insert(name.to_string()) {
@@ -12508,8 +12508,10 @@ impl TypeChecker {
             return false;
         };
         let supported = fields.iter().all(|field| {
-            (allow_optional_fields || !field.optional)
-                && self.is_supported_http_schema_field(&field.ty, allow_optional_fields, visiting)
+            if field.optional || matches!(transparent_type(&field.ty), Type::Optional(_)) {
+                return usage.allows_optional(optional_payload_type(&field.ty));
+            }
+            self.is_supported_http_schema_field(&field.ty, usage, visiting)
         });
         visiting.remove(name);
         supported
@@ -12518,17 +12520,13 @@ impl TypeChecker {
     fn is_supported_http_schema_field(
         &self,
         ty: &Type,
-        allow_optional_fields: bool,
+        usage: HttpSchemaUse,
         visiting: &mut HashSet<String>,
     ) -> bool {
         match transparent_type(ty) {
-            Type::Array(element) => {
-                self.is_supported_http_schema_field(element, allow_optional_fields, visiting)
-            }
-            Type::Named(name) => {
-                self.is_supported_http_interface(name, allow_optional_fields, visiting)
-            }
-            Type::Optional(_) => false,
+            Type::Array(element) => self.is_supported_http_schema_field(element, usage, visiting),
+            Type::Named(name) => self.is_supported_http_interface(name, usage, visiting),
+            Type::Optional(inner) => usage.allows_optional(inner),
             _ => is_supported_http_scalar_type(ty),
         }
     }
@@ -18809,6 +18807,38 @@ fn parse_trusted_proxy(value: &str) -> Option<(std::net::IpAddr, u8)> {
         }
     };
     Some((network, prefix))
+}
+
+/// Which direction a schema is used in, which is what decides whether an
+/// optional field is expressible.
+///
+/// Writing a response only has to leave the field out, so an optional of any
+/// supported type works. Reading a request has to tell three outcomes apart —
+/// present, absent, and wrong — and absence is distinguished by the status the
+/// scalar getter returns. The nested and array readers have no equivalent, so
+/// an optional of those cannot be read yet.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HttpSchemaUse {
+    Read,
+    Write,
+}
+
+impl HttpSchemaUse {
+    fn allows_optional(self, payload: &Type) -> bool {
+        match self {
+            Self::Write => true,
+            Self::Read => is_supported_http_scalar_type(payload),
+        }
+    }
+}
+
+/// The type an optional field holds when it is present. A field marked
+/// `optional` carries the plain type, while one written `T?` wraps it.
+fn optional_payload_type(ty: &Type) -> &Type {
+    match transparent_type(ty) {
+        Type::Optional(inner) => inner,
+        other => other,
+    }
 }
 
 /// Whether a name is a header field name: RFC 9110 tokens, which is what the

@@ -446,6 +446,36 @@ fn accepts_a_named_handler_whose_reply_unions_the_declared_responses() {
     );
 }
 
+/// A request schema can leave a scalar field out. Reading one tells three
+/// outcomes apart — present, absent, and wrong — which is what an absent field
+/// needs and what a required field has no room for.
+#[test]
+fn accepts_optional_scalar_fields_in_a_request_schema() {
+    assert_well_typed(
+        r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
+            interface CreateBody {
+                name: string;
+                nickname?: string;
+                age?: i32;
+            }
+            interface CreatedResponse { name: string; }
+            enum HttpStatus { Created = 201 }
+            const main = (): void => {
+                const app: HttpRouter = __tyrus_http_createRouter();
+                app.post("/users", {
+                    body: CreateBody,
+                    response: { 201: CreatedResponse },
+                    handler: (request, reply) => {
+                        reply.status(HttpStatus.Created).send({ name: request.body.name });
+                    }
+                });
+            };
+        "#,
+    );
+}
+
 #[test]
 fn accepts_http_router_configuration() {
     assert_well_typed(

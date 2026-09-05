@@ -1820,9 +1820,20 @@ impl<'ctx> Codegen<'ctx> {
         optional: bool,
         invalid_message: &str,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        if matches!(transparent_codegen_type(ty), Type::Optional(_)) || optional {
+        if let Type::Optional(inner) = transparent_codegen_type(ty).clone() {
+            return self.emit_http_json_optional_field(
+                document,
+                response_pointer,
+                result_slot,
+                schema_type,
+                field,
+                &inner,
+                invalid_message,
+            );
+        }
+        if optional {
             return Err(format!(
-                "error: HTTP request schema field `{field}` cannot be optional yet"
+                "internal: HTTP request schema field `{field}` is optional but its storage type is not"
             ));
         }
 
@@ -1872,20 +1883,14 @@ impl<'ctx> Codegen<'ctx> {
                 )?;
                 return Ok(value);
             }
-            Type::Str => "tyrus_json_document_get_string",
-            Type::Bool => "tyrus_json_document_get_bool",
-            Type::F32 => "tyrus_json_document_get_f32",
-            Type::F64 => "tyrus_json_document_get_f64",
-            Type::Decimal => "tyrus_json_document_get_decimal",
-            Type::I32 => "tyrus_json_document_get_i32",
-            Type::I64 | Type::Isize => "tyrus_json_document_get_i64",
-            Type::U32 => "tyrus_json_document_get_u32",
-            Type::U64 | Type::Usize => "tyrus_json_document_get_u64",
-            other => {
-                return Err(format!(
-                    "error: HTTP JSON schema field `{field}` uses unsupported type `{other}`"
-                ));
-            }
+            other => match http_json_scalar_getter(other) {
+                Some(runtime) => runtime,
+                None => {
+                    return Err(format!(
+                        "error: HTTP JSON schema field `{field}` uses unsupported type `{other}`"
+                    ));
+                }
+            },
         };
         let function = self.declare_libc_fn(
             runtime,
@@ -1918,6 +1923,140 @@ impl<'ctx> Codegen<'ctx> {
             invalid_message,
         )?;
         Ok(value)
+    }
+
+    /// Reads a field the schema marks optional.
+    ///
+    /// Three outcomes rather than two: present, absent, and wrong. Absent is
+    /// the one the required path has no room for, and conflating it with wrong
+    /// is what made an optional field impossible to express — a schema could
+    /// only demand a value or not mention it at all.
+    fn emit_http_json_optional_field(
+        &mut self,
+        document: PointerValue<'ctx>,
+        response_pointer: PointerValue<'ctx>,
+        result_slot: PointerValue<'ctx>,
+        schema_type: &Type,
+        field: &str,
+        inner: &Type,
+        invalid_message: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let Some(runtime) = http_json_scalar_getter(transparent_codegen_type(inner)) else {
+            return Err(format!(
+                "error: optional HTTP request schema field `{field}` uses unsupported type `{inner}`"
+            ));
+        };
+        let current_function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: HTTP optional field emitted outside function")?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let inner_llvm = self.llvm_type(inner);
+        let out = self
+            .builder
+            .build_alloca(inner_llvm, "http.json.optional.out")
+            .map_err(|error| error.to_string())?;
+        let key = self
+            .const_string_abi(field, "http.json.optional.key")
+            .into_struct_value();
+        let getter = self.declare_libc_fn(
+            runtime,
+            &[pointer.into(), self.string_abi_type(), pointer.into()],
+            Some(i32_type.into()),
+        );
+        let status = self
+            .builder
+            .build_call(
+                getter,
+                &[document.into(), key.into(), out.into()],
+                "http.json.optional.status",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: HTTP JSON getter did not return a status")?
+            .into_int_value();
+
+        let present_bb = self
+            .context
+            .append_basic_block(current_function, "http.json.optional.present");
+        let missing_check_bb = self
+            .context
+            .append_basic_block(current_function, "http.json.optional.check_missing");
+        let absent_bb = self
+            .context
+            .append_basic_block(current_function, "http.json.optional.absent");
+        let invalid_bb = self
+            .context
+            .append_basic_block(current_function, "http.json.optional.invalid");
+        let join_bb = self
+            .context
+            .append_basic_block(current_function, "http.json.optional.done");
+
+        let is_present = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                status,
+                i32_type.const_zero(),
+                "http.json.optional.is_present",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(is_present, present_bb, missing_check_bb)
+            .map_err(|error| error.to_string())?;
+
+        // Status 1 is the runtime's "no such field", which for an optional
+        // field is an answer rather than a failure.
+        self.builder.position_at_end(missing_check_bb);
+        let is_absent = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                status,
+                i32_type.const_int(1, false),
+                "http.json.optional.is_absent",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(is_absent, absent_bb, invalid_bb)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(invalid_bb);
+        self.emit_http_json_rejection(
+            document,
+            response_pointer,
+            result_slot,
+            schema_type,
+            None,
+            invalid_message,
+        )?;
+
+        self.builder.position_at_end(present_bb);
+        let value = self
+            .builder
+            .build_load(inner_llvm, out, "http.json.optional.value")
+            .map_err(|error| error.to_string())?;
+        let boxed = self.emit_optional_box(value, inner)?;
+        self.builder
+            .build_unconditional_branch(join_bb)
+            .map_err(|error| error.to_string())?;
+        let present_end = self.builder.get_insert_block().unwrap();
+
+        self.builder.position_at_end(absent_bb);
+        self.builder
+            .build_unconditional_branch(join_bb)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(join_bb);
+        let phi = self
+            .builder
+            .build_phi(pointer, "http.json.optional.result")
+            .map_err(|error| error.to_string())?;
+        phi.add_incoming(&[(&boxed, present_end), (&pointer.const_null(), absent_bb)]);
+        Ok(phi.as_basic_value())
     }
 
     fn emit_http_json_status_check(
@@ -1955,6 +2094,33 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(ok, ok_bb, invalid_bb)
             .unwrap();
         self.builder.position_at_end(invalid_bb);
+        self.emit_http_json_rejection(
+            document,
+            response_pointer,
+            result_slot,
+            schema_type,
+            current_value,
+            invalid_message,
+        )?;
+        // The rejection returns, so what follows belongs to the accepted path.
+        self.builder.position_at_end(ok_bb);
+        Ok(())
+    }
+
+    /// Answers the request as a rejected one, from whichever block the caller
+    /// is positioned in, and returns out of the wrapper.
+    ///
+    /// Everything the channel has built so far is released here, because this
+    /// path leaves the wrapper and nothing downstream will.
+    fn emit_http_json_rejection(
+        &mut self,
+        document: PointerValue<'ctx>,
+        response_pointer: PointerValue<'ctx>,
+        result_slot: PointerValue<'ctx>,
+        schema_type: &Type,
+        current_value: Option<(BasicValueEnum<'ctx>, &Type)>,
+        invalid_message: &str,
+    ) -> Result<(), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let result = self
             .builder
@@ -1998,7 +2164,6 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_return(Some(&pointer.const_null()))
             .map_err(|error| error.to_string())?;
-        self.builder.position_at_end(ok_bb);
         Ok(())
     }
 
@@ -2418,6 +2583,25 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         self.builder.build_unreachable().unwrap();
     }
+}
+
+/// The runtime getter that reads a scalar of `ty` out of a JSON document.
+///
+/// Shared by the required and optional paths so the two cannot drift into
+/// reading the same declared type through different getters.
+fn http_json_scalar_getter(ty: &Type) -> Option<&'static str> {
+    Some(match ty {
+        Type::Str => "tyrus_json_document_get_string",
+        Type::Bool => "tyrus_json_document_get_bool",
+        Type::F32 => "tyrus_json_document_get_f32",
+        Type::F64 => "tyrus_json_document_get_f64",
+        Type::Decimal => "tyrus_json_document_get_decimal",
+        Type::I32 => "tyrus_json_document_get_i32",
+        Type::I64 | Type::Isize => "tyrus_json_document_get_i64",
+        Type::U32 => "tyrus_json_document_get_u32",
+        Type::U64 | Type::Usize => "tyrus_json_document_get_u64",
+        _ => return None,
+    })
 }
 
 /// The message a rejected request channel reports. Naming the channel is what
