@@ -853,11 +853,11 @@ impl<'ctx> Codegen<'ctx> {
                     "internal: HTTP response validator did not return a value".to_string()
                 })?
                 .into_int_value();
-            self.emit_http_validation_response_if_invalid(
+            self.emit_http_response_error_if_invalid(
                 valid,
                 reply,
                 500,
-                "Invalid response body",
+                "the response body does not satisfy the declared schema",
             );
             self.emit_http_schema_response_json(&schema, response)?
         } else {
@@ -1818,12 +1818,50 @@ impl<'ctx> Codegen<'ctx> {
         Err("error: HTTP route handler must accept `(request, reply)` and return `void` or `Promise<void>`".to_string())
     }
 
+    /// A response the server could not produce as declared.
+    ///
+    /// Routed to a different runtime entry point than a rejected request: the
+    /// client gets a generic `500` with no internal detail, and the operator
+    /// gets the failing fields on stderr. See `tyrus_http_set_response_error`.
+    fn emit_http_response_error_if_invalid(
+        &mut self,
+        valid: IntValue<'ctx>,
+        response_pointer: PointerValue<'ctx>,
+        status: i32,
+        message: &str,
+    ) {
+        self.emit_http_failure_if_invalid(
+            valid,
+            response_pointer,
+            status,
+            message,
+            "tyrus_http_set_response_error",
+        );
+    }
+
     fn emit_http_validation_response_if_invalid(
         &mut self,
         valid: IntValue<'ctx>,
         response_pointer: PointerValue<'ctx>,
         status: i32,
         message: &str,
+    ) {
+        self.emit_http_failure_if_invalid(
+            valid,
+            response_pointer,
+            status,
+            message,
+            "tyrus_http_set_validation_error",
+        );
+    }
+
+    fn emit_http_failure_if_invalid(
+        &mut self,
+        valid: IntValue<'ctx>,
+        response_pointer: PointerValue<'ctx>,
+        status: i32,
+        message: &str,
+        symbol: &str,
     ) {
         let current_function = self
             .builder
@@ -1842,7 +1880,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(invalid_bb);
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let function = self.declare_libc_fn(
-            "tyrus_http_set_validation_error",
+            symbol,
             &[
                 pointer.into(),
                 self.context.i32_type().into(),
@@ -2569,7 +2607,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_not(self.string_is_null(body)?, "http.json.body.valid")
             .map_err(|error| error.to_string())?;
-        self.emit_http_validation_response_if_invalid(
+        self.emit_http_response_error_if_invalid(
             valid_body,
             self.builder
                 .get_insert_block()
@@ -2578,7 +2616,7 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap()
                 .into_pointer_value(),
             500,
-            "Invalid response body",
+            "the response body could not be serialized as JSON",
         );
         let _ = i32_type;
         Ok(body)

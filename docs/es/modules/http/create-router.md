@@ -225,6 +225,12 @@ Nada de esto hace que una aplicación sea segura frente a cross-site scripting. 
 Una respuesta que el propio router produjo, como un `404` para una ruta sin coincidencia, no pasó por ningún handler y por eso no lleva ninguna de ellas.
 
 
+## Respuestas que no encajan con su schema
+
+Cuando un handler produce una respuesta que no satisface el schema declarado por la ruta, el cliente recibe un `500` genérico con `code: "internal_server_error"` y nada más. El cliente no causó el fallo y no puede actuar sobre él, y los nombres de campo implicados describen el schema del propio servidor, no algo que el cliente enviara.
+
+El campo y la regla que fallaron van a stderr, donde los verá quien opera y puede corregirlo. Esto es deliberadamente distinto del contrato del `400`: una petición rechazada sí nombra el campo y la regla en su cuerpo, porque allí el fallo es del cliente y es él quien lo corrige.
+
 ## Pre-handlers
 
 Las opciones de ruta pueden incluir `preHandler`, un array literal de funciones síncronas nombradas. Importe `HttpRequest` y `HttpResponse` al declarar un pre-handler. Recibe el `HttpRequest` sin procesar y devuelve `HttpResponse | true`: `true` continúa al siguiente pre-handler o controller, mientras que un `HttpResponse` detiene la cadena y se envía inmediatamente. La cadena queda fija en tiempo de compilación y está disponible tanto en las rutas como en `fallback`.

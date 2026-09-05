@@ -2139,6 +2139,55 @@ unsafe fn alloc_content_type(value: &'static str) -> *const TyrusString {
     storage
 }
 
+/// The response a client gets when the server could not produce the response it
+/// declared, and the line the operator gets instead.
+///
+/// Split from [`tyrus_http_set_validation_error`] because the two failures
+/// belong to different people. A rejected request is the client's to fix, so
+/// its body names the field and the rule. A response that does not match its
+/// own declared schema is the application's bug: the client did nothing wrong
+/// and can do nothing about it, and the field names are the server's internals.
+/// So the client gets a generic `500` and the operator gets the detail on
+/// stderr, where the rest of the program's diagnostics already go.
+///
+/// The issue slot is drained either way. It is a thread-local shared with
+/// request validation, and leaving entries behind would attach this request's
+/// failure to whatever ran next on the same thread.
+///
+/// # Safety
+///
+/// `response` must be a valid response slot.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_set_response_error(
+    response: *mut HttpResponse,
+    status: i32,
+    message: TyrusString,
+) {
+    let Some(response) = response.as_mut() else {
+        return;
+    };
+    let message = text(&message).unwrap_or_else(|_| "response validation failed".to_string());
+    let issues = crate::validation::take_validation_issues();
+    if issues.is_empty() {
+        eprintln!("error: HTTP response does not match its declared schema: {message}");
+    } else {
+        eprintln!("error: HTTP response does not match its declared schema: {message}");
+        for (field, validator, detail) in &issues {
+            eprintln!("  field `{field}` failed `{validator}`: {detail}");
+        }
+    }
+    // Deliberately not the issue list: the client cannot act on the server's
+    // schema, and the field names describe the server.
+    let body = http_error_json(status, "internal_server_error", "Internal server error");
+    response.status = status;
+    response.body = HttpBody::empty_text();
+    unsafe {
+        *response.body.payload.as_mut_ptr().cast::<TyrusString>() =
+            crate::strings::alloc_string(&body);
+    }
+    response.content_type = alloc_content_type("application/json; charset=utf-8");
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_set_validation_error(
     response: *mut HttpResponse,

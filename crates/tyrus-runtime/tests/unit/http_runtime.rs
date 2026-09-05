@@ -250,6 +250,27 @@ unsafe extern "C" fn recorded_issue_handler(
     ptr::null_mut()
 }
 
+/// Mirrors what a generated route does when the response it built does not
+/// satisfy the schema the route declared: the field checks recorded what failed,
+/// and the failure is the server's, not the client's.
+unsafe extern "C" fn failed_response_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    crate::validation::tyrus_validation_issues_begin();
+    crate::validation::tyrus_validation_issue_add(
+        TyrusString::literal("internalToken"),
+        TyrusString::literal("@minLength(5)"),
+        TyrusString::literal("value must be at least 5 characters long"),
+    );
+    tyrus_http_set_response_error(
+        response,
+        500,
+        TyrusString::literal("the response body does not satisfy the declared schema").borrow(),
+    );
+    ptr::null_mut()
+}
+
 unsafe extern "C" fn not_found_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
@@ -1627,6 +1648,71 @@ async fn a_rejected_request_reports_the_field_and_rule_that_failed() {
         }])
     );
     assert_eq!(body["statusCode"], 400);
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+/// A response the server could not produce as declared tells the client
+/// nothing about why.
+///
+/// The client did not cause it and cannot act on it, and the field names
+/// describe the server's own schema. The detail goes to stderr instead, where
+/// the operator who can fix it will see it. Reported as `internal_server_error`
+/// rather than `validation`, because a client that branches on the code would
+/// otherwise keep retrying with input that was never the problem.
+#[tokio::test]
+async fn a_failed_response_tells_the_client_nothing_about_the_server() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/users");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                route.borrow(),
+                Some(failed_response_handler),
+                -1,
+                -1,
+                -1,
+                0,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/users")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let raw = String::from_utf8(body.to_vec()).unwrap();
+    let body: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(body["statusCode"], 500);
+    assert_eq!(body["code"], "internal_server_error");
+    assert!(
+        body.get("issues").is_none(),
+        "the server's own field names reached the client: {raw}"
+    );
+    assert!(
+        !raw.contains("internalToken") && !raw.contains("minLength"),
+        "the server's schema leaked into the response: {raw}"
+    );
+
+    // The slot is drained, so this failure cannot attach itself to whatever
+    // runs next on this thread.
+    assert!(
+        crate::validation::take_validation_issues().is_empty(),
+        "a failed response left its issues behind for the next request"
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }

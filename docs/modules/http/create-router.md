@@ -224,6 +224,12 @@ None of this makes an application safe from cross-site scripting. These headers 
 
 A response the router produced on its own, such as a `404` for an unmatched path, ran no handler and so carries none of them.
 
+## Responses that do not match their schema
+
+When a handler produces a response that does not satisfy the schema its route declared, the client receives a generic `500` carrying `code: "internal_server_error"` and nothing else. The client did not cause the failure and cannot act on it, and the field names involved describe the server's own schema rather than anything the client sent.
+
+The field and the rule that failed go to stderr instead, where the operator who can fix it will see them. This is deliberately not the `400` contract: a rejected request does name the field and the rule in its body, because there the failure is the client's to correct.
+
 ## Pre-handlers
 
 Route options may include `preHandler`, an array literal of named synchronous functions. Import `HttpRequest` and `HttpResponse` when declaring a pre-handler. It receives the raw `HttpRequest` and returns `HttpResponse | true`: `true` continues to the next pre-handler or controller, while an `HttpResponse` stops the chain and is sent immediately. The chain is fixed at compile time and is available on both routes and `fallback`.
