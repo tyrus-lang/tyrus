@@ -190,10 +190,11 @@ pub struct HttpServerOptions {
     pub shutdown_timeout_millis: i64,
     pub rate_limit_max: i64,
     pub rate_limit_window_millis: i64,
+    pub header_timeout_millis: i64,
+    pub max_header_bytes: i64,
 }
 
 /// Settings that belong to the server rather than to one route.
-#[derive(Default)]
 pub struct HttpServerConfig {
     /// The peers whose forwarding headers are believed.
     ///
@@ -232,6 +233,32 @@ pub struct HttpServerConfig {
     /// A route that declares `config.rateLimit` counts against that one instead
     /// of this one, so the server-wide value is a default and not a ceiling.
     pub(super) rate_limit: Option<std::sync::Arc<crate::http::RateLimiter>>,
+    /// How long a connection may take to send its request headers.
+    ///
+    /// A connection setting, not a request one: it has to be enforced before a
+    /// request exists, which is exactly the window slowloris lives in.
+    pub(super) header_read_timeout: Duration,
+    /// How large the request line and header block may be, together.
+    pub(super) max_header_bytes: usize,
+}
+
+/// Written by hand rather than derived, because two of these fields must not
+/// default to zero. A derived `Duration::ZERO` header clock would cut off every
+/// connection before it could send anything, and a zero-sized header buffer
+/// would refuse every request. Both are defences whose "off" value is a denial
+/// of service, so their default is the working value, not the empty one.
+impl Default for HttpServerConfig {
+    fn default() -> Self {
+        Self {
+            trusted_proxies: Vec::new(),
+            request_timeout: None,
+            concurrency: None,
+            in_flight: std::sync::Arc::new(InFlight::default()),
+            rate_limit: None,
+            header_read_timeout: crate::http::DEFAULT_HEADER_READ_TIMEOUT,
+            max_header_bytes: crate::http::DEFAULT_MAX_HEADER_BYTES,
+        }
+    }
 }
 
 /// Requests currently being served.

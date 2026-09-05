@@ -385,6 +385,26 @@ fn rejects_semantically_invalid_programs() {
             "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { maxConcurrentRequests: 0 });",
             "E3112",
         ),
+        // Both slowloris defences have no "off": the value that disables them is
+        // the attack they exist to stop.
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; headerTimeout?: string; maxHeaderSize?: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { headerTimeout: '0s' });",
+            "E3112",
+        ),
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; headerTimeout?: string; maxHeaderSize?: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { headerTimeout: '2 fortnights' });",
+            "E3112",
+        ),
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; headerTimeout?: string; maxHeaderSize?: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { maxHeaderSize: 'off' });",
+            "E3112",
+        ),
+        // Below the parser's own minimum the server would not start at all, so
+        // the value is refused while the literal is still visible.
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; headerTimeout?: string; maxHeaderSize?: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { maxHeaderSize: '1kb' });",
+            "E3112",
+        ),
         // The server-wide rate limit is checked exactly like a route's own.
         (
             "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; rateLimit?: RateLimit; } interface RateLimit { max: i32; timeWindow: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { rateLimit: { max: 20 } });",

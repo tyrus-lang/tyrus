@@ -14971,6 +14971,57 @@ impl TypeChecker {
                 "rateLimit" => {
                     self.check_http_rate_limit(value, "`listen` options");
                 }
+                // Both are slowloris defences, and both are on by default. The
+                // check here is only that a value written down is usable: an
+                // option whose "off" is a denial of service has no "off".
+                "headerTimeout" => {
+                    let ExprKind::StrLit(window) = value.kind() else {
+                        continue;
+                    };
+                    match crate::http_config::parse_time_window(window) {
+                        Err(reason) => self.error_at("E3112", reason, value.span),
+                        Ok(duration) if duration.is_zero() => self.error_at_with_help(
+                            "E3112",
+                            "`headerTimeout` must be greater than zero".to_string(),
+                            value.span,
+                            vec!["a zero clock would cut off every connection before it could send a request".to_string()],
+                        ),
+                        Ok(_) => {}
+                    }
+                }
+                "maxHeaderSize" => {
+                    let ExprKind::StrLit(size) = value.kind() else {
+                        continue;
+                    };
+                    match crate::http_config::parse_body_limit(size) {
+                        Err(_) | Ok(crate::http_config::BodyLimit::Off) => self.error_at_with_help(
+                            "E3112",
+                            format!("`{size}` is not a valid header size"),
+                            value.span,
+                            vec![
+                                "use a byte size like `\"32kb\"` or `\"64kib\"`".to_string(),
+                                "`\"off\"` is not accepted here: an unbounded header block is what a slowloris client sends".to_string(),
+                            ],
+                        ),
+                        Ok(crate::http_config::BodyLimit::Bytes(bytes))
+                            if bytes < crate::http_config::MIN_MAX_HEADER_BYTES =>
+                        {
+                            self.error_at_with_help(
+                                "E3112",
+                                format!(
+                                    "`maxHeaderSize` must be at least {} bytes",
+                                    crate::http_config::MIN_MAX_HEADER_BYTES
+                                ),
+                                value.span,
+                                vec![
+                                    "the HTTP/1 parser refuses to run below this, so a smaller value would stop the server on its first connection rather than tighten anything".to_string(),
+                                    "write `\"8kib\"` for the smallest accepted header block".to_string(),
+                                ],
+                            );
+                        }
+                        Ok(_) => {}
+                    }
+                }
                 "maxConcurrentRequests" => {
                     let ExprKind::IntLit(limit) = value.kind() else {
                         continue;

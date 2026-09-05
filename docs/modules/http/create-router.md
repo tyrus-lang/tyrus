@@ -158,6 +158,10 @@ Behind a listed proxy the server reads `Forwarded`, or `X-Forwarded-For`, instea
 
 `app.listen(port, options)` takes a `ServerOptions` literal. `host` is the address to bind, defaulting to every interface. `requestTimeout` bounds one request end to end, covering the body read and the handler; past it the client receives `503` and the handler is abandoned. `maxConcurrentRequests` bounds how many requests run at once, and an arriving request waits for a permit rather than being refused, with `requestTimeout` keeping that wait finite. `shutdownTimeout` bounds how long a close waits for the requests still running. `rateLimit` declares `max` and `timeWindow` and covers every route that does not declare a limit of its own; its type is `RateLimit`, imported from `tyrus:http` like any other type the module exports. The options are written inline because their duration format is parsed during compilation.
 
+`headerTimeout` and `maxHeaderSize` belong to a connection rather than to a request, and both are already on without being written: 10 seconds and 64 KiB. They bound the window a request timeout cannot see. A client that opens a connection and sends its headers one byte at a time never produces a request, so nothing a route or `requestTimeout` can reach ever runs, while the connection slot stays occupied; a few hundred of those exhaust a server that answers real traffic in milliseconds. The clock covers only the header block, because a slow body is already bounded by `requestTimeout`, and the size cap bounds the request line and the headers together, so a client cannot make the server hold megabytes per connection before a route has run.
+
+Neither option accepts a value that turns it off: `maxHeaderSize: "off"` is refused, and so is a zero `headerTimeout`, because the disabled state of each is the attack it exists to stop. `maxHeaderSize` also has a floor of `"8kib"`, which is the smallest header block the parser will run with at all.
+
 <!-- @include: ../../.fragments/modules/http/server-options.md -->
 
 ### Starting without blocking

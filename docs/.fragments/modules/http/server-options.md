@@ -10,6 +10,8 @@ try {
         maxConcurrentRequests: 1024,
         shutdownTimeout: "10s",
         rateLimit: { max: 300, timeWindow: "1 minute" },
+        headerTimeout: "10s",
+        maxHeaderSize: "32kib",
     });
 } catch (error: HttpError) {
     console.error(`${error.code}: ${error.message}`);

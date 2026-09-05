@@ -158,6 +158,10 @@ Atrás de um proxy listado o servidor lê `Forwarded`, ou `X-Forwarded-For`, no 
 
 `app.listen(port, options)` recebe um literal de `ServerOptions`. `host` é o endereço do bind, cujo padrão é todas as interfaces. `requestTimeout` limita uma requisição de ponta a ponta, cobrindo a leitura do corpo e o handler; passado esse tempo o cliente recebe `503` e o handler é abandonado. `maxConcurrentRequests` limita quantas requisições rodam ao mesmo tempo, e uma requisição que chega espera por uma vaga em vez de ser recusada, com `requestTimeout` mantendo essa espera finita. `shutdownTimeout` limita quanto tempo um fechamento espera pelas requisições ainda em andamento. `rateLimit` declara `max` e `timeWindow` e cobre toda rota que não declara um limite próprio; seu tipo é `RateLimit`, importado de `tyrus:http` como qualquer outro tipo que o módulo exporta. As opções são escritas inline porque o formato de duração delas é analisado em tempo de compilação.
 
+`headerTimeout` e `maxHeaderSize` pertencem à conexão, não à requisição, e os dois já estão ativos sem serem escritos: 10 segundos e 64 KiB. Eles limitam a janela que um timeout de requisição não enxerga. Um cliente que abre uma conexão e envia os headers um byte por vez nunca produz uma requisição, então nada que uma rota ou o `requestTimeout` alcance chega a rodar, enquanto a vaga de conexão continua ocupada; algumas centenas dessas esgotam um servidor que responde tráfego real em milissegundos. O relógio cobre apenas o bloco de headers, porque um corpo lento já é limitado pelo `requestTimeout`, e o limite de tamanho cobre a linha de requisição e os headers juntos, para que o cliente não faça o servidor segurar megabytes por conexão antes de uma rota rodar.
+
+Nenhuma das duas aceita um valor que as desligue: `maxHeaderSize: "off"` é recusado, e um `headerTimeout` zero também, porque o estado desligado de cada uma é justamente o ataque que ela existe para impedir. `maxHeaderSize` ainda tem um piso de `"8kib"`, que é o menor bloco de headers com o qual o parser aceita rodar.
+
 <!-- @include: ../../../.fragments/modules/http/server-options.md -->
 
 ### Subir sem bloquear

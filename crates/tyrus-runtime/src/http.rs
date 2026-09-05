@@ -483,6 +483,19 @@ pub(crate) unsafe fn apply_server_options(
     config.request_timeout = request_timeout;
     config.concurrency = concurrency;
     config.rate_limit = rate_limit;
+    // A value out of range leaves the default in place rather than disabling
+    // the defence. These two are the only settings whose absent state is an
+    // open door, so "unset" and "invalid" both mean "keep the default".
+    if let Ok(millis) = u64::try_from(options.header_timeout_millis) {
+        if millis > 0 {
+            config.header_read_timeout = Duration::from_millis(millis);
+        }
+    }
+    if let Ok(bytes) = usize::try_from(options.max_header_bytes) {
+        if bytes > 0 {
+            config.max_header_bytes = bytes.max(MIN_MAX_HEADER_BYTES);
+        }
+    }
     0
 }
 
@@ -1731,6 +1744,77 @@ unsafe fn bind_http_server(
 ///
 /// `on_stop` runs on the executor once the accept loop is done, which is how
 /// `listen` learns to release the thread it parked.
+/// How long a connection may take to send its request headers.
+///
+/// Without this a client can open a connection, send one header byte per
+/// minute, and hold a connection slot indefinitely. That is slowloris, and it
+/// costs the attacker nothing: a few hundred such connections exhaust a server
+/// that answers real requests in milliseconds. The clock covers only the header
+/// block, because a slow body is already bounded by `requestTimeout`.
+pub(crate) const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The smallest header buffer the HTTP/1 parser accepts.
+///
+/// Not a preference: the parser panics outright below it, so a smaller value
+/// written in `listen` options would take the server down on its first
+/// connection instead of tightening anything. The type checker refuses such a
+/// literal; this constant is what stops a value that reached the runtime some
+/// other way from turning a configuration mistake into a crash.
+pub(crate) const MIN_MAX_HEADER_BYTES: usize = 8 * 1024;
+
+/// How large the request line and header block may be, together.
+///
+/// hyper reads headers into a buffer that grows up to this size, so it doubles
+/// as the cap on a single header, on their total, and on the request line. The
+/// default is generous for real traffic (a browser sends a few kilobytes) and
+/// small enough that a client cannot make the server hold megabytes per
+/// connection before a single route has run.
+pub(crate) const DEFAULT_MAX_HEADER_BYTES: usize = 64 * 1024;
+
+/// Serves one accepted connection.
+///
+/// A connection is its own task, which is what makes the header clock and the
+/// header size cap enforceable: both belong to the connection, before any
+/// request exists to attach them to.
+fn serve_http_connection(
+    app: Router,
+    stream: tokio::net::TcpStream,
+    peer: SocketAddr,
+    header_read_timeout: Duration,
+    max_header_bytes: usize,
+) -> impl std::future::Future<Output = ()> + Send + 'static {
+    // The address the connection came from is what a rate limit counts against
+    // and what `trustedProxies` is compared to, and it exists only here: by the
+    // time a request reaches a route, the socket is out of scope.
+    let service = hyper::service::service_fn(move |request: Request<hyper::body::Incoming>| {
+        let mut request = request.map(Body::new);
+        request
+            .extensions_mut()
+            .insert(axum::extract::ConnectInfo(peer));
+        let app = app.clone();
+        async move { tower::Service::call(&mut app.clone(), request).await }
+    });
+    async move {
+        let mut builder =
+            hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
+        // hyper refuses to arm a header clock without a timer, and says so by
+        // panicking rather than by quietly serving with no limit. Wiring the
+        // timer is what makes the timeout real.
+        builder
+            .http1()
+            .timer(hyper_util::rt::TokioTimer::new())
+            .header_read_timeout(header_read_timeout)
+            .max_buf_size(max_header_bytes);
+        builder.http2().timer(hyper_util::rt::TokioTimer::new());
+        // A connection that fails is not a server failure: a client that hangs
+        // up mid-request, or sends something unparseable, is ordinary traffic.
+        // Only the accept loop dying means the server stopped serving.
+        let _ = builder
+            .serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(stream), service)
+            .await;
+    }
+}
+
 unsafe fn spawn_http_server(
     router: &HttpRouter,
     listener: std::net::TcpListener,
@@ -1742,9 +1826,20 @@ unsafe fn spawn_http_server(
         Some(cors) => router.router.clone().layer(cors.clone()),
         None => router.router.clone(),
     };
-    let in_flight = match router.config.read() {
-        Ok(config) => Arc::clone(&config.in_flight),
-        Err(poisoned) => Arc::clone(&poisoned.into_inner().in_flight),
+    let (in_flight, header_read_timeout, max_header_bytes) = match router.config.read() {
+        Ok(config) => (
+            Arc::clone(&config.in_flight),
+            config.header_read_timeout,
+            config.max_header_bytes,
+        ),
+        Err(poisoned) => {
+            let config = poisoned.into_inner();
+            (
+                Arc::clone(&config.in_flight),
+                config.header_read_timeout,
+                config.max_header_bytes,
+            )
+        }
     };
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let (stopped_tx, _) = tokio::sync::watch::channel(false);
@@ -1762,19 +1857,43 @@ unsafe fn spawn_http_server(
                 return;
             }
         };
-        let served = axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(async move {
-            let _ = shutdown_rx.await;
-        })
-        .await;
-        if served.is_err() {
-            set_http_error(
-                "ERR_HTTP_CONNECTION",
-                "the server stopped accepting connections",
-            );
+        let mut shutdown_rx = shutdown_rx;
+        loop {
+            let accepted = tokio::select! {
+                biased;
+                _ = &mut shutdown_rx => break,
+                accepted = listener.accept() => accepted,
+            };
+            let (stream, peer) = match accepted {
+                Ok(accepted) => accepted,
+                // A single connection failing to complete its handshake is not
+                // the server failing. Anything else stops the loop, and that is
+                // what `ERR_HTTP_CONNECTION` reports.
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::ConnectionAborted
+                            | std::io::ErrorKind::ConnectionReset
+                            | std::io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    continue;
+                }
+                Err(_) => {
+                    set_http_error(
+                        "ERR_HTTP_CONNECTION",
+                        "the server stopped accepting connections",
+                    );
+                    break;
+                }
+            };
+            executor().spawn(serve_http_connection(
+                app.clone(),
+                stream,
+                peer,
+                header_read_timeout,
+                max_header_bytes,
+            ));
         }
         let _ = stopped_for_task.send(true);
         if let Some(sender) = &on_stop {

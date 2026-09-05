@@ -238,6 +238,8 @@ impl<'ctx> Codegen<'ctx> {
                 i64_type.into(),
                 i64_type.into(),
                 i64_type.into(),
+                i64_type.into(),
+                i64_type.into(),
             ],
             false,
         );
@@ -296,6 +298,24 @@ impl<'ctx> Codegen<'ctx> {
                     i64_type.const_all_ones(),
                     5,
                     "http.server.options.no_rate_limit_window",
+                )
+                .map_err(|error| error.to_string())?;
+            let absent = self
+                .builder
+                .build_insert_value(
+                    absent,
+                    i64_type.const_all_ones(),
+                    6,
+                    "http.server.options.no_header_timeout",
+                )
+                .map_err(|error| error.to_string())?;
+            let absent = self
+                .builder
+                .build_insert_value(
+                    absent,
+                    i64_type.const_all_ones(),
+                    7,
+                    "http.server.options.no_max_header_bytes",
                 )
                 .map_err(|error| error.to_string())?;
             self.builder
@@ -403,6 +423,48 @@ impl<'ctx> Codegen<'ctx> {
             }
             None => (-1i64, -1i64),
         };
+        let header_timeout = match fields.iter().find(|(name, _)| name == "headerTimeout") {
+            Some((_, value)) => {
+                let ExprKind::StrLit(window) = value.kind() else {
+                    return Err(
+                        "error: `headerTimeout` must be a string literal like `\"10s\"`"
+                            .to_string(),
+                    );
+                };
+                tyrus_core::http_config::parse_time_window(window)
+                    .map_err(|reason| format!("error: {reason}"))?
+                    .as_millis()
+                    .try_into()
+                    .unwrap_or(i64::MAX)
+            }
+            None => -1i64,
+        };
+        let max_header_bytes = match fields.iter().find(|(name, _)| name == "maxHeaderSize") {
+            Some((_, value)) => {
+                let ExprKind::StrLit(size) = value.kind() else {
+                    return Err(
+                        "error: `maxHeaderSize` must be a string literal like `\"32kb\"`"
+                            .to_string(),
+                    );
+                };
+                match tyrus_core::http_config::parse_body_limit(size)
+                    .map_err(|reason| format!("error: {reason}"))?
+                {
+                    tyrus_core::http_config::BodyLimit::Bytes(bytes) => {
+                        i64::try_from(bytes).unwrap_or(i64::MAX)
+                    }
+                    // The checker refuses `"off"` here; this is the same refusal
+                    // for a path that reached codegen without it.
+                    tyrus_core::http_config::BodyLimit::Off => {
+                        return Err(
+                            "error: `maxHeaderSize` cannot be `\"off\"`; an unbounded header block is what a slowloris client sends"
+                                .to_string(),
+                        );
+                    }
+                }
+            }
+            None => -1i64,
+        };
         let value = self
             .builder
             .build_insert_value(
@@ -455,6 +517,24 @@ impl<'ctx> Codegen<'ctx> {
                 i64_type.const_int(rate_limit_window as u64, true),
                 5,
                 "http.server.options.rate_limit_window",
+            )
+            .map_err(|error| error.to_string())?;
+        let value = self
+            .builder
+            .build_insert_value(
+                value,
+                i64_type.const_int(header_timeout as u64, true),
+                6,
+                "http.server.options.header_timeout",
+            )
+            .map_err(|error| error.to_string())?;
+        let value = self
+            .builder
+            .build_insert_value(
+                value,
+                i64_type.const_int(max_header_bytes as u64, true),
+                7,
+                "http.server.options.max_header_bytes",
             )
             .map_err(|error| error.to_string())?;
         self.builder

@@ -1777,6 +1777,8 @@ fn server_options(request_timeout_millis: i64, max_concurrent_requests: i64) -> 
         shutdown_timeout_millis: -1,
         rate_limit_max: -1,
         rate_limit_window_millis: -1,
+        header_timeout_millis: -1,
+        max_header_bytes: -1,
     }
 }
 

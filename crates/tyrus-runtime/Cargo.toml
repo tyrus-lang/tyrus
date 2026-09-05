@@ -29,6 +29,9 @@ tyrus-decimal = { path = "../tyrus-decimal" }
 age.workspace = true
 arboard.workspace = true
 axum.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+tower.workspace = true
 http-body-util.workspace = true
 brotli.workspace = true
 crossterm.workspace = true
