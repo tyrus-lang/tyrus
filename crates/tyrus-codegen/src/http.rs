@@ -1458,6 +1458,21 @@ impl<'ctx> Codegen<'ctx> {
         Ok((symbol, function, param_types, response_ty))
     }
 
+    /// The request type the wrapper builds.
+    ///
+    /// The handler's own first parameter when it has one, because that is the
+    /// struct the call has to match. The route's contract otherwise, which is
+    /// what an inline handler with no annotation infers anyway.
+    fn http_wrapper_request_type(&self, params: &[Type], contract: &HttpRouteContract) -> Type {
+        match params.first() {
+            // Kept as written, not resolved: a name the program declared may
+            // carry a storage order of its own, and resolving it to the
+            // structural object underneath discards exactly that.
+            Some(declared) if self.declared_fields(declared).is_some() => declared.clone(),
+            _ => contract.request_type(),
+        }
+    }
+
     fn emit_http_callback_wrapper(
         &mut self,
         handler_name: &str,
@@ -1502,9 +1517,15 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_load(raw_request_type, request_pointer, "request")
             .unwrap();
+        // Build the request in the shape the handler declares, not the order the
+        // route happens to list its channels in. A handler that annotates its
+        // own request type resolves that annotation to a storage order chosen
+        // for compactness, and passing a struct built in route order would hand
+        // it every channel through the wrong field.
+        let request_ty = self.http_wrapper_request_type(params, contract);
         let request = self
             .emit_http_declarative_request(
-                &contract.request_type(),
+                &request_ty,
                 raw_request.into_struct_value(),
                 response_pointer,
             )?
@@ -1643,11 +1664,15 @@ impl<'ctx> Codegen<'ctx> {
         raw_request: StructValue<'ctx>,
         response_pointer: PointerValue<'ctx>,
     ) -> Result<StructValue<'ctx>, String> {
-        let Type::Object(fields) = request_ty else {
-            return Err("error: declarative HTTP request must be an object type".to_string());
-        };
+        // Fields are placed by the index the struct actually stores them at,
+        // which is not their declaration order for a type whose fields were
+        // reordered for compactness. Building in declaration order handed the
+        // handler every channel through the wrong field.
+        let fields = self
+            .declared_fields_with_index(request_ty)
+            .ok_or_else(|| "error: declarative HTTP request must be an object type".to_string())?;
         let mut result = self.llvm_type(request_ty).into_struct_type().get_undef();
-        for (index, field) in fields.iter().enumerate() {
+        for (index, field) in fields.iter() {
             let Type::Named(schema) = &field.ty else {
                 return Err(format!(
                     "error: HTTP request part `{}` must reference a named schema",
@@ -1683,7 +1708,7 @@ impl<'ctx> Codegen<'ctx> {
             );
             result = self
                 .builder
-                .build_insert_value(result, value, index as u32, &field.name)
+                .build_insert_value(result, value, *index, &field.name)
                 .map_err(|error| error.to_string())?
                 .into_struct_value();
         }
@@ -1744,35 +1769,45 @@ impl<'ctx> Codegen<'ctx> {
             400,
             &invalid_message,
         );
-        let known_fields = fields
-            .iter()
-            .map(|(_, field)| field.name.as_str())
-            .collect::<Vec<_>>()
-            .join(",");
-        let known_fields = self.const_string_abi(&known_fields, "http.json.known_fields");
-        let only_known_fields = self.declare_libc_fn(
-            "tyrus_json_document_has_only_fields",
-            &[pointer.into(), self.string_abi_type()],
-            Some(self.context.bool_type().into()),
-        );
-        let known = self
-            .builder
-            .build_call(
-                only_known_fields,
-                &[document.into(), known_fields.into()],
-                "http.json.known_fields.valid",
-            )
-            .map_err(|error| error.to_string())?
-            .try_as_basic_value()
-            .basic()
-            .ok_or("internal: HTTP JSON known-fields checker did not return a value")?
-            .into_int_value();
-        self.emit_http_json_document_validation_response_if_invalid(
-            known,
-            response_pointer,
-            document,
-            &invalid_message,
-        );
+        // Only the body is checked for fields the schema does not declare.
+        //
+        // The body is written by the sender for this route, so an unexpected
+        // field there is worth refusing. The other channels are not: every
+        // request carries `host`, `user-agent` and `accept` whether the schema
+        // mentions them or not, and a browser adds cookies of its own. Applying
+        // the same rule to them rejected every request a real client sends, so
+        // a `headers` schema could not be used at all.
+        if channel == "body" {
+            let known_fields = fields
+                .iter()
+                .map(|(_, field)| field.name.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            let known_fields = self.const_string_abi(&known_fields, "http.json.known_fields");
+            let only_known_fields = self.declare_libc_fn(
+                "tyrus_json_document_has_only_fields",
+                &[pointer.into(), self.string_abi_type()],
+                Some(self.context.bool_type().into()),
+            );
+            let known = self
+                .builder
+                .build_call(
+                    only_known_fields,
+                    &[document.into(), known_fields.into()],
+                    "http.json.known_fields.valid",
+                )
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or("internal: HTTP JSON known-fields checker did not return a value")?
+                .into_int_value();
+            self.emit_http_json_document_validation_response_if_invalid(
+                known,
+                response_pointer,
+                document,
+                &invalid_message,
+            );
+        }
         let result_slot = self.entry_alloca(self.llvm_type(&schema_type), "http.json.result")?;
         self.builder
             .build_store(result_slot, self.llvm_type(&schema_type).const_zero())

@@ -104,6 +104,8 @@ app.listen(3000);
 
 ## Canales de la petición
 
+Un campo inesperado se rechaza solo en el `body`, que lo escribe quien envía para esta ruta. Los otros canales siempre llevan más de lo que un esquema nombra: toda petición tiene `host`, `user-agent` y `accept`, y un navegador añade cookies propias, así que `params`, `query`, `headers` y `cookies` leen los campos que declaran e ignoran el resto.
+
 Una ruta que declara `body` lee JSON, así que una petición cuyo `Content-Type` es otro media type se rechaza con `415` y una cabecera `Accept: application/json`. Un tipo de proveedor que aún lleva JSON, como `application/vnd.api+json`, sí se lee. Una petición que no declara content type se lee como antes, y una ruta sin esquema de `body` no inspecciona el media type.
 
 Un campo de esquema de petición puede ser opcional. `nickname?: string` se lee como tres resultados en vez de dos: presente, ausente y erróneo. Un campo ausente produce el valor vacío, que `??` y `?.` leen con normalidad, mientras que un campo de tipo equivocado sigue siendo `400`. Los campos opcionales de petición hoy guardan escalares, porque la ausencia la distingue el lector de valor y los lectores de objeto anidado y de array aún no tienen equivalente; un esquema de respuesta puede omitir un campo de cualquier tipo soportado, ya que escribir uno solo tiene que dejarlo fuera.

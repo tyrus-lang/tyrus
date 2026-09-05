@@ -104,6 +104,8 @@ app.listen(3000);
 
 ## Request channels
 
+An unexpected field is refused only in `body`, which is written by the sender for this route. The other channels always carry more than a schema names: every request has `host`, `user-agent` and `accept`, and a browser adds cookies of its own, so `params`, `query`, `headers` and `cookies` read the fields they declare and ignore the rest.
+
 A route that declares `body` reads JSON, so a request whose `Content-Type` is another media type is refused with `415` and an `Accept: application/json` header. A vendor type that still carries JSON, such as `application/vnd.api+json`, is read. A request that declares no content type is read as before, and a route with no `body` schema does not inspect the media type at all.
 
 A request schema field may be optional. `nickname?: string` reads as three outcomes rather than two: present, absent, and wrong. An absent field yields the empty value, which `??` and `?.` read as usual, while a field of the wrong type is still a `400`. Optional request fields hold scalars today, because absence is told apart by the value reader and the nested and array readers have no equivalent yet; a response schema may leave out a field of any supported type, since writing one only has to omit it.

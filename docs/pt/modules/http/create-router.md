@@ -104,6 +104,8 @@ app.listen(3000);
 
 ## Canais da requisição
 
+Um campo inesperado é recusado apenas no `body`, que é escrito por quem envia para esta rota. Os outros canais sempre carregam mais do que um schema nomeia: toda requisição tem `host`, `user-agent` e `accept`, e um navegador adiciona cookies próprios, então `params`, `query`, `headers` e `cookies` leem os campos que declaram e ignoram o resto.
+
 Uma rota que declara `body` lê JSON, então uma requisição cujo `Content-Type` é outro media type é recusada com `415` e um header `Accept: application/json`. Um tipo de fornecedor que ainda carrega JSON, como `application/vnd.api+json`, é lido. Uma requisição que não declara content type é lida como antes, e uma rota sem schema de `body` não inspeciona o media type.
 
 Um campo de schema de requisição pode ser opcional. `nickname?: string` é lido como três resultados em vez de dois: presente, ausente e errado. Um campo ausente produz o valor vazio, que `??` e `?.` leem normalmente, enquanto um campo de tipo errado continua sendo `400`. Campos opcionais de requisição hoje guardam escalares, porque a ausência é distinguida pelo leitor de valor e os leitores de objeto aninhado e de array ainda não têm equivalente; um schema de resposta pode omitir um campo de qualquer tipo suportado, já que escrever um só precisa deixá-lo de fora.
