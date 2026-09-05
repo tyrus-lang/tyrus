@@ -155,6 +155,60 @@ fn quick_fix_code_lenses_serve_the_real_dispatch_with_multiple_fixes() {
     assert!(quick_fix_code_lenses(&actions).is_empty());
 }
 
+/// A CORS origin written with a path never matches, because a browser sends the
+/// origin without one. Cutting the path is the one deterministic answer among
+/// the `E2743` shapes, so it is the only one that gets an edit.
+#[test]
+fn a_cors_origin_with_a_path_offers_to_lose_it() {
+    let source = "const main = (): void => {\n    app.cors({ origin: [\"https://example.com/api\"] });\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let current_path = std::path::PathBuf::from("/workspace/src/main.tyr");
+    let start = source.find("\"https").expect("the origin literal");
+    let end = start + "\"https://example.com/api\"".len();
+    let diagnostic = Diagnostic {
+        range: byte_range_to_lsp(source, start..end),
+        code: Some(NumberOrString::String("E2743".to_string())),
+        message: "`https://example.com/api` is not a valid CORS origin".to_string(),
+        ..Diagnostic::default()
+    };
+
+    let actions =
+        quick_fixes_for_diagnostics(&uri, source, &current_path, &[], &[], &[diagnostic.clone()]);
+    let action = actions
+        .iter()
+        .find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => Some(action),
+            _ => None,
+        })
+        .expect("a quick fix for the origin");
+    assert_eq!(action.title, "Trim the origin to `https://example.com`");
+    let edits = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("one edit");
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].new_text, "\"https://example.com\"");
+    assert_eq!(edits[0].range, diagnostic.range);
+
+    // An origin missing its scheme has no deterministic fix: `http` and `https`
+    // are different origins, and guessing would produce a rule that looks right
+    // and matches nothing.
+    let start = source.find("\"https").expect("the origin literal");
+    let no_scheme = Diagnostic {
+        range: byte_range_to_lsp(source, start..start + 1),
+        code: Some(NumberOrString::String("E2743".to_string())),
+        message: "`example.com` is not a valid CORS origin".to_string(),
+        ..Diagnostic::default()
+    };
+    let actions = quick_fixes_for_diagnostics(&uri, source, &current_path, &[], &[], &[no_scheme]);
+    assert!(
+        quick_fix_code_lenses(&actions).is_empty(),
+        "a guessed scheme must not be offered as a fix"
+    );
+}
+
 /// A native type used without its import is a name that exists, just not here,
 /// so the fix is one deterministic edit and belongs in the editor rather than
 /// only in the `help:` text.
@@ -363,19 +417,19 @@ fn validator_failed_is_language_owned_not_lint_owned() {
             .filter(|diagnostic| diagnostic.code == code)
             .count()
     };
-    assert_eq!(count("validator-decorations-failed"), 1);
+    assert_eq!(count("E3165"), 1);
 
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .find(|diagnostic| diagnostic.code == "E3165")
         .unwrap();
     assert!(!is_lint_owned_analysis_diagnostic(diagnostic));
 
     assert_eq!(
         tyrus_lint::lint_rules_source(source, &tyrus_lint::LintConfig::default())
             .iter()
-            .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
+            .filter(|diagnostic| diagnostic.code == "E3165")
             .count(),
         0
     );
@@ -392,19 +446,19 @@ fn validator_redundant_is_language_owned_not_lint_owned() {
             .filter(|diagnostic| diagnostic.code == code)
             .count()
     };
-    assert_eq!(count("validator-decorations-redundant"), 1);
+    assert_eq!(count("E3164"), 1);
 
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "validator-decorations-redundant")
+        .find(|diagnostic| diagnostic.code == "E3164")
         .unwrap();
     assert!(!is_lint_owned_analysis_diagnostic(diagnostic));
 
     assert_eq!(
         tyrus_lint::lint_rules_source(source, &tyrus_lint::LintConfig::default())
             .iter()
-            .filter(|diagnostic| diagnostic.code == "validator-decorations-redundant")
+            .filter(|diagnostic| diagnostic.code == "E3164")
             .count(),
         0
     );
@@ -447,7 +501,7 @@ fn credentialed_wildcard_cors_publishes_the_wildcard_range_to_lsp() {
     assert!(diagnostic
         .help
         .iter()
-        .any(|help| help.contains("explicit origins")));
+        .any(|help| help.contains("list the exact origins instead")));
 }
 
 #[test]
@@ -800,7 +854,7 @@ fn async_return_type_help_supports_quick_fix_replacement() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-missing-promise-return")
+        .find(|diagnostic| diagnostic.code == "E3003")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
@@ -938,7 +992,7 @@ fn the_new_invalid_target_diagnostics_can_be_fixed_by_removing_the_decorator() {
         let diagnostic = analysis
             .diagnostics
             .iter()
-            .find(|diagnostic| diagnostic.code == "validator-decorations-invalid-target")
+            .find(|diagnostic| diagnostic.code == "E3161")
             .unwrap_or_else(|| panic!("expected an invalid-target diagnostic for `{source}`"));
 
         let range = Range::new(
@@ -957,7 +1011,7 @@ fn the_new_invalid_target_diagnostics_can_be_fixed_by_removing_the_decorator() {
         assert!(tyrus_core::analysis::analyze(&applied)
             .diagnostics
             .iter()
-            .all(|diagnostic| diagnostic.code != "validator-decorations-invalid-target"));
+            .all(|diagnostic| diagnostic.code != "E3161"));
     }
 }
 
@@ -1635,7 +1689,7 @@ fn await_non_promise_diagnostic_exposes_await_range_and_related_expression() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-await-non-promise")
+        .find(|diagnostic| diagnostic.code == "E3001")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.tyr").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
@@ -1663,7 +1717,7 @@ fn nested_switch_for_of_await_is_accepted_by_lsp_analysis() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1677,7 +1731,7 @@ fn nested_if_loop_awaits_are_accepted_by_lsp_analysis() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1691,7 +1745,7 @@ fn recursively_nested_sibling_await_paths_are_accepted_by_lsp_analysis() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1705,7 +1759,7 @@ fn independent_multi_suspend_branches_are_accepted_by_lsp_analysis() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1719,7 +1773,7 @@ fn recursive_switch_try_awaits_are_accepted_by_lsp_analysis() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1733,7 +1787,7 @@ fn recursive_suspending_catches_are_accepted_by_lsp_analysis() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1762,7 +1816,7 @@ fn abrupt_completions_through_suspending_finally_are_accepted_by_lsp_analysis() 
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1776,7 +1830,7 @@ fn a_direct_await_inside_switch_is_accepted_by_lsp_analysis() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1789,7 +1843,7 @@ fn external_thenable_diagnostic_is_shared_with_the_lsp() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-external-thenable")
+        .find(|diagnostic| diagnostic.code == "E3008")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.tyr").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
@@ -1835,7 +1889,7 @@ fn unused_promise_diagnostic_publishes_the_discarded_call_range() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-unused-promise")
+        .find(|diagnostic| diagnostic.code == "E3005")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.tyr").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
@@ -1999,17 +2053,12 @@ fn null_literal_diagnostic_is_exposed_in_lsp() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "unsupported-null-literal")
+        .find(|diagnostic| diagnostic.code == "E3080")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.tyr").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
 
-    assert_eq!(
-        lsp.code,
-        Some(NumberOrString::String(
-            "unsupported-null-literal".to_string()
-        ))
-    );
+    assert_eq!(lsp.code, Some(NumberOrString::String("E3080".to_string())));
     assert_eq!(lsp.source.as_deref(), Some("tyrus"));
     assert_eq!(
         lsp.severity,
@@ -2061,7 +2110,7 @@ fn await_outside_async_quick_fix_adds_async_to_enclosing_function() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-await-outside-async")
+        .find(|diagnostic| diagnostic.code == "E3000")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.tyr").unwrap();
     let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
@@ -2307,7 +2356,7 @@ fn unhandled_validation_error_offers_catch_and_propagation_quick_fixes() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "unhandled-throw")
+        .find(|diagnostic| diagnostic.code == "E3011")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.tyr").unwrap();
     let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
@@ -2332,7 +2381,7 @@ fn unhandled_validation_error_in_main_only_offers_catch_quick_fix() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "unhandled-throw")
+        .find(|diagnostic| diagnostic.code == "E3011")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.tyr").unwrap();
     let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
@@ -4021,18 +4070,15 @@ fn env_schema_diagnostic_maps_to_lsp_range_on_the_env_file() {
     let diagnostics = tyrus_core::env::check_env_schema(&vars);
     let diagnostic = diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "env-value-invalid")
-        .expect("expected env-value-invalid");
+        .find(|diagnostic| diagnostic.code == "E3143")
+        .expect("expected E3143");
     let env_uri = Url::parse("file:///project/.env").unwrap();
     let lsp = diagnostic_to_lsp(&env_uri, env_source, diagnostic);
     // `not-a-number` starts on line 1 (0-based) after `PORT=`.
     assert_eq!(lsp.range.start.line, 1);
     assert_eq!(lsp.range.start.character, 5);
     assert_eq!(lsp.range.end.character, 5 + "not-a-number".len() as u32);
-    assert_eq!(
-        lsp.code,
-        Some(NumberOrString::String("env-value-invalid".to_string()))
-    );
+    assert_eq!(lsp.code, Some(NumberOrString::String("E3143".to_string())));
 }
 
 #[test]
@@ -4058,8 +4104,8 @@ fn env_undeclared_variable_publishes_precise_range() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "env-undeclared-variable")
-        .expect("expected env-undeclared-variable");
+        .find(|diagnostic| diagnostic.code == "E3141")
+        .expect("expected E3141");
     let uri = Url::parse("file:///project/src/main.tyr").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
     let start = source.find("process.env.HOST").unwrap() + "process.env.".len();
@@ -4186,7 +4232,7 @@ fn style_text_arity_error_points_at_the_call() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "styletext-arity")
+        .find(|diagnostic| diagnostic.code == "E3270")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let slice = &source[diagnostic.range.clone()];
     assert_eq!(slice, "styleText([\"yellow\", \"bold\", \"blink\"])");
@@ -4222,20 +4268,14 @@ fn style_text_non_literal_and_incomplete_pick_the_erroring_call() {
                        const bad = styleText(fmt, \"hi\");\n\
                        console.log(ok);\n\
                        console.log(bad);\n";
-    assert_eq!(
-        range_of(non_literal, "styletext-non-literal-style"),
-        "styleText(fmt, \"hi\")"
-    );
+    assert_eq!(range_of(non_literal, "E3272"), "styleText(fmt, \"hi\")");
     // A valid chain call precedes the uninvoked (incomplete) chain.
     let incomplete = "import { styleText } from \"tyrus:utils\";\n\
                       const ok = styleText.green(\"hi\");\n\
                       const bad = styleText.red.bold;\n\
                       console.log(ok);\n\
                       console.log(bad);\n";
-    assert_eq!(
-        range_of(incomplete, "styletext-incomplete"),
-        "styleText.red.bold"
-    );
+    assert_eq!(range_of(incomplete, "E3271"), "styleText.red.bold");
 }
 
 #[test]
@@ -4262,20 +4302,20 @@ fn figlet_diagnostics_point_at_the_erroring_source() {
                    const ok = figlet(\"banner\", \"small\");\n\
                    const bad = figlet(\"banner\", \"wide\");\n\
                    console.log(bad);\n";
-    assert_eq!(range_of(unknown, "figlet-unknown-font"), "\"wide\"");
+    assert_eq!(range_of(unknown, "E3277"), "\"wide\"");
 
     let non_literal = "import { figlet } from \"tyrus:utils\";\n\
                        const font: string = \"slant\";\n\
                        const bad = figlet(\"banner\", font);\n\
                        console.log(font);\n\
                        console.log(bad);\n";
-    assert_eq!(range_of(non_literal, "figlet-non-literal-font"), "font");
+    assert_eq!(range_of(non_literal, "E3276"), "font");
 
     let arity = "import { figlet } from \"tyrus:utils\";\n\
                  const bad = figlet(\"banner\", \"small\", \"extra\");\n\
                  console.log(bad);\n";
     assert_eq!(
-        range_of(arity, "figlet-arity"),
+        range_of(arity, "E3274"),
         "figlet(\"banner\", \"small\", \"extra\")"
     );
 }
@@ -4828,9 +4868,7 @@ fn spawn_quick_fix_edit(
     let diagnostic = Diagnostic {
         range: byte_range_to_lsp(source, start..start + call.len()),
         severity: Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR),
-        code: Some(NumberOrString::String(
-            "tasks-await-spawn-immediately".to_string(),
-        )),
+        code: Some(NumberOrString::String("E3031".to_string())),
         message: message.to_string(),
         ..Diagnostic::default()
     };

@@ -188,6 +188,22 @@ El `rateLimit` de una ruta sustituye la opción del mismo nombre de `listen` par
 
 Los formatos de `bodyLimit` y `timeWindow` se validan en tiempo de compilación, así que se escriben inline.
 
+## CORS
+
+`app.cors(options)` instala el middleware de CORS sobre todo el router y atiende las peticiones de preflight `OPTIONS` antes del despacho de ruta. `origin`, `allowedHeaders` y `exposedHeaders` son arrays de cadenas; `methods` está restringido a los literales de método HTTP en mayúsculas, así que una errata es un error de tipos. `allowedHeaders` sigue siendo un array de cadenas corriente a propósito, porque una aplicación puede autorizar una cabecera que ella misma inventó. `maxAge` va en segundos, y `0` la deja sin valor.
+
+`"*"` se acepta en `origin` y `allowedHeaders`, pero no junto a `credentials: true`. El navegador rechaza ese par por completo en vez de estrecharlo, así que toda petición con credenciales fallaría; el compilador señala el `"*"` que lo causó.
+
+::: danger error
+<!-- @include: ../../../.fragments/modules/http/cors-credentials.md -->
+:::
+
+Los orígenes se comprueban mientras siguen siendo literales. El navegador envía `Origin: <esquema>://<host>[:<puerto>]` y nada más, así que una entrada escrita con ruta, query, barra final o sin esquema se compara con un valor que nunca puede contenerlas, y en silencio no coincide con nada. Ese fallo es invisible en tiempo de ejecución, y por eso aquí es un error de compilación. Una entrada que lleva una ruta recibe un Quick Fix que la recorta; la falta de esquema no, porque `http` y `https` son orígenes distintos y adivinar produciría una regla que parece correcta y no coincide con nada.
+
+Una lista `origin` vacía también se rechaza: no coincide con ningún origen, lo que rechaza toda petición cross-origin, y un router que quisiera eso sencillamente no llamaría a `cors`.
+
+Las mismas reglas se aplican de nuevo al arrancar, para valores que no son literales. Una configuración que el runtime rechaza termina el proceso en vez de lanzar, porque servir sin capa de CORS no es un estado que quien llama pueda elegir.
+
 ## Cabeceras de seguridad
 
 Las cabeceras de seguridad se escriben como cualquier otra cabecera de respuesta, con `reply.header(name, value)`. No hay un conjunto predefinido que las añada: lo que el navegador recibe es lo que el handler escribió, y el editor ofrece las cuatro por nombre, con sus valores, dentro de `reply.header("`.

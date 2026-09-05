@@ -11629,7 +11629,7 @@ fn lowers_awaits_in_catch_after_a_suspending_if_try_body() {
 fn lowers_multiple_awaits_inside_async_finally_with_pending_completion_state() {
     // The try body suspends on a direct await; a suspension nested inside an `if`
     // inside the try body has no continuation lowering yet and the analyzer rejects
-    // it with `async-await-position-unsupported`. The `finally` still suspends twice
+    // it with `E3002`. The `finally` still suspends twice
     // and runs on both the fulfilled and rejected completion of the try.
     let source = r#"
         function step(shouldFail: boolean): Promise<void> {

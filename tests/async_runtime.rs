@@ -1649,8 +1649,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-spawn-non-async") || stderr.contains("tasks-spawn-non-async"),
-        "expected `tasks-spawn-non-async` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3030") || stderr.contains("E3030"),
+        "expected `E3030` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -1758,9 +1758,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-join-handle-already-consumed")
-            || stderr.contains("tasks-join-handle-already-consumed"),
-        "expected `tasks-join-handle-already-consumed` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3033") || stderr.contains("E3033"),
+        "expected `E3033` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -1787,9 +1786,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-join-handle-already-consumed")
-            || stderr.contains("tasks-join-handle-already-consumed"),
-        "expected `tasks-join-handle-already-consumed` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3033") || stderr.contains("E3033"),
+        "expected `E3033` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -1813,9 +1811,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-await-spawn-immediately")
-            || stderr.contains("tasks-await-spawn-immediately"),
-        "expected `tasks-await-spawn-immediately` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3031") || stderr.contains("E3031"),
+        "expected `E3031` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -1840,9 +1837,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-await-spawn-immediately")
-            || stderr.contains("tasks-await-spawn-immediately"),
-        "expected `tasks-await-spawn-immediately` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3031") || stderr.contains("E3031"),
+        "expected `E3031` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -1867,8 +1863,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("async-unused-promise") || stderr.contains("async-unused-promise"),
-        "expected `async-unused-promise` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3005") || stderr.contains("E3005"),
+        "expected `E3005` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4074,9 +4070,8 @@ export async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-channel-unsupported-payload")
-            || stderr.contains("tasks-channel-unsupported-payload"),
-        "expected `tasks-channel-unsupported-payload` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3036") || stderr.contains("E3036"),
+        "expected `E3036` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4102,8 +4097,8 @@ export async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("channel-native-shadow") || stderr.contains("channel-native-shadow"),
-        "expected `channel-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3040") || stderr.contains("E3040"),
+        "expected `E3040` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4241,9 +4236,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-join-handle-already-consumed")
-            || stderr.contains("tasks-join-handle-already-consumed"),
-        "expected `tasks-join-handle-already-consumed` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3033") || stderr.contains("E3033"),
+        "expected `E3033` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4427,8 +4421,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-guard-across-await") || stderr.contains("tasks-guard-across-await"),
-        "expected `tasks-guard-across-await` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3034") || stderr.contains("E3034"),
+        "expected `E3034` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4456,9 +4450,8 @@ export async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-mutex-unsupported-payload")
-            || stderr.contains("tasks-mutex-unsupported-payload"),
-        "expected `tasks-mutex-unsupported-payload` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3037") || stderr.contains("E3037"),
+        "expected `E3037` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4484,8 +4477,8 @@ export async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("mutex-native-shadow") || stderr.contains("mutex-native-shadow"),
-        "expected `mutex-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3044") || stderr.contains("E3044"),
+        "expected `E3044` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4608,8 +4601,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-guard-across-await") || stderr.contains("tasks-guard-across-await"),
-        "expected `tasks-guard-across-await` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3034") || stderr.contains("E3034"),
+        "expected `E3034` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4637,9 +4630,8 @@ export async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-rwlock-unsupported-payload")
-            || stderr.contains("tasks-rwlock-unsupported-payload"),
-        "expected `tasks-rwlock-unsupported-payload` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3038") || stderr.contains("E3038"),
+        "expected `E3038` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4665,8 +4657,8 @@ export async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("rwlock-native-shadow") || stderr.contains("rwlock-native-shadow"),
-        "expected `rwlock-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3046") || stderr.contains("E3046"),
+        "expected `E3046` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4816,8 +4808,8 @@ export async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("semaphore-native-shadow") || stderr.contains("semaphore-native-shadow"),
-        "expected `semaphore-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3047") || stderr.contains("E3047"),
+        "expected `E3047` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -5115,7 +5107,7 @@ async function main(): Promise<void> {
     const [tx, rx] = channel<i32>(0);
 }
 "#,
-        "tasks-invalid-capacity",
+        "E3035",
     );
 }
 
@@ -5128,7 +5120,7 @@ async function main(): Promise<void> {
     const limit = Semaphore(0);
 }
 "#,
-        "tasks-invalid-capacity",
+        "E3035",
     );
 }
 
@@ -5177,7 +5169,7 @@ async function main(): Promise<void> {
     console.log(first + second);
 }
 "#,
-        "async-promise-already-awaited",
+        "E3006",
     );
 }
 

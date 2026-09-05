@@ -188,6 +188,22 @@ A route's `rateLimit` replaces the `listen` option of the same name for that rou
 
 The `bodyLimit` and `timeWindow` formats are validated during compilation, so they are written inline.
 
+## CORS
+
+`app.cors(options)` installs the CORS middleware over the whole router, and handles preflight `OPTIONS` requests before route dispatch. `origin`, `allowedHeaders` and `exposedHeaders` are string arrays; `methods` is restricted to the uppercase HTTP method literals, so a misspelling is a type error. `allowedHeaders` stays a plain string array on purpose, because an application may authorize a header it invented. `maxAge` is in seconds, and `0` leaves it unset.
+
+`"*"` is accepted in `origin` and `allowedHeaders`, but not beside `credentials: true`. A browser refuses that pair outright rather than narrowing it, so every credentialed request would fail; the compiler reports it at the `"*"` that caused it.
+
+::: danger error
+<!-- @include: ../../.fragments/modules/http/cors-credentials.md -->
+:::
+
+Origins are checked while they are still literals. A browser sends `Origin: <scheme>://<host>[:<port>]` and nothing else, so an entry written with a path, a query, a trailing slash or no scheme at all is compared against a value that can never contain one, and silently matches nothing. That failure is invisible at run time, which is why it is a compile error here. An entry that carries a path gets a Quick Fix that cuts it; a missing scheme does not, because `http` and `https` are different origins and a guess would produce a rule that looks right and matches nothing.
+
+An empty `origin` list is refused too: it matches no origin at all, which refuses every cross-origin request, and a router that wanted that would simply not call `cors`.
+
+The same rules are enforced again at startup for values that are not literals. A configuration the runtime refuses ends the process rather than throwing, because serving with no CORS layer is not a state the caller can choose.
+
 ## Security headers
 
 Security headers are written the way every other response header is, with `reply.header(name, value)`. There is no preset that adds them, so what a browser receives is what the handler wrote, and the editor offers all four by name, with their values, inside `reply.header("`.

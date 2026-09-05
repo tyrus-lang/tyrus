@@ -26,7 +26,7 @@ const SNAPSHOT: &str = "tests/snapshots/diagnostic-ranges.md";
 fn cases() -> Vec<(&'static str, &'static str)> {
     vec![
         (
-            "unhandled-throw: the offending call comes before a handled one",
+            "E3011: the offending call comes before a handled one",
             r#"const readAge = (): i32 => 16;
 
 const acceptAge = (@min(18) age: i32): void => {
@@ -45,7 +45,7 @@ const main = (): void => {
 "#,
         ),
         (
-            "validator-decorations-failed: an invalid field before a valid one",
+            "E3165: an invalid field before a valid one",
             r#"interface Filter {
     @min(5)
     pageSize: i32;
@@ -60,7 +60,7 @@ const main = (): void => {
 "#,
         ),
         (
-            "validator-decorations-unknown",
+            "E3160",
             r#"interface Account {
     @doesNotExist()
     name: string;
@@ -73,7 +73,7 @@ const main = (): void => {
 "#,
         ),
         (
-            "validator-decorations-invalid-target",
+            "E3161",
             r#"interface Account {
     @min(3)
     name: string;
@@ -185,7 +185,7 @@ const main = (): void => {
 "#,
         ),
         (
-            "async-await-outside-async",
+            "E3000",
             r#"const load = async (): Promise<i32> => 1;
 
 const main = (): void => {
@@ -195,7 +195,7 @@ const main = (): void => {
 "#,
         ),
         (
-            "unsupported-null-literal",
+            "E3080",
             r#"const main = (): void => {
     const value: i32? = null;
     console.log(value ?? 0);

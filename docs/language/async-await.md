@@ -143,7 +143,7 @@ Delay execution without blocking the executor thread.
 
 ## Awaiting Once
 
-A `Promise<T>` is consumed by `await`. The runtime holds one reference to it, and `await` takes that reference and releases it, so awaiting the same binding twice is a compile error (`async-promise-already-awaited`) rather than a second read of a settled value:
+A `Promise<T>` is consumed by `await`. The runtime holds one reference to it, and `await` takes that reference and releases it, so awaiting the same binding twice is a compile error (`E3006`) rather than a second read of a settled value:
 
 <!-- @include: ../.fragments/language/async-await/await-once.md -->
 

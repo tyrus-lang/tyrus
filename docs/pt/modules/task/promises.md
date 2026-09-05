@@ -15,7 +15,7 @@ A versão curta: uma `Promise<T>` é um **valor** que vai se resolver, e `Promis
 
 `JoinHandle<T>` chega apenas de `spawn`. Ele nomeia uma tarefa rodando concorrentemente com quem a disparou. É isso que dá sentido a `abort()`; não há o que abortar numa `Promise<T>` que nenhuma tarefa possui.
 
-Os dois são consumidos exatamente uma vez. `await pending` consome uma `Promise<T>`, e aguardar o mesmo binding de novo é `async-promise-already-awaited`; `await handle.join()` consome um `JoinHandle<T>`, e juntá-lo de novo, ou abortá-lo depois, é `tasks-join-handle-already-consumed`. Nos dois casos o valor já não existe após o primeiro consumo, então guarde o resultado num binding e leia esse binding.
+Os dois são consumidos exatamente uma vez. `await pending` consome uma `Promise<T>`, e aguardar o mesmo binding de novo é `E3006`; `await handle.join()` consome um `JoinHandle<T>`, e juntá-lo de novo, ou abortá-lo depois, é `E3033`. Nos dois casos o valor já não existe após o primeiro consumo, então guarde o resultado num binding e leia esse binding.
 
 ## Escolhendo um Combinador
 

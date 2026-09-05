@@ -589,7 +589,7 @@ const invalid: Example = { website: "not-a-url" }; // [!code error]
 ```
 ```text
 ::: danger error
-@url() failed for website: value must be a valid URL validator-decorations-failed
+@url() failed for website: value must be a valid URL E3165
 
 line 7:37
 

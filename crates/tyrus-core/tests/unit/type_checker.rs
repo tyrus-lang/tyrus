@@ -54,8 +54,20 @@ fn credentialed_wildcard_cors_anchors_the_wildcard_with_actionable_help() {
     assert_eq!(diagnostic.span, Some(Span::new(wildcard, wildcard + 3)));
     assert_eq!(
         diagnostic.help,
-        vec!["replace `*` with one or more explicit origins, or set `credentials` to `false`"]
+        vec![
+            "a browser refuses this pair, so every credentialed request would fail; list the exact origins instead, or set `credentials: false`"
+        ]
     );
+
+    // The named form is the one a program usually writes, and the check has to
+    // reach it too: it used to be anchored to the `cors(...)` call site alone.
+    let named = "interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; }\nconst cors: CorsOptions = { origin: [\"*\"], methods: [\"GET\"], allowedHeaders: [], exposedHeaders: [], credentials: true, maxAge: 0 };";
+    let diagnostic = spanned_diagnostics(named)
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E2742")
+        .expect("a named `CorsOptions` value is checked too");
+    let wildcard = named.rfind("\"*\"").expect("wildcard origin is present");
+    assert_eq!(diagnostic.span, Some(Span::new(wildcard, wildcard + 3)));
 }
 
 #[test]
@@ -262,7 +274,7 @@ fn requires_decorated_call_to_be_caught_or_propagated() {
         const acceptAge = (@min(18) age: i32): void => {};
         const run = (age: i32): void => { acceptAge(age); };
     "#;
-    assert_error(source, "unhandled-throw");
+    assert_error(source, "E3011");
 }
 
 #[test]
@@ -281,7 +293,7 @@ fn accepts_validation_error_propagation_and_catch() {
 fn rejects_throws_on_main() {
     assert_error(
         "const main = (): void throws ValidationError => {};",
-        "throws-on-main",
+        "E3012",
     );
 }
 
@@ -292,7 +304,7 @@ fn requires_dynamic_decorated_objects_to_handle_validation_error() {
         const readAge = (): i32 => 16;
         const main = (): void => { const input: Input = { age: readAge() }; console.log(input.age); };
     "#;
-    assert_error(source, "unhandled-throw");
+    assert_error(source, "E3011");
 }
 
 #[test]
@@ -551,23 +563,20 @@ fn validates_validator_decorators() {
     );
     assert_error(
         "interface UserInput { @doesNotExist() name: string; }",
-        "validator-decorations-unknown",
+        "E3160",
     );
-    assert_error(
-        "interface UserInput { @min(3) name: string; }",
-        "validator-decorations-invalid-target",
-    );
+    assert_error("interface UserInput { @min(3) name: string; }", "E3161");
     assert_error(
         "interface UserInput { @minLength(\"3\") name: string; }",
-        "validator-decorations-invalid-argument",
+        "E3162",
     );
     assert_error(
         "interface UserInput { @regex(\"^[a-z]+$\") name: string; }",
-        "validator-decorations-invalid-argument",
+        "E3162",
     );
     assert_error(
         "interface UserInput { @regex(/(?=admin).*/) name: string; }",
-        "validator-decorations-invalid-argument",
+        "E3162",
     );
 }
 
@@ -602,20 +611,20 @@ fn rejects_runtime_and_heterogeneous_membership_validator_values() {
         let allowedRoles: string[] = ["admin", "user"];
         const authorize = (@in(allowedRoles) role: string): void => {};
         "#,
-        "validator-decorations-invalid-argument",
+        "E3162",
     );
     assert_error(
         r#"
         const authorize = (@in(["admin", true]) role: string): void => {};
         "#,
-        "validator-decorations-invalid-argument",
+        "E3162",
     );
     assert_error(
         r#"
         interface Account { id: string; }
         const authorize = (@in(["admin"]) account: Account): void => {};
         "#,
-        "validator-decorations-invalid-argument",
+        "E3162",
     );
 }
 
@@ -628,7 +637,7 @@ fn validates_decorated_call_arguments_when_literal() {
         };
         console.log(divideWithMessage(12, 0));
         "#,
-        "validator-decorations-failed",
+        "E3165",
     );
     assert_error(
         r#"
@@ -638,7 +647,7 @@ fn validates_decorated_call_arguments_when_literal() {
             const divisor: i32 = 0;
             console.log(divideWithMessage(12, divisor));
             "#,
-        "unhandled-throw",
+        "E3011",
     );
 }
 
@@ -650,10 +659,7 @@ fn validates_optional_validator() {
         Vec::<CheckDiagnostic>::new()
     );
     // It is rejected on a non-nullable target, like `@notNull`.
-    assert_error(
-        "interface Bad { @optional() name: string; }",
-        "validator-decorations-invalid-target",
-    );
+    assert_error("interface Bad { @optional() name: string; }", "E3161");
 }
 
 #[test]
@@ -663,7 +669,7 @@ fn validates_port_validator() {
     for port in ["80", "1023", "49152", "70000"] {
         assert_error(
             &format!("interface Env {{ @port() PORT: i32; }} const e: Env = {{ PORT: {port} }};"),
-            "validator-decorations-failed",
+            "E3165",
         );
     }
     // Values inside the range (including the boundaries) pass.
@@ -677,10 +683,7 @@ fn validates_port_validator() {
         );
     }
     // `@port` requires a numeric target.
-    assert_error(
-        "interface Env { @port() PORT: string; }",
-        "validator-decorations-invalid-target",
-    );
+    assert_error("interface Env { @port() PORT: string; }", "E3161");
 }
 
 #[test]
@@ -691,12 +694,12 @@ fn a_numeric_validator_is_checked_in_the_arithmetic_of_its_target() {
     // `9007199254740992` is smaller than the minimum, so it must be rejected.
     assert_error(
         "interface B { @min(9007199254740993) value: i64; } const b: B = { value: 9007199254740992 };",
-        "validator-decorations-failed",
+        "E3165",
     );
     // `9007199254740993` is odd, so it is not a multiple of two.
     assert_error(
         "interface E { @multipleOf(2) value: i64; } const e: E = { value: 9007199254740993 };",
-        "validator-decorations-failed",
+        "E3165",
     );
     // Still exact one below the limit, where `f64` and `i64` agree.
     assert_eq!(
@@ -718,7 +721,7 @@ fn an_integral_float_literal_satisfies_the_integer_validator() {
     );
     assert_error(
         "interface M { @integer() value: f64; } const m: M = { value: 3.5 };",
-        "validator-decorations-failed",
+        "E3165",
     );
 }
 
@@ -732,7 +735,7 @@ fn a_whole_number_validator_rejects_a_float_target() {
         "interface C { @powerOfTwo() value: f64; }",
         "interface C { @statusCode() value: f64; }",
     ] {
-        assert_error(source, "validator-decorations-invalid-target");
+        assert_error(source, "E3161");
     }
     // The same validators on an integer target stay valid.
     assert_eq!(
@@ -754,7 +757,7 @@ fn a_negative_literal_is_proven_at_compile_time_like_any_other() {
     // And it is still checked: a negative literal that breaks the rule fails.
     assert_error(
         "interface T { @positive() value: i32; } const t: T = { value: -1 };",
-        "validator-decorations-failed",
+        "E3165",
     );
 }
 
@@ -763,10 +766,7 @@ fn unique_rejects_an_element_that_is_not_compared_by_value() {
     // `@unique` fell back to a byte compare for an element it could not take
     // apart. An array element is a `{ data, len, cap }` triple, so that compare
     // read the pointers and `[[1, 2], [1, 2]]` passed as unique.
-    assert_error(
-        "interface G { @unique() rows: i32[][]; }",
-        "validator-decorations-invalid-target",
-    );
+    assert_error("interface G { @unique() rows: i32[][]; }", "E3161");
     // An interface whose fields are all comparable by value is still fine, and
     // so are the scalar element types.
     assert_eq!(
@@ -778,14 +778,11 @@ fn unique_rejects_an_element_that_is_not_compared_by_value() {
 #[test]
 fn flags_repeated_bound_validators_as_redundant() {
     // Two `@min` on the same field: the looser one is redundant.
-    assert_error(
-        "interface F { @min(1) @min(5) pageSize: i32; }",
-        "validator-decorations-redundant",
-    );
+    assert_error("interface F { @min(1) @min(5) pageSize: i32; }", "E3164");
     // Same for an upper bound on string length.
     assert_error(
         "interface F { @maxLength(80) @maxLength(120) name: string; }",
-        "validator-decorations-redundant",
+        "E3164",
     );
     // A single bound is fine.
     assert_eq!(
@@ -798,19 +795,19 @@ fn flags_repeated_bound_validators_as_redundant() {
 fn validates_validator_redundancy_and_contradictions() {
     assert_error(
         "interface UserInput { @email() @email(\"invalid e-mail\") email: string; }",
-        "validator-decorations-redundant",
+        "E3164",
     );
     assert_error(
         "interface UserInput { @min(10) @max(5) limit: i32; }",
-        "validator-decorations-contradictory",
+        "E3163",
     );
     assert_error(
         "interface UserInput { @minLength(10) @maxLength(5) name: string; }",
-        "validator-decorations-contradictory",
+        "E3163",
     );
     assert_error(
         "interface UserInput { @equal(1) @notEqual(1) value: i32; }",
-        "validator-decorations-contradictory",
+        "E3163",
     );
 }
 
@@ -850,13 +847,11 @@ fn validates_decorated_object_literal_values_when_literal() {
     assert!(
         default_message_diagnostics
             .iter()
-            .any(
-                |diagnostic| diagnostic.code == "validator-decorations-failed"
-                    && diagnostic.message.contains("@min(5)")
-                    && diagnostic
-                        .message
-                        .contains("value must be greater than or equal to 5")
-            ),
+            .any(|diagnostic| diagnostic.code == "E3165"
+                && diagnostic.message.contains("@min(5)")
+                && diagnostic
+                    .message
+                    .contains("value must be greater than or equal to 5")),
         "expected validator label in default message, got {default_message_diagnostics:#?}"
     );
     let custom_message_diagnostics = diagnostics(
@@ -874,11 +869,9 @@ fn validates_decorated_object_literal_values_when_literal() {
     assert!(
         custom_message_diagnostics
             .iter()
-            .any(
-                |diagnostic| diagnostic.code == "validator-decorations-failed"
-                    && diagnostic.message.contains("@min(5")
-                    && diagnostic.message.contains("limit must be at least 5")
-            ),
+            .any(|diagnostic| diagnostic.code == "E3165"
+                && diagnostic.message.contains("@min(5")
+                && diagnostic.message.contains("limit must be at least 5")),
         "expected custom validator message, got {custom_message_diagnostics:#?}"
     );
     let unicode_message_diagnostics = diagnostics(
@@ -896,11 +889,9 @@ fn validates_decorated_object_literal_values_when_literal() {
     assert!(
         unicode_message_diagnostics
             .iter()
-            .any(
-                |diagnostic| diagnostic.code == "validator-decorations-failed"
-                    && diagnostic.message.contains("Valor mínimo permitido é 5")
-                    && !diagnostic.message.contains("\\u{")
-            ),
+            .any(|diagnostic| diagnostic.code == "E3165"
+                && diagnostic.message.contains("Valor mínimo permitido é 5")
+                && !diagnostic.message.contains("\\u{")),
         "expected decoded unicode validator message, got {unicode_message_diagnostics:#?}"
     );
 }
@@ -920,10 +911,10 @@ fn validates_decorated_inferred_object_literal_values() {
         "#,
     );
     assert!(
-        diagnostics.iter().any(
-            |diagnostic| diagnostic.code == "validator-decorations-failed"
-                && diagnostic.message.contains("limit must be at least 5")
-        ),
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E3165"
+                && diagnostic.message.contains("limit must be at least 5")),
         "expected validator error for inferred interface object, got {diagnostics:#?}"
     );
 }
@@ -971,7 +962,7 @@ fn validates_format_decorators_on_string_literals() {
         const input: Input = { cnpj: "AB.CDE.F12/3456-81" };
         "#,
     ] {
-        assert_error(source, "validator-decorations-failed");
+        assert_error(source, "E3165");
     }
 }
 
@@ -1025,7 +1016,7 @@ fn validates_extended_format_decorators_on_string_literals() {
         r#"interface Input { @e164() value: string; } const input: Input = { value: "15551234567" };"#,
         r#"interface Input { @regex(/^[a-z]+$/) value: string; } const input: Input = { value: "abc123" };"#,
     ] {
-        assert_error(source, "validator-decorations-failed");
+        assert_error(source, "E3165");
     }
 }
 
@@ -1072,7 +1063,7 @@ fn validates_safe_integer_literals_with_tyrus_native_semantics() {
             value: 42.5,
         };
         "#,
-        "validator-decorations-failed",
+        "E3165",
     );
 }
 
@@ -1092,15 +1083,13 @@ fn reuses_validator_facts_for_impossible_conditions() {
     );
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "validator-decorations-impossible-condition"
-                && diagnostic.message.contains("value === 0")
+            diagnostic.code == "E3166" && diagnostic.message.contains("value === 0")
         }),
         "expected impossible condition warning, got {diagnostics:#?}"
     );
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "validator-decorations-redundant-condition"
-                && diagnostic.message.contains("value !== 0")
+            diagnostic.code == "E3167" && diagnostic.message.contains("value !== 0")
         }),
         "expected redundant condition warning, got {diagnostics:#?}"
     );
@@ -1125,22 +1114,19 @@ fn reuses_validator_bounds_and_length_facts_for_conditions() {
     );
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "validator-decorations-impossible-condition"
-                && diagnostic.message.contains("count < 1")
+            diagnostic.code == "E3166" && diagnostic.message.contains("count < 1")
         }),
         "expected impossible numeric bound warning, got {diagnostics:#?}"
     );
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "validator-decorations-redundant-condition"
-                && diagnostic.message.contains("count <= 10")
+            diagnostic.code == "E3167" && diagnostic.message.contains("count <= 10")
         }),
         "expected redundant numeric bound warning, got {diagnostics:#?}"
     );
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "validator-decorations-impossible-condition"
-                && diagnostic.message.contains("code.length !== 3")
+            diagnostic.code == "E3166" && diagnostic.message.contains("code.length !== 3")
         }),
         "expected impossible length warning, got {diagnostics:#?}"
     );
@@ -1177,21 +1163,21 @@ fn validates_format_decorators_on_literal_call_arguments() {
         const submit = (@email() email: string): void => {};
         submit("ada.example.com");
         "#,
-        "validator-decorations-failed",
+        "E3165",
     );
     assert_error(
         r#"
         const submit = (@cpf() cpf: string): void => {};
         submit("111.111.111-11");
         "#,
-        "validator-decorations-failed",
+        "E3165",
     );
     assert_error(
         r#"
         const submit = (@cnpj() cnpj: string): void => {};
         submit("AB.CDE.F12/3456-81");
         "#,
-        "validator-decorations-failed",
+        "E3165",
     );
 }
 
@@ -1217,10 +1203,10 @@ fn skips_static_validator_diagnostics_for_dynamic_values() {
     );
     assert!(diagnostics
         .iter()
-        .all(|diagnostic| diagnostic.code != "validator-decorations-failed"));
+        .all(|diagnostic| diagnostic.code != "E3165"));
     assert!(diagnostics
         .iter()
-        .any(|diagnostic| diagnostic.code == "unhandled-throw"));
+        .any(|diagnostic| diagnostic.code == "E3011"));
 }
 
 #[test]
@@ -1236,7 +1222,7 @@ fn validates_decorated_inline_object_literal_values() {
             query: "",
         };
         "#,
-        "validator-decorations-failed",
+        "E3165",
     );
 }
 
@@ -1254,7 +1240,7 @@ fn validates_decorated_object_literal_arguments_when_literal() {
             tags: ["a", "b", "c"],
         });
         "#,
-        "validator-decorations-failed",
+        "E3165",
     );
 }
 
@@ -1958,50 +1944,38 @@ fn narrows_optional_and_union_payloads_before_the_owned_local_codegen_boundary()
 
 #[test]
 fn rejects_promise_with_wrong_arity() {
-    assert_error(
-        "const value: Promise<i32, string> = 1;",
-        "promise-unknown-type",
-    );
+    assert_error("const value: Promise<i32, string> = 1;", "E3048");
 }
 
 #[test]
 fn rejects_user_declared_promise_type_name() {
-    assert_error("type Promise<T> = T;", "promise-native-shadow");
-    assert_error(
-        "interface Promise<T> { value: T; }",
-        "promise-native-shadow",
-    );
-    assert_error("const Promise = 1;", "promise-native-shadow");
+    assert_error("type Promise<T> = T;", "E3049");
+    assert_error("interface Promise<T> { value: T; }", "E3049");
+    assert_error("const Promise = 1;", "E3049");
 }
 
 #[test]
 fn reserves_native_async_error_type_names() {
-    assert_error(
-        "interface Error { message: string; }",
-        "async-error-native-shadow",
-    );
-    assert_error("type AggregateError = string;", "async-error-native-shadow");
+    assert_error("interface Error { message: string; }", "E3009");
+    assert_error("type AggregateError = string;", "E3009");
 }
 
 #[test]
 fn rejects_imported_promise_alias() {
     assert_error(
         "import { LocalPromise as Promise } from \"./promise\";\n",
-        "promise-native-shadow",
+        "E3049",
     );
 }
 
 #[test]
 fn rejects_user_declared_join_handle_type_name() {
-    assert_error("type JoinHandle<T> = T;", "join-handle-native-shadow");
-    assert_error(
-        "interface JoinHandle<T> { value: T; }",
-        "join-handle-native-shadow",
-    );
-    assert_error("const JoinHandle = 1;", "join-handle-native-shadow");
+    assert_error("type JoinHandle<T> = T;", "E3042");
+    assert_error("interface JoinHandle<T> { value: T; }", "E3042");
+    assert_error("const JoinHandle = 1;", "E3042");
     assert_error(
         "import { LocalJoinHandle as JoinHandle } from \"./tasks\";\n",
-        "join-handle-native-shadow",
+        "E3042",
     );
 }
 
@@ -2078,17 +2052,14 @@ fn rejects_panic_redeclaration_as_an_ambient_builtin() {
 
 #[test]
 fn rejects_async_function_without_promise_return() {
-    assert_error(
-        "async function load(): i32 { return 42; }",
-        "async-missing-promise-return",
-    );
+    assert_error("async function load(): i32 { return 42; }", "E3003");
 }
 
 #[test]
 fn rejects_await_outside_async_function() {
     assert_error(
         "const load = (value: Promise<i32>): i32 => await value;",
-        "async-await-outside-async",
+        "E3000",
     );
 }
 
@@ -2096,7 +2067,7 @@ fn rejects_await_outside_async_function() {
 fn rejects_await_in_a_synchronous_function_nested_in_an_async_function() {
     assert_error(
         "async function outer(): Promise<void> { function inner(value: Promise<i32>): i32 { return await value; } }",
-        "async-await-outside-async",
+        "E3000",
     );
 }
 
@@ -2104,7 +2075,7 @@ fn rejects_await_in_a_synchronous_function_nested_in_an_async_function() {
 fn rejects_await_on_non_promise_value() {
     assert_error(
         "async function load(value: i32): Promise<i32> { return await value; }",
-        "async-await-non-promise",
+        "E3001",
     );
 }
 
@@ -2112,7 +2083,7 @@ fn rejects_await_on_non_promise_value() {
 fn rejects_external_thenables_with_a_dedicated_diagnostic() {
     assert_error(
         "interface Thenable { then: (value: i32) => void; } async function load(value: Thenable): Promise<void> { await value; }",
-        "async-external-thenable",
+        "E3008",
     );
 }
 
@@ -2156,7 +2127,7 @@ fn reports_async_specific_return_diagnostics() {
     );
     assert_error(
         "async function load(flag: boolean): Promise<i32> { if (flag) { return 42; } }",
-        "async-missing-return",
+        "E3004",
     );
 }
 
@@ -2172,7 +2143,7 @@ fn keeps_sync_return_diagnostics_inside_async_functions() {
 fn rejects_a_discarded_async_function_promise() {
     assert_error(
         "async function load(): Promise<void> {} async function main(): Promise<void> { load(); }",
-        "async-unused-promise",
+        "E3005",
     );
     assert_eq!(
         diagnostics(
@@ -3334,8 +3305,8 @@ fn warns_about_a_loop_in_an_async_function_that_never_yields() {
     let diagnostics = diagnostics(source);
     let warning = diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "tasks-busy-wait-async")
-        .unwrap_or_else(|| panic!("expected tasks-busy-wait-async, got {diagnostics:#?}"));
+        .find(|diagnostic| diagnostic.code == "E3032")
+        .unwrap_or_else(|| panic!("expected E3032, got {diagnostics:#?}"));
     assert_eq!(warning.severity, CheckSeverity::Warning);
     assert!(
         warning.help.iter().any(|help| help.contains("`await`")),
@@ -3355,7 +3326,7 @@ fn accepts_a_loop_that_awaits_inside_its_body() {
             }
         }
     "#;
-    assert_no_diagnostic(source, "tasks-busy-wait-async");
+    assert_no_diagnostic(source, "E3032");
 }
 
 #[test]
@@ -3369,7 +3340,7 @@ fn accepts_a_loop_that_can_break_out_of_itself() {
             }
         }
     "#;
-    assert_no_diagnostic(source, "tasks-busy-wait-async");
+    assert_no_diagnostic(source, "E3032");
 }
 
 #[test]
@@ -3383,7 +3354,7 @@ fn accepts_a_do_while_that_returns_from_its_body() {
             } while (true);
         }
     "#;
-    assert_no_diagnostic(source, "tasks-busy-wait-async");
+    assert_no_diagnostic(source, "E3032");
 }
 
 /// The lint is about starving the executor, which a synchronous function
@@ -3398,7 +3369,7 @@ fn leaves_a_never_ending_loop_in_a_synchronous_function_alone() {
             }
         }
     "#;
-    assert_no_diagnostic(source, "tasks-busy-wait-async");
+    assert_no_diagnostic(source, "E3032");
 }
 
 /// A loop with a real condition usually ends, and a lint that fires on
@@ -3413,7 +3384,7 @@ fn leaves_a_loop_with_a_real_condition_alone() {
             }
         }
     "#;
-    assert_no_diagnostic(source, "tasks-busy-wait-async");
+    assert_no_diagnostic(source, "E3032");
 }
 
 /// A closure that escapes gets a copy of what it captured, so a write inside it

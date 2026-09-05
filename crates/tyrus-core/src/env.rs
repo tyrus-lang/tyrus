@@ -425,7 +425,7 @@ fn parse_assignment_line(
 
     if let Some(previous) = vars.iter().find(|var| var.name == key) {
         diagnostics.push(AnalysisDiagnostic {
-            code: "env-duplicate-variable".to_string(),
+            code: "E3142".to_string(),
             range: name_range,
             severity: DiagnosticSeverity::Error,
             message: format!("environment variable `{key}` is declared more than once"),
@@ -714,7 +714,7 @@ pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
                 .clone()
                 .unwrap_or_else(|| format!("value is not a valid `{}`", var.declared_type));
             diagnostics.push(AnalysisDiagnostic {
-                code: "env-value-invalid".to_string(),
+                code: "E3143".to_string(),
                 range: var.value_range.clone(),
                 severity: DiagnosticSeverity::Error,
                 message: format!("`@type` failed for `{}`: {message}", var.name),
@@ -740,7 +740,7 @@ pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
         for (decorator, range) in var.decorators.iter().zip(&var.decorator_ranges) {
             if let Some(message) = validate_literal_value(decorator, &value, &var.declared_type) {
                 diagnostics.push(AnalysisDiagnostic {
-                    code: "env-value-invalid".to_string(),
+                    code: "E3143".to_string(),
                     range: var.value_range.clone(),
                     severity: DiagnosticSeverity::Error,
                     message: format!(

@@ -45,7 +45,7 @@ El reporte es opt-in en vez de una advertencia predeterminada, porque un program
 
 ## Loops Que Nunca Ceden
 
-Un hilo de trabajo corre una tarea a la vez. Un loop que no puede ni terminar ni esperar mantiene su hilo mientras el programa viva, y toda otra tarea asignada a ese hilo espera detrás de él. El compilador advierte sobre la forma obvia (`tasks-busy-wait-async`): un loop en una función `async` cuya condición es el literal `true` y cuyo cuerpo no tiene `await`, `break`, `return` ni `throw`.
+Un hilo de trabajo corre una tarea a la vez. Un loop que no puede ni terminar ni esperar mantiene su hilo mientras el programa viva, y toda otra tarea asignada a ese hilo espera detrás de él. El compilador advierte sobre la forma obvia (`E3032`): un loop en una función `async` cuya condición es el literal `true` y cuyo cuerpo no tiene `await`, `break`, `return` ni `throw`.
 
 <!-- @include: ../../../.fragments/modules/task/runtime/busy-wait.md -->
 

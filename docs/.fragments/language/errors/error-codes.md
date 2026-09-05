@@ -75,3 +75,115 @@
 | `E2543` | Invalid type alias | Type checking |
 | `E2741` | Missing required object property | Type checking |
 | `E2742` | Unsafe CORS credential configuration | Validation |
+| `E2743` | Unusable CORS option | Validation |
+| `E3000` | `await` outside an async function | Control flow |
+| `E3001` | `await` on a non-promise | Type checking |
+| `E3002` | Unsupported `await` position | Control flow |
+| `E3003` | Async function missing a promise return type | Type checking |
+| `E3004` | Async function missing a return | Control flow |
+| `E3005` | Unused promise | Control flow |
+| `E3006` | Promise already awaited | Ownership |
+| `E3007` | Unsupported owned async payload | Type checking |
+| `E3008` | External thenable is not awaitable | Type checking |
+| `E3009` | Shadowed native async error type | Name resolution |
+| `E3010` | Lock guard held across an await in a loop | Ownership |
+| `E3011` | Unhandled thrown error | Control flow |
+| `E3012` | `throws` on the program entry point | Control flow |
+| `E3030` | `spawn` requires an async function | Type checking |
+| `E3031` | Spawned task awaited immediately | Control flow |
+| `E3032` | Busy wait in an async function | Control flow |
+| `E3033` | Join handle already consumed | Ownership |
+| `E3034` | Lock guard held across an await | Ownership |
+| `E3035` | Invalid channel capacity | Validation |
+| `E3036` | Unsupported channel payload | Type checking |
+| `E3037` | Unsupported mutex payload | Type checking |
+| `E3038` | Unsupported rwlock payload | Type checking |
+| `E3039` | Unknown channel endpoint type | Name resolution |
+| `E3040` | Shadowed native channel type | Name resolution |
+| `E3041` | Unknown join handle type | Name resolution |
+| `E3042` | Shadowed native join handle type | Name resolution |
+| `E3043` | Unknown mutex type | Name resolution |
+| `E3044` | Shadowed native mutex type | Name resolution |
+| `E3045` | Unknown rwlock type | Name resolution |
+| `E3046` | Shadowed native rwlock type | Name resolution |
+| `E3047` | Shadowed native semaphore type | Name resolution |
+| `E3048` | Unknown promise type | Name resolution |
+| `E3049` | Shadowed native promise type | Name resolution |
+| `E3070` | Wrong `Ok`/`Err` arity | Type checking |
+| `E3071` | Result error type mismatch | Type checking |
+| `E3072` | Optional payload in a `Result` | Type checking |
+| `E3073` | Result pattern on a non-result | Patterns |
+| `E3074` | Result return needs `Ok` or `Err` | Control flow |
+| `E3075` | Void result return needs `Ok()` | Control flow |
+| `E3076` | `try` on a non-result | Type checking |
+| `E3077` | `try` outside a function | Control flow |
+| `E3078` | `try` in a function that returns no result | Type checking |
+| `E3079` | Optional compared against absence | Type checking |
+| `E3080` | `null` literal is not a value | Type checking |
+| `E3100` | Route without a declared response | Validation |
+| `E3101` | Reply without a status | Control flow |
+| `E3102` | Reply without a body | Control flow |
+| `E3103` | Reply status set twice | Control flow |
+| `E3104` | Reply sent twice | Control flow |
+| `E3105` | Reply body does not match the declared response | Type checking |
+| `E3106` | Undeclared response status | Validation |
+| `E3107` | Raw numeric status code | Validation |
+| `E3108` | Handler must take a reply | Type checking |
+| `E3109` | Reply flow too complex to verify | Control flow |
+| `E3110` | Handler type not imported | Name resolution |
+| `E3111` | Invalid port | Validation |
+| `E3112` | Invalid server option | Validation |
+| `E3113` | `listen` options are not a literal | Validation |
+| `E3114` | Invalid body limit | Validation |
+| `E3115` | Invalid time window | Validation |
+| `E3116` | Invalid trusted proxy | Validation |
+| `E3117` | Invalid header name | Validation |
+| `E3118` | Protected response header | Validation |
+| `E3140` | Environment file not configured | Modules |
+| `E3141` | Undeclared environment variable | Name resolution |
+| `E3142` | Duplicate environment variable | Name resolution |
+| `E3143` | Invalid environment value | Validation |
+| `E3144` | Environment accessed by index | Validation |
+| `E3145` | Invalid `process` use | Validation |
+| `E3160` | Unknown validator decoration | Validation |
+| `E3161` | Validator decoration on an invalid target | Validation |
+| `E3162` | Invalid validator decoration argument | Validation |
+| `E3163` | Contradictory validator decorations | Validation |
+| `E3164` | Redundant validator decoration | Validation |
+| `E3165` | Validator decoration cannot hold | Validation |
+| `E3166` | Impossible validator condition | Validation |
+| `E3167` | Redundant validator condition | Validation |
+| `E3200` | Wrong number of type arguments | Type checking |
+| `E3201` | Missing type arguments | Type checking |
+| `E3202` | Unknown generic type | Name resolution |
+| `E3203` | Interface extends a non-interface | Type checking |
+| `E3204` | Conflicting inherited field | Type checking |
+| `E3205` | Interface inheritance cycle | Type checking |
+| `E3206` | Type recursion limit reached | Type checking |
+| `E3207` | `keyof` on a non-object | Type checking |
+| `E3208` | Wrong utility type arity | Type checking |
+| `E3209` | Utility key is not a literal | Type checking |
+| `E3210` | Utility type needs a function | Type checking |
+| `E3211` | Utility type needs an object | Type checking |
+| `E3212` | Unknown key in a utility type | Type checking |
+| `E3240` | Invalid map key type | Type checking |
+| `E3241` | Invalid set element type | Type checking |
+| `E3242` | Invalid union-find element type | Type checking |
+| `E3243` | Unsupported type for a memory view | Type checking |
+| `E3244` | Unstable layout for a memory view | Type checking |
+| `E3245` | Mutable copy binding in a memory view | Ownership |
+| `E3246` | Mutable string source for a memory view | Ownership |
+| `E3247` | Overlapping memory view bindings | Ownership |
+| `E3270` | Wrong `styleText` arity | Type checking |
+| `E3271` | Incomplete `styleText` call | Type checking |
+| `E3272` | `styleText` style is not a literal | Validation |
+| `E3273` | Unknown `styleText` style | Validation |
+| `E3274` | Wrong `figlet` arity | Type checking |
+| `E3275` | Incomplete `figlet` call | Type checking |
+| `E3276` | `figlet` font is not a literal | Validation |
+| `E3277` | Unknown `figlet` font | Validation |
+| `E3278` | Insecure MD5 digest | Validation |
+| `E3279` | JWT claims must be an object | Type checking |
+| `E3280` | Unsupported JWT claim field | Type checking |
+| `E3290` | Pipe stage is not callable | Type checking |
+| `E3291` | Topic reference outside a pipe | Control flow |

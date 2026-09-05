@@ -143,7 +143,7 @@ Retrasa la ejecución sin bloquear el hilo executor.
 
 ## Esperando Una Vez
 
-Una `Promise<T>` es consumida por el `await`. El runtime mantiene una única referencia a ella, y el `await` toma esa referencia y la libera, así que esperar el mismo binding dos veces es un error de compilación (`async-promise-already-awaited`) y no una segunda lectura de un valor ya resuelto:
+Una `Promise<T>` es consumida por el `await`. El runtime mantiene una única referencia a ella, y el `await` toma esa referencia y la libera, así que esperar el mismo binding dos veces es un error de compilación (`E3006`) y no una segunda lectura de un valor ya resuelto:
 
 <!-- @include: ../../.fragments/language/async-await/await-once.md -->
 

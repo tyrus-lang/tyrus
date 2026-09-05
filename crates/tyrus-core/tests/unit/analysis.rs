@@ -220,7 +220,7 @@ console.log(legacy.length);
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "crypto-insecure-md5")
+        .find(|diagnostic| diagnostic.code == "E3278")
         .expect("expected MD5 security warning");
     let start = source.find("md5").unwrap();
     assert_eq!(diagnostic.range, start..start + 3);
@@ -294,7 +294,7 @@ fn caught_object_update_validation_has_no_unhandled_effect() {
         analysis
             .diagnostics
             .iter()
-            .all(|diagnostic| diagnostic.code != "unhandled-throw"),
+            .all(|diagnostic| diagnostic.code != "E3011"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -318,7 +318,7 @@ fn missing_reply_status_diagnostic_uses_the_send_range() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "http-missing-status")
+        .find(|diagnostic| diagnostic.code == "E3101")
         .expect("expected a missing reply status diagnostic");
     let start = source.find(".send(").unwrap() + 1;
     assert_eq!(diagnostic.range, start..start + "send".len());
@@ -355,7 +355,7 @@ fn rejected_reply_header_names_are_diagnosed_at_the_literal() {
     let invalid = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "http-invalid-header-name")
+        .find(|diagnostic| diagnostic.code == "E3117")
         .expect("expected an invalid header name diagnostic");
     let start = source.find("'x demo'").unwrap();
     assert_eq!(invalid.range, start..start + "'x demo'".len());
@@ -368,7 +368,7 @@ fn rejected_reply_header_names_are_diagnosed_at_the_literal() {
     let protected = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "http-protected-header")
+        .find(|diagnostic| diagnostic.code == "E3118")
         .expect("expected a protected header diagnostic");
     let start = source.find("'set-cookie'").unwrap();
     assert_eq!(protected.range, start..start + "'set-cookie'".len());
@@ -399,7 +399,7 @@ fn a_rejected_response_value_is_diagnosed_at_the_value() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "http-response-type-mismatch")
+        .find(|diagnostic| diagnostic.code == "E3105")
         .expect("expected a response type mismatch");
     let value = "{ wrong: 1 }";
     let start = source.find(value).unwrap();
@@ -560,7 +560,7 @@ fn validator_diagnostic_anchors_to_the_offending_field() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "validator-decorations-invalid-target")
+        .find(|diagnostic| diagnostic.code == "E3161")
         .expect("expected an invalid-target diagnostic");
     let second_email = source.rfind("@email").unwrap();
     assert_eq!(
@@ -1193,7 +1193,7 @@ fn warns_for_complex_http_reply_flow() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "http-complex-reply-flow")
+        .find(|diagnostic| diagnostic.code == "E3109")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
     assert!(diagnostic.message.contains("complex control flow"));
@@ -1221,7 +1221,7 @@ fn http_reply_flow_diagnostic_includes_help() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "http-missing-response")
+        .find(|diagnostic| diagnostic.code == "E3100")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     assert!(diagnostic
         .help
@@ -1510,7 +1510,7 @@ fn validator_diagnostics_point_at_decorator() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "validator-decorations-invalid-target")
+        .find(|diagnostic| diagnostic.code == "E3161")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     assert_eq!(&source[diagnostic.range.clone()], "@min");
 }
@@ -1585,7 +1585,7 @@ fn repeated_validator_warning_points_at_repeated_decorator() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "validator-decorations-redundant")
+        .find(|diagnostic| diagnostic.code == "E3164")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.rfind("@email").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "@email".len());
@@ -1607,7 +1607,7 @@ fn validator_failed_diagnostic_points_at_object_literal_field() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .find(|diagnostic| diagnostic.code == "E3165")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     // The caret sits on the value that failed, not on the field name.
     let expected = source.find("pageSize: 3").unwrap() + "pageSize: ".len();
@@ -1632,7 +1632,7 @@ fn validator_failed_diagnostic_skips_a_valid_object_literal() {
     let failures = analysis
         .diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .filter(|diagnostic| diagnostic.code == "E3165")
         .collect::<Vec<_>>();
     assert_eq!(failures.len(), 1, "diagnostics: {failures:#?}");
     let expected = source.find("pageSize: 3").unwrap() + "pageSize: ".len();
@@ -1658,7 +1658,7 @@ fn validator_failed_diagnostic_skips_a_valid_call_argument() {
     let failures = analysis
         .diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .filter(|diagnostic| diagnostic.code == "E3165")
         .collect::<Vec<_>>();
     assert_eq!(failures.len(), 2, "diagnostics: {failures:#?}");
     let first = source.find("accept(3)").unwrap() + "accept(".len();
@@ -1677,7 +1677,7 @@ fn validator_failed_diagnostic_points_at_literal_call_argument() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .find(|diagnostic| diagnostic.code == "E3165")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.find("\"ada.example.com\"").unwrap();
     assert_eq!(
@@ -1716,7 +1716,7 @@ fn async_missing_promise_return_diagnostic_points_at_return_type_with_help() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-missing-promise-return")
+        .find(|diagnostic| diagnostic.code == "E3003")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.find("i32").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "i32".len());
@@ -1733,7 +1733,7 @@ fn async_arrow_missing_promise_return_diagnostic_points_at_return_type() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-missing-promise-return")
+        .find(|diagnostic| diagnostic.code == "E3003")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.find("i32").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "i32".len());
@@ -1746,7 +1746,7 @@ fn promise_shadow_diagnostic_points_at_user_declaration() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "promise-native-shadow")
+        .find(|diagnostic| diagnostic.code == "E3049")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.find("Promise").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "Promise".len());
@@ -1760,7 +1760,7 @@ fn promise_import_shadow_diagnostic_points_at_local_alias() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "promise-native-shadow")
+        .find(|diagnostic| diagnostic.code == "E3049")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.find("Promise }").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "Promise".len());
@@ -1773,7 +1773,7 @@ fn await_outside_async_diagnostic_points_at_await_keyword() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-await-outside-async")
+        .find(|diagnostic| diagnostic.code == "E3000")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.find("await").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "await".len());
@@ -1786,7 +1786,7 @@ fn await_non_promise_diagnostic_points_at_await_with_related_expression() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-await-non-promise")
+        .find(|diagnostic| diagnostic.code == "E3001")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let await_start = source.find("await").unwrap();
     let value_start = source.rfind("value").unwrap();
@@ -1809,7 +1809,7 @@ fn await_in_catch_without_a_try_suspension_lowers() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1819,14 +1819,14 @@ fn await_in_catch_without_a_try_suspension_lowers() {
 fn await_inside_an_if_within_a_try_body_lowers() {
     // A try body that is a single `if` with a suspending branch reuses the
     // if-branch lowering and routes rejection to the local catch, so no
-    // `async-await-position-unsupported` is reported.
+    // `E3002` is reported.
     let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { try { if (flag) { await step(); } } catch (error: Error) { console.log(error.message); } }\n";
     let analysis = analyze(source);
     assert!(
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1841,7 +1841,7 @@ fn switch_awaits_and_switches_nested_in_control_flow_are_lowerable() {
         !supported
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         supported.diagnostics
     );
@@ -1853,7 +1853,7 @@ fn switch_awaits_and_switches_nested_in_control_flow_are_lowerable() {
         !nested_switch
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         nested_switch.diagnostics
     );
@@ -1865,7 +1865,7 @@ fn switch_awaits_and_switches_nested_in_control_flow_are_lowerable() {
         !nested_case_expression
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         nested_case_expression.diagnostics
     );
@@ -1877,7 +1877,7 @@ fn switch_awaits_and_switches_nested_in_control_flow_are_lowerable() {
         !nested_clause
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         nested_clause.diagnostics
     );
@@ -1889,7 +1889,7 @@ fn switch_awaits_and_switches_nested_in_control_flow_are_lowerable() {
         !nested_for_of
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         nested_for_of.diagnostics
     );
@@ -1903,7 +1903,7 @@ fn await_in_finally_after_a_suspending_if_try_body_lowers() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1912,14 +1912,14 @@ fn await_in_finally_after_a_suspending_if_try_body_lowers() {
 #[test]
 fn await_in_both_branches_of_an_if_lowers() {
     // Both branches receive independent continuation states, so no
-    // `async-await-position-unsupported` is reported.
+    // `E3002` is reported.
     let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { if (flag) { console.log(\"then\"); await step(); } else { console.log(\"else\"); await step(); } console.log(\"after\"); }\n";
     let analysis = analyze(source);
     assert!(
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1933,7 +1933,7 @@ fn await_in_both_branches_preserves_distinct_bindings_and_following_statements()
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1947,7 +1947,7 @@ fn both_if_branches_accept_independent_multi_suspend_chains() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1961,7 +1961,7 @@ fn await_in_both_branches_of_an_if_within_a_try_lowers() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1975,7 +1975,7 @@ fn await_in_an_if_condition_lowers() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1986,12 +1986,10 @@ fn loop_guard_before_await_lowers_without_reordering_the_operands() {
     let source = "async function next(index: i32): Promise<i32> { return index; }\nasync function run(): Promise<void> { let index: i32 = 0; while (index >= 0 && await next(index) < 3) { index += 1; } }\n";
     let analysis = analyze(source);
     assert!(
-        !analysis.diagnostics.iter().any(|diagnostic| {
-            matches!(
-                diagnostic.code.as_str(),
-                "async-loop-guard-before-await" | "async-await-position-unsupported"
-            )
-        }),
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| { matches!(diagnostic.code.as_str(), "E3010" | "E3002") }),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -2004,7 +2002,7 @@ fn external_thenable_diagnostic_points_at_awaited_value_with_help() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-external-thenable")
+        .find(|diagnostic| diagnostic.code == "E3008")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let value = source.rfind("value").unwrap();
     assert_eq!(diagnostic.range, value..value + "value".len());
@@ -2047,7 +2045,7 @@ fn async_missing_return_points_at_annotation_with_fallthrough_and_help() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-missing-return")
+        .find(|diagnostic| diagnostic.code == "E3004")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let annotation_start = source.find("Promise<i32>").unwrap();
     let closing_brace = source.rfind('}').unwrap();
@@ -2072,7 +2070,7 @@ fn unused_promise_points_at_the_discarded_call_with_shutdown_help() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-unused-promise")
+        .find(|diagnostic| diagnostic.code == "E3005")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let call_start = source.rfind("load()").unwrap();
     assert_eq!(diagnostic.range, call_start..call_start + "load()".len());
@@ -2161,8 +2159,8 @@ fn undeclared_env_variable_diagnostic_anchors_on_the_variable_token() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "env-undeclared-variable")
-        .expect("expected env-undeclared-variable");
+        .find(|diagnostic| diagnostic.code == "E3141")
+        .expect("expected E3141");
     let start = source.find("process.env.HOST").unwrap() + "process.env.".len();
     assert_eq!(diagnostic.range, start..start + "HOST".len());
     assert!(diagnostic.help.iter().any(|help| help.contains(".env")));
@@ -2182,7 +2180,7 @@ fn repeated_undeclared_env_accesses_claim_distinct_ranges() {
     let ranges: Vec<_> = analysis
         .diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == "env-undeclared-variable")
+        .filter(|diagnostic| diagnostic.code == "E3141")
         .map(|diagnostic| diagnostic.range.clone())
         .collect();
     assert_eq!(ranges.len(), 2);
@@ -2196,8 +2194,8 @@ fn env_not_configured_diagnostic_anchors_on_process_env() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "env-not-configured")
-        .expect("expected env-not-configured");
+        .find(|diagnostic| diagnostic.code == "E3140")
+        .expect("expected E3140");
     let start = source.find("process.env").unwrap();
     assert_eq!(diagnostic.range, start..start + "process.env".len());
     assert!(diagnostic.help.iter().any(|help| help.contains("security")));
@@ -2211,8 +2209,8 @@ fn invalid_process_use_diagnostic_anchors_on_the_access() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "env-invalid-process-use")
-        .expect("expected env-invalid-process-use");
+        .find(|diagnostic| diagnostic.code == "E3145")
+        .expect("expected E3145");
     let start = source.find("process.bogus").unwrap();
     assert_eq!(diagnostic.range, start..start + "process.bogus".len());
 
@@ -2221,8 +2219,8 @@ fn invalid_process_use_diagnostic_anchors_on_the_access() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "env-invalid-process-use")
-        .expect("expected env-invalid-process-use");
+        .find(|diagnostic| diagnostic.code == "E3145")
+        .expect("expected E3145");
     let start = source.find("process;").unwrap();
     assert_eq!(diagnostic.range, start..start + "process".len());
 }
@@ -2242,8 +2240,8 @@ fn undeclared_env_variable_in_destructure_anchors_on_the_binding() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "env-undeclared-variable")
-        .expect("expected env-undeclared-variable");
+        .find(|diagnostic| diagnostic.code == "E3141")
+        .expect("expected E3141");
     let binding = source.find("HOST").unwrap();
     assert_eq!(diagnostic.range, binding..binding + "HOST".len());
 }
@@ -2288,8 +2286,8 @@ fn env_index_access_anchors_on_process_env() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "env-index-access")
-        .expect("expected env-index-access");
+        .find(|diagnostic| diagnostic.code == "E3144")
+        .expect("expected E3144");
     let start = source.find("process.env").unwrap();
     assert_eq!(diagnostic.range, start..start + "process.env".len());
     assert!(diagnostic.message.contains("process.env.KEY"));
@@ -2385,7 +2383,7 @@ fn generic_unknown_type_diagnostic_anchors_to_the_type_name() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|d| d.code == "generic-unknown-type")
+        .find(|d| d.code == "E3202")
         .expect("expected an unknown-generic diagnostic");
     assert_eq!(&source[diagnostic.range.clone()], "Missing");
 }
@@ -2630,7 +2628,7 @@ fn http_handler_with_an_unimported_type_names_it_and_anchors_on_the_handler() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "http-handler-type-not-imported")
+        .find(|diagnostic| diagnostic.code == "E3110")
         .expect("expected an unimported handler type diagnostic");
     assert!(
         diagnostic.message.contains("`HttpRequest`"),
@@ -2776,7 +2774,7 @@ const main = (): void => {
     let diagnostics = analyze(source).diagnostics;
     let unhandled: Vec<_> = diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == "unhandled-throw")
+        .filter(|diagnostic| diagnostic.code == "E3011")
         .collect();
     assert_eq!(unhandled.len(), 1, "expected exactly one unhandled call");
 

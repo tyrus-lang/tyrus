@@ -287,8 +287,8 @@ fn project_lint_loads_configured_env_schema_before_reporting_compiler_diagnostic
     assert!(
         diagnostics
             .iter()
-            .all(|diagnostic| diagnostic.code != "env-not-configured"),
-        "expected configured env schema to suppress env-not-configured, got {diagnostics:#?}"
+            .all(|diagnostic| diagnostic.code != "E3140"),
+        "expected configured env schema to suppress E3140, got {diagnostics:#?}"
     );
     let _ = std::fs::remove_dir_all(&root);
 }

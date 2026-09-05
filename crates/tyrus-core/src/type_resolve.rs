@@ -126,7 +126,7 @@ impl GenericDefs {
     fn resolve_depth(&self, ty: &Type, diags: &mut Vec<ResolveDiag>, depth: usize) -> Type {
         if depth > 64 {
             diags.push(ResolveDiag {
-                code: "type-recursion-limit",
+                code: "E3206",
                 message: "type resolution exceeded the recursion limit".to_string(),
                 subject: None,
             });
@@ -170,7 +170,7 @@ impl GenericDefs {
                     if let Some(arity) = self.arity(name) {
                         if arity > 0 {
                             diags.push(ResolveDiag {
-                                code: "generic-missing-arguments",
+                                code: "E3201",
                                 message: format!("type `{name}` expects {arity} type argument(s)"),
                                 subject: Some(name.clone()),
                             });
@@ -265,7 +265,7 @@ impl GenericDefs {
             }
             "HttpReply" => {
                 diags.push(ResolveDiag {
-                    code: "generic-arity",
+                    code: "E3200",
                     message: format!(
                         "type `HttpReply` expects 1 type argument(s), but {} were provided",
                         args.len()
@@ -282,7 +282,7 @@ impl GenericDefs {
             }
             "Promise" => {
                 diags.push(ResolveDiag {
-                    code: "promise-unknown-type",
+                    code: "E3048",
                     message: format!(
                         "type `Promise` expects 1 type argument(s), but {} were provided",
                         args.len()
@@ -299,7 +299,7 @@ impl GenericDefs {
             }
             "JoinHandle" => {
                 diags.push(ResolveDiag {
-                    code: "join-handle-unknown-type",
+                    code: "E3041",
                     message: format!(
                         "type `JoinHandle` expects 1 type argument(s), but {} were provided",
                         args.len()
@@ -316,7 +316,7 @@ impl GenericDefs {
             }
             "Sender" | "Receiver" => {
                 diags.push(ResolveDiag {
-                    code: "channel-endpoint-unknown-type",
+                    code: "E3039",
                     message: format!(
                         "type `{name}` expects 1 type argument(s), but {} were provided",
                         args.len()
@@ -333,7 +333,7 @@ impl GenericDefs {
             }
             "Mutex" | "MutexGuard" => {
                 diags.push(ResolveDiag {
-                    code: "mutex-unknown-type",
+                    code: "E3043",
                     message: format!(
                         "type `{name}` expects 1 type argument(s), but {} were provided",
                         args.len()
@@ -350,7 +350,7 @@ impl GenericDefs {
             }
             "RwLock" | "RwReadGuard" | "RwWriteGuard" => {
                 diags.push(ResolveDiag {
-                    code: "rwlock-unknown-type",
+                    code: "E3045",
                     message: format!(
                         "type `{name}` expects 1 type argument(s), but {} were provided",
                         args.len()
@@ -368,7 +368,7 @@ impl GenericDefs {
             }
             "Optional" => {
                 diags.push(ResolveDiag {
-                    code: "generic-arity",
+                    code: "E3200",
                     message: format!(
                         "type `Optional` expects 1 or 2 type argument(s), but {} were provided",
                         args.len()
@@ -380,7 +380,7 @@ impl GenericDefs {
             "Result" if args.len() == 2 => {
                 if args.iter().any(contains_optional) {
                     diags.push(ResolveDiag {
-                        code: "result-optional-payload",
+                        code: "E3072",
                         message: "`Result<T, E>` does not accept optional payload types; use `T?` separately for absence".to_string(),
                         subject: Some(name.to_string()),
                     });
@@ -393,7 +393,7 @@ impl GenericDefs {
             }
             "Result" => {
                 diags.push(ResolveDiag {
-                    code: "generic-arity",
+                    code: "E3200",
                     message: format!(
                         "type `Result` expects 2 type argument(s), but {} were provided",
                         args.len()
@@ -407,7 +407,7 @@ impl GenericDefs {
             }
             "Range" => {
                 diags.push(ResolveDiag {
-                    code: "generic-arity",
+                    code: "E3200",
                     message: format!(
                         "type `Range` expects 1 type argument(s), but {} were provided",
                         args.len()
@@ -483,7 +483,7 @@ impl GenericDefs {
         }
         let Some(expected) = self.arity(name) else {
             diags.push(ResolveDiag {
-                code: "generic-unknown-type",
+                code: "E3202",
                 message: format!("cannot find generic type `{name}`"),
                 subject: Some(name.to_string()),
             });
@@ -491,7 +491,7 @@ impl GenericDefs {
         };
         if args.len() != expected {
             diags.push(ResolveDiag {
-                code: "generic-arity",
+                code: "E3200",
                 message: format!(
                     "type `{name}` expects {expected} type argument(s), but {} were provided",
                     args.len()
@@ -710,7 +710,7 @@ impl GenericDefs {
     ) -> Option<Vec<String>> {
         let Some(keys) = literal_key_names(key_type) else {
             diags.push(ResolveDiag {
-                code: "utility-key-not-literal",
+                code: "E3209",
                 message: format!("the keys of `{name}` must be string literal types"),
                 subject: None,
             });
@@ -719,7 +719,7 @@ impl GenericDefs {
         for key in &keys {
             if !fields.iter().any(|field| &field.name == key) {
                 diags.push(ResolveDiag {
-                    code: "utility-unknown-key",
+                    code: "E3212",
                     message: format!("`{key}` is not a property of the type given to `{name}`"),
                     subject: Some(key.clone()),
                 });
@@ -882,7 +882,7 @@ impl GenericDefs {
         };
         let Some(keys) = literal_key_names(&args[1]) else {
             diags.push(ResolveDiag {
-                code: "utility-key-not-literal",
+                code: "E3209",
                 message: "the keys of `Require` must be string literal types".to_string(),
                 subject: None,
             });
@@ -977,7 +977,7 @@ impl GenericDefs {
             return true;
         }
         diags.push(ResolveDiag {
-            code: "utility-arity",
+            code: "E3208",
             message: format!(
                 "`{name}` expects {expected} type argument(s), but {} were provided",
                 args.len()
@@ -989,7 +989,7 @@ impl GenericDefs {
 
     fn utility_non_object(&self, name: &str, arg: &Type, diags: &mut Vec<ResolveDiag>) -> Type {
         diags.push(ResolveDiag {
-            code: "utility-non-object",
+            code: "E3211",
             message: format!("`{name}` requires an object type, found `{arg}`"),
             subject: None,
         });
@@ -1157,7 +1157,7 @@ impl GenericDefs {
 
     fn utility_non_function(&self, name: &str, arg: &Type, diags: &mut Vec<ResolveDiag>) -> Type {
         diags.push(ResolveDiag {
-            code: "utility-non-function",
+            code: "E3210",
             message: format!("`{name}` requires a function type, found `{arg}`"),
             subject: None,
         });
@@ -1192,7 +1192,7 @@ impl GenericDefs {
         };
         let Some(fields) = fields else {
             diags.push(ResolveDiag {
-                code: "keyof-non-object",
+                code: "E3207",
                 message: format!("`keyof` requires an object type, found `{inner}`"),
                 subject: None,
             });
@@ -1237,7 +1237,7 @@ impl GenericDefs {
     ) {
         if depth > 64 {
             diags.push(ResolveDiag {
-                code: "interface-inheritance-cycle",
+                code: "E3205",
                 message: "interface inheritance forms a cycle".to_string(),
                 subject: None,
             });
@@ -1250,7 +1250,7 @@ impl GenericDefs {
                 Type::Named(name) => self.interface_fields(name, diags).unwrap_or_default(),
                 _ => {
                     diags.push(ResolveDiag {
-                        code: "interface-extends-non-interface",
+                        code: "E3203",
                         message: format!(
                             "an interface can only extend interfaces, found `{resolved}`"
                         ),
@@ -1546,7 +1546,7 @@ fn merge_field(out: &mut Vec<Field>, field: Field, diags: &mut Vec<ResolveDiag>)
     if let Some(existing) = out.iter_mut().find(|f| f.name == field.name) {
         if existing.ty != field.ty {
             diags.push(ResolveDiag {
-                code: "interface-field-conflict",
+                code: "E3204",
                 message: format!(
                     "field `{}` has conflicting types `{}` and `{}` across inheritance",
                     field.name, existing.ty, field.ty
@@ -2244,7 +2244,7 @@ mod tests {
             },
             &mut diags,
         );
-        assert!(diags.iter().any(|d| d.code == "generic-arity"));
+        assert!(diags.iter().any(|d| d.code == "E3200"));
         // Unknown generic.
         let mut diags = Vec::new();
         defs.resolve(
@@ -2254,11 +2254,11 @@ mod tests {
             },
             &mut diags,
         );
-        assert!(diags.iter().any(|d| d.code == "generic-unknown-type"));
+        assert!(diags.iter().any(|d| d.code == "E3202"));
         // Field conflict across inheritance (A.x: i32 vs B.x: string).
         let mut diags = Vec::new();
         defs.interface_fields("C", &mut diags);
-        assert!(diags.iter().any(|d| d.code == "interface-field-conflict"));
+        assert!(diags.iter().any(|d| d.code == "E3204"));
     }
 
     #[test]
@@ -2437,15 +2437,15 @@ mod tests {
             &apply("Pick", vec![Type::Named("User".into()), lit("missing")]),
             &mut diags,
         );
-        assert!(diags.iter().any(|d| d.code == "utility-unknown-key"));
+        assert!(diags.iter().any(|d| d.code == "E3212"));
         // Partial of a non-object.
         let mut diags = Vec::new();
         defs.resolve(&apply("Partial", vec![Type::I32]), &mut diags);
-        assert!(diags.iter().any(|d| d.code == "utility-non-object"));
+        assert!(diags.iter().any(|d| d.code == "E3211"));
         // Selective Optional of a non-object.
         let mut diags = Vec::new();
         defs.resolve(&apply("Optional", vec![Type::I32, lit("name")]), &mut diags);
-        assert!(diags.iter().any(|d| d.code == "utility-non-object"));
+        assert!(diags.iter().any(|d| d.code == "E3211"));
         // Optional accepts one legacy argument or two projection arguments.
         let mut diags = Vec::new();
         defs.resolve(
@@ -2455,7 +2455,7 @@ mod tests {
             ),
             &mut diags,
         );
-        assert!(diags.iter().any(|d| d.code == "generic-arity"));
+        assert!(diags.iter().any(|d| d.code == "E3200"));
     }
 
     #[test]

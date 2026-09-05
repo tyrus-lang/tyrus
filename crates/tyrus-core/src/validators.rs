@@ -661,7 +661,7 @@ pub fn validate_decorator(
 ) -> Vec<ValidatorDiagnostic> {
     let Some(spec) = find_spec(&decorator.name) else {
         return vec![ValidatorDiagnostic {
-            code: "validator-decorations-unknown",
+            code: "E3160",
             severity: ValidatorDiagnosticSeverity::Error,
             message: format!("unknown validator `@{}`", decorator.name),
             subject: Some(format!("@{}", decorator.name)),
@@ -675,7 +675,7 @@ pub fn validate_decorator(
     let mut diagnostics = Vec::new();
     if !target_matches(spec.target, target_type) {
         diagnostics.push(ValidatorDiagnostic {
-            code: "validator-decorations-invalid-target",
+            code: "E3161",
             severity: ValidatorDiagnosticSeverity::Error,
             message: format!(
                 "`@{}` cannot be used with `{}`",
@@ -688,7 +688,7 @@ pub fn validate_decorator(
     }
     if let Some(message) = validate_args(spec, &decorator.args) {
         diagnostics.push(ValidatorDiagnostic {
-            code: "validator-decorations-invalid-argument",
+            code: "E3162",
             severity: ValidatorDiagnosticSeverity::Error,
             message,
             subject: Some(format!("@{}", decorator.name)),
@@ -697,7 +697,7 @@ pub fn validate_decorator(
         });
     } else if let Some(message) = validate_regex_pattern(decorator) {
         diagnostics.push(ValidatorDiagnostic {
-            code: "validator-decorations-invalid-argument",
+            code: "E3162",
             severity: ValidatorDiagnosticSeverity::Error,
             message,
             subject: Some(format!("@{}", decorator.name)),
@@ -709,7 +709,7 @@ pub fn validate_decorator(
     }
     if let Some(message) = validate_membership_argument(decorator, target_type) {
         diagnostics.push(ValidatorDiagnostic {
-            code: "validator-decorations-invalid-argument",
+            code: "E3162",
             severity: ValidatorDiagnosticSeverity::Error,
             message,
             subject: Some(format!("@{}", decorator.name)),
@@ -842,7 +842,7 @@ pub fn validate_decorator_set(decorators: &[ValidatorDecorator]) -> Vec<Validato
                 })
         }) {
             diagnostics.push(ValidatorDiagnostic {
-                code: "validator-decorations-redundant",
+                code: "E3164",
                 severity: ValidatorDiagnosticSeverity::Error,
                 message: format!(
                     "`@{}` is redundant because the same validator is already applied",
@@ -1255,7 +1255,7 @@ fn validate_repeated_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorD
         };
         for (occurrence, _, span) in entries.iter().filter(|(o, _, _)| *o != binding_occurrence) {
             diagnostics.push(ValidatorDiagnostic {
-                code: "validator-decorations-redundant",
+                code: "E3164",
                 severity: ValidatorDiagnosticSeverity::Error,
                 message: format!(
                     "`@{name}` is redundant because another `@{name}` already applies a stricter bound"
@@ -1431,7 +1431,7 @@ fn contradiction(
         .find(|decorator| decorator.name == subject)
         .map_or(Span::DUMMY, |decorator| decorator.span);
     ValidatorDiagnostic {
-        code: "validator-decorations-contradictory",
+        code: "E3163",
         severity: ValidatorDiagnosticSeverity::Error,
         message,
         subject: Some(format!("@{subject}")),

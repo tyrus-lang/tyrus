@@ -1117,7 +1117,7 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_result_variant_code_actions(&mut actions, uri, source, diagnostic);
             continue;
         }
-        if diagnostic_code_is(diagnostic, "result-return-requires-constructor") {
+        if diagnostic_code_is(diagnostic, "E3074") {
             push_result_variant_code_actions(&mut actions, uri, source, diagnostic);
             continue;
         }
@@ -1125,7 +1125,7 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_result_constructor_code_action(&mut actions, uri, source, diagnostic, "Ok");
             continue;
         }
-        if diagnostic_code_is(diagnostic, "result-return-requires-ok-void") {
+        if diagnostic_code_is(diagnostic, "E3075") {
             push_result_void_ok_code_action(&mut actions, uri, diagnostic);
             continue;
         }
@@ -1133,7 +1133,7 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_result_constructor_code_action(&mut actions, uri, source, diagnostic, "Err");
             continue;
         }
-        if diagnostic_code_is(diagnostic, "optional-presence-comparison") {
+        if diagnostic_code_is(diagnostic, "E3079") {
             push_optional_presence_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
@@ -1143,15 +1143,15 @@ pub(super) fn quick_fixes_for_diagnostics(
         if let Some(fix) = matching_lint_fix(lint_diagnostics, source, diagnostic) {
             push_lint_fix_code_action(&mut actions, uri, source, diagnostic, fix);
         }
-        if diagnostic_code_is(diagnostic, "unhandled-throw") {
+        if diagnostic_code_is(diagnostic, "E3011") {
             push_unhandled_throw_code_actions(&mut actions, uri, source, diagnostic);
             continue;
         }
-        if diagnostic_code_is(diagnostic, "async-await-outside-async") {
+        if diagnostic_code_is(diagnostic, "E3000") {
             push_add_async_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
-        if diagnostic_code_is(diagnostic, "tasks-await-spawn-immediately") {
+        if diagnostic_code_is(diagnostic, "E3031") {
             push_call_task_directly_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
@@ -1184,6 +1184,10 @@ pub(super) fn quick_fixes_for_diagnostics(
                     ..CodeAction::default()
                 }));
             }
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E2743") {
+            push_trim_cors_origin_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
         if diagnostic_code_is(diagnostic, "E0412") {
@@ -1921,6 +1925,64 @@ pub(super) fn push_lint_fix_code_action(
     }));
 }
 
+/// Offers to cut the path off a CORS origin literal.
+///
+/// Only this one shape of `E2743` has a deterministic answer. A missing scheme
+/// does not: `http` and `https` are different origins, and guessing would hand
+/// the program a rule that looks right and matches nothing. An empty list and a
+/// malformed header name have no single correct replacement either, so they get
+/// the `help:` line and no action.
+fn push_trim_cors_origin_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    let end = position_to_byte_offset(source, diagnostic.range.end);
+    let Some(literal) = source.get(start..end) else {
+        return;
+    };
+    // The diagnostic range covers the quoted literal, quotes included.
+    let quote = literal.chars().next().filter(|c| *c == '"' || *c == '\'');
+    let Some(quote) = quote else {
+        return;
+    };
+    let Some(origin) = literal
+        .strip_prefix(quote)
+        .and_then(|rest| rest.strip_suffix(quote))
+    else {
+        return;
+    };
+    let Some((scheme, rest)) = origin.split_once("://") else {
+        return;
+    };
+    let Some(index) = rest.find(['/', '?', '#']) else {
+        return;
+    };
+    let trimmed = format!("{scheme}://{}", &rest[..index]);
+    if trimmed == origin {
+        return;
+    }
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Trim the origin to `{trimmed}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: diagnostic.range,
+                    new_text: format!("{quote}{trimmed}{quote}"),
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
 fn diagnostic_code_is(diagnostic: &Diagnostic, expected: &str) -> bool {
     matches!(
         diagnostic.code.as_ref(),
@@ -2497,12 +2559,9 @@ fn push_validator_code_actions(
     diagnostic: &Diagnostic,
 ) {
     let code = diagnostic_code(diagnostic);
-    if matches!(
-        code.as_deref(),
-        Some("validator-decorations-redundant" | "validator-decorations-invalid-target")
-    ) {
+    if matches!(code.as_deref(), Some("E3164" | "E3161")) {
         if let Some(edit) = remove_validator_decorator_edit(source, diagnostic.range) {
-            let title = if code.as_deref() == Some("validator-decorations-redundant") {
+            let title = if code.as_deref() == Some("E3164") {
                 "Remove redundant validator decoration".to_string()
             } else {
                 "Remove incompatible validator decoration".to_string()
@@ -2515,13 +2574,13 @@ fn push_validator_code_actions(
                     changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
                     ..WorkspaceEdit::default()
                 }),
-                is_preferred: Some(code.as_deref() == Some("validator-decorations-redundant")),
+                is_preferred: Some(code.as_deref() == Some("E3164")),
                 ..CodeAction::default()
             }));
         }
     }
 
-    if code.as_deref() == Some("validator-decorations-invalid-target") {
+    if code.as_deref() == Some("E3161") {
         if let Some((from, to)) = invalid_target_validator_replacement(&diagnostic.message) {
             if let Some(edit) = replace_validator_name_edit(source, diagnostic.range, &from, &to) {
                 actions.push(CodeActionOrCommand::CodeAction(CodeAction {
@@ -2539,15 +2598,7 @@ fn push_validator_code_actions(
         }
     }
 
-    if matches!(
-        code.as_deref(),
-        Some(
-            "validator-decorations-invalid-target"
-                | "validator-decorations-invalid-argument"
-                | "validator-decorations-contradictory"
-                | "validator-decorations-redundant"
-        )
-    ) {
+    if matches!(code.as_deref(), Some("E3161" | "E3162" | "E3163" | "E3164")) {
         if let Some(edit) = add_validator_message_edit(source, diagnostic.range) {
             actions.push(CodeActionOrCommand::CodeAction(CodeAction {
                 title: "Add custom validator message".to_string(),

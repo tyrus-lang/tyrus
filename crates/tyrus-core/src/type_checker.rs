@@ -405,7 +405,7 @@ pub struct TypeChecker {
     /// its `.join()` handling in `check_method_call`, `ExprKind::MethodCall`),
     /// so this check lives here instead, where `spawn(...)`'s type is
     /// already fully resolved. A name reused here after being marked is
-    /// `tasks-join-handle-already-consumed`: codegen forwards `.join()`'s
+    /// `E3033`: codegen forwards `.join()`'s
     /// single `*mut TyrusPromise` reference rather than retaining a second
     /// one, so a second `.join()`/an `.abort()` afterward is a real
     /// use-after-free, not just a style issue.
@@ -427,7 +427,7 @@ pub struct TypeChecker {
     awaited_promise_names: Vec<HashMap<String, Span>>,
     /// Names of `MutexGuard<T>`-typed locals currently in scope, one set per
     /// nested scope — populated on `VarDecl` and consulted at every `await`
-    /// (`tasks-guard-across-await`): holding a lock guard across a suspension
+    /// (`E3034`): holding a lock guard across a suspension
     /// point is a common source of deadlock and starvation, so it is rejected
     /// outright rather than left to a runtime hang. Cleared on `pop_scope`,
     /// the same lifetime a real guard's scope-exit unlock would have.
@@ -1161,21 +1161,21 @@ impl TypeChecker {
             for specifier in &import.specifiers {
                 if specifier.local == "Promise" {
                     self.error_on_declaration(
-                        "promise-native-shadow",
+                        "E3049",
                         "`Promise<T>` is a native async result type and cannot be imported or aliased by user code".to_string(),
                         Some("Promise"),
                     );
                 }
                 if specifier.local == "JoinHandle" {
                     self.error_on_declaration(
-                        "join-handle-native-shadow",
+                        "E3042",
                         "`JoinHandle<T>` is a native task handle type returned by `spawn` and cannot be imported or aliased by user code".to_string(),
                         Some("JoinHandle"),
                     );
                 }
                 if matches!(specifier.local.as_str(), "Sender" | "Receiver") {
                     self.error_on_declaration(
-                        "channel-native-shadow",
+                        "E3040",
                         format!(
                             "`{}<T>` is a native channel endpoint type returned by `channel` and cannot be imported or aliased by user code",
                             specifier.local
@@ -1194,14 +1194,14 @@ impl TypeChecker {
                     && !(import.source == "tyrus:task" && specifier.imported == "Mutex")
                 {
                     self.error_on_declaration(
-                        "mutex-native-shadow",
+                        "E3044",
                         "`Mutex<T>` is a native mutual-exclusion type and cannot be imported or aliased by user code".to_string(),
                         Some("Mutex"),
                     );
                 }
                 if specifier.local == "MutexGuard" {
                     self.error_on_declaration(
-                        "mutex-native-shadow",
+                        "E3044",
                         "`MutexGuard<T>` is a native lock guard type returned by `Mutex<T>.lock()`/`.tryLock()` and cannot be imported or aliased by user code".to_string(),
                         Some("MutexGuard"),
                     );
@@ -1213,14 +1213,14 @@ impl TypeChecker {
                     && !(import.source == "tyrus:task" && specifier.imported == "RwLock")
                 {
                     self.error_on_declaration(
-                        "rwlock-native-shadow",
+                        "E3046",
                         "`RwLock<T>` is a native reader-writer lock type and cannot be imported or aliased by user code".to_string(),
                         Some("RwLock"),
                     );
                 }
                 if matches!(specifier.local.as_str(), "RwReadGuard" | "RwWriteGuard") {
                     self.error_on_declaration(
-                        "rwlock-native-shadow",
+                        "E3046",
                         format!(
                             "`{}<T>` is a native lock guard type returned by `RwLock<T>.read()`/`.write()`/`.tryRead()`/`.tryWrite()` and cannot be imported or aliased by user code",
                             specifier.local
@@ -1235,21 +1235,21 @@ impl TypeChecker {
                     && !(import.source == "tyrus:task" && specifier.imported == "Semaphore")
                 {
                     self.error_on_declaration(
-                        "semaphore-native-shadow",
+                        "E3047",
                         "`Semaphore` is a native concurrency limiter type and cannot be imported or aliased by user code".to_string(),
                         Some("Semaphore"),
                     );
                 }
                 if specifier.local == "SemaphorePermit" {
                     self.error_on_declaration(
-                        "semaphore-native-shadow",
+                        "E3047",
                         "`SemaphorePermit` is a native permit type returned by `Semaphore.acquire()`/`.tryAcquire()` and cannot be imported or aliased by user code".to_string(),
                         Some("SemaphorePermit"),
                     );
                 }
                 if matches!(specifier.local.as_str(), "Error" | "AggregateError") {
                     self.error_on_declaration(
-                        "async-error-native-shadow",
+                        "E3009",
                         format!(
                             "`{}` is a native asynchronous error type and cannot be imported or aliased by user code",
                             specifier.local
@@ -1274,21 +1274,21 @@ impl TypeChecker {
             };
             if name.is_some_and(|name| name == "Promise") {
                 self.error_on_declaration(
-                    "promise-native-shadow",
+                    "E3049",
                     "`Promise<T>` is a native async result type and cannot be redeclared by user code".to_string(),
                     Some("Promise"),
                 );
             }
             if name.is_some_and(|name| name == "JoinHandle") {
                 self.error_on_declaration(
-                    "join-handle-native-shadow",
+                    "E3042",
                     "`JoinHandle<T>` is a native task handle type returned by `spawn` and cannot be redeclared by user code".to_string(),
                     Some("JoinHandle"),
                 );
             }
             if let Some(name @ ("Sender" | "Receiver")) = name.map(String::as_str) {
                 self.error_on_declaration(
-                    "channel-native-shadow",
+                    "E3040",
                     format!(
                         "`{name}<T>` is a native channel endpoint type returned by `channel` and cannot be redeclared by user code"
                     ),
@@ -1297,28 +1297,28 @@ impl TypeChecker {
             }
             if name.is_some_and(|name| name == "Mutex") {
                 self.error_on_declaration(
-                    "mutex-native-shadow",
+                    "E3044",
                     "`Mutex<T>` is a native mutual-exclusion type and cannot be redeclared by user code".to_string(),
                     Some("Mutex"),
                 );
             }
             if name.is_some_and(|name| name == "MutexGuard") {
                 self.error_on_declaration(
-                    "mutex-native-shadow",
+                    "E3044",
                     "`MutexGuard<T>` is a native lock guard type returned by `Mutex<T>.lock()`/`.tryLock()` and cannot be redeclared by user code".to_string(),
                     Some("MutexGuard"),
                 );
             }
             if name.is_some_and(|name| name == "RwLock") {
                 self.error_on_declaration(
-                    "rwlock-native-shadow",
+                    "E3046",
                     "`RwLock<T>` is a native reader-writer lock type and cannot be redeclared by user code".to_string(),
                     Some("RwLock"),
                 );
             }
             if let Some(name @ ("RwReadGuard" | "RwWriteGuard")) = name.map(String::as_str) {
                 self.error_on_declaration(
-                    "rwlock-native-shadow",
+                    "E3046",
                     format!(
                         "`{name}<T>` is a native lock guard type returned by `RwLock<T>.read()`/`.write()`/`.tryRead()`/`.tryWrite()` and cannot be redeclared by user code"
                     ),
@@ -1327,21 +1327,21 @@ impl TypeChecker {
             }
             if name.is_some_and(|name| name == "Semaphore") {
                 self.error_on_declaration(
-                    "semaphore-native-shadow",
+                    "E3047",
                     "`Semaphore` is a native concurrency limiter type and cannot be redeclared by user code".to_string(),
                     Some("Semaphore"),
                 );
             }
             if name.is_some_and(|name| name == "SemaphorePermit") {
                 self.error_on_declaration(
-                    "semaphore-native-shadow",
+                    "E3047",
                     "`SemaphorePermit` is a native permit type returned by `Semaphore.acquire()`/`.tryAcquire()` and cannot be redeclared by user code".to_string(),
                     Some("SemaphorePermit"),
                 );
             }
             if let Some(name @ ("Error" | "AggregateError")) = name.map(String::as_str) {
                 self.error_on_declaration(
-                    "async-error-native-shadow",
+                    "E3009",
                     format!(
                         "`{name}` is a native asynchronous error type and cannot be redeclared by user code"
                     ),
@@ -1463,7 +1463,7 @@ impl TypeChecker {
                 self.push_type_param_constraints(type_params);
                 if name == "main" && !throws.is_empty() {
                     self.error(
-                        "throws-on-main",
+                        "E3012",
                         "`main` cannot declare `throws`; handle every reachable error before the application boundary".to_string(),
                         Some("main"),
                     );
@@ -1664,7 +1664,7 @@ impl TypeChecker {
             } else {
                 let ret_type_subject = ret_type.to_string();
                 self.error(
-                    "async-missing-promise-return",
+                    "E3003",
                     format!("async function must return `Promise<T>`, found `{ret_type}`"),
                     Some(&ret_type_subject),
                 );
@@ -1796,7 +1796,7 @@ impl TypeChecker {
             if is_async {
                 let payload = expected_return.to_string();
                 self.error(
-                    "async-missing-return",
+                    "E3004",
                     format!(
                         "async function returning `{ret_type}` does not return a value assignable to `{payload}` on every path"
                     ),
@@ -1824,7 +1824,7 @@ impl TypeChecker {
             let payload = self.resolve_type_annotation(payload);
             if !self.async_codegen_payload_supported(&payload) {
                 self.error(
-                    "async-owned-payload-unsupported",
+                    "E3007",
                     format!(
                         "async return payload `{payload}` does not have ownership-safe cleanup yet"
                     ),
@@ -1899,7 +1899,7 @@ impl TypeChecker {
             // the operands — that would await even when the guard is false.
             if let Some(span) = async_loop_guard_before_await(statement) {
                 self.error_at(
-                    "async-loop-guard-before-await",
+                    "E3010",
                     "this `await` runs after a short-circuiting guard, so the loop condition cannot be lowered as a single suspension"
                         .to_string(),
                     span,
@@ -1908,7 +1908,7 @@ impl TypeChecker {
             }
             if let Some(span) = first_await_in_statement(statement) {
                 self.error_at(
-                    "async-await-position-unsupported",
+                    "E3002",
                     "this `await` position requires continuation lowering that is not implemented yet"
                         .to_string(),
                     span,
@@ -3173,7 +3173,7 @@ impl TypeChecker {
                                     // Anchor on the binding in the destructuring
                                     // pattern, not a later use of the same name.
                                     self.error_on_declaration(
-                                        "env-undeclared-variable",
+                                        "E3141",
                                         format!(
                                             "environment variable `{}` is not declared in the env file",
                                             binding.name
@@ -3542,7 +3542,7 @@ impl TypeChecker {
                                 }
                                 if !type_args.is_empty() || args.len() != 1 {
                                     self.error(
-                                        "result-constructor-arity",
+                                        "E3070",
                                         format!("`{callee}` requires exactly one payload argument, except `Ok()` for `Result<void, E>`"),
                                         Some(callee),
                                     );
@@ -3607,7 +3607,7 @@ impl TypeChecker {
                                 ("result-return-requires-err", "Err", error.as_ref())
                             } else if success_match && error_match {
                                 self.error_at_with_help(
-                                    "result-return-requires-constructor",
+                                    "E3074",
                                     format!(
                                         "a `Result<{success}, {error}>` return must use `Ok(...)` or `Err(...)`; found `{}`",
                                         actual.display()
@@ -3642,7 +3642,7 @@ impl TypeChecker {
                         if matches!(success.as_ref(), Type::Void) =>
                     {
                         self.error_at_with_help(
-                            "result-return-requires-ok-void",
+                            "E3075",
                             format!(
                                 "a `Result<{success}, {error}>` return must use `Ok()` instead of a bare return"
                             ),
@@ -4029,7 +4029,7 @@ impl TypeChecker {
                     let value = self.check_expr(expr);
                     if matches!(value, ValueType::Known(ref ty) if promise_payload(ty).is_some()) {
                         self.error_at(
-                            "async-unused-promise",
+                            "E3005",
                             "unused `Promise<T>` may let asynchronous work outlive the program boundary"
                                 .to_string(),
                             expr.span,
@@ -4043,7 +4043,7 @@ impl TypeChecker {
                     if matches!(value, ValueType::Known(ref ty) if join_handle_payload(ty).is_some())
                     {
                         self.error_at(
-                            "async-unused-promise",
+                            "E3005",
                             "unused `JoinHandle<T>` may let asynchronous work outlive the program boundary, and its result or rejection will never be observed"
                                 .to_string(),
                             expr.span,
@@ -4126,7 +4126,7 @@ impl TypeChecker {
                         .is_some_and(|types| types.contains(actual))
                     {
                         self.error(
-                            "unhandled-throw",
+                            "E3011",
                             format!("thrown error `{actual}` must be caught or declared with `throws {actual}`"),
                             expression_subject(expr),
                         );
@@ -4720,6 +4720,14 @@ impl TypeChecker {
                 .unwrap_or_else(|| expected.clone()),
             _ => expected.clone(),
         };
+        // Hooked on the expected type rather than on the `cors(...)` call site so
+        // that `const cors: CorsOptions = { ... }` is checked too: the example
+        // that names the value is the one a program is most likely to copy.
+        if let (Type::Named(name), ExprKind::ObjectLit(fields)) = (&resolved, expr.kind()) {
+            if name == "CorsOptions" {
+                self.check_http_cors_literals(fields);
+            }
+        }
         // A `char` is written as a string literal of exactly one Unicode scalar
         // value: `const letter: char = 'A';`. The annotation is what makes it a
         // `char` — the quotes carry no meaning, so `"A"` reads the same. A
@@ -5371,7 +5379,7 @@ impl TypeChecker {
             ExprKind::BoolLit(_) => ValueType::Known(Type::Bool),
             ExprKind::Null => {
                 self.error(
-                    "unsupported-null-literal",
+                    "E3080",
                     "`null` is not a value in tyrus; use `T?` for nullable types and omit optional values instead".to_string(),
                     Some("null"),
                 );
@@ -5522,7 +5530,7 @@ impl TypeChecker {
                     }
                     if field != "env" {
                         self.error(
-                            "env-invalid-process-use",
+                            "E3145",
                             format!("`process` has no member `{field}`; only `process.env`, `process.argv`, `process.pid`, and `process.ppid` are available"),
                             Some(field),
                         );
@@ -5532,7 +5540,7 @@ impl TypeChecker {
                         Some(fields) => ValueType::Known(Type::Object(fields.clone())),
                         None => {
                             self.error(
-                                "env-not-configured",
+                                "E3140",
                                 "`process.env` requires an env file configured in tyrus.json under `security.envFile`"
                                     .to_string(),
                                 None,
@@ -5552,7 +5560,7 @@ impl TypeChecker {
                             return ValueType::Known(field_ty);
                         }
                         self.error(
-                            "env-undeclared-variable",
+                            "E3141",
                             format!(
                                 "environment variable `{field}` is not declared in the env file"
                             ),
@@ -5642,7 +5650,7 @@ impl TypeChecker {
                         _ => "process.env.<NAME>".to_string(),
                     };
                     self.error(
-                        "env-index-access",
+                        "E3144",
                         format!("`process.env` cannot be indexed; use `{suggestion}`"),
                         None,
                     );
@@ -5792,7 +5800,7 @@ impl TypeChecker {
                     ValueType::Known(Type::Result { success, error }) => {
                         let Some(expected) = self.expected_return.as_ref() else {
                             self.error(
-                                "result-try-outside-function",
+                                "E3077",
                                 "`?` can only be used inside a function returning `Result`"
                                     .to_string(),
                                 expression_subject(inner),
@@ -5805,7 +5813,7 @@ impl TypeChecker {
                         } = expected
                         else {
                             self.error(
-                                "result-try-return-type",
+                                "E3078",
                                 "`?` requires the enclosing function to return `Result<T, E>`"
                                     .to_string(),
                                 expression_subject(inner),
@@ -5814,7 +5822,7 @@ impl TypeChecker {
                         };
                         if *error != **expected_error {
                             self.error(
-                                "result-error-type-mismatch",
+                                "E3071",
                                 format!("`?` propagates `{error}`, but the enclosing function returns `{expected_error}` as its error type"),
                                 expression_subject(inner),
                             );
@@ -5824,7 +5832,7 @@ impl TypeChecker {
                     ValueType::Error => ValueType::Error,
                     other => {
                         self.error(
-                            "result-try-non-result",
+                            "E3076",
                             format!(
                                 "`?` requires a `Result<T, E>` value, found `{}`",
                                 other.display()
@@ -5898,7 +5906,7 @@ impl TypeChecker {
                         Some(call) => self.check_expr(&call),
                         None => {
                             self.error(
-                                "pipe-not-callable",
+                                "E3290",
                                 "the right side of `|>` must be a function or contain `%`"
                                     .to_string(),
                                 expression_subject(right),
@@ -5914,7 +5922,7 @@ impl TypeChecker {
                     topic.clone()
                 } else {
                     self.error(
-                        "topic-outside-pipe",
+                        "E3291",
                         "`%` can only be used on the right side of `|>`".to_string(),
                         Some("%"),
                     );
@@ -6129,7 +6137,7 @@ impl TypeChecker {
             ExprKind::Await(inner) => {
                 if let Some(name) = self.live_mutex_guard_name() {
                     self.error_at(
-                        "tasks-guard-across-await",
+                        "E3034",
                         format!(
                             "`{name}` is a lock guard still holding a lock; it cannot be alive across `await` — holding a lock across a suspension point is a common source of deadlock and starvation"
                         ),
@@ -6138,7 +6146,7 @@ impl TypeChecker {
                 }
                 if self.async_function_stack.last() != Some(&true) {
                     self.error_at_with_help(
-                        "async-await-outside-async",
+                        "E3000",
                         "`await` can only be used inside an async function".to_string(),
                         expr.span,
                         vec!["move this `await` into an `async` function or mark its enclosing function `async`".to_string()],
@@ -6155,7 +6163,7 @@ impl TypeChecker {
                     if matches!(&actual, ValueType::Known(ty) if promise_payload(ty).is_some()) {
                         if self.is_promise_awaited(name, inner.span) {
                             self.error_at_with_help(
-                                "async-promise-already-awaited",
+                                "E3006",
                                 format!(
                                     "`{name}` was already consumed by an earlier `await`; a `Promise<T>` can only be awaited once"
                                 ),
@@ -6172,7 +6180,7 @@ impl TypeChecker {
                 }
                 if awaits_spawn_directly {
                     self.error_at_with_help(
-                        "tasks-await-spawn-immediately",
+                        "E3031",
                         "awaiting `spawn(...)` directly defeats the purpose of running it in the background".to_string(),
                         inner.span,
                         vec!["call the task function directly instead of `spawn(...)`, or store the `JoinHandle` and `await` its `.join()` later".to_string()],
@@ -6181,7 +6189,7 @@ impl TypeChecker {
                 }
                 if awaits_spawn_join_chain {
                     self.error_at_with_help(
-                        "tasks-await-spawn-immediately",
+                        "E3031",
                         "awaiting `spawn(...).join()` in the same expression defeats the purpose of running it in the background".to_string(),
                         inner.span,
                         vec!["store the `JoinHandle` in a variable, do other work, then `await` its `.join()`".to_string()],
@@ -6198,14 +6206,14 @@ impl TypeChecker {
                         None => {
                             if is_external_thenable(&ty, &self.interfaces) {
                                 self.error(
-                                    "async-external-thenable",
+                                    "E3008",
                                     "external thenables are not supported; `await` accepts only the native `Promise<T>` type"
                                         .to_string(),
                                     expression_subject(inner),
                                 );
                             } else {
                                 self.error(
-                                    "async-await-non-promise",
+                                    "E3001",
                                     format!("`await` expects `Promise<T>`, found `{ty}`"),
                                     expression_subject(inner),
                                 );
@@ -6217,7 +6225,7 @@ impl TypeChecker {
                     ValueType::Unknown => ValueType::Unknown,
                     other => {
                         self.error(
-                            "async-await-non-promise",
+                            "E3001",
                             format!("`await` expects `Promise<T>`, found `{}`", other.display()),
                             expression_subject(inner),
                         );
@@ -6428,7 +6436,7 @@ impl TypeChecker {
         };
         if !is_collection_key_type(&element) {
             self.error(
-                "set-invalid-element",
+                "E3241",
                 format!(
                     "`Set` elements must be a string or a numeric or boolean type, found `{element}`"
                 ),
@@ -6479,7 +6487,7 @@ impl TypeChecker {
         };
         if !is_collection_key_type(&key) {
             self.error(
-                "map-invalid-key",
+                "E3240",
                 format!("`Map` keys must be a string or a numeric or boolean type, found `{key}`"),
                 None,
             );
@@ -6558,7 +6566,7 @@ impl TypeChecker {
                         right
                     };
                     self.error_at_with_help(
-                        "optional-presence-comparison",
+                        "E3079",
                         "optional presence cannot be compared with `None`".to_string(),
                         none.span,
                         vec![help],
@@ -6692,12 +6700,12 @@ impl TypeChecker {
         };
         match result {
             FactCondition::AlwaysTrue => self.warning(
-                "validator-decorations-redundant-condition",
+                "E3167",
                 format!("{condition} is always true because of Validator Decorations"),
                 Some(&name),
             ),
             FactCondition::AlwaysFalse => self.warning(
-                "validator-decorations-impossible-condition",
+                "E3166",
                 format!("{condition} is impossible because of Validator Decorations"),
                 Some(&name),
             ),
@@ -6782,7 +6790,7 @@ impl TypeChecker {
                 if let Some(ty) = type_args.first() {
                     if !crate::memory::has_stable_layout(ty) {
                         self.error(
-                            "memory-unstable-layout",
+                            "E3244",
                             format!(
                                 "`{callee_short}` requires a primitive type with stable layout, found `{ty}`"
                             ),
@@ -6806,7 +6814,7 @@ impl TypeChecker {
                         // instead of just this one clear diagnostic.
                         self.check_expr_with_expected(task, None);
                         self.error_at_with_help(
-                            "tasks-spawn-non-async",
+                            "E3030",
                             "the task passed to `spawn` must be an `async` function".to_string(),
                             task.span,
                             vec![
@@ -6898,7 +6906,7 @@ impl TypeChecker {
                         "`string` or `u8[]`"
                     };
                     self.error_at_with_help(
-                        "memory-unsupported-type",
+                        "E3243",
                         format!(
                             "`{callee_short}` does not support {}; expected {expected}",
                             actual.display()
@@ -6919,7 +6927,7 @@ impl TypeChecker {
                         )
                     {
                         self.error_at_with_help(
-                            "memory-overlapping-bindings",
+                            "E3247",
                             format!("`{callee_short}` requires two distinct mutable bindings"),
                             args[1].span,
                             vec![format!("pass a different mutable binding as the second argument to `{callee_short}`")],
@@ -6933,7 +6941,7 @@ impl TypeChecker {
                     for binding in binding_arguments {
                         let ExprKind::Ident(name) = binding.kind() else {
                             self.error_at_with_help(
-                                "memory-mutable-copy-binding",
+                                "E3245",
                                 format!("`{callee_short}` requires a mutable local binding"),
                                 binding.span,
                                 vec![format!("pass a mutable `let` binding to `{callee_short}`")],
@@ -6958,7 +6966,7 @@ impl TypeChecker {
                                 "a mutable binding of a `Copy` type or `string`"
                             };
                             self.error_at_with_help(
-                                "memory-mutable-copy-binding",
+                                "E3245",
                                 format!("`{callee_short}` requires `{name}` to be {expected}"),
                                 binding.span,
                                 vec![format!("declare `{name}` with `let` and {expected}")],
@@ -6983,7 +6991,7 @@ impl TypeChecker {
                         if !supported_source {
                             let span = source.map(|source| source.span).unwrap_or(span);
                             self.error_at_with_help(
-                                "memory-mutable-string-source",
+                                "E3246",
                                 format!("`{callee_short}` requires its `string` source to be a mutable local binding"),
                                 span,
                                 vec![format!("pass a mutable `string` binding as the source to `{callee_short}`")],
@@ -6997,7 +7005,7 @@ impl TypeChecker {
                 if let Some(payload) = substitutions.get(&type_params[0].name) {
                     if !is_supported_channel_payload(payload) {
                         self.error(
-                            "tasks-channel-unsupported-payload",
+                            "E3036",
                             format!(
                                 "`channel<{payload}>` is not supported yet: channel payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
                             ),
@@ -7017,7 +7025,7 @@ impl TypeChecker {
                 if let Some(payload) = substitutions.get(&type_params[0].name) {
                     if !is_supported_mutex_payload(payload) {
                         self.error(
-                            "tasks-mutex-unsupported-payload",
+                            "E3037",
                             format!(
                                 "`Mutex<{payload}>` is not supported yet: mutex payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
                             ),
@@ -7030,7 +7038,7 @@ impl TypeChecker {
                 if let Some(payload) = substitutions.get(&type_params[0].name) {
                     if !is_supported_rwlock_payload(payload) {
                         self.error(
-                            "tasks-rwlock-unsupported-payload",
+                            "E3038",
                             format!(
                                 "`RwLock<{payload}>` is not supported yet: RwLock payloads are limited to `string`, `Copy` scalars, and arrays of `Copy` elements"
                             ),
@@ -7047,7 +7055,7 @@ impl TypeChecker {
                         };
                         if self.is_join_handle_consumed(name, element.span) {
                             self.error_at(
-                                "tasks-join-handle-already-consumed",
+                                "E3033",
                                 format!(
                                     "`{name}` was already consumed by an earlier `.join()`, `joinAll`, or `race`; a `JoinHandle<T>` can only be consumed once"
                                 ),
@@ -7273,7 +7281,7 @@ impl TypeChecker {
                     Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128 | Type::Usize
                 ) {
                     self.error(
-                        "union-find-invalid-element",
+                        "E3242",
                         format!(
                             "`UnionFind` element type must be an unsigned integer (u8, u16, u32, u64, u128, usize), found `{element}`"
                         ),
@@ -7979,7 +7987,7 @@ impl TypeChecker {
             .is_some_and(|types| types.contains(effect));
         if !caught && !propagated {
             self.error_at(
-                "unhandled-throw",
+                "E3011",
                 format!("{operation} may throw `{effect}`; catch it or add `throws {effect}` to the enclosing function"),
                 span,
             );
@@ -10195,7 +10203,7 @@ impl TypeChecker {
                 "exit" | "cwd" | "uptime" | "memoryUsage" | "cpuUsage"
             ) {
                 self.error(
-                    "env-invalid-process-use",
+                    "E3145",
                     format!("`process` has no method `{method}`; only `process.exit`, `process.cwd`, `process.uptime`, `process.memoryUsage`, and `process.cpuUsage` are available"),
                     Some(method),
                 );
@@ -10409,7 +10417,7 @@ impl TypeChecker {
                         let call_span = method_span.unwrap_or(object.span);
                         if self.is_join_handle_consumed(name, call_span) {
                             self.error_at(
-                                "tasks-join-handle-already-consumed",
+                                "E3033",
                                 format!(
                                     "`{name}` was already consumed by an earlier `.join()`; a `JoinHandle<T>` can only be joined once"
                                 ),
@@ -11216,7 +11224,19 @@ impl TypeChecker {
             }
             let expected_len = expected.len();
             for (index, arg) in args.iter().enumerate() {
-                let actual = self.check_expr(arg);
+                // The parameter type has to reach inside the argument, not just
+                // meet it afterwards: `app.cors({ methods: ["GET"] })` infers
+                // `string[]` on its own, and `CorsOptions` declares a union of
+                // method literals, so the two only agree once the expectation
+                // reaches the array elements. Limited to the methods whose
+                // parameter is a plain named type; the route methods below read
+                // the inferred shape of their handler and must keep it.
+                let actual = match expected.get(index) {
+                    Some(parameter) if matches!(method, "cors" | "trustedProxies") => {
+                        self.check_expr_as(arg, parameter)
+                    }
+                    _ => self.check_expr(arg),
+                };
                 if let Some(expected) = expected.get(index) {
                     if index == expected_len - 1
                         && matches!(
@@ -11239,9 +11259,6 @@ impl TypeChecker {
                     }
                     self.require_assignable(expected, &actual, method, "E0308");
                 }
-            }
-            if method == "cors" {
-                self.check_http_credentialed_wildcard_cors(args.first());
             }
             return ValueType::Known(Type::Void);
         }
@@ -11467,7 +11484,7 @@ impl TypeChecker {
             && method == "md5"
         {
             self.warning_at(
-                "crypto-insecure-md5",
+                "E3278",
                 "`digest.md5` is cryptographically broken and must be restricted to legacy compatibility".to_string(),
                 method_span.unwrap_or(object.span),
             );
@@ -11757,7 +11774,7 @@ impl TypeChecker {
         };
         let Some(fields) = fields else {
             self.error(
-                "crypto-jwt-claims-not-object",
+                "E3279",
                 format!(
                     "`jwt.{method}` requires a typed object for JWT claims, found `{claim_type}`"
                 ),
@@ -11773,7 +11790,7 @@ impl TypeChecker {
             };
             if !jwt_claim_field_type_supported(&field_type) {
                 self.error(
-                    "crypto-jwt-claim-field-unsupported",
+                    "E3280",
                     format!(
                         "JWT claim field `{}` uses unsupported type `{}`; supported fields are `string`, `boolean`, `decimal`, finite `f32`/`f64`, and `i32`/`i64`/`u32`/`u64`",
                         field.name, field_type
@@ -12229,7 +12246,7 @@ impl TypeChecker {
 
     /// Whether `expr` is a call to a `spawn`-shaped generic function (see
     /// `is_spawn_shaped`) — used to flag `await spawn(...)` and `await
-    /// spawn(...).join()` as `tasks-await-spawn-immediately`. A read-only
+    /// spawn(...).join()` as `E3031`. A read-only
     /// `lookup`, not `read_symbol`: this only peeks at the callee's type to
     /// classify the call shape, and must not report an unrelated
     /// undeclared-identifier error as a side effect if the name happens not
@@ -13123,7 +13140,7 @@ impl TypeChecker {
             if incomplete {
                 self.mark_used("styleText");
                 self.error(
-                    "styletext-incomplete",
+                    "E3271",
                     "`styleText` must be called with the text to style".to_string(),
                     Some("styleText"),
                 );
@@ -13138,7 +13155,7 @@ impl TypeChecker {
                 for style in &styles {
                     if !crate::style_text::is_known_style(style) {
                         self.error(
-                            "styletext-unknown-style",
+                            "E3273",
                             format!("unknown text style `{style}`"),
                             Some(style),
                         );
@@ -13161,7 +13178,7 @@ impl TypeChecker {
             }
             crate::style_text::StyleTextForm::Arity => {
                 self.error(
-                    "styletext-arity",
+                    "E3270",
                     "`styleText` takes a format and the text to style".to_string(),
                     Some("styleText"),
                 );
@@ -13169,7 +13186,7 @@ impl TypeChecker {
             }
             crate::style_text::StyleTextForm::NonLiteralStyle => {
                 self.error(
-                    "styletext-non-literal-style",
+                    "E3272",
                     "`styleText` styles must be string literals".to_string(),
                     Some("styleText"),
                 );
@@ -13203,7 +13220,7 @@ impl TypeChecker {
             if incomplete {
                 self.mark_used("figlet");
                 self.error(
-                    "figlet-incomplete",
+                    "E3275",
                     "`figlet` must be called with the text to render".to_string(),
                     Some("figlet"),
                 );
@@ -13216,11 +13233,7 @@ impl TypeChecker {
             crate::figlet::FigletForm::Rendered { text, font } => {
                 if let Some(font) = font {
                     if !crate::figlet::is_known_font(font) {
-                        self.error(
-                            "figlet-unknown-font",
-                            format!("unknown figlet font `{font}`"),
-                            Some(font),
-                        );
+                        self.error("E3277", format!("unknown figlet font `{font}`"), Some(font));
                     }
                 }
                 let text_ty = self.check_expr(text);
@@ -13240,7 +13253,7 @@ impl TypeChecker {
             }
             crate::figlet::FigletForm::Arity => {
                 self.error(
-                    "figlet-arity",
+                    "E3274",
                     "`figlet` takes the text and an optional font".to_string(),
                     Some("figlet"),
                 );
@@ -13248,7 +13261,7 @@ impl TypeChecker {
             }
             crate::figlet::FigletForm::NonLiteralFont(font) => {
                 self.error(
-                    "figlet-non-literal-font",
+                    "E3276",
                     "`figlet` font must be a string literal".to_string(),
                     expression_subject(font),
                 );
@@ -13277,7 +13290,7 @@ impl TypeChecker {
         }
         if name == "process" {
             self.error(
-                "env-invalid-process-use",
+                "E3145",
                 "`process` cannot be used as a value; only `process.env`, `process.argv`, `process.pid`, `process.ppid`, `process.exit`, `process.cwd`, `process.uptime`, `process.memoryUsage`, and `process.cpuUsage` are available"
                     .to_string(),
                 None,
@@ -14363,7 +14376,7 @@ impl TypeChecker {
         };
         if let Err(message) = crate::http_config::parse_body_limit(text) {
             self.error(
-                "http-config-invalid-body-limit",
+                "E3114",
                 format!("invalid `bodyLimit`: {message}"),
                 Some("bodyLimit"),
             );
@@ -14395,7 +14408,7 @@ impl TypeChecker {
             ),
             Ok(_) => {}
             Err(message) => self.error_at(
-                "http-config-invalid-time-window",
+                "E3115",
                 format!("invalid `timeWindow`: {message}"),
                 value.span,
             ),
@@ -14505,7 +14518,7 @@ impl TypeChecker {
         };
         if self.is_direct_http_route_handler(handler, &actual, &direct_expected) {
             self.error(
-                "http-reply-required",
+                "E3108",
                 "HTTP route `handler` must use `(request, reply)` and send responses with `reply.status(HttpStatus.X).send(value)`".to_string(),
                 Some(handler_subject),
             );
@@ -14528,7 +14541,7 @@ impl TypeChecker {
         // actionable: the fix is one import, not a rewritten handler.
         if let Some(unresolved) = self.unresolved_http_handler_type(&actual) {
             self.error(
-                "http-handler-type-not-imported",
+                "E3110",
                 format!(
                     "HTTP route `handler` names `{unresolved}`, which this module does not import"
                 ),
@@ -14680,7 +14693,7 @@ impl TypeChecker {
         };
         if http_reply_flow_contains_complex_control(&body) {
             self.warning(
-                "http-complex-reply-flow",
+                "E3109",
                 "HTTP route handler uses complex control flow that should be reviewed by lint-level analysis".to_string(),
                 Some(&reply_name),
             );
@@ -14695,7 +14708,7 @@ impl TypeChecker {
         );
         if paths.iter().any(|path| path.open && !path.sent) {
             self.error(
-                "http-missing-response",
+                "E3100",
                 "HTTP route handler must send a response with `reply.status(...).send(...)` on every success path".to_string(),
                 Some(&reply_name),
             );
@@ -14738,7 +14751,7 @@ impl TypeChecker {
         if let ExprKind::IntLit(value) = port.kind() {
             if !(0..=65535).contains(value) {
                 self.error_at_with_help(
-                    "http-invalid-port",
+                    "E3111",
                     format!("`{value}` is not a valid port; a port is between 0 and 65535"),
                     port.span,
                     vec!["write a port in the range 0 to 65535, such as `3000`".to_string()],
@@ -14805,6 +14818,100 @@ impl TypeChecker {
         }
     }
 
+    /// Reports a CORS configuration that the runtime would refuse at startup, or
+    /// that a browser would silently never match.
+    ///
+    /// The literal is visible here, which is the whole reason to check it here:
+    /// a CORS mistake that is only caught at startup is caught by whoever runs
+    /// the program, not by whoever wrote it, and the two are often not the same
+    /// person on the same day. The runtime keeps its own copy of these rules for
+    /// values this pass cannot see.
+    fn check_http_cors_literals(&mut self, fields: &[(String, Expr)]) {
+        let credentials = fields
+            .iter()
+            .find(|(name, _)| name == "credentials")
+            .filter(|(_, value)| matches!(value.kind(), ExprKind::BoolLit(true)));
+
+        for (name, value) in fields {
+            let ExprKind::ArrayLit(entries) = value.kind() else {
+                continue;
+            };
+            match name.as_str() {
+                // `methods` is absent on purpose: it is a union of method
+                // literals, so `"*"` is already a type error there and a second
+                // diagnostic for the same token would only be noise.
+                "origin" | "allowedHeaders" => {
+                    // `Access-Control-Allow-Credentials: true` beside a wildcard
+                    // is not a stricter-of-the-two situation: a browser refuses
+                    // the pair outright, so the request fails rather than being
+                    // narrowed. Writing both is always a mistake about what one
+                    // of them means.
+                    if credentials.is_some() {
+                        if let Some(wildcard) = entries.iter().find(
+                            |entry| matches!(entry.kind(), ExprKind::StrLit(text) if text == "*"),
+                        ) {
+                            self.error_at_with_help(
+                                "E2742",
+                                format!(
+                                    "CORS `{name}` cannot be `\"*\"` while `credentials` is `true`"
+                                ),
+                                wildcard.span,
+                                vec![
+                                    format!(
+                                        "a browser refuses this pair, so every credentialed request would fail; list the exact {} instead, or set `credentials: false`",
+                                        if name == "origin" { "origins" } else { "headers" }
+                                    ),
+                                ],
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+            match name.as_str() {
+                "origin" => {
+                    if entries.is_empty() {
+                        self.error_at_with_help(
+                            "E2743",
+                            "CORS `origin` cannot be empty".to_string(),
+                            value.span,
+                            vec!["an empty list matches no origin at all, which refuses every cross-origin request; remove the `cors` call if that is what you want".to_string()],
+                        );
+                    }
+                    for entry in entries {
+                        let ExprKind::StrLit(origin) = entry.kind() else {
+                            continue;
+                        };
+                        if let Some(reason) = invalid_cors_origin(origin) {
+                            self.error_at_with_help(
+                                "E2743",
+                                format!("`{origin}` is not a valid CORS origin"),
+                                entry.span,
+                                vec![reason],
+                            );
+                        }
+                    }
+                }
+                "allowedHeaders" | "exposedHeaders" => {
+                    for entry in entries {
+                        let ExprKind::StrLit(header) = entry.kind() else {
+                            continue;
+                        };
+                        if header != "*" && !is_http_header_name(header) {
+                            self.error_at_with_help(
+                                "E2743",
+                                format!("`{header}` is not a valid header name"),
+                                entry.span,
+                                vec!["a header name may contain letters, digits and `!#$%&'*+-.^_`|~`".to_string()],
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// One field of a `listen` options literal, when it is written as one.
     fn http_listen_options_field<'a>(&self, options: &'a Expr, name: &str) -> Option<&'a Expr> {
         let ExprKind::ObjectLit(fields) = options.kind() else {
@@ -14828,7 +14935,7 @@ impl TypeChecker {
             return true;
         }
         self.error_at(
-            "http-listen-options-not-literal",
+            "E3113",
             "`listen` options must be written as an object literal".to_string(),
             options.span,
         );
@@ -14846,7 +14953,7 @@ impl TypeChecker {
                         continue;
                     };
                     if let Err(reason) = crate::http_config::parse_time_window(window) {
-                        self.error_at("http-invalid-server-option", reason, value.span);
+                        self.error_at("E3112", reason, value.span);
                     }
                 }
                 "host" => {
@@ -14855,7 +14962,7 @@ impl TypeChecker {
                     };
                     if host.trim().parse::<std::net::IpAddr>().is_err() {
                         self.error_at(
-                            "http-invalid-server-option",
+                            "E3112",
                             format!("`{host}` is not a valid host address"),
                             value.span,
                         );
@@ -14870,7 +14977,7 @@ impl TypeChecker {
                     };
                     if *limit <= 0 {
                         self.error_at(
-                            "http-invalid-server-option",
+                            "E3112",
                             "`maxConcurrentRequests` must be greater than zero".to_string(),
                             value.span,
                         );
@@ -14897,7 +15004,7 @@ impl TypeChecker {
             };
             if parse_trusted_proxy(proxy).is_none() {
                 self.error_at(
-                    "http-invalid-trusted-proxy",
+                    "E3116",
                     format!("`{proxy}` is not a valid trusted proxy address or network"),
                     value.span,
                 );
@@ -14918,7 +15025,7 @@ impl TypeChecker {
         };
         if !is_http_header_name(name) {
             self.error_at(
-                "http-invalid-header-name",
+                "E3117",
                 format!("`{name}` is not a valid HTTP header name"),
                 arg.span,
             );
@@ -14926,7 +15033,7 @@ impl TypeChecker {
         }
         if is_runtime_owned_http_header(name) {
             self.error_at(
-                "http-protected-header",
+                "E3118",
                 format!(
                     "`{}` is set by the runtime and cannot be changed by `reply.{method}`",
                     name.to_ascii_lowercase()
@@ -14946,8 +15053,8 @@ impl TypeChecker {
         }
         let message = "`reply.send(...)` must be preceded by `reply.status(HttpStatus.X)`";
         match http_reply_send_span(expr, reply_name) {
-            Some(span) => self.error_at("http-missing-status", message.to_string(), span),
-            None => self.error("http-missing-status", message.to_string(), Some("send")),
+            Some(span) => self.error_at("E3101", message.to_string(), span),
+            None => self.error("E3101", message.to_string(), Some("send")),
         }
     }
 
@@ -14971,7 +15078,7 @@ impl TypeChecker {
                     for path in paths.iter_mut().filter(|path| path.open) {
                         if (path.sent || send_count > 1) && !reported {
                             self.error(
-                                "http-response-already-sent",
+                                "E3104",
                                 "HTTP response was already sent on this controller path"
                                     .to_string(),
                                 Some("send"),
@@ -14983,7 +15090,7 @@ impl TypeChecker {
                 }
                 StmtKind::Expr(expr) if http_reply_status_without_send_expr(expr, reply_name) => {
                     self.error(
-                        "http-missing-send",
+                        "E3102",
                         "`reply.status(...)` must be completed with `.send(...)`".to_string(),
                         Some("status"),
                     );
@@ -14992,7 +15099,7 @@ impl TypeChecker {
                     let has_missing_response = paths.iter().any(|path| path.open && !path.sent);
                     if has_missing_response {
                         self.error(
-                            "http-missing-response",
+                            "E3100",
                             "HTTP route handler returns before sending a response".to_string(),
                             Some("return"),
                         );
@@ -15009,7 +15116,7 @@ impl TypeChecker {
                         .any(|path| path.open && !path.sent && !returns_reply_send);
                     if has_missing_response {
                         self.error(
-                            "http-missing-response",
+                            "E3100",
                             "HTTP route handler returns before sending a response".to_string(),
                             Some("return"),
                         );
@@ -15021,7 +15128,7 @@ impl TypeChecker {
                         for path in paths.iter_mut().filter(|path| path.open) {
                             if (path.sent || send_count > 1) && !reported {
                                 self.error(
-                                    "http-response-already-sent",
+                                    "E3104",
                                     "HTTP response was already sent on this controller path"
                                         .to_string(),
                                     Some("send"),
@@ -15078,42 +15185,6 @@ impl TypeChecker {
             }
         }
         merge_http_reply_flow_paths(paths)
-    }
-
-    /// A credentialed CORS response must name its allowed origins. Browsers do
-    /// not permit `Access-Control-Allow-Origin: *` with credentials, and
-    /// accepting it here would defer a deterministic configuration error to
-    /// server startup.
-    fn check_http_credentialed_wildcard_cors(&mut self, options: Option<&Expr>) {
-        let Some(Expr {
-            kind: ExprKind::ObjectLit(fields),
-            ..
-        }) = options
-        else {
-            return;
-        };
-        let credentials_enabled = fields.iter().any(|(name, value)| {
-            name == "credentials" && matches!(value.kind(), ExprKind::BoolLit(true))
-        });
-        if !credentials_enabled {
-            return;
-        }
-        let Some((_, origins)) = fields.iter().find(|(name, _)| name == "origin") else {
-            return;
-        };
-        let ExprKind::ArrayLit(origins) = origins.kind() else {
-            return;
-        };
-        for origin in origins {
-            if matches!(origin.kind(), ExprKind::StrLit(value) if value == "*") {
-                self.error_at_with_help(
-                    "E2742",
-                    "CORS origin `*` cannot be used when `credentials` is `true`".to_string(),
-                    origin.span,
-                    vec!["replace `*` with one or more explicit origins, or set `credentials` to `false`".to_string()],
-                );
-            }
-        }
     }
 
     fn check_http_reply_method(
@@ -15299,7 +15370,7 @@ impl TypeChecker {
                 let object_ty = transparent_value_type(object_ty)?;
                 if http_reply_status_payload(object_ty).is_some() {
                     self.error(
-                        "http-status-already-set",
+                        "E3103",
                         "HTTP route handler can set the reply status only once on a controller path".to_string(),
                         Some(method),
                     );
@@ -15327,7 +15398,7 @@ impl TypeChecker {
                 };
                 let Some(schema) = http_reply_schema_for_status(reply, status) else {
                     self.error(
-                        "http-undeclared-response-status",
+                        "E3106",
                         format!("HTTP response status `{status}` is not declared in the route `response` object"),
                         expression_subject(args.first().unwrap()),
                     );
@@ -15387,7 +15458,7 @@ impl TypeChecker {
                         // resolve, so the diagnostic fell back to the whole
                         // `reply.status(...).send(...)` chain.
                         self.error_at(
-                            "http-response-type-mismatch",
+                            "E3105",
                             format!(
                                 "`reply.send` expects `{}`, found `{}`",
                                 expected,
@@ -15443,7 +15514,7 @@ impl TypeChecker {
                 } = object.as_ref()
                 else {
                     self.error(
-                        "http-no-raw-status-code",
+                        "E3107",
                         expected_message.to_string(),
                         expression_subject(arg),
                     );
@@ -15451,7 +15522,7 @@ impl TypeChecker {
                 };
                 let Some(enum_info) = self.enums.get(enum_name) else {
                     self.error(
-                        "http-no-raw-status-code",
+                        "E3107",
                         expected_message.to_string(),
                         expression_subject(arg),
                     );
@@ -15479,7 +15550,7 @@ impl TypeChecker {
             }
             ExprKind::IntLit(_) | ExprKind::UIntLit(_) => {
                 self.error(
-                    "http-no-raw-status-code",
+                    "E3107",
                     format!("{expected_message}, not a raw numeric status code"),
                     expression_subject(arg),
                 );
@@ -15487,7 +15558,7 @@ impl TypeChecker {
             }
             _ => {
                 self.error(
-                    "http-no-raw-status-code",
+                    "E3107",
                     expected_message.to_string(),
                     expression_subject(arg),
                 );
@@ -15979,7 +16050,7 @@ impl TypeChecker {
 
     /// The name of any `MutexGuard<T>`-typed local currently in scope (this
     /// scope or an enclosing one), if there is one — used to reject `await`
-    /// while a lock guard is held (`tasks-guard-across-await`).
+    /// while a lock guard is held (`E3034`).
     fn live_mutex_guard_name(&self) -> Option<&str> {
         self.mutex_guard_names
             .iter()
@@ -16404,7 +16475,7 @@ impl TypeChecker {
             MatchPattern::ResultVariant { .. } => {
                 if !matches!(subject_ty, ValueType::Known(Type::Result { .. })) {
                     self.error(
-                        "result-pattern-requires-result",
+                        "E3073",
                         "`Ok(...)` and `Err(...)` patterns require a `Result` subject".to_string(),
                         None,
                     );
@@ -16509,7 +16580,7 @@ impl TypeChecker {
                     // tokens for it, because two object literals setting the same
                     // field were otherwise indistinguishable.
                     self.error_at(
-                        "validator-decorations-failed",
+                        "E3165",
                         format!("`{validator}` failed for `{}`: {message}", field.name),
                         value.span,
                     );
@@ -16538,7 +16609,7 @@ impl TypeChecker {
                     let validator = validator_display(decorator);
                     // The argument's own span, for the same reason.
                     self.error_at(
-                        "validator-decorations-failed",
+                        "E3165",
                         format!("`{validator}` failed for `{param_name}`: {message}"),
                         arg.span,
                     );
@@ -16645,7 +16716,7 @@ impl TypeChecker {
             return;
         }
         self.error_at(
-            "validator-decorations-invalid-target",
+            "E3161",
             format!(
                 "`@unique` cannot compare elements of type `{element}`, because they are not compared by value"
             ),
@@ -17021,7 +17092,7 @@ impl TypeChecker {
     }
 
     /// Reject a literal `0` where an API needs room for at least one thing
-    /// (`tasks-invalid-capacity`).
+    /// (`E3035`).
     ///
     /// Only a literal is judged. A capacity computed at run time cannot be
     /// checked here, and guessing would turn a lint into a false accusation —
@@ -17042,7 +17113,7 @@ impl TypeChecker {
             return;
         }
         self.error_at_with_help(
-            "tasks-invalid-capacity",
+            "E3035",
             format!("`{callee}` requires {requirement}: {reason}"),
             argument.span,
             vec![help.to_string()],
@@ -17050,7 +17121,7 @@ impl TypeChecker {
     }
 
     /// Warn about a loop in an `async` function that can neither end nor hand
-    /// control back to the executor (`tasks-busy-wait-async`).
+    /// control back to the executor (`E3032`).
     ///
     /// Only a loop whose condition is the literal `true` is considered. The
     /// rule is deliberately narrow: a loop with a real condition usually ends,
@@ -17068,7 +17139,7 @@ impl TypeChecker {
             return;
         }
         self.warning_at_with_help(
-            "tasks-busy-wait-async",
+            "E3032",
             "this loop never yields to the executor: it cannot end and its body never awaits, so it starves every other task sharing its worker thread".to_string(),
             span,
             vec![
@@ -18353,8 +18424,8 @@ fn is_rwlock_guard_typed(ty: &Type) -> bool {
 /// source) — and an aliased import (`import { spawn as launch }`) means the
 /// callee name at the call site is not reliably `"spawn"` either — so a
 /// structural match on the generic function's signature is what identifies
-/// "this call is spawning a task" for the `tasks-spawn-non-async` and
-/// `tasks-await-spawn-immediately` diagnostics below.
+/// "this call is spawning a task" for the `E3030` and
+/// `E3031` diagnostics below.
 fn is_spawn_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
     let [crate::ast::TypeParam {
         name: type_param, ..
@@ -19036,6 +19107,50 @@ fn optional_payload_type(ty: &Type) -> &Type {
 
 /// Whether a name is a header field name: RFC 9110 tokens, which is what the
 /// runtime accepts and what a header can carry without reframing the message.
+/// Why a CORS origin literal can never match, or `None` when it can.
+///
+/// A browser sends `Origin: <scheme>://<host>[:<port>]` and nothing else: no
+/// path, no trailing slash, no query. An entry written with any of those is
+/// compared against a value that will never contain them, so it silently
+/// matches nothing. That failure is invisible at run time, which is exactly why
+/// it is worth a compile error.
+fn invalid_cors_origin(origin: &str) -> Option<String> {
+    if origin == "*" || origin == "null" {
+        return None;
+    }
+    if origin.trim() != origin || origin.is_empty() {
+        return Some("an origin carries no surrounding whitespace".to_string());
+    }
+    if origin
+        .bytes()
+        .any(|byte| byte.is_ascii_control() || byte == b' ')
+    {
+        return Some("an origin carries no spaces or control characters".to_string());
+    }
+    let Some((scheme, rest)) = origin.split_once("://") else {
+        return Some(format!(
+            "write the scheme too, as `https://{origin}`; a browser sends the origin with one"
+        ));
+    };
+    if scheme.is_empty()
+        || !scheme
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
+    {
+        return Some(format!("`{scheme}` is not a valid scheme"));
+    }
+    if rest.is_empty() {
+        return Some("write the host after the scheme".to_string());
+    }
+    if let Some(index) = rest.find(['/', '?', '#']) {
+        let tail = &rest[index..];
+        return Some(format!(
+            "drop the trailing `{tail}`: a browser sends only the scheme, host and port, so this entry would never match"
+        ));
+    }
+    None
+}
+
 fn is_http_header_name(name: &str) -> bool {
     !name.is_empty()
         && name.bytes().all(|byte| {

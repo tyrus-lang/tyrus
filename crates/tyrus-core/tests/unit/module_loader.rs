@@ -508,10 +508,7 @@ fn resolves_crypto_aliases_and_requires_catchable_failures_to_be_handled() {
     )
     .unwrap();
     let error = load_program(&root.join("main.tyr"), None).unwrap_err();
-    assert!(
-        error.contains("unhandled-throw"),
-        "unexpected diagnostics: {error}"
-    );
+    assert!(error.contains("E3011"), "unexpected diagnostics: {error}");
     fs::write(
         root.join("main.tyr"),
         r#"
@@ -565,10 +562,7 @@ fn jwt_requires_typed_json_safe_claim_objects() {
     )
     .unwrap();
     let error = load_program(&root.join("main.tyr"), None).unwrap_err();
-    assert!(
-        error.contains("crypto-jwt-claims-not-object"),
-        "unexpected diagnostics: {error}"
-    );
+    assert!(error.contains("E3279"), "unexpected diagnostics: {error}");
     fs::write(
         root.join("main.tyr"),
         r#"
@@ -586,10 +580,7 @@ fn jwt_requires_typed_json_safe_claim_objects() {
     )
     .unwrap();
     let error = load_program(&root.join("main.tyr"), None).unwrap_err();
-    assert!(
-        error.contains("crypto-jwt-claim-field-unsupported"),
-        "unexpected diagnostics: {error}"
-    );
+    assert!(error.contains("E3280"), "unexpected diagnostics: {error}");
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -698,7 +689,7 @@ fn resolves_native_http_contract_type_imports() {
         root.join("main.tyr"),
         r#"
             import { CookieOptions, CorsOptions, createRouter, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
-            const cors: CorsOptions = { origin: [], methods: ["GET", "OPTIONS", "QUERY"], allowedHeaders: ["X-Api-Key"], exposedHeaders: [], credentials: false, maxAge: 0 };
+            const cors: CorsOptions = { origin: ["https://example.com"], methods: ["GET", "OPTIONS", "QUERY"], allowedHeaders: ["X-Api-Key"], exposedHeaders: [], credentials: false, maxAge: 0 };
             const cookie: CookieOptions = { path: "/", secure: true, httpOnly: true, sameSite: "lax" };
             function guard(request: HttpRequest): HttpResponse | true {
                 if (request.headers.includes("authorization")) { return true; }
@@ -1058,7 +1049,7 @@ fn requires_imported_throws_to_be_handled() {
     fs::write(root.join("main.tyr"), "import { accept } from \"./validation\";\nconst readAge = (): i32 => 16;\nconst main = (): void => { accept(readAge()); };").unwrap();
     let error = load_program(&root.join("main.tyr"), None)
         .expect_err("imported ValidationError must be handled");
-    assert!(error.contains("unhandled-throw"), "got: {error}");
+    assert!(error.contains("E3011"), "got: {error}");
     fs::remove_dir_all(root).unwrap();
 }
 

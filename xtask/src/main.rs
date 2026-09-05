@@ -49,6 +49,88 @@ fn public_error_code_literals(source: &str) -> BTreeSet<String> {
     codes
 }
 
+/// The kebab-case code literals a diagnostic is emitted with.
+///
+/// Matched at the call site rather than anywhere in the file, because a
+/// kebab-case string is ordinary text everywhere else: a header name, a lint
+/// rule name, a CLI flag. Only the first argument of a diagnostic constructor
+/// is a code.
+fn kebab_diagnostic_code_literals(source: &str) -> BTreeSet<String> {
+    const EMITTERS: &[&str] = &[
+        "self.error(",
+        "self.warning(",
+        "self.error_at(",
+        "self.warning_at(",
+        "self.error_at_with_help(",
+        "self.warning_at_with_help(",
+        "self.error_on_declaration(",
+        "code: ",
+    ];
+    let mut codes = BTreeSet::new();
+    for emitter in EMITTERS {
+        let mut rest = source;
+        while let Some(index) = rest.find(emitter) {
+            rest = &rest[index + emitter.len()..];
+            let argument = rest.trim_start();
+            let Some(literal) = argument.strip_prefix('"') else {
+                continue;
+            };
+            let Some(end) = literal.find('"') else {
+                continue;
+            };
+            let literal = &literal[..end];
+            if literal.contains('-')
+                && literal
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+            {
+                codes.insert(literal.to_string());
+            }
+        }
+    }
+    codes
+}
+
+/// Rejects a diagnostic emitted with a kebab-case code.
+///
+/// Every public compiler diagnostic is an `E####` registered in
+/// `tyrus_core::diagnostics`, which is what makes `tyrus explain <code>` work
+/// and what keeps the documented table complete. Kebab-case codes were the old
+/// shape and are gone; this is what stops one from coming back, since a new
+/// diagnostic written in the old style would otherwise pass every other check.
+///
+/// `crates/tyrus-lint` is excluded on purpose: a lint rule is named, not
+/// numbered, and its kebab name is the identity a user writes in the lint
+/// configuration.
+fn verify_no_kebab_diagnostic_codes() -> Result<(), String> {
+    let root = workspace_dir();
+    let source_roots = [
+        root.join("src"),
+        root.join("crates/tyrus-core/src"),
+        root.join("crates/tyrus-lsp/src"),
+    ];
+    let mut files = Vec::new();
+    for source_root in source_roots {
+        collect_rust_files(&source_root, &mut files)?;
+    }
+    let mut offenders = BTreeSet::new();
+    for path in files {
+        let source = fs::read_to_string(&path)
+            .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+        for code in kebab_diagnostic_code_literals(&source) {
+            offenders.insert(format!("{} ({})", code, path.display()));
+        }
+    }
+    if offenders.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "diagnostics must use a registered E#### code, not a kebab-case name: {}",
+            offenders.into_iter().collect::<Vec<_>>().join(", ")
+        ))
+    }
+}
+
 /// Rejects a new public-looking compiler code unless it is first registered in
 /// `tyrus_core::diagnostics`. The registry itself is excluded because its unit
 /// tests intentionally probe unknown codes.
@@ -559,6 +641,7 @@ fn render_kate_syntax() -> String {
 /// Every generated artifact as `(path, desired content)`.
 fn artifacts() -> Result<Vec<(PathBuf, String)>, String> {
     verify_public_diagnostic_codes()?;
+    verify_no_kebab_diagnostic_codes()?;
     let grammar_path = editors_dir().join("vscode/syntaxes/tyrus.tmLanguage.json");
     let grammar = fs::read_to_string(&grammar_path)
         .map_err(|error| format!("could not read {}: {error}", grammar_path.display()))?;

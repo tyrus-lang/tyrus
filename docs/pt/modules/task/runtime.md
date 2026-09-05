@@ -45,7 +45,7 @@ O relato é opt-in em vez de um aviso padrão, porque um programa correto pode t
 
 ## Loops Que Nunca Cedem
 
-Uma thread de trabalho roda uma tarefa por vez. Um loop que não consegue nem terminar nem aguardar mantém sua thread enquanto o programa viver, e toda outra tarefa atribuída àquela thread espera atrás dele. O compilador avisa sobre o formato óbvio (`tasks-busy-wait-async`): um loop numa função `async` cuja condição é o literal `true` e cujo corpo não tem `await`, `break`, `return` nem `throw`.
+Uma thread de trabalho roda uma tarefa por vez. Um loop que não consegue nem terminar nem aguardar mantém sua thread enquanto o programa viver, e toda outra tarefa atribuída àquela thread espera atrás dele. O compilador avisa sobre o formato óbvio (`E3032`): um loop numa função `async` cuja condição é o literal `true` e cujo corpo não tem `await`, `break`, `return` nem `throw`.
 
 <!-- @include: ../../../.fragments/modules/task/runtime/busy-wait.md -->
 

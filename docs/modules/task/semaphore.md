@@ -15,4 +15,4 @@ The permit releases automatically once it goes out of scope, giving its unit of 
 
 <!-- @include: ../../.fragments/modules/task/semaphore.md -->
 
-A permit count of `0` is a compile error (`tasks-invalid-capacity`): a semaphore with no permits can never be acquired, so every `acquire` would wait forever.
+A permit count of `0` is a compile error (`E3035`): a semaphore with no permits can never be acquired, so every `acquire` would wait forever.

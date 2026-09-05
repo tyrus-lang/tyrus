@@ -385,9 +385,7 @@ fn accepts_literal(case: &Case, value: &str) -> bool {
         .filter(|diagnostic| diagnostic.code != "unused-variable")
         .collect();
     assert!(
-        failures
-            .iter()
-            .all(|diagnostic| diagnostic.code == "validator-decorations-failed"),
+        failures.iter().all(|diagnostic| diagnostic.code == "E3165"),
         "`{}` on `{}` with `{}` raised something other than a validation failure: {:?}",
         case.decorator,
         case.ty,

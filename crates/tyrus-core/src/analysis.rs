@@ -616,11 +616,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         let mut help = Vec::new();
         if matches!(
             diagnostic.code,
-            "validator-decorations-unknown"
-                | "validator-decorations-invalid-target"
-                | "validator-decorations-invalid-argument"
-                | "validator-decorations-contradictory"
-                | "validator-decorations-redundant"
+            "E3160" | "E3161" | "E3162" | "E3163" | "E3164"
         ) {
             if let Some(precise) = locate_validator(
                 diagnostic.subject.as_deref(),
@@ -725,7 +721,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 }
             }
         }
-        if diagnostic.code == "async-missing-promise-return" {
+        if diagnostic.code == "E3003" {
             if let Some(precise) =
                 locate_async_return_annotation(&tokens, &mut async_return_sites_used)
             {
@@ -740,7 +736,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 });
             }
         }
-        if diagnostic.code == "async-missing-return" {
+        if diagnostic.code == "E3004" {
             if let Some(annotation) =
                 locate_async_return_annotation(&tokens, &mut async_return_sites_used)
             {
@@ -753,12 +749,12 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 range = annotation;
             }
         }
-        if diagnostic.code == "async-await-outside-async" {
+        if diagnostic.code == "E3000" {
             if let Some(precise) = locate_token(Token::Await, &tokens, &mut await_sites_used) {
                 range = precise;
             }
         }
-        if diagnostic.code == "async-await-non-promise" {
+        if diagnostic.code == "E3001" {
             if let Some(await_range) = locate_token(Token::Await, &tokens, &mut await_sites_used) {
                 if range != await_range {
                     related.push(AnalysisRelatedInformation {
@@ -810,7 +806,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 _ => {}
             }
         }
-        if diagnostic.code == "async-await-position-unsupported" {
+        if diagnostic.code == "E3002" {
             if let Some(await_range) =
                 locate_token_after(Token::Await, &tokens, range.start.saturating_sub(1))
             {
@@ -828,7 +824,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                     .to_string(),
             );
         }
-        if diagnostic.code == "async-loop-guard-before-await" {
+        if diagnostic.code == "E3010" {
             if let Some(await_range) =
                 locate_token_after(Token::Await, &tokens, range.start.saturating_sub(1))
             {
@@ -925,7 +921,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 }
             }
         }
-        if diagnostic.code == "async-owned-payload-unsupported" {
+        if diagnostic.code == "E3007" {
             help.push(
                 "return a Copy value, `string`, or an array of Copy elements until this payload has a deep-drop implementation"
                     .to_string(),
@@ -939,10 +935,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 });
             }
         }
-        if matches!(
-            diagnostic.code,
-            "styletext-arity" | "styletext-non-literal-style" | "styletext-incomplete"
-        ) {
+        if matches!(diagnostic.code, "E3270" | "E3272" | "E3271") {
             if let Some(precise) = locate_style_text(
                 diagnostic.code,
                 diagnostic.subject.as_deref(),
@@ -952,13 +945,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 range = precise;
             }
         }
-        if matches!(
-            diagnostic.code,
-            "figlet-unknown-font"
-                | "figlet-arity"
-                | "figlet-non-literal-font"
-                | "figlet-incomplete"
-        ) {
+        if matches!(diagnostic.code, "E3277" | "E3274" | "E3276" | "E3275") {
             if let Some(precise) = locate_figlet(
                 diagnostic.code,
                 diagnostic.subject.as_deref(),
@@ -968,13 +955,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 range = precise;
             }
         }
-        if matches!(
-            diagnostic.code,
-            "env-undeclared-variable"
-                | "env-not-configured"
-                | "env-invalid-process-use"
-                | "env-index-access"
-        ) {
+        if matches!(diagnostic.code, "E3141" | "E3140" | "E3145" | "E3144") {
             if let Some(precise) = locate_process_env(
                 diagnostic.code,
                 diagnostic.subject.as_deref(),
@@ -987,7 +968,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 .env_schema
                 .map(|schema| schema.file_path.display().to_string());
             match diagnostic.code {
-                "env-undeclared-variable" => {
+                "E3141" => {
                     if let Some(name) = diagnostic.subject.as_deref() {
                         let env_file = env_file.as_deref().unwrap_or(".env");
                         help.push(format!(
@@ -995,7 +976,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                         ));
                     }
                 }
-                "env-not-configured" => {
+                "E3140" => {
                     help.push(
                         "add `\"security\": { \"envFile\": \".env\" }` to tyrus.json or run `tyrus --init`"
                             .to_string(),
@@ -2402,55 +2383,55 @@ fn checker_help(
     symbols: &[Symbol],
 ) -> Vec<String> {
     match code {
-        "crypto-insecure-md5" => {
+        "E3278" => {
             return vec!["use `digest.sha256` for non-keyed digests or `hmac.sha256` when authenticity is required; retain `digest.md5` only for an explicitly legacy protocol".to_string()];
         }
-        "http-missing-response" => {
+        "E3100" => {
             return vec![
                 "call `reply.status(HttpStatus.X).send(value)` before the handler returns on each success path"
                     .to_string(),
             ];
         }
-        "http-missing-send" => {
+        "E3102" => {
             return vec!["append `.send(value)` to the `reply.status(...)` call".to_string()];
         }
-        "http-missing-status" => {
+        "E3101" => {
             return vec![
                 "insert `.status(HttpStatus.X)` before `.send(...)`, choosing the status declared for this response in the route"
                     .to_string(),
             ];
         }
-        "http-listen-options-not-literal" => {
+        "E3113" => {
             return vec!["write the options inline, as `listen(port, { host: \"127.0.0.1\", requestTimeout: \"30s\" })`; the duration formats are parsed during compilation, which needs the values to be visible at the call".to_string()];
         }
-        "http-invalid-trusted-proxy" => {
+        "E3116" => {
             return vec!["use an address like `10.0.0.1` or a network in CIDR form like `10.0.0.0/8`; the prefix cannot exceed 32 for IPv4 or 128 for IPv6".to_string()];
         }
-        "http-handler-type-not-imported" => {
+        "E3110" => {
             return vec![
                 "add the type to this module's import from the handler's module; a route resolves a handler against its own signature, so every type that signature names must be visible here, even when this file never writes it"
                     .to_string(),
             ];
         }
-        "http-invalid-header-name" => {
+        "E3117" => {
             return vec![
                 "use only letters, digits and the characters `!#$%&'*+-.^_`|~`; a header name cannot contain a space, a colon or a control character"
                     .to_string(),
             ];
         }
-        "http-protected-header" => {
+        "E3118" => {
             return vec![
                 "remove the call: `connection`, `content-length` and `transfer-encoding` describe the message the runtime sends, and `set-cookie` is written with `reply.setCookie(name, value, options?)`"
                     .to_string(),
             ];
         }
-        "http-response-already-sent" => {
+        "E3104" => {
             return vec![
                 "keep a single `reply.status(...).send(...)` finalization for each handler path"
                     .to_string(),
             ];
         }
-        "http-status-already-set" => {
+        "E3103" => {
             return vec![
                 "set the HTTP status once and chain metadata methods before `status(...)`"
                     .to_string(),
@@ -2521,7 +2502,7 @@ fn numeric_mismatch_types(message: &str) -> Option<(String, String)> {
 /// A concrete `help:` for the most common type-checker errors.
 fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
     match code {
-        "crypto-insecure-md5" => Some("use `digest.sha256` for non-keyed digests or `hmac.sha256` when authenticity is required; retain `digest.md5` only for an explicitly legacy protocol".to_string()),
+        "E3278" => Some("use `digest.sha256` for non-keyed digests or `hmac.sha256` when authenticity is required; retain `digest.md5` only for an explicitly legacy protocol".to_string()),
         "E0308" => Some(
             "change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`"
                 .to_string(),
@@ -2574,54 +2555,54 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
             "build the target value from the source instead of asserting it, or annotate the value with the target type where it is created"
                 .to_string(),
         ),
-        "http-missing-response" => Some(
+        "E3100" => Some(
             "call `reply.status(HttpStatus.X).send(value)` before the handler returns on each success path"
                 .to_string(),
         ),
-        "http-missing-send" => {
+        "E3102" => {
             Some("append `.send(value)` to the `reply.status(...)` call".to_string())
         }
-        "http-missing-status" => Some(
+        "E3101" => Some(
             "insert `.status(HttpStatus.X)` before `.send(...)`, choosing the status declared for this response in the route"
                 .to_string(),
         ),
-        "http-listen-options-not-literal" => Some("write the options inline, as `listen(port, { host: \"127.0.0.1\", requestTimeout: \"30s\" })`; the duration formats are parsed during compilation, which needs the values to be visible at the call".to_string()),
-        "http-invalid-trusted-proxy" => Some("use an address like `10.0.0.1` or a network in CIDR form like `10.0.0.0/8`; the prefix cannot exceed 32 for IPv4 or 128 for IPv6".to_string()),
-        "http-handler-type-not-imported" => Some(
+        "E3113" => Some("write the options inline, as `listen(port, { host: \"127.0.0.1\", requestTimeout: \"30s\" })`; the duration formats are parsed during compilation, which needs the values to be visible at the call".to_string()),
+        "E3116" => Some("use an address like `10.0.0.1` or a network in CIDR form like `10.0.0.0/8`; the prefix cannot exceed 32 for IPv4 or 128 for IPv6".to_string()),
+        "E3110" => Some(
             "add the type to this module's import from the handler's module; a route resolves a handler against its own signature, so every type that signature names must be visible here, even when this file never writes it"
                 .to_string(),
         ),
-        "http-invalid-header-name" => Some(
+        "E3117" => Some(
             "use only letters, digits and the characters `!#$%&'*+-.^_`|~`; a header name cannot contain a space, a colon or a control character"
                 .to_string(),
         ),
-        "http-protected-header" => Some(
+        "E3118" => Some(
             "remove the call: `connection`, `content-length` and `transfer-encoding` describe the message the runtime sends, and `set-cookie` is written with `reply.setCookie(name, value, options?)`"
                 .to_string(),
         ),
-        "http-response-already-sent" => Some(
+        "E3104" => Some(
             "keep a single `reply.status(...).send(...)` finalization for each handler path"
                 .to_string(),
         ),
-        "http-status-already-set" => Some(
+        "E3103" => Some(
             "set the HTTP status once and chain metadata methods before `status(...)`".to_string(),
         ),
-        "async-missing-promise-return" => subject
+        "E3003" => subject
             .filter(|ty| !ty.starts_with("Promise<"))
             .map(|ty| format!("change the return type to `Promise<{ty}>`")),
         "async-return-type-mismatch" => subject
             .map(|ty| format!("return a value assignable to `{ty}`"))
             .or_else(|| Some("return a value matching the declared promise payload type".to_string())),
-        "async-missing-return" => subject
+        "E3004" => subject
             .map(|ty| format!("return a value assignable to `{ty}` on every path")),
-        "async-unused-promise" => Some(
+        "E3005" => Some(
             "await the promise, return it from the async function, or store it for an explicit later await"
                 .to_string(),
         ),
-        "async-await-non-promise" => {
+        "E3001" => {
             Some("remove `await` or change the expression to return `Promise<T>`".to_string())
         }
-        "async-external-thenable" => Some(
+        "E3008" => Some(
             "return a native `Promise<T>` from an async tyrus function instead of exposing a thenable object"
                 .to_string(),
         ),
@@ -3174,9 +3155,9 @@ fn token_text(token: &SpannedToken, text: &str) -> bool {
 }
 
 /// Find the precise span of a `process.env` diagnostic in the token stream.
-/// `env-undeclared-variable` anchors on the accessed variable token of
-/// `process.env.<subject>`; `env-not-configured` anchors on `process.env`;
-/// `env-invalid-process-use` anchors on `process.<subject>` (or on a bare
+/// `E3141` anchors on the accessed variable token of
+/// `process.env.<subject>`; `E3140` anchors on `process.env`;
+/// `E3145` anchors on `process.<subject>` (or on a bare
 /// `process` when there is no subject). Sites already in `used` are skipped,
 /// so the N-th diagnostic claims the N-th matching access in source order.
 fn locate_process_env(
@@ -3200,17 +3181,16 @@ fn locate_process_env(
             continue;
         }
         let candidate = match code {
-            "env-undeclared-variable" => subject.and_then(|name| {
+            "E3141" => subject.and_then(|name| {
                 (is_dot(index + 1)
                     && is_ident(index + 2, "env")
                     && is_dot(index + 3)
                     && is_ident(index + 4, name))
                 .then(|| tokens[index + 4].range.clone())
             }),
-            "env-not-configured" | "env-index-access" => (is_dot(index + 1)
-                && is_ident(index + 2, "env"))
-            .then(|| token.range.start..tokens[index + 2].range.end),
-            "env-invalid-process-use" => match subject {
+            "E3140" | "E3144" => (is_dot(index + 1) && is_ident(index + 2, "env"))
+                .then(|| token.range.start..tokens[index + 2].range.end),
+            "E3145" => match subject {
                 Some(field) => (is_dot(index + 1) && is_ident(index + 2, field))
                     .then(|| token.range.start..tokens[index + 2].range.end),
                 None => (!is_dot(index + 1)).then(|| token.range.clone()),
@@ -3422,16 +3402,14 @@ impl StyleTextShape {
     fn matches(&self, code: &str) -> bool {
         match code {
             // Uninvoked `styleText` / chain that is not piped into either.
-            "styletext-incomplete" => !self.called && !self.piped,
+            "E3271" => !self.called && !self.piped,
             // Wrong number of arguments for the recognized form.
-            "styletext-arity" => {
+            "E3270" => {
                 let expected = if self.is_chain { 1 } else { 2 };
                 (self.called || self.piped) && self.semantic_args() != expected
             }
             // A Node-form call whose format argument is not a string/array literal.
-            "styletext-non-literal-style" => {
-                !self.is_chain && self.semantic_args() == 2 && !self.first_arg_is_literal
-            }
+            "E3272" => !self.is_chain && self.semantic_args() == 2 && !self.first_arg_is_literal,
             _ => false,
         }
     }
@@ -3554,7 +3532,7 @@ fn locate_style_text(
     None
 }
 
-/// Anchors a `figlet` diagnostic. For `figlet-unknown-font` it points at the
+/// Anchors a `figlet` diagnostic. For `E3277` it points at the
 /// offending font string literal; otherwise it spans the whole `figlet(...)`
 /// call (which naturally skips the import specifier, since only calls are
 /// followed by `(`).
@@ -3569,7 +3547,7 @@ fn locate_figlet(
         if !matches!(&token.token, Token::Ident(name) if name == "figlet") {
             continue;
         }
-        if code == "figlet-incomplete" {
+        if code == "E3275" {
             let range = token.range.clone();
             if used.contains(&range) {
                 continue;
@@ -3601,7 +3579,7 @@ fn locate_figlet(
                 }
                 Token::Comma if depth == 1 => top_level_arg += 1,
                 Token::StringLit(value)
-                    if code == "figlet-unknown-font"
+                    if code == "E3277"
                         && top_level_arg == 1
                         && value == subject
                         && font.is_none() =>
@@ -3609,7 +3587,7 @@ fn locate_figlet(
                     font = Some(token.range.clone());
                 }
                 Token::Ident(value)
-                    if code == "figlet-non-literal-font"
+                    if code == "E3276"
                         && top_level_arg == 1
                         && value == subject
                         && non_literal_font.is_none() =>
@@ -3620,11 +3598,11 @@ fn locate_figlet(
             }
         }
         let range = match code {
-            "figlet-unknown-font" => match font {
+            "E3277" => match font {
                 Some(range) => range,
                 None => continue,
             },
-            "figlet-non-literal-font" => match non_literal_font {
+            "E3276" => match non_literal_font {
                 Some(range) => range,
                 None => token.range.start..close.unwrap_or(token.range.end),
             },
