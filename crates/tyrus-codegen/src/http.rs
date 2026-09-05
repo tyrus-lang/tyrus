@@ -77,6 +77,9 @@ struct HttpRouteOptions<'a> {
 struct HttpRouteRateLimit<'a> {
     max: &'a Expr,
     window_millis: i64,
+    /// The header whose value identifies the caller, or `None` to count by
+    /// address.
+    key: Option<&'a str>,
 }
 
 /// Lowers `config.bodyLimit` (already validated by the type checker) to the i64
@@ -152,7 +155,21 @@ fn http_route_rate_limit<'a>(fields: &'a [(String, Expr)]) -> Option<HttpRouteRa
         .as_millis()
         .try_into()
         .unwrap_or(i64::MAX);
-    Some(HttpRouteRateLimit { max, window_millis })
+    let key = match rate_limit.iter().find(|(field, _)| field == "key") {
+        Some((
+            _,
+            Expr {
+                kind: ExprKind::StrLit(header),
+                ..
+            },
+        )) => Some(header.as_str()),
+        _ => None,
+    };
+    Some(HttpRouteRateLimit {
+        max,
+        window_millis,
+        key,
+    })
 }
 
 impl<'ctx> Codegen<'ctx> {
@@ -916,6 +933,25 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_http_exit_if_negative(status, "http.cors")?;
             return Ok(status.into());
         }
+        if method == "securityHeaders" {
+            if !args.is_empty() {
+                return Err("error: `securityHeaders` does not accept arguments".to_string());
+            }
+            let function = self.declare_libc_fn(
+                "tyrus_http_router_security_headers",
+                &[pointer.into()],
+                Some(i32_type.into()),
+            );
+            let status = self
+                .builder
+                .build_call(function, &[router.into()], "http_security_headers")
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or("internal: securityHeaders did not return a status")?
+                .into_int_value();
+            return Ok(status.into());
+        }
         if method == "trustedProxies" {
             let proxies_type = Type::Array(Box::new(Type::Str));
             let proxies = self.emit_expr_as(&args[0], &proxies_type)?;
@@ -1045,11 +1081,23 @@ impl<'ctx> Codegen<'ctx> {
                 i64_type.const_int((-1_i64) as u64, true),
             ),
         };
+        // Empty means "count by address", which is what a route without a key
+        // asks for and what the runtime reads an absent string as.
+        let rate_limit_key = self
+            .const_string_abi(
+                route
+                    .rate_limit
+                    .as_ref()
+                    .and_then(|rate_limit| rate_limit.key)
+                    .unwrap_or_default(),
+                "http.route.rate_limit_key",
+            )
+            .into_struct_value();
         let (pre_handlers_ptr, pre_handlers_len) = self.emit_http_pre_handlers(&route)?;
         let params = if path.is_some() {
             // (router, path, callback, body_limit, rate_limit_max,
-            //  rate_limit_window_millis, route_flags, pre_handlers,
-            //  pre_handlers_len)
+            //  rate_limit_window_millis, rate_limit_key, route_flags,
+            //  pre_handlers, pre_handlers_len)
             vec![
                 pointer.into(),
                 self.string_abi_type(),
@@ -1057,6 +1105,7 @@ impl<'ctx> Codegen<'ctx> {
                 i64_type.into(),
                 i64_type.into(),
                 i64_type.into(),
+                self.string_abi_type(),
                 i64_type.into(),
                 pointer.into(),
                 usize_type.into(),
@@ -1080,6 +1129,7 @@ impl<'ctx> Codegen<'ctx> {
             values.push(i64_type.const_int(route.body_limit as u64, true).into());
             values.push(rate_limit_max.into());
             values.push(rate_limit_window_millis.into());
+            values.push(rate_limit_key.into());
             // Bit 0 says the route reads a JSON body, which is what lets the
             // runtime answer `415` to content in another format instead of
             // handing it to a parser that can only report it as bad data.

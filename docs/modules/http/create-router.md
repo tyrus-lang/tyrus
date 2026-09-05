@@ -174,6 +174,38 @@ Releasing the handle does not stop the server. Stopping is something a program a
 
 `HEAD` answers what the equivalent `GET` would: the same status, the same headers including a `Content-Length` describing the body that was built and withheld, and no body.
 
+## Route configuration
+
+Route options may include `config`, a typed object of per-route settings. Both `config` and each of its keys are optional, but a key that is present must be complete.
+
+<!-- @include: ../../.fragments/modules/http/route-config.md -->
+
+`bodyLimit` is a string byte size that overrides the server default of 2 MB. Decimal units (`kb`, `mb`, `gb`) are powers of 1000 and binary units (`kib`, `mib`, `gib`) are powers of 1024, and `"off"` disables the limit entirely, which accepts any body size and is a denial-of-service tradeoff to make only for a trusted internal route. A body over the effective limit is refused with `413`.
+
+`rateLimit` declares `max`, an integer request count, and `timeWindow`, a duration string such as `"1m"`, `"30s"`, `"500ms"` or the verbose `"10 seconds"`; both are required when `rateLimit` is present. The limit is a fixed window per route, enforced before the request body is read, and an exhausted window answers `429` with `Retry-After`. The bucket table is bounded, and a full one evicts its oldest window rather than refusing a client it has never seen, so filling it from many addresses cannot turn the limiter into the denial of service it exists to prevent.
+
+`rateLimit.key` is optional and names the header whose value identifies the caller. Without it a route counts by client address, which gets two cases wrong: many callers behind one address share a bucket, and one caller that rotates addresses escapes its own. With `key: "authorization"` each caller is counted separately. A request that does not carry the header falls back to its address rather than joining one shared anonymous bucket, which a single caller could otherwise exhaust for all the others. The value is hashed for the bucket key and never stored: the header that identifies a caller is normally its credential.
+
+The `bodyLimit`, `timeWindow` and `key` formats are validated during compilation, so they are written inline.
+
+## Security headers
+
+`app.securityHeaders()` adds a small, fixed set of response headers to every response, including the ones the router produces on its own, such as a `404`.
+
+<!-- @include: ../../.fragments/modules/http/security-headers.md -->
+
+<!-- @include: ../../.fragments/modules/http/security-headers-table.md -->
+
+Each one is a narrow instruction to a browser, and a client that ignores it is unaffected: `nosniff` stops a browser from second-guessing the content type, which is what turns a JSON response into executed script; `no-referrer` keeps request paths, which for an API carry identifiers, out of the `Referer` of whatever a response links to; and the last two refuse framing and cross-origin embedding, the two forms of the same clickjacking defence.
+
+A handler that sets one of these itself keeps its own value, so the set is a floor rather than an override.
+
+There is deliberately no `Content-Security-Policy`. One generic enough for every application is either so loose it protects nothing or so strict it breaks the page, and either way it would be a policy the server invented on the application's behalf. There is no `Strict-Transport-Security` either: it is a promise about TLS, and sending it over plain HTTP asks a browser to refuse the connection that works.
+
+None of this makes an application safe from cross-site scripting. These headers reduce what a browser does with a response; they say nothing about what the application puts in one.
+
+The set is opt-in because it only matters for responses a browser sees. A server that answers other programs gains nothing from it.
+
 ## Pre-handlers
 
 Route options may include `preHandler`, an array literal of named synchronous functions. Import `HttpRequest` and `HttpResponse` when declaring a pre-handler. It receives the raw `HttpRequest` and returns `HttpResponse | true`: `true` continues to the next pre-handler or controller, while an `HttpResponse` stops the chain and is sent immediately. The chain is fixed at compile time and is available on both routes and `fallback`.

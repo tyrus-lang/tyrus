@@ -2,6 +2,22 @@ use std::fs;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// A port the operating system confirmed is free.
+///
+/// These test binaries run in parallel, so a fixed or randomly guessed port
+/// collides, and the failure is baffling: one test's server answers another
+/// test's request, and the assertion reports a body it never asked for. That is
+/// exactly how a port picked from the clock landed on a fixed `34_517` here.
+/// Binding first and releasing narrows the window to the moment between this
+/// call and the server's own bind.
+fn test_port() -> u16 {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .expect("the loopback interface always has a free port")
+        .local_addr()
+        .expect("a bound listener has an address")
+        .port()
+}
+
 fn project_root(name: &str) -> std::path::PathBuf {
     let suffix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -257,7 +273,7 @@ async function main(): Promise<void> {
 #[test]
 fn every_field_survives_an_http_round_trip() {
     let root = project_root("struct-layout-http");
-    let port = 34_517;
+    let port = test_port();
     fs::write(
         root.join("src/main.tyr"),
         format!(

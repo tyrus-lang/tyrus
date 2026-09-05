@@ -101,14 +101,32 @@ struct RateLimitBucket {
     requests: u64,
 }
 
+/// What a route counts requests against.
+///
+/// The address is the default because it is the only thing every request has.
+/// A header key exists for the case the address gets wrong: many clients behind
+/// one address share a bucket, and one client that rotates addresses escapes
+/// its own. Keying by an identity the caller presents fixes both.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+enum RateLimitKey {
+    Address(IpAddr),
+    /// A hash of the header value rather than the value itself. The header that
+    /// identifies a caller is normally its credential, and a limiter has no
+    /// reason to keep credentials in memory to count with them.
+    Identity(u64),
+}
+
 struct RateLimiter {
     max: u64,
     window: Duration,
-    buckets: Mutex<HashMap<IpAddr, RateLimitBucket>>,
+    /// The header whose value identifies the caller, lowercased. Empty means
+    /// the route counts by address.
+    key_header: String,
+    buckets: Mutex<HashMap<RateLimitKey, RateLimitBucket>>,
 }
 
 impl RateLimiter {
-    fn new(max: i64, window_millis: i64) -> Arc<Self> {
+    fn new(max: i64, window_millis: i64, key_header: String) -> Arc<Self> {
         // Invalid dynamic values fail closed. Literal values are rejected by the
         // type checker, but a runtime value must never silently disable a
         // declared rate limiter.
@@ -117,15 +135,39 @@ impl RateLimiter {
         Arc::new(Self {
             max,
             window: Duration::from_millis(window_millis),
+            key_header: key_header.to_ascii_lowercase(),
             buckets: Mutex::new(HashMap::new()),
         })
     }
 
-    fn allow(&self, peer: IpAddr) -> Result<(), Duration> {
-        self.allow_at(peer, StdInstant::now())
+    /// What this request counts against.
+    ///
+    /// A route keyed by a header still falls back to the address when the
+    /// header is absent. Putting every anonymous caller in one bucket would let
+    /// a single one of them exhaust it for all the others, which turns the
+    /// limiter into the denial of service it exists to prevent.
+    fn key_for(&self, peer: IpAddr, headers: &axum::http::HeaderMap) -> RateLimitKey {
+        if self.key_header.is_empty() {
+            return RateLimitKey::Address(peer);
+        }
+        let Some(value) = headers
+            .get(&self.key_header)
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return RateLimitKey::Address(peer);
+        };
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hash::hash(value, &mut hasher);
+        RateLimitKey::Identity(std::hash::Hasher::finish(&hasher))
     }
 
-    fn allow_at(&self, peer: IpAddr, now: StdInstant) -> Result<(), Duration> {
+    fn allow(&self, key: RateLimitKey) -> Result<(), Duration> {
+        self.allow_at(key, StdInstant::now())
+    }
+
+    fn allow_at(&self, peer: RateLimitKey, now: StdInstant) -> Result<(), Duration> {
         let mut buckets = match self.buckets.lock() {
             Ok(buckets) => buckets,
             Err(poisoned) => poisoned.into_inner(),
@@ -142,7 +184,7 @@ impl RateLimiter {
                 let Some(oldest) = buckets
                     .iter()
                     .min_by_key(|(_, bucket)| bucket.started_at)
-                    .map(|(peer, _)| *peer)
+                    .map(|(peer, _)| peer.clone())
                 else {
                     break;
                 };
@@ -770,7 +812,8 @@ async fn invoke(
         }
     };
     if let Some(rate_limiter) = rate_limiter {
-        if let Err(retry_after) = rate_limiter.allow(client) {
+        let key = rate_limiter.key_for(client, request.headers());
+        if let Err(retry_after) = rate_limiter.allow(key) {
             return omit_body_for_head(rate_limited_response(retry_after), is_head);
         }
     }
@@ -1387,6 +1430,7 @@ pub extern "C" fn tyrus_http_router_new() -> *mut HttpRouter {
     Box::into_raw(Box::new(HttpRouter {
         router: Router::new(),
         cors: None,
+        security_headers: false,
         config: Arc::new(std::sync::RwLock::new(HttpServerConfig::default())),
     }))
 }
@@ -1423,6 +1467,7 @@ unsafe fn add_route(
     body_limit: i64,
     rate_limit_max: i64,
     rate_limit_window_millis: i64,
+    rate_limit_key: TyrusString,
     route_flags: i64,
     pre_handlers: *const HttpPreHandler,
     pre_handlers_len: usize,
@@ -1436,8 +1481,9 @@ unsafe fn add_route(
         return -1;
     }
     let route_params = std::sync::Arc::new(RouteParams::parse(&path));
+    let rate_limit_key = text(&rate_limit_key).unwrap_or_default().to_string();
     let rate_limiter = (rate_limit_max >= 0 && rate_limit_window_millis >= 0)
-        .then(|| RateLimiter::new(rate_limit_max, rate_limit_window_millis));
+        .then(|| RateLimiter::new(rate_limit_max, rate_limit_window_millis, rate_limit_key));
     let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
     let config = Arc::clone(&router.config);
     let query_route_params = route_params.clone();
@@ -1516,6 +1562,7 @@ macro_rules! route_function {
             body_limit: i64,
             rate_limit_max: i64,
             rate_limit_window_millis: i64,
+            rate_limit_key: TyrusString,
             route_flags: i64,
             pre_handlers: *const HttpPreHandler,
             pre_handlers_len: usize,
@@ -1527,6 +1574,7 @@ macro_rules! route_function {
                 body_limit,
                 rate_limit_max,
                 rate_limit_window_millis,
+                rate_limit_key,
                 route_flags,
                 pre_handlers,
                 pre_handlers_len,
@@ -1697,6 +1745,78 @@ unsafe fn bind_http_server(
 ///
 /// `on_stop` runs on the executor once the accept loop is done, which is how
 /// `listen` learns to release the thread it parked.
+/// The response headers `app.securityHeaders()` adds.
+///
+/// Every one of these is a narrow, well-understood instruction to a browser,
+/// and none of them can break a client that ignores it:
+///
+/// - `x-content-type-options: nosniff` stops a browser from second-guessing the
+///   content type, which is what turns a JSON response into executed script.
+/// - `referrer-policy: no-referrer` keeps request paths, which for an API carry
+///   identifiers, out of the `Referer` of whatever a response links to.
+/// - `x-frame-options: DENY` refuses framing, so a response cannot be used as
+///   the invisible layer of a clickjacking page.
+/// - `cross-origin-resource-policy: same-origin` refuses embedding by another
+///   origin, which is the modern form of the same refusal.
+///
+/// There is deliberately no `Content-Security-Policy` here. A CSP that is
+/// generic enough to apply to every application is either so loose it protects
+/// nothing or so strict it breaks the page, and either way it would be a policy
+/// this server invented on the application's behalf. There is also no
+/// `Strict-Transport-Security`: it is a promise about TLS, which this server
+/// does not yet terminate, and sending it over plain HTTP asks a browser to
+/// refuse a connection that may be the only one that works.
+///
+/// None of this makes an application safe from cross-site scripting. These
+/// headers reduce what a browser will do with a response; they say nothing
+/// about what the application puts in one.
+const SECURITY_HEADERS: &[(HeaderName, &str)] = &[
+    (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    (axum::http::header::REFERRER_POLICY, "no-referrer"),
+    (axum::http::header::X_FRAME_OPTIONS, "DENY"),
+];
+
+/// Adds the security headers to every response, when the program asked for them.
+///
+/// `if_not_present` throughout: a handler that set one of these deliberately
+/// keeps its own value, so the preset is a floor rather than an override.
+fn apply_security_headers(app: Router, enabled: bool) -> Router {
+    if !enabled {
+        return app;
+    }
+    let mut app = app;
+    for (name, value) in SECURITY_HEADERS {
+        app = app.layer(
+            tower_http::set_header::SetResponseHeaderLayer::if_not_present(
+                name.clone(),
+                HeaderValue::from_static(value),
+            ),
+        );
+    }
+    // Not in the table above only because `HeaderName` has no associated
+    // constant for it.
+    app.layer(
+        tower_http::set_header::SetResponseHeaderLayer::if_not_present(
+            HeaderName::from_static("cross-origin-resource-policy"),
+            HeaderValue::from_static("same-origin"),
+        ),
+    )
+}
+
+/// `app.securityHeaders()` — opt into the conservative response header set.
+///
+/// # Safety
+///
+/// `router` must be a valid router handle.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_router_security_headers(router: *mut HttpRouter) -> i32 {
+    let Some(router) = (unsafe { router.as_mut() }) else {
+        return -1;
+    };
+    router.security_headers = true;
+    0
+}
+
 unsafe fn spawn_http_server(
     router: &HttpRouter,
     listener: std::net::TcpListener,
@@ -1708,6 +1828,7 @@ unsafe fn spawn_http_server(
         Some(cors) => router.router.clone().layer(cors.clone()),
         None => router.router.clone(),
     };
+    let app = apply_security_headers(app, router.security_headers);
     let in_flight = match router.config.read() {
         Ok(config) => Arc::clone(&config.in_flight),
         Err(poisoned) => Arc::clone(&poisoned.into_inner().in_flight),
@@ -2489,7 +2610,7 @@ mod route_params_tests {
 
     #[test]
     fn rate_limiter_never_exceeds_maximum_under_concurrent_requests() {
-        let limiter = RateLimiter::new(32, 60_000);
+        let limiter = RateLimiter::new(32, 60_000, String::new());
         let accepted = Arc::new(AtomicUsize::new(0));
         let workers: Vec<_> = (0..8)
             .map(|_| {
@@ -2497,7 +2618,10 @@ mod route_params_tests {
                 let accepted = Arc::clone(&accepted);
                 std::thread::spawn(move || {
                     for _ in 0..32 {
-                        if limiter.allow(IpAddr::V4(Ipv4Addr::LOCALHOST)).is_ok() {
+                        if limiter
+                            .allow(RateLimitKey::Address(IpAddr::V4(Ipv4Addr::LOCALHOST)))
+                            .is_ok()
+                        {
                             accepted.fetch_add(1, Ordering::Relaxed);
                         }
                     }
@@ -2515,13 +2639,14 @@ mod route_params_tests {
     /// by the limiter itself.
     #[test]
     fn a_full_rate_limiter_still_serves_a_new_client() {
-        let limiter = RateLimiter::new(1, 60_000);
+        let limiter = RateLimiter::new(1, 60_000, String::new());
         let start = StdInstant::now();
         for index in 0..MAX_RATE_LIMIT_BUCKETS {
-            let peer = IpAddr::V4(Ipv4Addr::from((index as u32).to_be_bytes()));
+            let peer =
+                RateLimitKey::Address(IpAddr::V4(Ipv4Addr::from((index as u32).to_be_bytes())));
             assert!(limiter.allow_at(peer, start).is_ok());
         }
-        let newcomer = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9));
+        let newcomer = RateLimitKey::Address(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9)));
         assert!(
             limiter.allow_at(newcomer, start).is_ok(),
             "a full table refused a client it had never seen"
@@ -2621,15 +2746,59 @@ mod route_params_tests {
 
     #[test]
     fn rate_limiter_resets_after_its_fixed_window() {
-        let limiter = RateLimiter::new(1, 1_000);
-        let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let limiter = RateLimiter::new(1, 1_000, String::new());
+        let peer = RateLimitKey::Address(IpAddr::V4(Ipv4Addr::LOCALHOST));
         let start = StdInstant::now();
-        assert!(limiter.allow_at(peer, start).is_ok());
+        assert!(limiter.allow_at(peer.clone(), start).is_ok());
         assert!(limiter
-            .allow_at(peer, start + Duration::from_millis(999))
+            .allow_at(peer.clone(), start + Duration::from_millis(999))
             .is_err());
         assert!(limiter
             .allow_at(peer, start + Duration::from_millis(1_000))
             .is_ok());
+    }
+
+    /// Two callers behind one address are counted apart when the route says
+    /// which header identifies them, and the value itself is never stored:
+    /// the header that names a caller is normally its credential.
+    #[test]
+    fn a_keyed_route_counts_callers_apart_behind_one_address() {
+        let limiter = RateLimiter::new(1, 60_000, "authorization".to_string());
+        let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let mut first = axum::http::HeaderMap::new();
+        first.insert("authorization", HeaderValue::from_static("Bearer alice"));
+        let mut second = axum::http::HeaderMap::new();
+        second.insert("authorization", HeaderValue::from_static("Bearer bob"));
+
+        let alice = limiter.key_for(peer, &first);
+        let bob = limiter.key_for(peer, &second);
+        assert_ne!(alice, bob, "two identities shared one bucket");
+        assert!(matches!(alice, RateLimitKey::Identity(_)));
+
+        let start = StdInstant::now();
+        assert!(limiter.allow_at(alice.clone(), start).is_ok());
+        assert!(limiter.allow_at(alice, start).is_err());
+        assert!(
+            limiter.allow_at(bob, start).is_ok(),
+            "one caller reaching its limit must not spend another caller's"
+        );
+    }
+
+    /// A request without the header falls back to its address. Putting every
+    /// anonymous caller in one bucket would let a single one of them exhaust it
+    /// for all the others.
+    #[test]
+    fn a_keyed_route_falls_back_to_the_address_when_the_header_is_absent() {
+        let limiter = RateLimiter::new(1, 60_000, "authorization".to_string());
+        let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let other = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 4));
+        let empty = axum::http::HeaderMap::new();
+
+        assert_eq!(limiter.key_for(peer, &empty), RateLimitKey::Address(peer));
+        assert_ne!(
+            limiter.key_for(peer, &empty),
+            limiter.key_for(other, &empty),
+            "anonymous callers from different addresses shared one bucket"
+        );
     }
 }

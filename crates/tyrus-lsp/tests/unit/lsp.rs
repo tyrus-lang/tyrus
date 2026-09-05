@@ -2618,7 +2618,7 @@ fn completes_http_router_methods() {
         Some("app")
     );
     let items = http_router_completion_items();
-    assert_eq!(items.len(), 14);
+    assert_eq!(items.len(), 15);
     let start = items
         .iter()
         .find(|item| item.label == "start")

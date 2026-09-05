@@ -167,6 +167,12 @@ pub type HttpPreHandler = unsafe extern "C" fn(*const HttpRequest, *mut HttpResp
 pub struct HttpRouter {
     pub(super) router: Router,
     pub(super) cors: Option<CorsLayer>,
+    /// Whether the conservative response header set is applied.
+    ///
+    /// Opt in rather than on by default: these headers change how a browser
+    /// treats every response, and a server that only answers other programs
+    /// gains nothing from them.
+    pub(super) security_headers: bool,
     /// Server-wide settings the routes read per request.
     ///
     /// Shared rather than copied into each route because a route is registered

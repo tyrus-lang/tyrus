@@ -11180,6 +11180,7 @@ impl TypeChecker {
             let expected = match method {
                 "cors" => Some(vec![Type::Named("CorsOptions".to_string())]),
                 "trustedProxies" => Some(vec![Type::Array(Box::new(Type::Str))]),
+                "securityHeaders" => Some(Vec::new()),
                 _ => None,
             };
             if method == "trustedProxies" {
@@ -14297,6 +14298,35 @@ impl TypeChecker {
                 "timeWindow" => {
                     seen_time_window = true;
                     self.check_http_config_time_window(value);
+                }
+                // The header that identifies the caller. Written inline because
+                // the runtime matches it against the request headers, and a
+                // name it cannot be sent as would silently never match.
+                "key" => {
+                    let actual = self.check_expr(value);
+                    self.require_assignable(&Type::Str, &actual, "key", "E0308");
+                    let ExprKind::StrLit(header) = value.kind() else {
+                        self.error_at_with_help(
+                            "http-invalid-rate-limit-key",
+                            "HTTP route config `rateLimit.key` must be a string literal"
+                                .to_string(),
+                            value.span,
+                            vec!["write the header name inline, as `key: \"authorization\"`"
+                                .to_string()],
+                        );
+                        continue;
+                    };
+                    if !is_http_header_name(header) {
+                        self.error_at_with_help(
+                            "http-invalid-rate-limit-key",
+                            format!("`{header}` is not a valid header name"),
+                            value.span,
+                            vec![
+                                "a header name may contain letters, digits and `!#$%&'*+-.^_`|~`"
+                                    .to_string(),
+                            ],
+                        );
+                    }
                 }
                 _ => {
                     self.check_expr(value);

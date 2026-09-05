@@ -174,6 +174,38 @@ Liberar o handle não para o servidor. Parar é algo que o programa pede, então
 
 `HEAD` responde o que o `GET` equivalente responderia: mesmo status, mesmos headers, incluindo um `Content-Length` que descreve o corpo que foi construído e retido, e nenhum corpo.
 
+## Configuração de rota
+
+As opções de rota podem incluir `config`, um objeto tipado de ajustes por rota. Tanto `config` quanto cada uma de suas chaves são opcionais, mas uma chave presente precisa estar completa.
+
+<!-- @include: ../../../.fragments/modules/http/route-config.md -->
+
+`bodyLimit` é um tamanho em bytes escrito como string que substitui o padrão do servidor, de 2 MB. Unidades decimais (`kb`, `mb`, `gb`) são potências de 1000 e unidades binárias (`kib`, `mib`, `gib`) são potências de 1024, e `"off"` desativa o limite por completo, o que aceita qualquer tamanho de corpo e é uma troca por negação de serviço a se fazer apenas numa rota interna confiável. Um corpo acima do limite efetivo é recusado com `413`.
+
+`rateLimit` declara `max`, uma contagem inteira de requisições, e `timeWindow`, uma string de duração como `"1m"`, `"30s"`, `"500ms"` ou a forma verbosa `"10 seconds"`; as duas são obrigatórias quando `rateLimit` está presente. O limite é uma janela fixa por rota, aplicada antes da leitura do corpo, e uma janela esgotada responde `429` com `Retry-After`. A tabela de baldes é limitada, e uma tabela cheia descarta a janela mais antiga em vez de recusar um cliente que nunca viu, então enchê-la a partir de muitos endereços não transforma o limitador na negação de serviço que ele existe para evitar.
+
+`rateLimit.key` é opcional e nomeia o header cujo valor identifica quem chama. Sem ela a rota conta por endereço do cliente, o que erra em dois casos: muitos chamadores atrás de um endereço dividem um balde, e um chamador que troca de endereço escapa do próprio limite. Com `key: "authorization"` cada chamador é contado separadamente. Uma requisição que não carrega o header volta a contar pelo endereço, em vez de entrar num balde anônimo compartilhado que um único chamador poderia esgotar para todos os outros. O valor é passado por hash para virar a chave do balde e nunca é armazenado: o header que identifica quem chama normalmente é a credencial dele.
+
+Os formatos de `bodyLimit`, `timeWindow` e `key` são validados em tempo de compilação, então são escritos inline.
+
+## Headers de segurança
+
+`app.securityHeaders()` adiciona um conjunto pequeno e fixo de headers a toda resposta, incluindo as que o próprio router produz, como um `404`.
+
+<!-- @include: ../../../.fragments/modules/http/security-headers.md -->
+
+<!-- @include: ../../../.fragments/modules/http/security-headers-table.md -->
+
+Cada um é uma instrução estreita para o navegador, e um cliente que a ignora não é afetado: `nosniff` impede o navegador de adivinhar o content type, que é o que transforma uma resposta JSON em script executado; `no-referrer` mantém os caminhos das requisições, que numa API carregam identificadores, fora do `Referer` daquilo que a resposta referencia; e os dois últimos recusam enquadramento e incorporação de outra origem, as duas formas da mesma defesa contra clickjacking.
+
+Um handler que define um desses headers por conta própria mantém o valor dele, então o conjunto é um piso, não uma sobreposição.
+
+Não existe `Content-Security-Policy` aqui, de propósito. Uma que seja genérica o bastante para toda aplicação ou é tão frouxa que não protege nada ou é tão estrita que quebra a página, e nos dois casos seria uma política que o servidor inventou no lugar da aplicação. Também não existe `Strict-Transport-Security`: é uma promessa sobre TLS, e enviá-la sobre HTTP puro pede ao navegador que recuse a conexão que funciona.
+
+Nada disso torna uma aplicação segura contra cross-site scripting. Esses headers reduzem o que o navegador faz com uma resposta; não dizem nada sobre o que a aplicação coloca dentro dela.
+
+O conjunto é opt-in porque só importa para respostas que um navegador vê. Um servidor que atende outros programas não ganha nada com ele.
+
 ## Pré-handlers
 
 As opções de rota podem incluir `preHandler`, um array literal de funções síncronas nomeadas. Importe `HttpRequest` e `HttpResponse` ao declarar um pre-handler. Ele recebe o `HttpRequest` bruto e retorna `HttpResponse | true`: `true` continua para o próximo pre-handler ou controller, enquanto um `HttpResponse` interrompe a cadeia e é enviado imediatamente. A cadeia é fixa em tempo de compilação e está disponível tanto nas rotas quanto em `fallback`.
