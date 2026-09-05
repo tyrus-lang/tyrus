@@ -155,6 +155,66 @@ fn quick_fix_code_lenses_serve_the_real_dispatch_with_multiple_fixes() {
     assert!(quick_fix_code_lenses(&actions).is_empty());
 }
 
+/// A native type used without its import is a name that exists, just not here,
+/// so the fix is one deterministic edit and belongs in the editor rather than
+/// only in the `help:` text.
+#[test]
+fn an_unimported_native_type_offers_its_import_as_a_quick_fix() {
+    let source = "const main = (): void => {\n    try {\n        openUrl(\"https://example.com\");\n    } catch (error: OsError) {\n        console.log(error.code);\n    }\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let current_path = std::path::PathBuf::from("/workspace/src/main.tyr");
+    let diagnostic = Diagnostic {
+        range: Range {
+            start: Position {
+                line: 3,
+                character: 20,
+            },
+            end: Position {
+                line: 3,
+                character: 27,
+            },
+        },
+        code: Some(tower_lsp::lsp_types::NumberOrString::String(
+            "E0412".to_string(),
+        )),
+        message: "cannot find type `OsError` in this scope".to_string(),
+        ..Diagnostic::default()
+    };
+
+    let actions =
+        quick_fixes_for_diagnostics(&uri, source, &current_path, &[], &[], &[diagnostic.clone()]);
+    let action = actions
+        .iter()
+        .find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => Some(action),
+            _ => None,
+        })
+        .expect("the missing native type offers its import");
+    assert_eq!(action.title, "Import `OsError` from `tyrus:os`");
+    let edit = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("the fix edits this file");
+    assert_eq!(edit.len(), 1);
+    assert!(
+        edit[0]
+            .new_text
+            .contains("import { OsError } from \"tyrus:os\";"),
+        "unexpected edit: {}",
+        edit[0].new_text
+    );
+
+    // A name no native module exports has no deterministic import to offer.
+    let unknown = Diagnostic {
+        message: "cannot find type `NotAnyModulesType` in this scope".to_string(),
+        ..diagnostic
+    };
+    let actions = quick_fixes_for_diagnostics(&uri, source, &current_path, &[], &[], &[unknown]);
+    assert!(actions.is_empty());
+}
+
 fn initialization_options(json: &str) -> Option<serde_json::Value> {
     Some(serde_json::from_str(json).unwrap())
 }

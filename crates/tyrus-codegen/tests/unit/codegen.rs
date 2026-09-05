@@ -12039,6 +12039,38 @@ fn rejects_the_promise_when_an_async_function_throws() {
     let _ = std::fs::remove_file(output);
 }
 
+/// A tyrus string carries a length, not a terminator, so the abort line has to
+/// bound what it prints. With `%s` it printed the message and then kept reading:
+/// for a literal, the bytes that followed were the format string itself, and
+/// the line came out as `uncaught exception: sync failureuncaught exception: %s`.
+#[test]
+fn an_uncaught_throw_prints_only_the_message_it_was_given() {
+    let source = r#"
+        function boom(): i32 throws string {
+            throw "sync failure";
+        }
+
+        function main(): void {
+            boom();
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-uncaught-{}", std::process::id()));
+    compile(&program, "uncaught_throw", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("uncaught exception: %.*s"),
+        "the abort line must bound the message by its recorded length"
+    );
+    assert!(
+        !ir.contains("uncaught exception: %s"),
+        "the unbounded format would read past the buffer"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
 #[test]
 fn lowers_an_await_nested_in_a_loop_condition() {
     // `while (await ready())` lowered, but `while ((await next(i)) < limit)` did not:

@@ -4186,10 +4186,16 @@ impl TypeChecker {
                 try_body,
                 catch_binding,
                 catch_type,
+                catch_type_span,
                 catch_body,
                 finally_body,
             } => {
                 self.branch_depth += 1;
+                // The annotation names the type the handler binds, and until
+                // now nothing checked it: an unimported `HttpError` reached the
+                // body unreported and failed later as "no field `code`", which
+                // pointed at the use rather than at the name that was missing.
+                self.check_type_name(catch_type, *catch_type_span);
                 self.try_catch_type.push(catch_type.clone());
                 self.check_block(try_body);
                 self.try_catch_type.pop();
@@ -13470,11 +13476,24 @@ impl TypeChecker {
         let mut missing = Vec::new();
         self.collect_unknown_type_names(ty, &mut missing);
         for name in missing {
-            self.error_at(
-                "E0412",
-                format!("cannot find type `{name}` in this scope"),
-                span,
-            );
+            // A native type exists but is only in scope once the file imports
+            // it by name, so "cannot find type" is true and unhelpful on its
+            // own. Naming the import turns it into something actionable.
+            match crate::module_loader::native_module_exporting(&name) {
+                Some(module) => self.error_at_with_help(
+                    "E0412",
+                    format!("cannot find type `{name}` in this scope"),
+                    span,
+                    vec![format!(
+                        "`{name}` is exported by `{module}`; add `import {{ {name} }} from \"{module}\";`"
+                    )],
+                ),
+                None => self.error_at(
+                    "E0412",
+                    format!("cannot find type `{name}` in this scope"),
+                    span,
+                ),
+            }
         }
     }
 

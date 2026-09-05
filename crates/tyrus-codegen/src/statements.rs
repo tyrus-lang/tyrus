@@ -2108,6 +2108,7 @@ impl<'ctx> Codegen<'ctx> {
                 try_body,
                 catch_binding,
                 catch_type,
+                catch_type_span: _,
                 catch_body,
                 finally_body,
             } => self.emit_try_catch(
@@ -5683,9 +5684,13 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
         let dprintf = self.declare_dprintf();
+        // `%.*s` writes exactly the recorded byte count. `%s` ran past the end:
+        // a tyrus string carries a length, not a terminator, so the abort line
+        // printed the message followed by whatever sat next to it in memory,
+        // which for a literal was this very format string.
         let fmt_str = self
             .builder
-            .build_global_string_ptr("uncaught exception: %s\n", "throw.fmt")
+            .build_global_string_ptr("uncaught exception: %.*s\n", "throw.fmt")
             .unwrap();
         let msg: BasicValueEnum<'ctx> = match thrown {
             ThrownValue::Str => value,
@@ -5746,13 +5751,25 @@ impl<'ctx> Codegen<'ctx> {
                 s.into()
             }
         };
+        let message = msg.into_struct_value();
+        let data = self
+            .string_data_ptr(message)
+            .map_err(|error| error.to_string())?;
+        let length = self
+            .string_byte_len(message)
+            .map_err(|error| error.to_string())?;
+        let precision = self
+            .builder
+            .build_int_truncate(length, i32_ty, "throw.message.precision")
+            .map_err(|error| error.to_string())?;
         self.builder
             .build_call(
                 dprintf,
                 &[
                     i32_ty.const_int(2, false).into(),
                     fmt_str.as_pointer_value().into(),
-                    msg.into(),
+                    precision.into(),
+                    data.into(),
                 ],
                 "",
             )

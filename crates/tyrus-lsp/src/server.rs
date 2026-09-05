@@ -1180,6 +1180,10 @@ pub(super) fn quick_fixes_for_diagnostics(
             }
             continue;
         }
+        if diagnostic_code_is(diagnostic, "E0412") {
+            push_import_native_type_code_action(&mut actions, uri, source, diagnostic);
+            continue;
+        }
         if diagnostic_code_is(diagnostic, "E0706") {
             push_widen_integer_annotation_code_action(&mut actions, uri, source, diagnostic);
             continue;
@@ -2258,6 +2262,43 @@ pub(super) fn push_call_task_directly_code_action(
             )])),
             ..WorkspaceEdit::default()
         }),
+        ..CodeAction::default()
+    }));
+}
+
+/// Offers the import for a native type used without one.
+///
+/// The name exists, it is just not in this file yet, and the module that
+/// exports it is known, so the fix is a single deterministic edit rather than
+/// a guess. The diagnostic's own message carries the name.
+pub(super) fn push_import_native_type_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let Some(name) = diagnostic
+        .message
+        .strip_prefix("cannot find type `")
+        .and_then(|rest| rest.split('`').next())
+    else {
+        return;
+    };
+    let Some(module) = tyrus_core::module_loader::native_module_exporting(name) else {
+        return;
+    };
+    let Some(edit) = crate::imports::auto_import_edit(source, module, name) else {
+        return;
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Import `{name}` from `{module}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
         ..CodeAction::default()
     }));
 }

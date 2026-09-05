@@ -2506,6 +2506,38 @@ pub fn native_export_info(
 /// one of them is invisible rather than wrong: no hover, no completion, no
 /// import snippet, and nothing fails to build. Listing the exports is what lets
 /// a test compare the two.
+/// Every `tyrus:*` module a program can import.
+///
+/// Kept next to `native_builtins`, which must answer for each of these.
+pub const NATIVE_MODULES: &[&str] = &[
+    "tyrus:algorithm",
+    "tyrus:cli",
+    "tyrus:crypto",
+    "tyrus:encoding",
+    "tyrus:fs",
+    "tyrus:http",
+    "tyrus:math",
+    "tyrus:memory",
+    "tyrus:net",
+    "tyrus:os",
+    "tyrus:task",
+    "tyrus:temporal",
+    "tyrus:utils",
+];
+
+/// The module that exports `name`, if a native one does.
+///
+/// A native type is only in scope when the file imports it by name, so a
+/// program that writes `HttpError` without the import gets "cannot find type".
+/// That message is true but unhelpful: the name exists, it is just not here
+/// yet. This is what lets the diagnostic say which import would fix it.
+pub fn native_module_exporting(name: &str) -> Option<&'static str> {
+    NATIVE_MODULES
+        .iter()
+        .copied()
+        .find(|source| native_builtins(source).is_some_and(|builtins| builtins.contains_key(name)))
+}
+
 pub fn native_export_names(source: &str) -> Vec<String> {
     let mut names = native_builtins(source)
         .map(|builtins| builtins.keys().cloned().collect::<Vec<_>>())

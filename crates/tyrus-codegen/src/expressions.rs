@@ -10780,6 +10780,7 @@ impl<'ctx> Codegen<'ctx> {
                 )))],
                 catch_binding: caught,
                 catch_type: thrown,
+                catch_type_span: tyrus_core::span::Span::default(),
                 catch_body,
                 finally_body: None,
             }),

@@ -1799,6 +1799,7 @@ fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDi
         StmtKind::TryCatch {
             try_body,
             catch_type,
+            catch_type_span: _,
             catch_body,
             finally_body,
             ..

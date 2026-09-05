@@ -6085,6 +6085,7 @@ impl<'ctx> Codegen<'ctx> {
             try_body,
             catch_binding,
             catch_type,
+            catch_type_span: _,
             catch_body,
             finally_body: Some(finally_body),
         } = statement.kind()
@@ -6280,6 +6281,7 @@ impl<'ctx> Codegen<'ctx> {
                 try_body,
                 catch_binding,
                 catch_type,
+                catch_type_span: _,
                 catch_body,
                 finally_body,
             } if finally_body.as_deref().is_none_or(|body| {
@@ -6624,6 +6626,9 @@ impl<'ctx> Codegen<'ctx> {
                 })],
                 catch_binding: name.clone(),
                 catch_type: exception,
+                // Lowered here rather than written by the user, so there is no
+                // annotation to point a diagnostic at.
+                catch_type_span: tyrus_core::span::Span::default(),
                 catch_body,
                 finally_body: None,
             }));
@@ -7446,6 +7451,7 @@ impl<'ctx> Codegen<'ctx> {
                     try_body,
                     catch_binding,
                     catch_type,
+                    catch_type_span: _,
                     catch_body,
                     finally_body,
                 } => {
@@ -7662,6 +7668,7 @@ impl<'ctx> Codegen<'ctx> {
                     try_body,
                     catch_binding,
                     catch_type,
+                    catch_type_span: _,
                     catch_body,
                     finally_body,
                     ..
@@ -15403,6 +15410,7 @@ impl<'ctx> Codegen<'ctx> {
             if let StmtKind::TryCatch {
                 catch_binding,
                 catch_type,
+                catch_type_span: _,
                 ..
             } = statement.kind()
             {
@@ -20051,6 +20059,7 @@ fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
         StmtKind::TryCatch {
             try_body,
             catch_type,
+            catch_type_span: _,
             catch_body,
             finally_body,
             ..

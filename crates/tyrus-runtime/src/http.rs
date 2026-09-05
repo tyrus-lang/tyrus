@@ -524,6 +524,61 @@ fn overloaded_response() -> Response<Body> {
         .unwrap()
 }
 
+/// Whether a body read failed because it passed the configured limit.
+///
+/// The limit is enforced by the layer beneath, which reports it as a
+/// `LengthLimitError` somewhere in the error's source chain. Matching the type
+/// rather than the message keeps this from breaking when the wording changes.
+fn exceeded_body_limit(error: &axum::Error) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(current) = source {
+        if current
+            .downcast_ref::<http_body_util::LengthLimitError>()
+            .is_some()
+        {
+            return true;
+        }
+        source = current.source();
+    }
+    false
+}
+
+fn payload_too_large_response() -> Response<Body> {
+    let body = http_error_json(413, "payload_too_large", "Request body is too large");
+    Response::builder()
+        .status(StatusCode::PAYLOAD_TOO_LARGE)
+        .header("content-type", "application/json; charset=utf-8")
+        .header("content-length", body.len())
+        .body(Body::from(body))
+        .unwrap()
+}
+
+fn malformed_body_response() -> Response<Body> {
+    let body = http_error_json(400, "malformed_body", "Request body could not be read");
+    Response::builder()
+        .status(StatusCode::BAD_REQUEST)
+        .header("content-type", "application/json; charset=utf-8")
+        .header("content-length", body.len())
+        .body(Body::from(body))
+        .unwrap()
+}
+
+/// A request whose body has two possible ends is refused rather than guessed at.
+fn ambiguous_framing_response() -> Response<Body> {
+    let body = http_error_json(
+        400,
+        "ambiguous_framing",
+        "Request carries both content-length and transfer-encoding",
+    );
+    Response::builder()
+        .status(StatusCode::BAD_REQUEST)
+        .header("content-type", "application/json; charset=utf-8")
+        .header("content-length", body.len())
+        .header("connection", "close")
+        .body(Body::from(body))
+        .unwrap()
+}
+
 fn timed_out_response() -> Response<Body> {
     let body = http_error_json(503, "request_timeout", "Request took too long");
     Response::builder()
@@ -726,6 +781,21 @@ async fn invoke(
     let query = query_json(&query);
     let headers = headers_json(request.headers());
     let cookies = cookies_json(request.headers());
+    // A message that carries both `content-length` and `transfer-encoding` has
+    // two answers for where its body ends. Every hop is free to believe a
+    // different one, which is the whole of request smuggling: the proxy reads
+    // one request, the server reads two. The layer beneath resolves the
+    // ambiguity silently by preferring the chunked framing, so the refusal has
+    // to happen here, before the body is read at all.
+    if request
+        .headers()
+        .contains_key(axum::http::header::CONTENT_LENGTH)
+        && request
+            .headers()
+            .contains_key(axum::http::header::TRANSFER_ENCODING)
+    {
+        return omit_body_for_head(ambiguous_framing_response(), is_head);
+    }
     // A route that declares a JSON body cannot read one written in another
     // format. Refusing it as `415` says the format is the problem; letting it
     // reach the parser would answer `400`, which blames the sender's data for
@@ -749,15 +819,15 @@ async fn invoke(
     };
     let body = match to_bytes(request.into_body(), effective_body_limit(body_limit)).await {
         Ok(body) => body,
+        // A read can fail because the body was too big or because it was not a
+        // body at all: chunked framing that does not parse, a connection that
+        // ended mid-transfer. Answering `413` to both told a client to send
+        // less when the problem was that what it sent could not be read.
+        Err(error) if exceeded_body_limit(&error) => {
+            return omit_body_for_head(payload_too_large_response(), is_head);
+        }
         Err(_) => {
-            let body = http_error_json(413, "payload_too_large", "Request body is too large");
-            let response = Response::builder()
-                .status(StatusCode::PAYLOAD_TOO_LARGE)
-                .header("content-type", "application/json; charset=utf-8")
-                .header("content-length", body.len())
-                .body(Body::from(body))
-                .unwrap();
-            return omit_body_for_head(response, is_head);
+            return omit_body_for_head(malformed_body_response(), is_head);
         }
     };
     let slot = ResponseSlot::new();

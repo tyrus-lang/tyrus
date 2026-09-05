@@ -22,7 +22,7 @@ fn resolves_local_and_native_named_imports() {
         root.join("main.tyr"),
         r#"
             import { add as sum } from "./math";
-            import { readFileSync } from "tyrus:fs";
+            import { FsError, readFileSync } from "tyrus:fs";
             const result: i32 = sum(20, 22);
             try {
                 const text: string = readFileSync("message.txt");
