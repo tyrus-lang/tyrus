@@ -362,12 +362,37 @@ pub struct TypeChecker {
     extension_methods: Vec<ExtensionMethod>,
     behavior_targets: HashMap<String, Vec<Type>>,
     fn_throws: HashMap<String, Vec<Type>>,
+    /// The functions declared `async`.
+    ///
+    /// An `async` function that throws does not throw at its call site: the
+    /// effect becomes a rejection of the promise it returns, and the rejection
+    /// reaches a `catch` through the awaiting path, which works. Only a
+    /// synchronous callee takes the jump path.
+    async_fns: std::collections::HashSet<String>,
     current_throws: Vec<Vec<Type>>,
     /// Enclosing loops and branch constructs, innermost last, so `break` and
     /// `continue` can be validated against the construct they would target.
     control_stack: Vec<ControlContext>,
     /// Stack of catch clause types for nested try/catch blocks.
     try_catch_type: Vec<Type>,
+    /// The span of the expression a surrounding `await` is applied to.
+    ///
+    /// An effect from the awaited call itself arrives as a rejected promise,
+    /// which the suspending `try` does handle. Only an effect thrown from a
+    /// synchronous position takes the jump path that has no target, so the two
+    /// have to be told apart, and being lexically under an `await` is not
+    /// enough: in `await g(bad())`, `bad()` runs and can throw before anything
+    /// suspends.
+    awaited_operand: Option<Span>,
+    /// For each open `try`, whether its body suspends.
+    ///
+    /// A `try` whose body contains an `await` is lowered as a state machine,
+    /// and the generated code does not install a jump target for the
+    /// synchronous stretches between suspensions. A `throw` from those
+    /// stretches therefore walks past the `catch` that is written right there.
+    /// Tracked here so the compiler can refuse such a program instead of
+    /// building one whose `catch` never runs.
+    try_body_suspends: Vec<bool>,
     /// Registrations owned by each lexical scope. This mirrors `scopes`, so the
     /// checker and future lowering share the same lexical finalizer model.
     finalizer_scopes: Vec<Vec<FinalizerRegistration>>,
@@ -485,9 +510,12 @@ impl TypeChecker {
             extension_methods: Vec::new(),
             behavior_targets: HashMap::new(),
             fn_throws: HashMap::new(),
+            async_fns: std::collections::HashSet::new(),
             current_throws: Vec::new(),
             control_stack: Vec::new(),
             try_catch_type: Vec::new(),
+            awaited_operand: None,
+            try_body_suspends: Vec::new(),
             finalizer_scopes: vec![Vec::new()],
             finalizer_contexts: Vec::new(),
             branch_depth: 0,
@@ -994,6 +1022,9 @@ impl TypeChecker {
                         effects.push(Type::Named("ValidationError".to_string()));
                     }
                     self.fn_throws.insert(name.clone(), effects);
+                    if *is_async {
+                        self.async_fns.insert(name.clone());
+                    }
                     let parameter_types = params.iter().map(|param| param.ty.clone()).collect();
                     let symbol_return = if *is_async && matches!(ret_type, Type::Infer) {
                         promise_of(Type::Infer)
@@ -1858,7 +1889,7 @@ impl TypeChecker {
             };
             if !supported_form {
                 self.error_at_with_subject(
-                    "async-parameter-frame-unsupported",
+                    "E3086",
                     format!(
                         "async parameter `{name}` requires owned argument-frame lowering that is not implemented yet"
                     ),
@@ -1871,7 +1902,7 @@ impl TypeChecker {
                 && !self.async_owned_value_supported(&ty)
             {
                 self.error_at_with_subject(
-                    "async-owned-parameter-unsupported",
+                    "E3087",
                     format!(
                         "async parameter `{name}` of type `{ty}` does not have ownership-safe frame cleanup yet"
                     ),
@@ -2005,7 +2036,7 @@ impl TypeChecker {
                     "local"
                 };
                 self.error_at_with_subject(
-                    "async-owned-local-unsupported",
+                    "E3088",
                     format!(
                         "async {local_kind} `{name}` of type `{ty}` requires owned frame storage that is not implemented yet"
                     ),
@@ -4198,7 +4229,10 @@ impl TypeChecker {
                 // pointed at the use rather than at the name that was missing.
                 self.check_type_name(catch_type, *catch_type_span);
                 self.try_catch_type.push(catch_type.clone());
+                self.try_body_suspends
+                    .push(first_await_in_block(try_body).is_some());
                 self.check_block(try_body);
+                self.try_body_suspends.pop();
                 self.try_catch_type.pop();
 
                 self.push_scope();
@@ -4649,6 +4683,7 @@ impl TypeChecker {
                 &exception,
                 "implicit error propagation from `onfail`",
                 onfail.span,
+                true,
             );
         }
         actual
@@ -5044,7 +5079,7 @@ impl TypeChecker {
                     continue;
                 }
                 self.error_at_with_subject(
-                    "async-unsupported-capture",
+                    "E3085",
                     format!(
                         "async closure capture `{name}` cannot be copied safely into the owned environment frame"
                     ),
@@ -6153,6 +6188,7 @@ impl TypeChecker {
                         vec!["move this `await` into an `async` function or mark its enclosing function `async`".to_string()],
                     );
                 }
+                let previous_awaited = self.awaited_operand.replace(inner.span);
                 let awaits_spawn_directly = self.is_spawn_task_call(inner);
                 let awaits_spawn_join_chain = matches!(
                     inner.kind(),
@@ -6160,6 +6196,7 @@ impl TypeChecker {
                         if method == "join" && self.is_spawn_task_call(object)
                 );
                 let actual = self.check_expr(inner);
+                self.awaited_operand = previous_awaited;
                 if let ExprKind::Ident(name) = inner.kind() {
                     if matches!(&actual, ValueType::Known(ty) if promise_payload(ty).is_some()) {
                         if self.is_promise_awaited(name, inner.span) {
@@ -7973,15 +8010,68 @@ impl TypeChecker {
             {
                 continue;
             }
-            self.check_unhandled_effect(&effect, &format!("call to `{callee}`"), span);
+            let synchronous = self.effect_reaches_the_caller_as_a_jump(callee);
+            self.check_unhandled_effect(&effect, &format!("call to `{callee}`"), span, synchronous);
         }
     }
 
-    fn check_unhandled_effect(&mut self, effect: &Type, operation: &str, span: Span) {
+    /// Whether a call's declared effect reaches its caller as a jump.
+    ///
+    /// An `async` callee does not throw at its call site: the effect becomes a
+    /// rejection of the promise it returns, which the awaiting path delivers to
+    /// a `catch` correctly. Only a synchronous callee longjmps, and only that
+    /// is what a suspending `try` fails to catch. The return type is the test
+    /// rather than the `async` keyword so a native module function, whose
+    /// declaration this compiler never sees, is classified the same way.
+    fn effect_reaches_the_caller_as_a_jump(&self, callee: &str) -> bool {
+        if self.async_fns.contains(callee) {
+            return false;
+        }
+        let returns_promise = self
+            .lookup(callee)
+            .and_then(|symbol| value_type_to_type(&symbol.ty))
+            .is_some_and(
+                |ty| matches!(ty, Type::Function { ret, .. } if promise_payload(&ret).is_some()),
+            );
+        !returns_promise
+    }
+
+    fn check_unhandled_effect(
+        &mut self,
+        effect: &Type,
+        operation: &str,
+        span: Span,
+        synchronous: bool,
+    ) {
         let caught = self.try_catch_type.last().is_some_and(|catch_type| {
             catch_type == effect
                 || matches!(catch_type, Type::Union(types) if types.contains(effect))
         });
+        // Caught on paper and not in the generated code. Refusing is the honest
+        // answer while the asynchronous lowering cannot install a jump target
+        // for the synchronous stretches of a suspending `try`: the alternative
+        // is a program whose `catch` is written, is read as covering the call,
+        // and never runs.
+        let awaited = self.awaited_operand == Some(span);
+        if caught
+            && synchronous
+            && !awaited
+            && self.try_body_suspends.last().copied().unwrap_or(false)
+        {
+            self.error_at_with_help(
+                "E3084",
+                format!(
+                    "{operation} may throw `{effect}`, but the `catch` that would handle it cannot run: this `try` body contains an `await`"
+                ),
+                span,
+                vec![
+                    "move the throwing call into a `try` of its own, without an `await` in its body".to_string(),
+                    "or await the suspending part outside this `try`".to_string(),
+                    "this is a limitation of the asynchronous lowering, not of the language: a `throw` from the synchronous stretches of a suspending `try` walks past the handler".to_string(),
+                ],
+            );
+            return;
+        }
         let propagated = self
             .current_throws
             .last()
@@ -11197,6 +11287,7 @@ impl TypeChecker {
                     &Type::Named("HttpError".to_string()),
                     "call to `start`",
                     method_span.unwrap_or(object.span),
+                    true,
                 );
                 return ValueType::Known(Type::Named("HttpServer".to_string()));
             }
@@ -11209,6 +11300,7 @@ impl TypeChecker {
                     &Type::Named("HttpError".to_string()),
                     "call to `listen`",
                     method_span.unwrap_or(object.span),
+                    true,
                 );
                 return ValueType::Known(Type::Void);
             }
@@ -11725,6 +11817,7 @@ impl TypeChecker {
                         &Type::Named("Error".to_string()),
                         &format!("call to `{method}`"),
                         method_span.unwrap_or(object.span),
+                        true,
                     );
                 }
             }
@@ -11769,6 +11862,7 @@ impl TypeChecker {
                         &Type::Named("Error".to_string()),
                         &format!("call to `{method}`"),
                         method_span.unwrap_or(object.span),
+                        true,
                     );
                 }
             }
@@ -15682,7 +15776,15 @@ impl TypeChecker {
                     return Some(ValueType::Known(Type::Void));
                 }
                 if let Some(arg) = args.first() {
-                    let expected = schema.clone();
+                    // `TextBody` names a body that is the text itself, so what
+                    // `send` takes is a `string`. The route still declares the
+                    // response, which is what a reader consults; only the value
+                    // stops being an object.
+                    let expected = if matches!(&schema, Type::Named(name) if name == "TextBody") {
+                        Type::Str
+                    } else {
+                        schema.clone()
+                    };
                     let actual = self.check_expr_as(arg, &expected);
                     if !self.is_assignable(&expected, &actual) {
                         // Anchored on the value, which is what has to change.
@@ -16837,6 +16939,7 @@ impl TypeChecker {
                 &Type::Named("ValidationError".to_string()),
                 &format!("assignment to validated field `{field}`"),
                 value.span,
+                true,
             );
         }
         for decorator in &declared.decorators.clone() {
@@ -16877,6 +16980,7 @@ impl TypeChecker {
                     &Type::Named("ValidationError".to_string()),
                     &format!("validation of field `{}`", field.name),
                     value.span,
+                    true,
                 );
             }
             for decorator in &field.decorators {

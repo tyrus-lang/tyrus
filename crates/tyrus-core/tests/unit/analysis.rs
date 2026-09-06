@@ -1522,7 +1522,7 @@ fn async_closure_capture_points_at_the_captured_reference() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-unsupported-capture")
+        .find(|diagnostic| diagnostic.code == "E3085")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let closure_start = source.find("async").unwrap();
     let captured_start = source[closure_start..].find("values").unwrap() + closure_start;
@@ -1547,7 +1547,7 @@ fn compound_string_assignment_across_await_is_lowerable() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-owned-local-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3088"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1561,7 +1561,7 @@ fn dynamically_replaced_string_array_async_local_is_lowerable() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-owned-local-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3088"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );

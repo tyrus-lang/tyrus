@@ -3308,3 +3308,35 @@ fn rejects_algebraic_enum_with_explicit_repr() {
         "E0706",
     );
 }
+
+/// A `catch` that handles the rejection of an awaited call keeps working.
+///
+/// This is the shape the `E3084` refusal must never reach: the effect of an
+/// `async` callee is a rejected promise, and the awaiting path delivers it to
+/// the handler correctly. An earlier attempt at that refusal rejected exactly
+/// this, which is the most common asynchronous error handling there is.
+#[test]
+fn accepts_catching_the_rejection_of_an_awaited_call() {
+    assert_well_typed(
+        r#"
+            const failing = async (): Promise<i32> throws string => {
+                throw "no";
+            };
+
+            const wrapper = async (value: Promise<i32>): Promise<i32> throws string => {
+                return await value;
+            };
+
+            const main = async (): Promise<void> => {
+                try {
+                    const direct: i32 = await failing();
+                    console.log(direct);
+                    const nested: i32 = await wrapper(failing());
+                    console.log(nested);
+                } catch (error: string) {
+                    console.log(error);
+                }
+            };
+        "#,
+    );
+}

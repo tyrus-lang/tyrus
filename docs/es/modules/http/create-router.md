@@ -7,6 +7,8 @@ description: Crea un router HTTP mediante tyrus:http.
 
 `createRouter` crea un router HTTP nativo. Las rutas se declaran con un objeto de ruta: `response` mapea cada status code a la interface que describe su payload, y `handler` recibe `(request, reply)`. Los schemas de solicitud y respuesta aceptan campos escalares, interfaces anidadas declaradas y arrays de ambos; los campos de respuesta pueden ser opcionales y, en ese caso, un campo ausente se omite del objeto JSON. Los schemas de solicitud siguen siendo estrictos y rechazan propiedades que no están declaradas en cualquier nivel del objeto.
 
+
+Una ruta puede responder con texto en vez de un objeto JSON declarando `TextBody` como su respuesta, importado de `tyrus:http` como cualquier otro tipo que el módulo exporta. `send` pasa a recibir un `string`, y el cuerpo es esa cadena tal como se escribió, con `content-type: text/plain; charset=utf-8` salvo que `reply.type(...)` diga otra cosa. Quien decide es la declaración, no el valor: una ruta `TextBody` rechaza un objeto y una ruta de objeto rechaza una cadena, así que lo que responde una ruta sigue siendo legible en la ruta y no en la última línea del handler. `TextBody` no tiene campos, porque no hay nada que describir: quien da forma al texto es la aplicación.
 <SignatureBlock>createRouter(): HttpRouter</SignatureBlock>
 
 ## HttpRouter

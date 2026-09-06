@@ -451,3 +451,34 @@ error[E0308]: type mismatch for `return`: expected `Ok | Fail`, found `object`
                  ^^^^^^^^^^^^^^^^^^^^
   help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
+
+## E3084: a synchronous throw under an await, inside a suspending try
+
+```tyrus
+const boom = (): i32 throws string => {
+    throw "boom";
+};
+
+const wait = async (value: i32): Promise<i32> => {
+    return value;
+};
+
+const main = async (): Promise<void> => {
+    try {
+        const n: i32 = await wait(boom());
+        console.log(n);
+    } catch (error: string) {
+        console.log(error);
+    }
+};
+```
+
+```text
+error[E3084]: call to `boom` may throw `string`, but the `catch` that would handle it cannot run: this `try` body contains an `await`
+  at 11:35
+              const n: i32 = await wait(boom());
+                                        ^^^^^^
+  help: move the throwing call into a `try` of its own, without an `await` in its body
+  help: or await the suspending part outside this `try`
+  help: this is a limitation of the asynchronous lowering, not of the language: a `throw` from the synchronous stretches of a suspending `try` walks past the handler
+```

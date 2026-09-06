@@ -842,7 +842,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                     .to_string(),
             );
         }
-        if diagnostic.code == "async-unsupported-capture" {
+        if diagnostic.code == "E3085" {
             if let (Some(name), Some(node)) = (diagnostic.subject.as_deref(), node.as_ref()) {
                 if let Some(reference) = references.iter().find(|reference| {
                     reference.name == name
@@ -867,19 +867,19 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 ));
             }
         }
-        if diagnostic.code == "async-parameter-frame-unsupported" {
+        if diagnostic.code == "E3086" {
             help.push(
                 "use Copy or string array elements, or an object whose stored fields are Copy, string, or string arrays; other owned parameter patterns require deep frame cleanup"
                     .to_string(),
             );
         }
-        if diagnostic.code == "async-owned-parameter-unsupported" {
+        if diagnostic.code == "E3087" {
             help.push(
                 "pass a Copy value or a native `Promise<T>` handle until deep async frame cleanup supports this type"
                     .to_string(),
             );
         }
-        if diagnostic.code == "async-owned-local-unsupported" {
+        if diagnostic.code == "E3088" {
             if let Some(name) = diagnostic.subject.as_deref() {
                 let declaration = symbols
                     .iter()

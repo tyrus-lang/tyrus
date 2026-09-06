@@ -222,6 +222,27 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E3081", "Move out of a field", Ownership),
     diagnostic!("E3082", "Borrow held across an await", Ownership),
     diagnostic!("E3083", "Environment file not found", Module),
+    diagnostic!(
+        "E3084",
+        "Catch that cannot run because its `try` suspends",
+        ControlFlow
+    ),
+    diagnostic!("E3085", "Async capture the frame cannot hold", ControlFlow),
+    diagnostic!(
+        "E3086",
+        "Async parameter the frame cannot hold",
+        ControlFlow
+    ),
+    diagnostic!(
+        "E3087",
+        "Async parameter needing owned frame storage",
+        ControlFlow
+    ),
+    diagnostic!(
+        "E3088",
+        "Async local needing owned frame storage",
+        ControlFlow
+    ),
     diagnostic!("E3100", "Route without a declared response", Validation),
     diagnostic!("E3101", "Reply without a status", ControlFlow),
     diagnostic!("E3102", "Reply without a body", ControlFlow),

@@ -928,6 +928,18 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "TextBody".to_string(),
+            ExportInfo {
+                target: "TextBody".to_string(),
+                ty: Type::Named("TextBody".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::text_body_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "TlsOptions".to_string(),
             ExportInfo {
                 target: "TlsOptions".to_string(),

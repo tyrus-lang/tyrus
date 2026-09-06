@@ -3146,6 +3146,17 @@ impl Parser {
                     ));
                 }
             };
+            // `&basket.items` parses the name and then stops at the dot, where
+            // the generic "expected an expression" pointed at a token that was
+            // not the problem. A borrow takes a whole binding, and saying so is
+            // the difference between a reader who knows what to write and one
+            // who thinks the syntax is broken.
+            if matches!(self.peek(), Some(Token::Dot | Token::LBracket)) {
+                let message = format!(
+                    "`&` borrows a whole binding, so `&{name}` cannot be followed by a field or an index; borrowing part of a value is not supported yet. Bind the part first with `.copy()` and borrow that, or borrow `&{name}` and reach the part through it"
+                );
+                return Err(self.fail(message));
+            }
             return Ok(ExprKind::Borrow { mutable, name }.spanned(self.finish_span(__start)));
         }
 

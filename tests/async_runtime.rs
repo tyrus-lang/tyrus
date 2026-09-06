@@ -1934,9 +1934,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("async-unsupported-capture")
-            || stderr.contains("async-unsupported-capture"),
-        "expected `async-unsupported-capture` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3085") || stderr.contains("E3085"),
+        "expected `E3085` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 

@@ -1046,6 +1046,19 @@ pub fn server_options_fields() -> Vec<Field> {
     ]
 }
 
+/// A response whose body is the text the handler sends, not a JSON object.
+///
+/// Declared as a type rather than as a method on the reply so the route keeps
+/// saying what each status answers with: `response` is the contract a reader
+/// consults, and a `send` that quietly stopped producing JSON because of the
+/// value's type would leave that contract silent about it.
+///
+/// It has no fields on purpose. There is nothing to describe: the body is the
+/// string, and what shapes it is the application, not a schema.
+pub fn text_body_fields() -> Vec<Field> {
+    Vec::new()
+}
+
 /// The certificate and key a server serves HTTPS with.
 ///
 /// Both are file paths rather than the PEM text itself: a key pasted into the
@@ -1167,6 +1180,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("ServerOptions".to_string(), server_options_fields());
     interfaces.insert("RateLimit".to_string(), rate_limit_fields());
     interfaces.insert("TlsOptions".to_string(), tls_options_fields());
+    interfaces.insert("TextBody".to_string(), text_body_fields());
     interfaces.insert("CorsOptions".to_string(), cors_options_abi_fields());
     interfaces.insert("CookieOptions".to_string(), cookie_options_abi_fields());
     interfaces.insert("UserInfo".to_string(), user_info_fields());

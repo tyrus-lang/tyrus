@@ -1320,7 +1320,7 @@ fn reports_async_closure_captures_before_codegen() {
     let diagnostics = diagnostics(source);
     let diagnostic = diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-unsupported-capture")
+        .find(|diagnostic| diagnostic.code == "E3085")
         .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
     assert!(diagnostic.message.contains("`values`"));
     assert_eq!(diagnostic.subject.as_deref(), Some("values"));
@@ -1896,12 +1896,12 @@ fn accepts_recursive_owned_async_parameter_frames() {
     assert!(
         !diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-parameter-frame-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3086"),
         "{diagnostics:#?}"
     );
     assert!(!diagnostics
         .iter()
-        .any(|diagnostic| diagnostic.code == "async-owned-parameter-unsupported"));
+        .any(|diagnostic| diagnostic.code == "E3087"));
 }
 
 #[test]

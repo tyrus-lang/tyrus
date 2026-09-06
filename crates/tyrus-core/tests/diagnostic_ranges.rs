@@ -278,6 +278,26 @@ const main = (): void => {
 };
 "#,
         ),
+        (
+            "E3084: a synchronous throw under an await, inside a suspending try",
+            r#"const boom = (): i32 throws string => {
+    throw "boom";
+};
+
+const wait = async (value: i32): Promise<i32> => {
+    return value;
+};
+
+const main = async (): Promise<void> => {
+    try {
+        const n: i32 = await wait(boom());
+        console.log(n);
+    } catch (error: string) {
+        console.log(error);
+    }
+};
+"#,
+        ),
     ]
 }
 

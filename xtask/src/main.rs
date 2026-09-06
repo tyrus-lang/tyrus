@@ -64,6 +64,12 @@ fn kebab_diagnostic_code_literals(source: &str) -> BTreeSet<String> {
         "self.error_at_with_help(",
         "self.warning_at_with_help(",
         "self.error_on_declaration(",
+        // The emitter this guard was missing. `async-owned-local-unsupported`
+        // reached users through it, in kebab, long after the migration that was
+        // supposed to have removed every one of them: a guard is only as wide
+        // as its list of ways to emit.
+        "self.error_at_with_subject(",
+        "self.error_with_help(",
         "code: ",
     ];
     let mut codes = BTreeSet::new();

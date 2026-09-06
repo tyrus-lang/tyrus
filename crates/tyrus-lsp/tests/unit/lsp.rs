@@ -1965,7 +1965,7 @@ fn async_closure_capture_diagnostic_exposes_precise_reference_and_declaration() 
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-unsupported-capture")
+        .find(|diagnostic| diagnostic.code == "E3085")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.tyr").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
@@ -1996,7 +1996,7 @@ fn deeply_cloned_string_array_rebind_is_accepted_by_lsp_analysis() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-owned-local-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3088"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );

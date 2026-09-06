@@ -826,6 +826,13 @@ impl<'ctx> Codegen<'ctx> {
             let (_status, schema) = self
                 .http_reply_send_contract(object)
                 .ok_or_else(|| "error: cannot infer HttpReply response schema".to_string())?;
+            // A text body is the string, with no schema to serialize against
+            // and nothing to validate: there are no fields to have rules.
+            if schema == "TextBody" {
+                let text = self.emit_expr_as(value, &Type::Str)?.into_struct_value();
+                self.emit_http_reply_body(reply, text, "text/plain; charset=utf-8")?;
+                return Ok(self.context.i32_type().const_zero().into());
+            }
             let response = self
                 .emit_expr_as(value, &Type::Named(schema.clone()))?
                 .into_struct_value();
@@ -851,6 +858,21 @@ impl<'ctx> Codegen<'ctx> {
             self.const_string_abi("", "http.reply.empty.body")
                 .into_struct_value()
         };
+        self.emit_http_reply_body(reply, body, "application/json; charset=utf-8")?;
+        Ok(self.context.i32_type().const_zero().into())
+    }
+
+    /// Stores the body and the content type the route's declared response
+    /// implies.
+    ///
+    /// Shared by the JSON and text paths so the two cannot drift into storing a
+    /// body one way and a content type the other.
+    fn emit_http_reply_body(
+        &mut self,
+        reply: PointerValue<'ctx>,
+        body: StructValue<'ctx>,
+        content_type: &str,
+    ) -> Result<(), String> {
         let response_type = self
             .llvm_type(&Type::Named("HttpResponse".to_string()))
             .into_struct_type();
@@ -872,7 +894,7 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
         self.builder.build_store(body_ptr, body).unwrap();
         let content_type = self.emit_optional_box(
-            self.const_string_abi("application/json; charset=utf-8", "http.reply.content_type")
+            self.const_string_abi(content_type, "http.reply.content_type")
                 .into(),
             &Type::Str,
         )?;
@@ -883,7 +905,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_store(content_type_ptr, content_type)
             .map_err(|error| error.to_string())?;
-        Ok(self.context.i32_type().const_zero().into())
+        Ok(())
     }
 
     fn emit_http_reply_send_options(
