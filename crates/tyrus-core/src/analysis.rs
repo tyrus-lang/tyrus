@@ -2245,6 +2245,17 @@ fn push_checker_diagnostic(
     {
         return;
     }
+    // `cannot move out of `owner`: taking ownership of field `field`` names both
+    // halves, and the access is where the two meet.
+    let field_move = if message.contains("cannot move out of") {
+        let mut quotes = message.split('`').skip(1).step_by(2);
+        match (quotes.next(), quotes.next()) {
+            (Some(owner), Some(field)) => locate_field_access(tokens, owner, field),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let quoted = message
         .split('`')
         .nth(1)
@@ -2284,6 +2295,7 @@ fn push_checker_diagnostic(
                 })
         })
         .unwrap_or(0..0);
+    let quoted = field_move.unwrap_or(quoted);
     let mut related = checker_related_information(&message, references);
     if code == "E3082" {
         if let Some(await_range) = locate_token_after(Token::Await, tokens, quoted.end) {
@@ -2816,6 +2828,29 @@ fn locate_loop_guard_before_await(
         }
     }
     None
+}
+
+/// The first `owner.field` in the token stream.
+///
+/// A move out of a field is anchored here rather than by looking the owner's
+/// name up among its references: the owner is usually mentioned again after the
+/// offending line (that is the whole point of refusing the move), and both the
+/// first and the last mention are the wrong place to point. Matching the pair
+/// finds the access itself.
+fn locate_field_access(tokens: &[SpannedToken], owner: &str, field: &str) -> Option<Range<usize>> {
+    tokens.windows(3).find_map(|window| {
+        let [name, dot, member] = window else {
+            return None;
+        };
+        let Token::Ident(found_owner) = &name.token else {
+            return None;
+        };
+        let Token::Ident(found_field) = &member.token else {
+            return None;
+        };
+        (found_owner == owner && dot.token == Token::Dot && found_field == field)
+            .then(|| name.range.start..member.range.end)
+    })
 }
 
 fn locate_token_after(

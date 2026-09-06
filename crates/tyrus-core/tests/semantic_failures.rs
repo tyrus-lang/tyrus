@@ -385,6 +385,18 @@ fn rejects_semantically_invalid_programs() {
             "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { maxConcurrentRequests: 0 });",
             "E3112",
         ),
+        // `copy()` duplicates a value that owns a buffer. A `Copy` scalar has
+        // nothing to duplicate, and offering the method there would suggest
+        // something happens.
+        (
+            "const main = (): void => { const n: i32 = 1; const m: i32 = n.copy(); };",
+            "E0599",
+        ),
+        // It takes no arguments: `copy(2)` is not a partial copy of anything.
+        (
+            "const main = (): void => { const a: i32[] = [1, 2]; const b: i32[] = a.copy(2); };",
+            "E0061",
+        ),
         // Both slowloris defences have no "off": the value that disables them is
         // the attack they exist to stop.
         (

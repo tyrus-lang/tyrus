@@ -1,0 +1,119 @@
+use std::fs;
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn project_root(name: &str) -> std::path::PathBuf {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("tyrus-{name}-{suffix}"));
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        format!(
+            r#"{{
+  "project": {{
+    "name": "{name}",
+    "version": "0.1.0",
+    "authors": [],
+    "description": "copy() runtime test"
+  }},
+  "dependencies": {{}}
+}}
+"#
+        ),
+    )
+    .unwrap();
+    root
+}
+
+fn build_and_run(root: &std::path::Path, binary_name: &str) -> std::process::Output {
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    Command::new(root.join("target").join(binary_name))
+        .output()
+        .unwrap()
+}
+
+/// `obj["name"]` is `obj.name`: the key is written in the source, so it names a
+/// field and compiles to the same fixed offset the dot form uses.
+///
+/// The dynamic form stays refused (`obj[key]` is `E0608`) and `Record<string, T>`
+/// keeps its run-time lookup, which is why both appear here — the rule has to
+/// tell a struct apart from a hash map, and getting that wrong in either
+/// direction is silent.
+/// `copy()` produces a value with its own buffer.
+///
+/// The point is what the source does afterwards: a copy that shared the buffer
+/// would show every mutation of the duplicate, which is the aliasing that made
+/// a field read a double free. Every pair below is printed with the value the
+/// source must still have.
+#[test]
+fn copy_produces_an_independent_value() {
+    let root = project_root("copy-independent");
+    fs::write(
+        root.join("src").join("main.tyr"),
+        r#"
+interface Order {
+    items: string[];
+    name: string;
+    pair: [i32, string];
+}
+
+const main = (): void => {
+    const order: Order = { items: ["book", "pen"], name: "ada", pair: [1, "x"] };
+
+    let lines: string[] = order.items.copy();
+    lines.push("bag");
+    console.log("lines", lines.length, "items", order.items.length);
+    console.log("assert:", "lines", 3, "items", 2);
+
+    const name: string = order.name.copy();
+    console.log("name", name, "source", order.name);
+    console.log("assert:", "name", "ada", "source", "ada");
+
+    const pair: [i32, string] = order.pair.copy();
+    console.log("pair", pair[0], pair[1]);
+    console.log("assert:", "pair", 1, "x");
+
+    let numbers: i32[] = [1, 2];
+    let more: i32[] = numbers.copy();
+    more.push(3);
+    console.log("more", more.length, "numbers", numbers.length);
+    console.log("assert:", "more", 3, "numbers", 2);
+};
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "copy-independent");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // Each printed line is followed by the value it must equal, so a mismatch
+    // names both halves instead of only saying a count was wrong.
+    let lines: Vec<&str> = stdout.lines().collect();
+    for pair in lines.chunks(2) {
+        let [produced, expected] = pair else { continue };
+        let expected = expected.trim_start_matches("assert: ");
+        assert_eq!(
+            *produced, expected,
+            "a copy shared its source's buffer:\n{stdout}"
+        );
+    }
+    assert_eq!(stdout.matches("assert:").count(), 4);
+}

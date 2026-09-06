@@ -10082,6 +10082,27 @@ impl TypeChecker {
                 }
             }
         }
+        // `copy()` on a value that owns a buffer, answered once for every type
+        // instead of per method table. A named interface keeps its own automatic
+        // `copy()` below, which already exists and carries its own rules.
+        //
+        // The result is a plain value of the same type: a decoration belongs to
+        // the field a value was read from, not to the value, so nothing about
+        // the source's declaration follows the copy.
+        if !optional && method == "copy" && args.is_empty() {
+            let receiver = self.check_expr(object);
+            if let ValueType::Known(ty) = &receiver {
+                let resolved = transparent_type(ty).clone();
+                if !resolved.is_copy()
+                    && matches!(
+                        resolved,
+                        Type::Str | Type::Array(_) | Type::Tuple(_) | Type::Optional(_)
+                    )
+                {
+                    return ValueType::Known(resolved);
+                }
+            }
+        }
         // Enum variant constructor: `EnumName.Variant(args)` or `EnumName.Variant`.
         if !optional {
             if let ExprKind::Ident(type_name) = object.kind() {
@@ -10743,6 +10764,10 @@ impl TypeChecker {
                 ),
                 "includes" => (1, 1, Type::Bool, false),
                 "indexOf" | "lastIndexOf" => (1, 1, Type::I64, false),
+                // An independent duplicate. A decoration lives on the field a
+                // value was read from, not on the value, so the copy carries
+                // none: it is a plain array from here on.
+                "copy" => (0, 0, Type::Array(Box::new(element.clone())), false),
                 "slice" => (0, 2, Type::Array(Box::new(element.clone())), false),
                 "concat" => (1, 1, Type::Array(Box::new(element.clone())), false),
                 "fill" => (1, 3, Type::Array(Box::new(element.clone())), true),
@@ -10904,6 +10929,7 @@ impl TypeChecker {
                 "lastIndexOf" => (1, 2, Type::I64),
                 "includes" => (1, 1, Type::Bool),
                 "startsWith" | "endsWith" => (1, 1, Type::Bool),
+                "copy" => (0, 0, Type::Str),
                 "slice" => (1, 2, Type::Str),
                 "substring" => (1, 2, Type::Str),
                 "trim" | "trimStart" | "trimEnd" => (0, 0, Type::Str),

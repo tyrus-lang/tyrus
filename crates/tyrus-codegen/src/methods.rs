@@ -685,6 +685,37 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_expr(&call);
         }
 
+        // `copy()` on anything that owns a buffer: array, string, tuple, and the
+        // composites built from them. The same deep clone the automatic object
+        // `copy()` uses below, so one implementation covers every type instead
+        // of a per-type duplicate that could disagree with it.
+        //
+        // Nothing about the source's declaration comes along. A decoration is a
+        // rule on the field a value was read from, not a property of the value,
+        // so the result is an ordinary value of its own type.
+        if method == "copy" && args.is_empty() {
+            if let Some(receiver) = self.expr_type_hint(object) {
+                let resolved = self.resolve_type(&receiver);
+                if !resolved.is_copy() && self.async_owned_value_supported(&resolved) {
+                    let value = self.emit_expr_as(object, &resolved)?;
+                    let slot = self
+                        .builder
+                        .build_alloca(self.llvm_type(&resolved), "value.copy.result")
+                        .map_err(|error| error.to_string())?;
+                    self.builder
+                        .build_store(slot, self.llvm_type(&resolved).const_zero())
+                        .map_err(|error| error.to_string())?;
+                    self.emit_async_clone_value_into(slot, value, &resolved)?;
+                    let copied = self
+                        .builder
+                        .build_load(self.llvm_type(&resolved), slot, "value.copy.value")
+                        .map_err(|error| error.to_string())?;
+                    self.record_owned_native_result(copied, resolved);
+                    return Ok(copied);
+                }
+            }
+        }
+
         if let Some((automatic, receiver)) = self.automatic_data_method_for(object, method) {
             match automatic {
                 tyrus_core::automatic_data_methods::AutomaticDataMethod::Copy => {

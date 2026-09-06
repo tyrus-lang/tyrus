@@ -2161,12 +2161,13 @@ impl BorrowChecker {
         // looking up the first name it quotes, and the owner is the name that
         // appears at the offending access.
         //
-        // The suggestions are the two forms that exist today. A borrow of the
-        // field would be the natural third, but `&{owner}.{field}` does not
-        // parse: `&` takes a name, not a place expression. Suggesting it would
-        // send the reader to a syntax error.
+        // `copy()` rather than a spread, because the rule covers every non-Copy
+        // field and a spread is array syntax: suggesting it for a `string` field
+        // sent the reader to a syntax error. A borrow of the field would be the
+        // natural third suggestion, but `&{owner}.{field}` does not parse either:
+        // `&` takes a name, not a place expression.
         self.error(format!(
-            "error: cannot move out of `{owner}`: taking ownership of field `{field}` would leave `{owner}` holding a value it no longer owns; use `{owner}.{field}` directly to work on it in place, or `[...{owner}.{field}]` for an independent copy"
+            "error: cannot move out of `{owner}`: taking ownership of field `{field}` would leave `{owner}` holding a value it no longer owns; use `{owner}.{field}` directly to work on it in place, or `{owner}.{field}.copy()` for an independent value"
         ));
     }
 

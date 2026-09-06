@@ -21,6 +21,12 @@ Toda interface de dados nomeada recebe métodos automáticos de dados sem anota�
 
 Cria uma cópia estrutural independente.
 
+`copy()` não é só para objetos: existe em todo valor que possui um buffer, ou seja, todo tipo que não é `Copy`. Isso cobre `string`, arrays, tuplas e os opcionais, results e uniões construídos a partir deles. Num escalar `Copy` como `i32` o método não existe, porque `let a = b` já duplica e um método sugeriria que outra coisa acontece.
+
+O resultado é um valor comum do próprio tipo. Uma decoration pertence ao campo de onde o valor foi lido, não ao valor, então nada da declaração de origem acompanha a cópia.
+
+É o que o compilador sugere quando um campo não pode ser movido para fora: `order.items.copy()` diz o que faz e mantém o custo visível, o que uma cópia inserida em silêncio não faria.
+
 <!-- @include: ../../.fragments/language/objects/automatic-data-copy.md -->
 
 ### `equals(other: Type)`

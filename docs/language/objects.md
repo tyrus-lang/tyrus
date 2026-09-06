@@ -21,6 +21,12 @@ Every named data interface receives automatic data methods without annotations o
 
 Creates an independent structural copy.
 
+`copy()` is not only for objects: it exists on every value that owns a buffer, which is every type that is not `Copy`. That covers `string`, arrays, tuples, and the optionals, results and unions built from them. On a `Copy` scalar such as `i32` there is no method, because `let a = b` already duplicates one and a method would suggest something else happens.
+
+The result is a plain value of its own type. A decoration belongs to the field a value was read from, not to the value, so nothing about the source's declaration follows the copy.
+
+This is what the compiler suggests when a field cannot be moved out: `order.items.copy()` says what it does and keeps the cost visible, which a copy inserted silently would not.
+
 <!-- @include: ../.fragments/language/objects/automatic-data-copy.md -->
 
 ### `equals(other: Type)`
