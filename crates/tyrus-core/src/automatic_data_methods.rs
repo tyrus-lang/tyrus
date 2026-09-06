@@ -222,11 +222,10 @@ fn supports_json_inner(
             supports_json_named(name, interfaces, data_interfaces, visiting, direction)
         }
         // A discriminated union writes as the object its live variant already
-        // is, so encoding needs nothing the plain object path does not have.
-        // Reading is a different problem: it has to pick the variant from the
-        // discriminant and refuse text that matches none, so it stays out until
-        // that refusal exists.
-        Type::Union(variants) if direction == JsonDirection::Encode => {
+        // is, and reads back by choosing the variant from the discriminant and
+        // refusing text that matches none. Both directions need the same thing
+        // of the shape: a field holding a distinct literal in each variant.
+        Type::Union(variants) => {
             is_discriminated_union(variants)
                 && variants.iter().all(|variant| {
                     supports_json_variant(variant, interfaces, data_interfaces, visiting, direction)
@@ -295,6 +294,67 @@ fn json_literal_key(literal: &crate::ast::Expr) -> Option<String> {
     })
 }
 
+/// The field the variants are told apart by, when they have one.
+pub fn union_discriminant_field(variants: &[Type]) -> Option<String> {
+    if variants.len() < 2 {
+        return None;
+    }
+    let Some(Type::Object(first)) = variants.first() else {
+        return None;
+    };
+    first
+        .iter()
+        .find(|candidate| {
+            matches!(candidate.ty, Type::Lit(_)) && discriminates(variants, &candidate.name)
+        })
+        .map(|field| field.name.clone())
+}
+
+/// The literal one variant declares for the discriminant, rendered the way the
+/// runtime renders the value it reads: the text of a string, the digits of a
+/// number, `true` or `false`.
+pub fn union_variant_discriminant_text(variant: &Type, discriminant: &str) -> Option<String> {
+    let Type::Object(fields) = variant else {
+        return None;
+    };
+    let field = fields.iter().find(|field| field.name == discriminant)?;
+    let Type::Lit(literal) = &field.ty else {
+        return None;
+    };
+    use crate::ast::ExprKind;
+    Some(match literal.kind() {
+        ExprKind::StrLit(text) => text.clone(),
+        ExprKind::IntLit(value) => value.to_string(),
+        ExprKind::UIntLit(value) => value.to_string(),
+        ExprKind::BoolLit(value) => value.to_string(),
+        _ => return None,
+    })
+}
+
+/// Whether `name` holds a distinct literal in every variant.
+fn discriminates(variants: &[Type], name: &str) -> bool {
+    let mut seen: Vec<String> = Vec::new();
+    for variant in variants {
+        let Type::Object(fields) = variant else {
+            return false;
+        };
+        let Some(field) = fields.iter().find(|field| field.name == name) else {
+            return false;
+        };
+        let Type::Lit(literal) = &field.ty else {
+            return false;
+        };
+        let Some(written) = json_literal_key(literal) else {
+            return false;
+        };
+        if seen.contains(&written) {
+            return false;
+        }
+        seen.push(written);
+    }
+    true
+}
+
 /// Whether the variants form a discriminated union: every one an object, and
 /// some shared field holding a distinct literal in each.
 ///
@@ -309,29 +369,7 @@ pub fn is_discriminated_union(variants: &[Type]) -> bool {
         return false;
     };
     first.iter().any(|candidate| {
-        if !matches!(candidate.ty, Type::Lit(_)) {
-            return false;
-        }
-        let mut seen: Vec<String> = Vec::new();
-        for variant in variants {
-            let Type::Object(fields) = variant else {
-                return false;
-            };
-            let Some(field) = fields.iter().find(|field| field.name == candidate.name) else {
-                return false;
-            };
-            let Type::Lit(literal) = &field.ty else {
-                return false;
-            };
-            let Some(written) = json_literal_key(literal) else {
-                return false;
-            };
-            if seen.contains(&written) {
-                return false;
-            }
-            seen.push(written);
-        }
-        true
+        matches!(candidate.ty, Type::Lit(_)) && discriminates(variants, &candidate.name)
     })
 }
 

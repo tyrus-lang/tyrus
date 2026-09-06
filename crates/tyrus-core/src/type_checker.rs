@@ -12865,17 +12865,10 @@ impl TypeChecker {
                 )
             }),
             // A discriminated union goes out as the object its live variant is,
-            // and the discriminant field is what tells the reader which variant
-            // it got. Reading one back is the other half, and it is not here
-            // yet: choosing the variant from the discriminant and refusing text
-            // that matches none is what a request schema would have to do.
+            // and comes back in by the discriminant choosing the variant. A
+            // discriminant naming no declared variant is refused rather than
+            // guessed at, which is what writing it on the wire is for.
             Type::Union(variants) => {
-                if matches!(usage, HttpSchemaUse::Read) {
-                    return Some((
-                        path.to_string(),
-                        "a discriminated union can be written to a response, but a request schema cannot read one back yet".to_string(),
-                    ));
-                }
                 if !crate::automatic_data_methods::is_discriminated_union(variants) {
                     return Some((
                         path.to_string(),
@@ -17383,21 +17376,9 @@ impl TypeChecker {
             &self.data_interfaces,
         );
         if !supported {
-            // A shape that writes but does not read is the discriminated union:
-            // saying only "not supported" would leave the reader hunting for a
-            // field type that is, in fact, already encodable.
-            let writes = crate::automatic_data_methods::supports_json_encode(
-                &Type::Named(type_name.to_string()),
-                &self.interfaces,
-                &self.data_interfaces,
+            let help = format!(
+                "use a behavior interface or a supported JSON field type for `{type_name}`"
             );
-            let help = if writes {
-                format!(
-                    "`{type_name}` has a discriminated union field, which `toJson` writes but `fromJson` cannot read back yet; use a behavior interface to provide `fromJson` for `{type_name}`"
-                )
-            } else {
-                format!("use a behavior interface or a supported JSON field type for `{type_name}`")
-            };
             self.error_at_with_help(
                 "E0277",
                 format!(

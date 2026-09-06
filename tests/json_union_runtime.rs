@@ -168,25 +168,68 @@ function main(): void {
 }
 
 #[test]
-fn reading_a_union_back_is_refused_and_the_message_says_which_half_is_missing() {
+fn a_union_reads_back_by_its_discriminant() {
     let project = JsonProject::new(
         r#"
 interface Job {
     id: i32;
-    state: { kind: "done"; value: i32 } | { kind: "pending" };
+    state: { kind: "done"; value: i32 } | { kind: "failed"; reason: string };
+}
+
+function attempt(text: string): void {
+    const decoded = Job.fromJson(text);
+    if (decoded) {
+        const parsed: Job = decoded;
+        console.log(parsed.toJson());
+    } else {
+        const failure: JsonError = decoded;
+        console.log(failure.code, failure.path);
+    }
 }
 
 function main(): void {
-    const decoded = Job.fromJson("{}");
-    console.log(1);
+    attempt("{\"id\":1,\"state\":{\"kind\":\"done\",\"value\":42}}");
+    attempt("{\"id\":2,\"state\":{\"kind\":\"failed\",\"reason\":\"timeout\"}}");
 }
 "#,
     );
-    let build = project.build();
-    assert!(!build.status.success(), "the build should have failed");
-    let stderr = String::from_utf8_lossy(&build.stderr);
-    assert!(
-        stderr.contains("`toJson` writes but `fromJson` cannot read back yet"),
-        "the refusal does not say which half is missing: {stderr}"
+    assert_eq!(
+        project.build_and_run(),
+        "{\"id\": 1,\"state\": {\"kind\": \"done\",\"value\": 42}}\n{\"id\": 2,\"state\": {\"kind\": \"failed\",\"reason\": \"timeout\"}}\n"
+    );
+}
+
+/// A discriminant naming no declared variant is refused rather than guessed at,
+/// and it says so with a code of its own: the field is an object of the right
+/// general shape, which is a different complaint from a field of the wrong type.
+#[test]
+fn an_undeclared_variant_is_refused_with_its_own_code() {
+    let project = JsonProject::new(
+        r#"
+interface Job {
+    state: { kind: "done"; value: i32 } | { kind: "failed"; reason: string };
+}
+
+function attempt(text: string): void {
+    const decoded = Job.fromJson(text);
+    if (decoded) {
+        console.log("accepted");
+    } else {
+        const failure: JsonError = decoded;
+        console.log(failure.code, failure.path);
+    }
+}
+
+function main(): void {
+    attempt("{\"state\":{\"kind\":\"cancelled\"}}");
+    attempt("{\"state\":42}");
+    attempt("{\"state\":{\"kind\":\"done\"}}");
+    attempt("{}");
+}
+"#,
+    );
+    assert_eq!(
+        project.build_and_run(),
+        "ERR_JSON_UNKNOWN_VARIANT state\nERR_JSON_TYPE_MISMATCH state\nERR_JSON_TYPE_MISMATCH state\nERR_JSON_MISSING_FIELD state\n"
     );
 }

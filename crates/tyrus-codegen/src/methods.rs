@@ -2290,7 +2290,22 @@ impl<'ctx> Codegen<'ctx> {
         type_name: &str,
         input: StructValue<'ctx>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let value_type = Type::Named(type_name.to_string());
+        self.emit_automatic_json_decode_type(&Type::Named(type_name.to_string()), input)
+    }
+
+    /// The same decoding, for a shape that has no name of its own.
+    ///
+    /// A union variant is an object type written inline, and reading one back
+    /// is reading its fields: the only thing the named path adds is the name in
+    /// the diagnostics.
+    fn emit_automatic_json_decode_type(
+        &mut self,
+        value_type: &Type,
+        input: StructValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let value_type = value_type.clone();
+        let type_name = value_type.to_string();
+        let type_name = type_name.as_str();
         let variants = vec![value_type.clone(), Type::Named("JsonError".to_string())];
         let union_type = self.union_llvm_type(&variants);
         let result_slot = self.entry_alloca(union_type, "automatic.json.result")?;
@@ -2588,6 +2603,49 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| error.to_string())?;
 
             self.builder.position_at_end(type_error);
+            // A discriminant naming no declared variant is its own answer, not
+            // a type mismatch: the field is an object of the right general
+            // shape, and what it says it is names nothing this union declares.
+            let unknown_variant = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    status,
+                    self.context.i32_type().const_int(3, false),
+                    "automatic.json.field.unknown_variant",
+                )
+                .map_err(|error| error.to_string())?;
+            let unknown_variant_error = self
+                .context
+                .append_basic_block(function, "automatic.json.unknown_variant");
+            let other_type_error = self
+                .context
+                .append_basic_block(function, "automatic.json.other_type_error");
+            self.builder
+                .build_conditional_branch(unknown_variant, unknown_variant_error, other_type_error)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(unknown_variant_error);
+            self.emit_automatic_json_error(
+                result_slot,
+                &variants,
+                "ERR_JSON_UNKNOWN_VARIANT",
+                "JSON names a variant this union does not declare",
+                &field.name,
+            )?;
+            let free = self.declare_libc_fn("tyrus_json_document_free", &[pointer.into()], None);
+            self.builder
+                .build_call(
+                    free,
+                    &[document.into()],
+                    "automatic.json.document.free.unknown_variant",
+                )
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_unconditional_branch(done)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(other_type_error);
             let is_out_of_range = self
                 .builder
                 .build_int_compare(
@@ -2703,6 +2761,17 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Named(name) => {
                 return self.emit_automatic_json_nested_field(document, field, name)
+            }
+            Type::Union(variants) => {
+                let variants = variants.clone();
+                return self.emit_automatic_json_union_field(document, field, &variants);
+            }
+            // A literal-typed field stores its underlying value, and reads back
+            // as one. That the value is the declared literal was settled before
+            // this point, by the discriminant comparison that chose the variant.
+            Type::Lit(literal) => {
+                let underlying = self.lit_underlying_type(literal);
+                return self.emit_automatic_json_field(document, field, &underlying);
             }
             other => {
                 return Err(format!(
@@ -2847,6 +2916,242 @@ impl<'ctx> Codegen<'ctx> {
             (&i32_type.const_int(2, false), failed),
         ]);
         Ok((out, status.as_basic_value().into_int_value()))
+    }
+
+    /// Reads a discriminated union field back out of a JSON object.
+    ///
+    /// The discriminant is what says which variant arrived, so it is read
+    /// first, as text: `"done"`, `2` and `true` all compare the same way
+    /// against the literal each variant declares. A value matching no variant
+    /// is refused rather than guessed at, which is the whole point of writing
+    /// the discriminant on the wire.
+    ///
+    /// Reports through the same `(slot, status)` contract as the other field
+    /// readers: 0 decoded, 1 missing, 2 present but unusable.
+    pub(super) fn emit_automatic_json_union_field(
+        &mut self,
+        document: PointerValue<'ctx>,
+        field: &str,
+        variants: &[Type],
+    ) -> Result<(PointerValue<'ctx>, inkwell::values::IntValue<'ctx>), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let union_type = Type::Union(variants.to_vec());
+        let discriminant = tyrus_core::automatic_data_methods::union_discriminant_field(variants)
+            .ok_or_else(|| {
+            format!("error: `{field}` is not a discriminated union, so it has no variant to read")
+        })?;
+        let out = self.entry_alloca(self.llvm_type(&union_type), "automatic.json.union.out")?;
+        let status_slot = self.entry_alloca(i32_type, "automatic.json.union.status")?;
+        self.builder
+            .build_store(status_slot, i32_type.const_int(2, false))
+            .map_err(|error| error.to_string())?;
+        let key = self.const_string_abi(field, "automatic.json.union.key");
+        let raw_get = self.declare_libc_fn(
+            "tyrus_json_document_get_raw",
+            &[pointer.into(), self.string_abi_type()],
+            Some(self.string_abi_type()),
+        );
+        let raw = self
+            .builder
+            .build_call(
+                raw_get,
+                &[document.into(), key.into()],
+                "automatic.json.union.raw",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: JSON raw getter did not return text")?
+            .into_struct_value();
+        let raw_data = self
+            .builder
+            .build_extract_value(raw, 0, "automatic.json.union.raw.data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: union JSON decoding outside a function")?;
+        let present = self
+            .context
+            .append_basic_block(function, "automatic.json.union.present");
+        let missing = self
+            .context
+            .append_basic_block(function, "automatic.json.union.missing");
+        let done = self
+            .context
+            .append_basic_block(function, "automatic.json.union.done");
+        let exists = self
+            .builder
+            .build_is_not_null(raw_data, "automatic.json.union.exists")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(exists, present, missing)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(missing);
+        self.builder
+            .build_store(status_slot, i32_type.const_int(1, false))
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(present);
+        let discriminant_key =
+            self.const_string_abi(&discriminant, "automatic.json.union.discriminant.key");
+        let tag_reader = self.declare_libc_fn(
+            "tyrus_json_variant_tag",
+            &[self.string_abi_type(), self.string_abi_type()],
+            Some(self.string_abi_type()),
+        );
+        let tag_text = self
+            .builder
+            .build_call(
+                tag_reader,
+                &[raw.into(), discriminant_key.into()],
+                "automatic.json.union.tag",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: JSON variant tag reader did not return text")?
+            .into_struct_value();
+        // No discriminant to read means the field is not a variant object at
+        // all: a number, an array, an object without the field. That is a type
+        // mismatch, and keeping it apart from "the discriminant names nothing"
+        // is what makes the second answer worth having.
+        let tag_data = self
+            .builder
+            .build_extract_value(tag_text, 0, "automatic.json.union.tag.data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let has_tag = self
+            .builder
+            .build_is_not_null(tag_data, "automatic.json.union.has_tag")
+            .map_err(|error| error.to_string())?;
+        let compare = self
+            .context
+            .append_basic_block(function, "automatic.json.union.compare");
+        let shapeless = self
+            .context
+            .append_basic_block(function, "automatic.json.union.shapeless");
+        self.builder
+            .build_conditional_branch(has_tag, compare, shapeless)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(shapeless);
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(compare);
+        // Each variant in turn: compare the discriminant, and on a match decode
+        // that variant's object shape from the same text.
+        let mut next_test = self
+            .context
+            .append_basic_block(function, "automatic.json.union.variant0");
+        self.builder
+            .build_unconditional_branch(next_test)
+            .map_err(|error| error.to_string())?;
+        for (index, variant) in variants.iter().enumerate() {
+            self.builder.position_at_end(next_test);
+            let literal = tyrus_core::automatic_data_methods::union_variant_discriminant_text(
+                variant,
+                &discriminant,
+            )
+            .ok_or_else(|| {
+                format!("error: variant {index} of `{field}` has no discriminant to compare")
+            })?;
+            let expected = self.const_string_abi(&literal, "automatic.json.union.literal");
+            let matches = self.emit_string_equals(
+                tag_text,
+                expected.into_struct_value(),
+                "automatic.json.union.matches",
+            )?;
+            let decode = self
+                .context
+                .append_basic_block(function, "automatic.json.union.decode");
+            let following = if index + 1 < variants.len() {
+                self.context
+                    .append_basic_block(function, "automatic.json.union.variant_next")
+            } else {
+                self.context
+                    .append_basic_block(function, "automatic.json.union.unknown")
+            };
+            self.builder
+                .build_conditional_branch(matches, decode, following)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(decode);
+            let result = self.emit_automatic_json_decode_type(variant, raw)?;
+            let result_variants = vec![variant.clone(), Type::Named("JsonError".to_string())];
+            let result_slot = self.entry_alloca(
+                self.union_llvm_type(&result_variants),
+                "automatic.json.union.variant.result",
+            )?;
+            self.builder
+                .build_store(result_slot, result)
+                .map_err(|error| error.to_string())?;
+            let result_tag = self.load_union_tag(&result_variants, result_slot)?;
+            let decoded = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    result_tag,
+                    self.context.i8_type().const_zero(),
+                    "automatic.json.union.variant.decoded",
+                )
+                .map_err(|error| error.to_string())?;
+            let stored = self
+                .context
+                .append_basic_block(function, "automatic.json.union.variant.stored");
+            let rejected = self
+                .context
+                .append_basic_block(function, "automatic.json.union.variant.rejected");
+            self.builder
+                .build_conditional_branch(decoded, stored, rejected)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(stored);
+            let payload = self.load_union_payload(
+                &result_variants,
+                result_slot,
+                variant,
+                "automatic.json.union.variant.value",
+            )?;
+            self.store_union_variant(variants, out, index as u8, payload)?;
+            self.builder
+                .build_store(status_slot, i32_type.const_zero())
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_unconditional_branch(done)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(rejected);
+            self.builder
+                .build_unconditional_branch(done)
+                .map_err(|error| error.to_string())?;
+
+            next_test = following;
+        }
+        // No variant claimed the discriminant.
+        self.builder.position_at_end(next_test);
+        self.builder
+            .build_store(status_slot, i32_type.const_int(3, false))
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(done);
+        self.emit_string_release(raw)?;
+        let status = self
+            .builder
+            .build_load(i32_type, status_slot, "automatic.json.union.status.value")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        Ok((out, status))
     }
 
     pub(super) fn emit_automatic_json_array_field(

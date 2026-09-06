@@ -53,7 +53,7 @@ Encodes canonical JSON with a space after each colon. Pass `{ pretty: true }` fo
 
 <!-- @include: ../.fragments/language/objects/automatic-data-to-json.md -->
 
-A field holding a discriminated union is written as the object its live variant already is: there is no envelope, and the discriminant field is what tells a reader which variant it got. `fromJson` does not read one back yet, and it says so.
+A field holding a discriminated union is written as the object its live variant already is: there is no envelope, and the discriminant field is what tells a reader which variant it got. `fromJson` reads one back the same way, choosing the variant by its discriminant; a discriminant naming no declared variant is refused with `ERR_JSON_UNKNOWN_VARIANT` rather than guessed at, which is the whole reason for writing it.
 
 <!-- @include: ../.fragments/language/objects/automatic-data-to-json-union.md -->
 

@@ -2228,6 +2228,28 @@ impl<'ctx> Codegen<'ctx> {
                 )?;
                 return Ok(value);
             }
+            // A discriminated union is read the same way here as it is by
+            // `fromJson`: one reader, so a body and a `Type.fromJson` of the
+            // same interface cannot disagree about what the wire may say.
+            Type::Union(variants) => {
+                let variants = variants.clone();
+                let (out, status) =
+                    self.emit_automatic_json_union_field(document, field, &variants)?;
+                let value = self
+                    .builder
+                    .build_load(llvm_type, out, "http.json.union.value")
+                    .map_err(|error| error.to_string())?;
+                self.emit_http_json_status_check(
+                    status,
+                    response_pointer,
+                    document,
+                    result_slot,
+                    schema_type,
+                    Some((value, ty)),
+                    invalid_message,
+                )?;
+                return Ok(value);
+            }
             Type::Named(name) => {
                 let (out, status) = self.emit_automatic_json_nested_field(document, field, name)?;
                 let value = self

@@ -174,6 +174,40 @@ pub unsafe extern "C" fn tyrus_json_document_get_raw(
     }
 }
 
+/// The discriminant of a JSON object, as text.
+///
+/// A discriminated union is told apart by one field holding a distinct literal
+/// in each variant, and the reader has to know which variant it got before it
+/// can decode the rest. Rendering the value as text — `"done"` for a string,
+/// `2` for a number, `true` for a boolean — lets the generated code compare it
+/// against each variant's literal with one comparison, whatever the literal's
+/// type is.
+///
+/// Returns a null string when the text is not an object, when the field is
+/// absent, or when it holds something a literal type cannot be.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_json_variant_tag(
+    body: TyrusString,
+    key: TyrusString,
+) -> TyrusString {
+    let Ok(key) = text(&key) else {
+        return TyrusString::null();
+    };
+    let Ok(object) = parse_object(body) else {
+        return TyrusString::null();
+    };
+    let Some(value) = object.get(&key) else {
+        return TyrusString::null();
+    };
+    let rendered = match value {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        Value::Bool(flag) => flag.to_string(),
+        _ => return TyrusString::null(),
+    };
+    crate::strings::alloc_string(&rendered)
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_array_parse(
     body: TyrusString,

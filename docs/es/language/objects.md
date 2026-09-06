@@ -53,7 +53,7 @@ Emite JSON canónico con un espacio después de cada dos puntos. Pasa `{ pretty:
 
 <!-- @include: ../../.fragments/language/objects/automatic-data-to-json.md -->
 
-Un campo que lleva una unión discriminada se escribe como el objeto que su variante viva ya es: no hay envoltorio, y el campo discriminante es lo que le dice al lector qué variante recibió. `fromJson` todavía no lee una de vuelta, y lo dice.
+Un campo que lleva una unión discriminada se escribe como el objeto que su variante viva ya es: no hay envoltorio, y el campo discriminante es lo que le dice al lector qué variante recibió. `fromJson` la lee de vuelta del mismo modo, eligiendo la variante por su discriminante; un discriminante que no nombra ninguna variante declarada se rechaza con `ERR_JSON_UNKNOWN_VARIANT` en lugar de adivinarse, que es justamente para lo que se escribe.
 
 <!-- @include: ../../.fragments/language/objects/automatic-data-to-json-union.md -->
 

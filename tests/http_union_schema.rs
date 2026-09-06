@@ -169,30 +169,39 @@ fn each_union_variant_is_written_as_the_object_it_is() {
     );
 }
 
-/// The other half of the contract is missing, and the refusal says so.
+/// A union crosses the wire both ways: written as the object its live variant
+/// is, and read back by the discriminant choosing the variant.
 #[test]
-fn a_request_schema_still_refuses_a_union_and_says_which_half_is_missing() {
+fn a_request_schema_reads_a_union_back_and_refuses_an_undeclared_variant() {
+    let port = test_port();
     let root = project_root("http-union-request");
-    fs::write(
+    std::fs::write(
         root.join("src").join("main.tyr"),
-        r#"
-import { createRouter, HttpRouter, HttpStatus } from "tyrus:http";
+        format!(
+            r#"
+import {{ createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions }} from "tyrus:http";
 
-interface JobBody {
-    readonly state: { kind: "done"; value: i32 } | { kind: "failed"; reason: string };
-}
+interface JobBody {{
+    readonly state: {{ kind: "done"; value: i32 }} | {{ kind: "failed"; reason: string }};
+}}
 
-const main = (): void => {
+const main = (): void => {{
     const app: HttpRouter = createRouter();
-    app.post("/job", {
+    app.post("/job", {{
         body: JobBody,
-        response: { 200: JobBody },
-        handler: (request, reply): void => {
-            reply.status(HttpStatus.Ok).send({ state: request.body.state });
-        },
-    });
-};
-"#,
+        response: {{ 200: JobBody }},
+        handler: (request, reply): void => {{
+            reply.status(HttpStatus.Ok).send({{ state: request.body.state }});
+        }},
+    }});
+    try {{
+        app.listen({port}, {{ host: "127.0.0.1" }});
+    }} catch (error: HttpError) {{
+        console.error(`${{error.code}}: ${{error.message}}`);
+    }}
+}};
+"#
+        ),
     )
     .unwrap();
 
@@ -201,11 +210,63 @@ const main = (): void => {
         .current_dir(&root)
         .output()
         .unwrap();
-    assert!(!build.status.success(), "the build should have failed");
-    let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stderr.contains("cannot read one back yet"),
-        "the refusal does not say which half is missing:\n{stderr}"
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
     );
-    let _ = fs::remove_dir_all(&root);
+    let server = Command::new(root.join("target").join("http-union-request"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _guard = ServerProcess(Some(server));
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut ready = false;
+    while Instant::now() < deadline {
+        if let Some(response) = post_job(port, r#"{"state":{"kind":"done","value":42}}"#) {
+            if response.contains("200") {
+                ready = true;
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(ready, "the server never answered on port {port}");
+
+    let echoed =
+        post_job(port, r#"{"state":{"kind":"failed","reason":"timeout"}}"#).expect("an answer");
+    assert!(
+        echoed.contains(r#""kind": "failed""#) && echoed.contains(r#""reason": "timeout""#),
+        "the variant did not survive the round trip:\n{echoed}"
+    );
+
+    // A discriminant naming no declared variant is refused rather than guessed
+    // at, which is the whole reason for writing it on the wire.
+    let refused = post_job(port, r#"{"state":{"kind":"cancelled"}}"#).expect("an answer");
+    assert!(
+        refused.contains("400"),
+        "an undeclared variant was accepted:\n{refused}"
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn post_job(port: u16, body: &str) -> Option<String> {
+    let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+    socket.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    let request = format!(
+        "POST /job HTTP/1.1\r\nHost: localhost\r\ncontent-type: application/json\r\ncontent-length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    socket.write_all(request.as_bytes()).ok()?;
+    let mut raw = String::new();
+    let _ = socket.read_to_string(&mut raw);
+    if raw.is_empty() {
+        None
+    } else {
+        Some(raw)
+    }
 }
