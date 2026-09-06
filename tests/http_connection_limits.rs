@@ -143,15 +143,6 @@ impl ServerProcess {
     fn new(child: std::process::Child) -> Self {
         Self(Some(child))
     }
-
-    /// Waits for the process to end on its own and takes its output.
-    fn into_output(mut self) -> std::process::Output {
-        self.0
-            .take()
-            .expect("the child is taken exactly once")
-            .wait_with_output()
-            .unwrap()
-    }
 }
 
 impl Drop for ServerProcess {
