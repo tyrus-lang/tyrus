@@ -417,6 +417,24 @@ fn rejects_semantically_invalid_programs() {
             "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; headerTimeout?: string; maxHeaderSize?: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { maxHeaderSize: '1kb' });",
             "E3112",
         ),
+        // A connection limit of zero is a server that accepts nobody, which is
+        // never what a program that wrote a limit meant.
+        (
+            "interface ServerOptions { host?: string; maxConnections?: i32; keepAlive?: boolean; tls?: TlsOptions; } interface TlsOptions { cert: string; key: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { maxConnections: 0 });",
+            "E3112",
+        ),
+        // A certificate has to name a file. An empty path names nothing, and
+        // the failure would otherwise arrive at startup.
+        (
+            "interface ServerOptions { host?: string; maxConnections?: i32; keepAlive?: boolean; tls?: TlsOptions; } interface TlsOptions { cert: string; key: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { tls: { cert: '', key: 'server.key' } });",
+            "E3112",
+        ),
+        // `tls` carries a named type, so writing it without importing that type
+        // names the missing import instead of failing as a shape mismatch.
+        (
+            "interface ServerOptions { host?: string; tls?: TlsOptions; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { tls: { cert: 'a.crt', key: 'a.key' } });",
+            "E0412",
+        ),
         // The server-wide rate limit is checked exactly like a route's own.
         (
             "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; rateLimit?: RateLimit; } interface RateLimit { max: i32; timeWindow: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { rateLimit: { max: 20 } });",

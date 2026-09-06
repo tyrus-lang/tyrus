@@ -1040,7 +1040,21 @@ pub fn server_options_fields() -> Vec<Field> {
         optional_field("rateLimit", Type::Named("RateLimit".to_string())),
         optional_field("headerTimeout", Type::Str),
         optional_field("maxHeaderSize", Type::Str),
+        optional_field("maxConnections", Type::I32),
+        optional_field("keepAlive", Type::Bool),
+        optional_field("tls", Type::Named("TlsOptions".to_string())),
     ]
+}
+
+/// The certificate and key a server serves HTTPS with.
+///
+/// Both are file paths rather than the PEM text itself: a key pasted into the
+/// source is a key committed to version control, and reading from a path is
+/// what lets the file carry permissions the program cannot weaken. Both are
+/// required, because a certificate without its key proves nothing and a key
+/// without its certificate names nobody.
+pub fn tls_options_fields() -> Vec<Field> {
+    vec![field("cert", Type::Str), field("key", Type::Str)]
 }
 
 /// The shape of a rate limit, in `listen` options and in a route's `config`.
@@ -1152,6 +1166,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     // reads. See `cors_options_abi_fields`.
     interfaces.insert("ServerOptions".to_string(), server_options_fields());
     interfaces.insert("RateLimit".to_string(), rate_limit_fields());
+    interfaces.insert("TlsOptions".to_string(), tls_options_fields());
     interfaces.insert("CorsOptions".to_string(), cors_options_abi_fields());
     interfaces.insert("CookieOptions".to_string(), cookie_options_abi_fields());
     interfaces.insert("UserInfo".to_string(), user_info_fields());

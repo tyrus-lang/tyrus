@@ -928,6 +928,18 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "TlsOptions".to_string(),
+            ExportInfo {
+                target: "TlsOptions".to_string(),
+                ty: Type::Named("TlsOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::tls_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "CorsOptions".to_string(),
             ExportInfo {
                 target: "CorsOptions".to_string(),

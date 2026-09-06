@@ -407,11 +407,18 @@ unsafe fn server_host(options: *const HttpServerOptions) -> Result<IpAddr, Strin
     let Ok(host) = text(&options.host) else {
         return Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     };
+    // An options literal that does not write `host` still carries the field, as
+    // an empty string: the struct has a fixed shape and codegen has to put
+    // something there. Empty therefore means "not written", and not written
+    // means every interface, exactly as it does when there are no options at
+    // all. Parsing it instead made `listen(3000, { requestTimeout: "30s" })`
+    // fail to start with a complaint about an address the program never wrote.
+    if host.trim().is_empty() {
+        return Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    }
     host.trim().parse().map_err(|_| host)
 }
 
-/// Moves the request clock and the concurrency limit into the shared server
-/// config, where the routes read them per request.
 /// Static text for a bind failure. The message never carries the address or
 /// the raw OS error: `code`/`message` are literals by contract, and the
 /// address is already known to the program that passed it.
@@ -426,6 +433,37 @@ fn bind_failure_message(kind: std::io::ErrorKind) -> &'static str {
     }
 }
 
+/// Loads the certificate and key the options named, if they named any.
+///
+/// An empty path is how "no TLS" arrives: the options struct always carries
+/// both fields, and codegen writes empty strings for a program that did not
+/// ask. Writing one of the two and not the other is a compile error, so a
+/// single path here means the value reached the runtime some other way, and it
+/// fails rather than serving plaintext on a port the program meant to protect.
+///
+/// # Safety
+///
+/// `options` must be a valid `HttpServerOptions`.
+unsafe fn server_tls(
+    options: &HttpServerOptions,
+) -> Result<Option<std::sync::Arc<tokio_rustls::TlsAcceptor>>, &'static str> {
+    let cert = text(&options.tls_cert).unwrap_or_default();
+    let key = text(&options.tls_key).unwrap_or_default();
+    match (cert.trim().is_empty(), key.trim().is_empty()) {
+        (true, true) => Ok(None),
+        (false, false) => crate::http_tls::acceptor(cert.trim(), key.trim())
+            .map(Some)
+            .map_err(|error| error.message),
+        (true, false) => Err("`tls.cert` is missing; a key without a certificate names nobody"),
+        (false, true) => Err("`tls.key` is missing; a certificate without its key proves nothing"),
+    }
+}
+
+/// Moves the request clock, the limits and the TLS material into the shared
+/// server config, where the accept loop and the routes read them.
+///
+/// Every failure here happens before the socket is bound, so a server that
+/// cannot honour the configuration it was given never claims the port.
 pub(crate) unsafe fn apply_server_options(
     router: &HttpRouter,
     options: *const HttpServerOptions,
@@ -476,6 +514,30 @@ pub(crate) unsafe fn apply_server_options(
             return -1;
         }
     };
+    let max_connections = match options.max_connections {
+        limit if limit > 0 => {
+            let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+            Some(std::sync::Arc::new(tokio::sync::Semaphore::new(limit)))
+        }
+        0 => {
+            set_http_error(
+                "ERR_HTTP_LISTEN",
+                "`maxConnections` must be greater than zero",
+            );
+            return -1;
+        }
+        _ => None,
+    };
+    // Read before the certificate so a server that fails to start fails before
+    // it has read a private key off disk.
+    let keep_alive = options.keep_alive != 0;
+    let tls = match unsafe { server_tls(options) } {
+        Ok(tls) => tls,
+        Err(message) => {
+            set_http_error("ERR_HTTP_TLS", message);
+            return -1;
+        }
+    };
     let mut config = match router.config.write() {
         Ok(config) => config,
         Err(poisoned) => poisoned.into_inner(),
@@ -483,6 +545,9 @@ pub(crate) unsafe fn apply_server_options(
     config.request_timeout = request_timeout;
     config.concurrency = concurrency;
     config.rate_limit = rate_limit;
+    config.max_connections = max_connections;
+    config.keep_alive = keep_alive;
+    config.tls = tls;
     // A value out of range leaves the default in place rather than disabling
     // the defence. These two are the only settings whose absent state is an
     // open door, so "unset" and "invalid" both mean "keep the default".
@@ -1683,9 +1748,19 @@ pub struct TyrusHttpServer {
     stopped: tokio::sync::watch::Sender<bool>,
     /// The accept loop, kept so the handle owns its task rather than leaving
     /// it detached. Aborting it does not end requests already accepted: those
-    /// run in per-connection tasks the server layer owns.
+    /// run in per-connection tasks of their own, which `hard_stop` ends.
     _task: tokio::task::JoinHandle<()>,
-    /// How long `close` waits for in-flight requests before dropping them.
+    /// Ends the connections that outlast the shutdown deadline.
+    ///
+    /// Every connection task waits on this alongside the connection it is
+    /// serving, so flipping it drops those futures and closes their sockets.
+    /// This is the half of `shutdownTimeout` that acts on the server rather
+    /// than on the caller: without it the deadline would only decide when
+    /// `close` stops watching, and a handler waiting on something that never
+    /// answers would keep the process alive past a deadline that had already
+    /// expired.
+    hard_stop: tokio::sync::watch::Sender<bool>,
+    /// How long `close` waits for in-flight requests before cutting them off.
     /// `None` waits indefinitely, which is the default.
     shutdown_timeout: Option<Duration>,
     /// The requests the router is serving, shared with every route.
@@ -1771,18 +1846,87 @@ pub(crate) const MIN_MAX_HEADER_BYTES: usize = 8 * 1024;
 /// connection before a single route has run.
 pub(crate) const DEFAULT_MAX_HEADER_BYTES: usize = 64 * 1024;
 
+/// Everything a connection needs that the accept loop does not.
+///
+/// Carried as one value because these settings are read together, once per
+/// connection, and passing them apart made the call site a list of positional
+/// booleans and durations that only their order told apart.
+#[derive(Clone)]
+pub(crate) struct ConnectionSettings {
+    /// How long a connection may take to send a request's headers.
+    header_read_timeout: Duration,
+    /// How large the request line and header block may be, together.
+    max_header_bytes: usize,
+    /// Whether a connection may carry more than one request.
+    keep_alive: bool,
+    /// The TLS material, when the server serves HTTPS.
+    tls: Option<std::sync::Arc<tokio_rustls::TlsAcceptor>>,
+}
+
 /// Serves one accepted connection.
 ///
 /// A connection is its own task, which is what makes the header clock and the
 /// header size cap enforceable: both belong to the connection, before any
 /// request exists to attach them to.
-fn serve_http_connection(
+///
+/// The permit is held, not used: it is what makes `maxConnections` count
+/// connections rather than accepts, and dropping it here is what returns the
+/// slot however the connection ends.
+async fn serve_http_connection(
     app: Router,
     stream: tokio::net::TcpStream,
     peer: SocketAddr,
-    header_read_timeout: Duration,
-    max_header_bytes: usize,
-) -> impl std::future::Future<Output = ()> + Send + 'static {
+    settings: ConnectionSettings,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    mut hard_stop: tokio::sync::watch::Receiver<bool>,
+) {
+    let _permit = permit;
+    let connection = serve_one_http_connection(app, stream, peer, settings);
+    // The cut is deliberate and it truncates: a response half written stops
+    // half written, and the client sees the connection close. That is the
+    // point of a shutdown deadline. The alternative is not "a clean response"
+    // but "no deadline at all", because the request this is cutting is by
+    // definition one that did not finish in the time the operator allowed.
+    tokio::select! {
+        _ = connection => {}
+        _ = hard_stop.changed() => {}
+    }
+}
+
+/// Serves the connection itself, with no shutdown handling around it.
+async fn serve_one_http_connection(
+    app: Router,
+    stream: tokio::net::TcpStream,
+    peer: SocketAddr,
+    settings: ConnectionSettings,
+) {
+    match settings.tls.clone() {
+        // The handshake gets the same clock as the header block, and for
+        // the same reason: a client that opens a connection and never
+        // finishes its half of the handshake holds a slot while having
+        // asked for nothing. Without this the TLS port would have the
+        // slowloris hole that the plaintext port does not.
+        Some(acceptor) => {
+            let handshake =
+                tokio::time::timeout(settings.header_read_timeout, acceptor.accept(stream));
+            let Ok(Ok(stream)) = handshake.await else {
+                return;
+            };
+            serve_http_io(app, stream, peer, settings).await;
+        }
+        None => serve_http_io(app, stream, peer, settings).await,
+    }
+}
+
+/// Runs the HTTP protocol over one connection, encrypted or not.
+///
+/// Generic over the stream so the TLS and plaintext paths share every protocol
+/// setting: a limit that applied to only one of the two would be a limit that
+/// an attacker chooses to avoid by picking the other port.
+async fn serve_http_io<I>(app: Router, io: I, peer: SocketAddr, settings: ConnectionSettings)
+where
+    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     // The address the connection came from is what a rate limit counts against
     // and what `trustedProxies` is compared to, and it exists only here: by the
     // time a request reaches a route, the socket is out of scope.
@@ -1794,25 +1938,30 @@ fn serve_http_connection(
         let app = app.clone();
         async move { tower::Service::call(&mut app.clone(), request).await }
     });
-    async move {
-        let mut builder =
-            hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
-        // hyper refuses to arm a header clock without a timer, and says so by
-        // panicking rather than by quietly serving with no limit. Wiring the
-        // timer is what makes the timeout real.
-        builder
-            .http1()
-            .timer(hyper_util::rt::TokioTimer::new())
-            .header_read_timeout(header_read_timeout)
-            .max_buf_size(max_header_bytes);
-        builder.http2().timer(hyper_util::rt::TokioTimer::new());
-        // A connection that fails is not a server failure: a client that hangs
-        // up mid-request, or sends something unparseable, is ordinary traffic.
-        // Only the accept loop dying means the server stopped serving.
-        let _ = builder
-            .serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(stream), service)
-            .await;
-    }
+    let mut builder =
+        hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
+    // hyper refuses to arm a header clock without a timer, and says so by
+    // panicking rather than by quietly serving with no limit. Wiring the timer
+    // is what makes the timeout real.
+    //
+    // That clock covers every request on the connection, not only the first, so
+    // it is also what bounds an idle kept-alive connection: hyper starts
+    // reading the next request as soon as it finishes a response, and the
+    // clock starts with the read. There is no second idle timeout for that
+    // reason, and adding one would be two clocks over one window.
+    builder
+        .http1()
+        .timer(hyper_util::rt::TokioTimer::new())
+        .header_read_timeout(settings.header_read_timeout)
+        .max_buf_size(settings.max_header_bytes)
+        .keep_alive(settings.keep_alive);
+    builder.http2().timer(hyper_util::rt::TokioTimer::new());
+    // A connection that fails is not a server failure: a client that hangs up
+    // mid-request, or sends something unparseable, is ordinary traffic. Only
+    // the accept loop dying means the server stopped serving.
+    let _ = builder
+        .serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(io), service)
+        .await;
 }
 
 unsafe fn spawn_http_server(
@@ -1826,23 +1975,25 @@ unsafe fn spawn_http_server(
         Some(cors) => router.router.clone().layer(cors.clone()),
         None => router.router.clone(),
     };
-    let (in_flight, header_read_timeout, max_header_bytes) = match router.config.read() {
-        Ok(config) => (
+    let (in_flight, settings, max_connections) = {
+        let config = match router.config.read() {
+            Ok(config) => config,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        (
             Arc::clone(&config.in_flight),
-            config.header_read_timeout,
-            config.max_header_bytes,
-        ),
-        Err(poisoned) => {
-            let config = poisoned.into_inner();
-            (
-                Arc::clone(&config.in_flight),
-                config.header_read_timeout,
-                config.max_header_bytes,
-            )
-        }
+            ConnectionSettings {
+                header_read_timeout: config.header_read_timeout,
+                max_header_bytes: config.max_header_bytes,
+                keep_alive: config.keep_alive,
+                tls: config.tls.clone(),
+            },
+            config.max_connections.clone(),
+        )
     };
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let (stopped_tx, _) = tokio::sync::watch::channel(false);
+    let (hard_stop_tx, hard_stop_rx) = tokio::sync::watch::channel(false);
     let stopped_for_task = stopped_tx.clone();
     let task = executor().spawn(async move {
         // Adopting the already-bound listener keeps the bind error synchronous
@@ -1859,6 +2010,27 @@ unsafe fn spawn_http_server(
         };
         let mut shutdown_rx = shutdown_rx;
         loop {
+            // The permit is taken before the accept, not after: waiting here
+            // leaves the pending connections in the kernel backlog, which holds
+            // them for free, while accepting first and then waiting would mean
+            // the server itself is holding every socket over the limit.
+            let permit = match &max_connections {
+                Some(limit) => {
+                    let waiting = std::sync::Arc::clone(limit).acquire_owned();
+                    let permit = tokio::select! {
+                        biased;
+                        _ = &mut shutdown_rx => break,
+                        permit = waiting => permit,
+                    };
+                    // The semaphore is never closed while the server runs, so
+                    // this only fails if it were; stopping is the safe reading.
+                    let Ok(permit) = permit else {
+                        break;
+                    };
+                    Some(permit)
+                }
+                None => None,
+            };
             let accepted = tokio::select! {
                 biased;
                 _ = &mut shutdown_rx => break,
@@ -1891,8 +2063,9 @@ unsafe fn spawn_http_server(
                 app.clone(),
                 stream,
                 peer,
-                header_read_timeout,
-                max_header_bytes,
+                settings.clone(),
+                permit,
+                hard_stop_rx.clone(),
             ));
         }
         let _ = stopped_for_task.send(true);
@@ -1904,6 +2077,7 @@ unsafe fn spawn_http_server(
         shutdown: Mutex::new(Some(shutdown_tx)),
         stopped: stopped_tx,
         _task: task,
+        hard_stop: hard_stop_tx,
         shutdown_timeout,
         in_flight,
         port: address.port(),
@@ -2024,9 +2198,12 @@ pub unsafe extern "C" fn tyrus_http_server_closed(
 /// `HttpServer.close(): Promise<void>` — stops accepting, waits for the
 /// requests already in flight, and settles when the server has stopped.
 ///
-/// `shutdownTimeout` bounds that wait. Past it the accept loop is aborted,
-/// which drops whatever is still running: a deadline that only asked politely
-/// would not be a deadline.
+/// `shutdownTimeout` bounds that wait, and bounds the requests themselves:
+/// past the deadline the connections still open are cut, which truncates
+/// whatever they were sending. A deadline that only asked politely would not be
+/// a deadline, and a handler waiting on something that never answers would keep
+/// the process alive forever. Without a `shutdownTimeout` the wait is
+/// unbounded and nothing is ever cut.
 ///
 /// # Safety
 ///
@@ -2054,6 +2231,7 @@ pub unsafe extern "C" fn tyrus_http_server_close(
     }
     let mut stopped = handle.stopped.subscribe();
     let deadline = handle.shutdown_timeout;
+    let hard_stop = handle.hard_stop.clone();
     let in_flight = Arc::clone(&handle.in_flight);
     executor().spawn(async move {
         // Two things have to finish: the accept loop, and the requests already
@@ -2074,11 +2252,15 @@ pub unsafe extern "C" fn tyrus_http_server_close(
         match deadline {
             None => wait.await,
             Some(deadline) => {
-                // Past the deadline the caller stops waiting. The requests
-                // still running are not cut off: the server layer owns those
-                // connections and exposes no way to end them, so promising
-                // otherwise would be a guarantee this cannot keep.
-                let _ = tokio::time::timeout(deadline, wait).await;
+                // Past the deadline the connections still open are ended, which
+                // is what makes this a deadline rather than a preference. The
+                // promise settles right after the cut rather than waiting for
+                // the counter to fall: a request whose guard outlives its
+                // connection is exactly the stuck case the deadline exists for,
+                // and waiting on it here would reintroduce the hang.
+                if tokio::time::timeout(deadline, wait).await.is_err() {
+                    let _ = hard_stop.send(true);
+                }
             }
         }
         unsafe { owner.fulfill_void() };
@@ -2099,7 +2281,16 @@ pub unsafe extern "C" fn tyrus_http_router_listen(
     let Some((listener, address)) = (unsafe { bind_http_server(router, port, options) }) else {
         return -1;
     };
-    eprintln!("Server started at http://{address}");
+    // The scheme is read back from the applied configuration rather than from
+    // the options: a printed `http://` on a server that is serving TLS sends
+    // the operator to a URL their browser cannot open, and the mistake looks
+    // like the server being broken.
+    let scheme = match router.config.read() {
+        Ok(config) => config.tls.is_some(),
+        Err(poisoned) => poisoned.into_inner().tls.is_some(),
+    };
+    let scheme = if scheme { "https" } else { "http" };
+    eprintln!("Server started at {scheme}://{address}");
     let shutdown_timeout = unsafe { server_shutdown_timeout(options) };
     // The blocking wait parks this thread on a plain channel rather than on
     // the executor: `listen` may be called from an asynchronous function, and

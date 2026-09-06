@@ -5,6 +5,87 @@ use crate::core::promise_payload_type;
 use tyrus_core::ast::ExprKind;
 use tyrus_core::span::Span;
 
+/// How one numeric `listen` option is written in the source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HttpServerOptionKind {
+    /// A duration in words, such as `"30s"`.
+    Duration,
+    /// A byte size in words, such as `"32kib"`.
+    ByteSize,
+    /// A plain integer.
+    Count,
+    /// `true` or `false`.
+    Flag,
+    /// The `max` half of the `rateLimit` object.
+    RateLimitMax,
+    /// The `timeWindow` half of the `rateLimit` object.
+    RateLimitWindow,
+}
+
+/// One numeric field of the `HttpServerOptions` struct the runtime reads.
+#[derive(Debug, Clone, Copy)]
+struct HttpServerNumericOption {
+    /// The field name as the program writes it in `listen` options.
+    name: &'static str,
+    kind: HttpServerOptionKind,
+    /// A well-formed value, quoted back at the program when the literal has the
+    /// wrong shape. Only used for the string-shaped kinds.
+    example: &'static str,
+}
+
+/// The numeric options, in the order the runtime struct declares them.
+///
+/// This order is the ABI: field `n + 1` of the struct is entry `n` here, and
+/// the runtime reads them positionally. `rateLimit` occupies two entries
+/// because one source object lowers to two numbers.
+const HTTP_SERVER_NUMERIC_OPTIONS: &[HttpServerNumericOption] = &[
+    HttpServerNumericOption {
+        name: "requestTimeout",
+        kind: HttpServerOptionKind::Duration,
+        example: "30s",
+    },
+    HttpServerNumericOption {
+        name: "maxConcurrentRequests",
+        kind: HttpServerOptionKind::Count,
+        example: "1024",
+    },
+    HttpServerNumericOption {
+        name: "shutdownTimeout",
+        kind: HttpServerOptionKind::Duration,
+        example: "10s",
+    },
+    HttpServerNumericOption {
+        name: "rateLimit",
+        kind: HttpServerOptionKind::RateLimitMax,
+        example: "{ max: 100, timeWindow: \"1 minute\" }",
+    },
+    HttpServerNumericOption {
+        name: "rateLimit",
+        kind: HttpServerOptionKind::RateLimitWindow,
+        example: "{ max: 100, timeWindow: \"1 minute\" }",
+    },
+    HttpServerNumericOption {
+        name: "headerTimeout",
+        kind: HttpServerOptionKind::Duration,
+        example: "10s",
+    },
+    HttpServerNumericOption {
+        name: "maxHeaderSize",
+        kind: HttpServerOptionKind::ByteSize,
+        example: "32kb",
+    },
+    HttpServerNumericOption {
+        name: "maxConnections",
+        kind: HttpServerOptionKind::Count,
+        example: "512",
+    },
+    HttpServerNumericOption {
+        name: "keepAlive",
+        kind: HttpServerOptionKind::Flag,
+        example: "true",
+    },
+];
+
 #[derive(Debug, Clone)]
 struct HttpRouteSchema {
     part: String,
@@ -225,24 +306,33 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or_else(|| format!("internal: `{method}` did not return a value"))
     }
 
+    /// Lowers `listen` options into the `HttpServerOptions` the runtime reads.
+    ///
+    /// Every duration and byte size is parsed here, while the literal is still
+    /// visible, so a malformed one is a compiler error instead of a server that
+    /// starts without the limit the program asked for. The runtime never
+    /// carries a second parser that could disagree with this one.
+    ///
+    /// The numeric fields are built from one table rather than a chain of
+    /// `insert_value` calls per option. Both the "no options at all" case and
+    /// the literal case walk the same table, so a field added to one cannot be
+    /// forgotten in the other: that divergence is silent, and it shows up as a
+    /// limit the runtime reads as garbage.
     fn emit_http_server_options(
         &mut self,
         options: Option<&Expr>,
     ) -> Result<PointerValue<'ctx>, String> {
         let i64_type = self.context.i64_type();
-        let options_type = self.context.struct_type(
-            &[
-                self.string_abi_type(),
-                i64_type.into(),
-                i64_type.into(),
-                i64_type.into(),
-                i64_type.into(),
-                i64_type.into(),
-                i64_type.into(),
-                i64_type.into(),
-            ],
-            false,
-        );
+        let string_type = self.string_abi_type();
+        let mut field_types: Vec<inkwell::types::BasicTypeEnum<'ctx>> = vec![string_type];
+        let numeric: inkwell::types::BasicTypeEnum<'ctx> = i64_type.into();
+        field_types.extend(std::iter::repeat_n(
+            numeric,
+            HTTP_SERVER_NUMERIC_OPTIONS.len(),
+        ));
+        field_types.push(string_type);
+        field_types.push(string_type);
+        let options_type = self.context.struct_type(&field_types, false);
         // Allocated in the current block, like the CORS options beside it: an
         // entry-block alloca here reorders around the handler wrappers this
         // call site has already emitted.
@@ -253,219 +343,63 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_store(slot, options_type.const_zero())
             .map_err(|error| error.to_string())?;
-        let Some(options) = options else {
-            // No options at all: an absent host and both limits off.
-            let absent = self
-                .builder
-                .build_insert_value(
-                    options_type.const_zero(),
-                    i64_type.const_all_ones(),
-                    1,
-                    "http.server.options.no_timeout",
-                )
-                .map_err(|error| error.to_string())?;
-            let absent = self
-                .builder
-                .build_insert_value(
-                    absent,
-                    i64_type.const_all_ones(),
-                    2,
-                    "http.server.options.no_limit",
-                )
-                .map_err(|error| error.to_string())?;
-            let absent = self
-                .builder
-                .build_insert_value(
-                    absent,
-                    i64_type.const_all_ones(),
-                    3,
-                    "http.server.options.no_shutdown_deadline",
-                )
-                .map_err(|error| error.to_string())?;
-            let absent = self
-                .builder
-                .build_insert_value(
-                    absent,
-                    i64_type.const_all_ones(),
-                    4,
-                    "http.server.options.no_rate_limit_max",
-                )
-                .map_err(|error| error.to_string())?;
-            let absent = self
-                .builder
-                .build_insert_value(
-                    absent,
-                    i64_type.const_all_ones(),
-                    5,
-                    "http.server.options.no_rate_limit_window",
-                )
-                .map_err(|error| error.to_string())?;
-            let absent = self
-                .builder
-                .build_insert_value(
-                    absent,
-                    i64_type.const_all_ones(),
-                    6,
-                    "http.server.options.no_header_timeout",
-                )
-                .map_err(|error| error.to_string())?;
-            let absent = self
-                .builder
-                .build_insert_value(
-                    absent,
-                    i64_type.const_all_ones(),
-                    7,
-                    "http.server.options.no_max_header_bytes",
-                )
-                .map_err(|error| error.to_string())?;
-            self.builder
-                .build_store(slot, absent.into_struct_value())
-                .map_err(|error| error.to_string())?;
-            return Ok(slot);
+        let fields = match options {
+            Some(options) => {
+                let ExprKind::ObjectLit(fields) = options.kind() else {
+                    return Err(
+                        "error: `listen` options must be an object literal so their formats can be validated"
+                            .to_string(),
+                    );
+                };
+                fields.as_slice()
+            }
+            // No options at all: every numeric field absent, which each one
+            // reads as its own default.
+            None => &[],
         };
-        let ExprKind::ObjectLit(fields) = options.kind() else {
-            return Err(
-                "error: `listen` options must be an object literal so their formats can be validated"
-                    .to_string(),
-            );
-        };
-        let host = fields.iter().find(|(name, _)| name == "host");
-        let host = match host {
+        // `-1` is the absent marker for every numeric field. It is out of range
+        // for all of them, which is what lets "not written" stay distinct from
+        // any value a program could write, including zero.
+        let mut numbers = vec![-1i64; HTTP_SERVER_NUMERIC_OPTIONS.len()];
+        for (index, option) in HTTP_SERVER_NUMERIC_OPTIONS.iter().enumerate() {
+            if let Some((_, value)) = fields.iter().find(|(name, _)| name == option.name) {
+                numbers[index] = self.http_server_numeric_option(option, value)?;
+            }
+        }
+        let host = match fields.iter().find(|(name, _)| name == "host") {
             Some((_, value)) => self.emit_expr_as(value, &Type::Str)?.into_struct_value(),
             None => self
                 .const_string_abi("", "http.server.host")
                 .into_struct_value(),
         };
-        let request_timeout = match fields.iter().find(|(name, _)| name == "requestTimeout") {
+        // An absent certificate is an empty path, not a null pointer: the
+        // runtime tells "no TLS" from "TLS asked for" by the path being empty,
+        // and an empty `TyrusString` is a value it can read without a branch on
+        // the pointer.
+        let (cert, key) = match fields.iter().find(|(name, _)| name == "tls") {
             Some((_, value)) => {
-                let ExprKind::StrLit(window) = value.kind() else {
+                let ExprKind::ObjectLit(tls) = value.kind() else {
                     return Err(
-                        "error: `requestTimeout` must be a string literal like `\"30s\"`"
+                        "error: `tls` must be an object literal like `{ cert: \"server.crt\", key: \"server.key\" }`"
                             .to_string(),
                     );
                 };
-                tyrus_core::http_config::parse_time_window(window)
-                    .map_err(|reason| format!("error: {reason}"))?
-                    .as_millis()
-                    .try_into()
-                    .unwrap_or(i64::MAX)
+                let mut path = |field: &str| -> Result<StructValue<'ctx>, String> {
+                    let Some((_, value)) = tls.iter().find(|(name, _)| name == field) else {
+                        return Err(format!("error: `tls.{field}` is required"));
+                    };
+                    Ok(self.emit_expr_as(value, &Type::Str)?.into_struct_value())
+                };
+                (path("cert")?, path("key")?)
             }
-            None => -1i64,
+            None => (
+                self.const_string_abi("", "http.server.tls.cert")
+                    .into_struct_value(),
+                self.const_string_abi("", "http.server.tls.key")
+                    .into_struct_value(),
+            ),
         };
-        let shutdown_timeout = match fields.iter().find(|(name, _)| name == "shutdownTimeout") {
-            Some((_, value)) => {
-                let ExprKind::StrLit(window) = value.kind() else {
-                    return Err(
-                        "error: `shutdownTimeout` must be a string literal like `\"10s\"`"
-                            .to_string(),
-                    );
-                };
-                tyrus_core::http_config::parse_time_window(window)
-                    .map_err(|reason| format!("error: {reason}"))?
-                    .as_millis()
-                    .try_into()
-                    .unwrap_or(i64::MAX)
-            }
-            None => -1i64,
-        };
-        let max_concurrent = match fields
-            .iter()
-            .find(|(name, _)| name == "maxConcurrentRequests")
-        {
-            Some((_, value)) => match value.kind() {
-                ExprKind::IntLit(limit) => *limit as i64,
-                _ => {
-                    return Err(
-                        "error: `maxConcurrentRequests` must be an integer literal".to_string()
-                    );
-                }
-            },
-            None => -1i64,
-        };
-        // The whole `rateLimit` object is read here, like every other option:
-        // the duration format is parsed during compilation so a malformed one is
-        // a compiler error rather than a server that starts without the limit
-        // the program asked for.
-        let (rate_limit_max, rate_limit_window) = match fields
-            .iter()
-            .find(|(name, _)| name == "rateLimit")
-        {
-            Some((_, value)) => {
-                let ExprKind::ObjectLit(rate_limit) = value.kind() else {
-                    return Err(
-                            "error: `rateLimit` must be an object literal like `{ max: 100, timeWindow: \"1 minute\" }`"
-                                .to_string(),
-                        );
-                };
-                let Some((_, ExprKind::IntLit(max))) = rate_limit
-                    .iter()
-                    .find(|(name, _)| name == "max")
-                    .map(|(name, value)| (name, value.kind()))
-                else {
-                    return Err("error: `rateLimit.max` must be an integer literal".to_string());
-                };
-                let Some((_, ExprKind::StrLit(window))) = rate_limit
-                    .iter()
-                    .find(|(name, _)| name == "timeWindow")
-                    .map(|(name, value)| (name, value.kind()))
-                else {
-                    return Err(
-                            "error: `rateLimit.timeWindow` must be a string literal like `\"1 minute\"`"
-                                .to_string(),
-                        );
-                };
-                let window = tyrus_core::http_config::parse_time_window(window)
-                    .map_err(|reason| format!("error: {reason}"))?
-                    .as_millis()
-                    .try_into()
-                    .unwrap_or(i64::MAX);
-                (i64::try_from(*max).unwrap_or(i64::MAX), window)
-            }
-            None => (-1i64, -1i64),
-        };
-        let header_timeout = match fields.iter().find(|(name, _)| name == "headerTimeout") {
-            Some((_, value)) => {
-                let ExprKind::StrLit(window) = value.kind() else {
-                    return Err(
-                        "error: `headerTimeout` must be a string literal like `\"10s\"`"
-                            .to_string(),
-                    );
-                };
-                tyrus_core::http_config::parse_time_window(window)
-                    .map_err(|reason| format!("error: {reason}"))?
-                    .as_millis()
-                    .try_into()
-                    .unwrap_or(i64::MAX)
-            }
-            None => -1i64,
-        };
-        let max_header_bytes = match fields.iter().find(|(name, _)| name == "maxHeaderSize") {
-            Some((_, value)) => {
-                let ExprKind::StrLit(size) = value.kind() else {
-                    return Err(
-                        "error: `maxHeaderSize` must be a string literal like `\"32kb\"`"
-                            .to_string(),
-                    );
-                };
-                match tyrus_core::http_config::parse_body_limit(size)
-                    .map_err(|reason| format!("error: {reason}"))?
-                {
-                    tyrus_core::http_config::BodyLimit::Bytes(bytes) => {
-                        i64::try_from(bytes).unwrap_or(i64::MAX)
-                    }
-                    // The checker refuses `"off"` here; this is the same refusal
-                    // for a path that reached codegen without it.
-                    tyrus_core::http_config::BodyLimit::Off => {
-                        return Err(
-                            "error: `maxHeaderSize` cannot be `\"off\"`; an unbounded header block is what a slowloris client sends"
-                                .to_string(),
-                        );
-                    }
-                }
-            }
-            None => -1i64,
-        };
-        let value = self
+        let mut value = self
             .builder
             .build_insert_value(
                 options_type.const_zero(),
@@ -474,73 +408,126 @@ impl<'ctx> Codegen<'ctx> {
                 "http.server.options.host",
             )
             .map_err(|error| error.to_string())?;
+        for (index, number) in numbers.iter().enumerate() {
+            value = self
+                .builder
+                .build_insert_value(
+                    value,
+                    i64_type.const_int(*number as u64, true),
+                    (index + 1) as u32,
+                    &format!(
+                        "http.server.options.{}",
+                        HTTP_SERVER_NUMERIC_OPTIONS[index].name
+                    ),
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        let cert_index = (HTTP_SERVER_NUMERIC_OPTIONS.len() + 1) as u32;
         let value = self
             .builder
-            .build_insert_value(
-                value,
-                i64_type.const_int(request_timeout as u64, true),
-                1,
-                "http.server.options.timeout",
-            )
+            .build_insert_value(value, cert, cert_index, "http.server.options.tls_cert")
             .map_err(|error| error.to_string())?;
         let value = self
             .builder
-            .build_insert_value(
-                value,
-                i64_type.const_int(max_concurrent as u64, true),
-                2,
-                "http.server.options.limit",
-            )
-            .map_err(|error| error.to_string())?;
-        let value = self
-            .builder
-            .build_insert_value(
-                value,
-                i64_type.const_int(shutdown_timeout as u64, true),
-                3,
-                "http.server.options.shutdown_deadline",
-            )
-            .map_err(|error| error.to_string())?;
-        let value = self
-            .builder
-            .build_insert_value(
-                value,
-                i64_type.const_int(rate_limit_max as u64, true),
-                4,
-                "http.server.options.rate_limit_max",
-            )
-            .map_err(|error| error.to_string())?;
-        let value = self
-            .builder
-            .build_insert_value(
-                value,
-                i64_type.const_int(rate_limit_window as u64, true),
-                5,
-                "http.server.options.rate_limit_window",
-            )
-            .map_err(|error| error.to_string())?;
-        let value = self
-            .builder
-            .build_insert_value(
-                value,
-                i64_type.const_int(header_timeout as u64, true),
-                6,
-                "http.server.options.header_timeout",
-            )
-            .map_err(|error| error.to_string())?;
-        let value = self
-            .builder
-            .build_insert_value(
-                value,
-                i64_type.const_int(max_header_bytes as u64, true),
-                7,
-                "http.server.options.max_header_bytes",
-            )
+            .build_insert_value(value, key, cert_index + 1, "http.server.options.tls_key")
             .map_err(|error| error.to_string())?;
         self.builder
             .build_store(slot, value.into_struct_value())
             .map_err(|error| error.to_string())?;
         Ok(slot)
+    }
+
+    /// Reads one numeric `listen` option from the literal that wrote it.
+    fn http_server_numeric_option(
+        &mut self,
+        option: &HttpServerNumericOption,
+        value: &Expr,
+    ) -> Result<i64, String> {
+        match option.kind {
+            HttpServerOptionKind::Duration => {
+                let ExprKind::StrLit(window) = value.kind() else {
+                    return Err(format!(
+                        "error: `{}` must be a string literal like `\"{}\"`",
+                        option.name, option.example
+                    ));
+                };
+                Ok(tyrus_core::http_config::parse_time_window(window)
+                    .map_err(|reason| format!("error: {reason}"))?
+                    .as_millis()
+                    .try_into()
+                    .unwrap_or(i64::MAX))
+            }
+            HttpServerOptionKind::ByteSize => {
+                let ExprKind::StrLit(size) = value.kind() else {
+                    return Err(format!(
+                        "error: `{}` must be a string literal like `\"{}\"`",
+                        option.name, option.example
+                    ));
+                };
+                match tyrus_core::http_config::parse_body_limit(size)
+                    .map_err(|reason| format!("error: {reason}"))?
+                {
+                    tyrus_core::http_config::BodyLimit::Bytes(bytes) => {
+                        Ok(i64::try_from(bytes).unwrap_or(i64::MAX))
+                    }
+                    // The checker refuses `"off"` here; this is the same refusal
+                    // for a path that reached codegen without it.
+                    tyrus_core::http_config::BodyLimit::Off => Err(format!(
+                        "error: `{}` cannot be `\"off\"`; an unbounded header block is what a slowloris client sends",
+                        option.name
+                    )),
+                }
+            }
+            HttpServerOptionKind::Count => match value.kind() {
+                ExprKind::IntLit(limit) => Ok(*limit as i64),
+                _ => Err(format!(
+                    "error: `{}` must be an integer literal",
+                    option.name
+                )),
+            },
+            HttpServerOptionKind::Flag => match value.kind() {
+                ExprKind::BoolLit(flag) => Ok(i64::from(*flag)),
+                _ => Err(format!(
+                    "error: `{}` must be `true` or `false`",
+                    option.name
+                )),
+            },
+            // The whole `rateLimit` object is read here, like every other
+            // option, and each half lands in its own numeric field.
+            HttpServerOptionKind::RateLimitMax | HttpServerOptionKind::RateLimitWindow => {
+                let ExprKind::ObjectLit(rate_limit) = value.kind() else {
+                    return Err(
+                        "error: `rateLimit` must be an object literal like `{ max: 100, timeWindow: \"1 minute\" }`"
+                            .to_string(),
+                    );
+                };
+                if matches!(option.kind, HttpServerOptionKind::RateLimitMax) {
+                    let Some((_, ExprKind::IntLit(max))) = rate_limit
+                        .iter()
+                        .find(|(name, _)| name == "max")
+                        .map(|(name, value)| (name, value.kind()))
+                    else {
+                        return Err("error: `rateLimit.max` must be an integer literal".to_string());
+                    };
+                    return Ok(i64::try_from(*max).unwrap_or(i64::MAX));
+                }
+                let Some((_, ExprKind::StrLit(window))) = rate_limit
+                    .iter()
+                    .find(|(name, _)| name == "timeWindow")
+                    .map(|(name, value)| (name, value.kind()))
+                else {
+                    return Err(
+                        "error: `rateLimit.timeWindow` must be a string literal like `\"1 minute\"`"
+                            .to_string(),
+                    );
+                };
+                Ok(tyrus_core::http_config::parse_time_window(window)
+                    .map_err(|reason| format!("error: {reason}"))?
+                    .as_millis()
+                    .try_into()
+                    .unwrap_or(i64::MAX))
+            }
+        }
     }
 
     fn emit_http_reply_set_cookie(

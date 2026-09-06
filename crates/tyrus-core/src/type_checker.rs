@@ -14801,28 +14801,29 @@ impl TypeChecker {
             self.check_expr(options);
             return;
         }
-        // `rateLimit` carries a named type of its own, so a file that writes the
-        // literal without importing `RateLimit` would otherwise fail as a plain
-        // mismatch against `ServerOptions`, which names neither the field nor
-        // the missing import. Reporting the missing type here also gives the
-        // editor the import code action it already offers for `E0412`.
-        if self
-            .http_listen_options_field(options, "rateLimit")
-            .is_some()
-            && !self.interfaces.contains_key("RateLimit")
-        {
-            let span = self.current_span();
-            self.diagnostics.push(CheckDiagnostic {
-                code: "E0412",
-                severity: CheckSeverity::Error,
-                message: "cannot find type `RateLimit` in this scope".to_string(),
-                span,
-                subject: Some("rateLimit".to_string()),
-                help: vec!["add `RateLimit` to the import from `tyrus:http`".to_string()],
-                prefer_declaration: false,
-            });
-            self.check_expr(options);
-            return;
+        // `rateLimit` and `tls` each carry a named type of their own, so a file
+        // that writes one of those literals without importing the type would
+        // otherwise fail as a plain mismatch against `ServerOptions`, which
+        // names neither the field nor the missing import. Reporting the missing
+        // type here also gives the editor the import code action it already
+        // offers for `E0412`.
+        for (field, named) in [("rateLimit", "RateLimit"), ("tls", "TlsOptions")] {
+            if self.http_listen_options_field(options, field).is_some()
+                && !self.interfaces.contains_key(named)
+            {
+                let span = self.current_span();
+                self.diagnostics.push(CheckDiagnostic {
+                    code: "E0412",
+                    severity: CheckSeverity::Error,
+                    message: format!("cannot find type `{named}` in this scope"),
+                    span,
+                    subject: Some(field.to_string()),
+                    help: vec![format!("add `{named}` to the import from `tyrus:http`")],
+                    prefer_declaration: false,
+                });
+                self.check_expr(options);
+                return;
+            }
         }
         let expected = Type::Named("ServerOptions".to_string());
         let actual = self.check_expr_as(options, &expected);
@@ -15049,16 +15050,45 @@ impl TypeChecker {
                         Ok(_) => {}
                     }
                 }
-                "maxConcurrentRequests" => {
+                "maxConcurrentRequests" | "maxConnections" => {
                     let ExprKind::IntLit(limit) = value.kind() else {
                         continue;
                     };
                     if *limit <= 0 {
                         self.error_at(
                             "E3112",
-                            "`maxConcurrentRequests` must be greater than zero".to_string(),
+                            format!("`{name}` must be greater than zero"),
                             value.span,
                         );
+                    }
+                }
+                // A path is checked for being written at all, not for existing:
+                // the file is read when the server starts, and a check here
+                // would be answering a question about the machine that compiles
+                // rather than the machine that serves.
+                "tls" => {
+                    let ExprKind::ObjectLit(tls) = value.kind() else {
+                        continue;
+                    };
+                    for (field, path) in tls {
+                        let ExprKind::StrLit(path) = path.kind() else {
+                            continue;
+                        };
+                        if path.trim().is_empty() {
+                            self.error_at_with_help(
+                                "E3112",
+                                format!("`tls.{field}` must name a file"),
+                                value.span,
+                                vec![format!(
+                                    "write the path to the PEM file holding the {}",
+                                    if field == "cert" {
+                                        "certificate chain"
+                                    } else {
+                                        "private key"
+                                    }
+                                )],
+                            );
+                        }
                     }
                 }
                 _ => {}

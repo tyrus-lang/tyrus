@@ -192,6 +192,15 @@ pub struct HttpServerOptions {
     pub rate_limit_window_millis: i64,
     pub header_timeout_millis: i64,
     pub max_header_bytes: i64,
+    pub max_connections: i64,
+    /// `1` to reuse connections, `0` to close each one after its response, `-1`
+    /// for a program that did not say. A tri-state rather than a `bool` because
+    /// "not written" has to stay distinct from "written as `false`".
+    pub keep_alive: i64,
+    /// Paths to the certificate chain and private key, both empty when the
+    /// program asked for no TLS.
+    pub tls_cert: TyrusString,
+    pub tls_key: TyrusString,
 }
 
 /// Settings that belong to the server rather than to one route.
@@ -240,6 +249,31 @@ pub struct HttpServerConfig {
     pub(super) header_read_timeout: Duration,
     /// How large the request line and header block may be, together.
     pub(super) max_header_bytes: usize,
+    /// How many connections may be open at once.
+    ///
+    /// Distinct from `concurrency`, which counts requests: a connection costs a
+    /// file descriptor, a read buffer and a task from the moment it is
+    /// accepted, before it has sent anything a request limit could count. A
+    /// client that opens ten thousand sockets and sends nothing is stopped by
+    /// this and by nothing else.
+    ///
+    /// Reaching the limit makes the accept loop wait rather than accept and
+    /// close: the pending connections stay in the kernel backlog, which is
+    /// where a queue of them costs the server least.
+    pub(super) max_connections: Option<std::sync::Arc<tokio::sync::Semaphore>>,
+    /// Whether a connection may carry more than one request.
+    ///
+    /// On by default, because closing after every response makes every request
+    /// pay for a new TCP handshake. Turning it off is for a server behind a
+    /// proxy that pools its own connections, where reuse on this side buys
+    /// nothing and costs a held socket.
+    pub(super) keep_alive: bool,
+    /// The certificate and key to serve HTTPS with, already loaded and checked.
+    ///
+    /// Resolved when the options are applied rather than when the first
+    /// connection arrives, so an unreadable file or a key that does not match
+    /// its certificate is reported by `listen` instead of by every client.
+    pub(super) tls: Option<std::sync::Arc<tokio_rustls::TlsAcceptor>>,
 }
 
 /// Written by hand rather than derived, because two of these fields must not
@@ -257,6 +291,9 @@ impl Default for HttpServerConfig {
             rate_limit: None,
             header_read_timeout: crate::http::DEFAULT_HEADER_READ_TIMEOUT,
             max_header_bytes: crate::http::DEFAULT_MAX_HEADER_BYTES,
+            max_connections: None,
+            keep_alive: true,
+            tls: None,
         }
     }
 }

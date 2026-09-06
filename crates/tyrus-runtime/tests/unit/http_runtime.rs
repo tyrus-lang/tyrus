@@ -1865,6 +1865,10 @@ fn server_options(request_timeout_millis: i64, max_concurrent_requests: i64) -> 
         rate_limit_window_millis: -1,
         header_timeout_millis: -1,
         max_header_bytes: -1,
+        max_connections: -1,
+        keep_alive: -1,
+        tls_cert: TyrusString::null(),
+        tls_key: TyrusString::null(),
     }
 }
 

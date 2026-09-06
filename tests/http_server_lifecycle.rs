@@ -349,3 +349,151 @@ const main = async (): Promise<void> => {{
         "the connection stayed open for {elapsed:?}, past the deadline"
     );
 }
+
+/// Past the deadline the requests still running are ended, not merely stopped
+/// being waited for.
+///
+/// The distinction is invisible in the test above, where the program exits
+/// right after `close` and takes every connection with it. Here the program
+/// stays alive for seconds afterwards, so a connection that outlives the
+/// deadline can only be closed by the deadline itself.
+#[test]
+fn the_shutdown_deadline_ends_the_requests_that_outlast_it() {
+    let root = project_root("http-server-deadline-cut");
+    let port = test_port();
+    build_project(
+        &root,
+        format!(
+            r#"
+import {{ createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions }} from "tyrus:http";
+import {{ sleepAsync }} from "tyrus:task";
+
+interface Slow {{
+    readonly done: boolean;
+}}
+
+const startServer = (): HttpServer => {{
+    const app: HttpRouter = createRouter();
+    app.get("/slow", {{
+        response: {{ 200: Slow }},
+        handler: async (request, reply): Promise<void> => {{
+            await sleepAsync(20000);
+            reply.status(HttpStatus.Ok).send({{ done: true }});
+        }},
+    }});
+    app.get("/ready", {{
+        response: {{ 200: Slow }},
+        handler: (request, reply): void => {{
+            reply.status(HttpStatus.Ok).send({{ done: true }});
+        }},
+    }});
+    try {{
+        return app.start({port}, {{ host: "127.0.0.1", shutdownTimeout: "1s" }});
+    }} catch (error: HttpError) {{
+        console.error(`${{error.code}}: ${{error.message}}`);
+        process.exit(1);
+    }}
+}};
+
+const main = async (): Promise<void> => {{
+    const server: HttpServer = startServer();
+    await sleepAsync(1200);
+    await server.close();
+    // The process outlives the close by a wide margin, so nothing but the
+    // deadline can be what closed the connection.
+    await sleepAsync(12000);
+    process.exit(0);
+}};
+"#
+        ),
+    );
+
+    let mut server = Command::new(root.join("target").join("http-server-deadline-cut"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let ready = wait_until_serving(port, &get("/ready"));
+    assert_eq!(ready.status, 200);
+
+    // The handler takes twenty seconds and the deadline is one, so the cut
+    // lands around 2.2s in. The process is still running for ten seconds after
+    // that, and the handler for eighteen.
+    let started = Instant::now();
+    let slow = send_once(port, &get("/slow"), Duration::from_secs(30));
+    let elapsed = started.elapsed();
+    let _ = server.kill();
+    let _ = server.wait();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(
+        slow.is_none(),
+        "the request outlasted the deadline and was answered in full"
+    );
+    assert!(
+        elapsed < Duration::from_secs(8),
+        "the connection was left open for {elapsed:?}, so the deadline did not end it"
+    );
+}
+
+/// Options that do not write `host` bind every interface, as no options at all
+/// would.
+///
+/// The field exists in the struct whether or not the program wrote it, so
+/// "absent" arrives as an empty string. Reading that as an address made
+/// `app.start(port, { requestTimeout: "30s" })` refuse to start, complaining
+/// about an address the program had never written.
+#[test]
+fn options_without_a_host_bind_every_interface() {
+    let root = project_root("http-server-no-host");
+    let port = test_port();
+    build_project(
+        &root,
+        format!(
+            r#"
+import {{ createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions }} from "tyrus:http";
+import {{ sleepAsync }} from "tyrus:task";
+
+interface Ready {{
+    readonly done: boolean;
+}}
+
+const startServer = (): HttpServer => {{
+    const app: HttpRouter = createRouter();
+    app.get("/ready", {{
+        response: {{ 200: Ready }},
+        handler: (request, reply): void => {{
+            reply.status(HttpStatus.Ok).send({{ done: true }});
+        }},
+    }});
+    try {{
+        return app.start({port}, {{ requestTimeout: "30s" }});
+    }} catch (error: HttpError) {{
+        console.error(`${{error.code}}: ${{error.message}}`);
+        process.exit(1);
+    }}
+}};
+
+const main = async (): Promise<void> => {{
+    const server: HttpServer = startServer();
+    await sleepAsync(20000);
+    await server.close();
+}};
+"#
+        ),
+    );
+
+    let mut server = Command::new(root.join("target").join("http-server-no-host"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let ready = wait_until_serving(port, &get("/ready"));
+    let _ = server.kill();
+    let _ = server.wait();
+    let _ = fs::remove_dir_all(&root);
+
+    assert_eq!(ready.status, 200);
+}

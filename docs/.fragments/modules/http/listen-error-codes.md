@@ -8,4 +8,13 @@
 | `ERR_HTTP_LISTEN` | "host is not a valid address; use an address like \`127.0.0.1\` or \`::1\`" |
 | `ERR_HTTP_LISTEN` | "\`requestTimeout\` must be greater than zero" |
 | `ERR_HTTP_LISTEN` | "\`maxConcurrentRequests\` must be greater than zero" |
+| `ERR_HTTP_LISTEN` | "\`maxConnections\` must be greater than zero" |
+| `ERR_HTTP_TLS` | "the certificate file does not exist" |
+| `ERR_HTTP_TLS` | "the key file does not exist" |
+| `ERR_HTTP_TLS` | "the certificate file cannot be read" |
+| `ERR_HTTP_TLS` | "the key file cannot be read" |
+| `ERR_HTTP_TLS` | "the certificate file is not readable PEM" |
+| `ERR_HTTP_TLS` | "the certificate file holds no certificate" |
+| `ERR_HTTP_TLS` | "the key file holds no usable private key" |
+| `ERR_HTTP_TLS` | "the private key does not match the certificate, or the certificate chain is out of order" |
 | `ERR_HTTP_CONNECTION` | "the server stopped accepting connections" |

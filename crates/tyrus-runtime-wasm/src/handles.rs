@@ -71,8 +71,13 @@ pub struct CorsOptions {
     pub max_age: i32,
 }
 
-/// Server settings passed to `tyrus_http_router_listen`. See
-/// `types::HttpServerOptions` for the real one.
+/// Server settings passed to `tyrus_http_router_listen`.
+///
+/// Only the pointer type is used: the sandbox has no network, so the stub that
+/// receives this aborts without reading a field. The layout is deliberately
+/// **not** kept in step with `types::HttpServerOptions`, which is the real one;
+/// mirroring it here would be a second copy of an ABI with nothing to keep it
+/// honest, and the first field to drift would drift silently.
 #[repr(C)]
 pub struct HttpServerOptions {
     pub host: tyrus_string::TyrusString,

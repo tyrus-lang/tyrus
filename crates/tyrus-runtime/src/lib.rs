@@ -73,6 +73,7 @@ mod fs;
 mod graph;
 mod hld;
 mod http;
+mod http_tls;
 mod json;
 mod lca;
 mod linked_list;
