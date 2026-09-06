@@ -5565,3 +5565,283 @@ export async function main(): Promise<void> {
         "the explicit array drop must release its buffer before the frame teardown: {ir}"
     );
 }
+
+/// A `throw` from the synchronous part of a suspending `try` reaches the
+/// handler written around it.
+///
+/// This used to walk past the `catch` and become an unhandled rejection: the
+/// handler was in the source, was read as covering the call, and never ran.
+/// What the lowering was missing is a jump target for the stretches that run
+/// synchronously, which are exactly the stretches a `longjmp` can reach,
+/// because they run on the poll call that installed it.
+#[test]
+fn a_synchronous_throw_before_the_await_reaches_the_catch() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+function boom(): i32 throws string {
+    throw "boom";
+}
+
+async function main(): Promise<void> {
+    try {
+        const value: i32 = boom();
+        await sleepAsync(1);
+        console.log(value);
+    } catch (error: string) {
+        console.log("caught", error);
+    }
+    console.log("after");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "caught boom\nafter\n");
+}
+
+/// The stretch after the suspension resumes on a later poll call, and gets a
+/// jump target of its own there.
+#[test]
+fn a_synchronous_throw_after_the_await_reaches_the_catch() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+function boom(): i32 throws string {
+    throw "late";
+}
+
+async function main(): Promise<void> {
+    try {
+        await sleepAsync(1);
+        const value: i32 = boom();
+        console.log(value);
+    } catch (error: string) {
+        console.log("caught", error);
+    }
+    console.log("after");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "caught late\nafter\n");
+}
+
+/// Every path through a suspending `try`: no throw, a throw before the
+/// suspension, and a throw after it, each running `finally` exactly once.
+#[test]
+fn a_suspending_try_runs_finally_on_every_path() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+function step(fail: boolean, tag: string): i32 throws string {
+    if (fail) {
+        throw tag;
+    }
+    return 1;
+}
+
+async function run(early: boolean, late: boolean): Promise<void> {
+    try {
+        const before: i32 = step(early, "early");
+        await sleepAsync(1);
+        const after: i32 = step(late, "late");
+        console.log("ok", before + after);
+    } catch (error: string) {
+        console.log("caught", error);
+    } finally {
+        console.log("finally");
+    }
+}
+
+async function main(): Promise<void> {
+    await run(false, false);
+    await run(true, false);
+    await run(false, true);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "ok 2\nfinally\ncaught early\nfinally\ncaught late\nfinally\n"
+    );
+}
+
+/// A handler that returns still ends the function with the caught value's
+/// answer, and the value it caught is released rather than carried out.
+#[test]
+fn a_catch_reached_by_a_synchronous_throw_can_return() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+function boom(): i32 throws string {
+    throw "failure";
+}
+
+async function run(): Promise<i32> {
+    try {
+        const value: i32 = boom();
+        await sleepAsync(1);
+        return value;
+    } catch (error: string) {
+        const size: i32 = error.length as i32;
+        return size;
+    }
+}
+
+async function main(): Promise<void> {
+    const answer = await run();
+    console.log(answer);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "7\n");
+}
+
+/// A `catch` that awaits has to resume on a later poll call, which no jump from
+/// the throwing one can reach. That combination stays refused rather than
+/// miscompiled.
+#[test]
+fn a_suspending_catch_still_refuses_a_synchronous_throw() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+function boom(): i32 throws string {
+    throw "boom";
+}
+
+async function main(): Promise<void> {
+    try {
+        const value: i32 = boom();
+        await sleepAsync(1);
+        console.log(value);
+    } catch (error: string) {
+        await sleepAsync(1);
+        console.log("caught", error);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(!build.status.success(), "the build should have failed");
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stderr.contains("E3084") && stderr.contains("and so does its `catch`"),
+        "unexpected diagnostic: {stderr}"
+    );
+}
+
+/// A native handle survives a suspension with a `?` around it.
+///
+/// The frame recognized `HttpServer` and not `HttpServer?`, though both are one
+/// pointer and absence is the null one. Two more gaps sat behind that: the
+/// asynchronous `if` read its condition without the helper that makes an
+/// optional truthy when present, and it recorded no narrowing, so
+/// `server.close()` inside the branch still saw the declared optional.
+#[test]
+fn an_optional_native_handle_survives_a_suspension() {
+    let project = AsyncProject::new(
+        r#"import { createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions, TextBody } from "tyrus:http";
+import { sleepAsync } from "tyrus:task";
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.get("/", {
+        response: { 200: TextBody },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send("ok");
+        },
+    });
+    let server: HttpServer?;
+    try {
+        server = app.start(0, { host: "127.0.0.1" });
+    } catch (error: HttpError) {
+        console.log("start failed", error.code);
+    }
+    await sleepAsync(1);
+    if (server) {
+        await server.close();
+        console.log("closed");
+    } else {
+        console.log("no server");
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "closed\n");
+}
+
+/// An optional bound across a suspension narrows inside a branch that awaits.
+#[test]
+fn an_await_inside_a_narrowed_branch_sees_the_narrowed_type() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+async function twice(value: i32): Promise<i32> {
+    await sleepAsync(1);
+    return value * 2;
+}
+
+async function main(): Promise<void> {
+    const maybe: string? = "ready";
+    if (maybe) {
+        const size: i32 = maybe.length as i32;
+        const doubled = await twice(size);
+        console.log(doubled);
+    } else {
+        console.log("absent");
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "10\n");
+}

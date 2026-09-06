@@ -47,6 +47,7 @@ pub mod keywords;
 pub mod lexer;
 pub mod memory;
 pub mod module_loader;
+pub mod native_handles;
 pub mod net;
 pub mod os;
 pub mod parser;

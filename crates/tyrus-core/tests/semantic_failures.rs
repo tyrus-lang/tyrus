@@ -418,9 +418,11 @@ fn rejects_semantically_invalid_programs() {
             "E3112",
         ),
         // A `catch` the generated code cannot reach is refused rather than
-        // built: the throwing call is synchronous and the `try` suspends.
+        // built. A synchronous throw in a suspending `try` is caught now, so
+        // what is left is the `catch` that suspends: it resumes on a later poll
+        // call, which no jump from the throwing one can reach.
         (
-            "const boom = (): void throws string => { throw 'boom'; }; const wait = async (): Promise<void> => {}; const main = async (): Promise<void> => { try { boom(); await wait(); } catch (error: string) { console.log(error); } };",
+            "const boom = (): void throws string => { throw 'boom'; }; const wait = async (): Promise<void> => {}; const main = async (): Promise<void> => { try { boom(); await wait(); } catch (error: string) { await wait(); console.log(error); } };",
             "E3084",
         ),
         // An enum whose members carry payloads has no single value to be on the

@@ -363,7 +363,7 @@ const main = (): void => {
 ```
 
 ```text
-error[E3081]: cannot move out of `outer.inner`: taking ownership of field `tag` would leave `outer.inner` holding a value it no longer owns; use `outer.inner.tag` directly to work on it in place, or `outer.inner.tag.copy()` for an independent value
+error[E3081]: cannot move out of `outer.inner`: taking ownership of field `tag` would leave `outer.inner` holding a value it no longer owns; use `outer.inner.tag` directly to work on it in place, `&outer.inner.tag` to borrow it, or `outer.inner.tag.copy()` for an independent value
   at 12:31
               const taken: string = outer.inner.tag;
                                     ^^^^^^^^^^^^^^^
@@ -385,7 +385,7 @@ const main = (): void => {
 ```
 
 ```text
-error[E3081]: cannot move out of `basket`: taking ownership of field `items` would leave `basket` holding a value it no longer owns; use `basket.items` directly to work on it in place, or `basket.items.copy()` for an independent value
+error[E3081]: cannot move out of `basket`: taking ownership of field `items` would leave `basket` holding a value it no longer owns; use `basket.items` directly to work on it in place, `&basket.items` to borrow it, or `basket.items.copy()` for an independent value
   at 7:29
           const taken: string[] = basket.items;
                                   ^^^^^^^^^^^^
@@ -452,7 +452,7 @@ error[E0308]: type mismatch for `return`: expected `Ok | Fail`, found `object`
   help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 
-## E3084: a synchronous throw under an await, inside a suspending try
+## E3084: a synchronous throw in a suspending try whose catch also awaits
 
 ```tyrus
 const boom = (): i32 throws string => {
@@ -465,22 +465,24 @@ const wait = async (value: i32): Promise<i32> => {
 
 const main = async (): Promise<void> => {
     try {
-        const n: i32 = await wait(boom());
-        console.log(n);
+        const n: i32 = boom();
+        const doubled: i32 = await wait(n);
+        console.log(doubled);
     } catch (error: string) {
-        console.log(error);
+        const reported: i32 = await wait(1);
+        console.log(error, reported);
     }
 };
 ```
 
 ```text
-error[E3084]: call to `boom` may throw `string`, but the `catch` that would handle it cannot run: this `try` body contains an `await`
-  at 11:35
-              const n: i32 = await wait(boom());
-                                        ^^^^^^
-  help: move the throwing call into a `try` of its own, without an `await` in its body
-  help: or await the suspending part outside this `try`
-  help: this is a limitation of the asynchronous lowering, not of the language: a `throw` from the synchronous stretches of a suspending `try` walks past the handler
+error[E3084]: call to `boom` may throw `string`, but the `catch` that would handle it cannot run: this `try` body contains an `await` and so does its `catch`
+  at 11:24
+              const n: i32 = boom();
+                             ^^^^^^
+  help: take the `await` out of the `catch` body, which is what makes the handler unreachable from the synchronous part of the `try`
+  help: or move the throwing call into a `try` of its own
+  help: this is a limitation of the asynchronous lowering, not of the language: a suspending `catch` resumes on a later poll call, which a jump from this one cannot reach
 ```
 
 ## E3292: the offending match arm, with a well-formed arm after it

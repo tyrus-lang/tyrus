@@ -3146,18 +3146,22 @@ impl Parser {
                     ));
                 }
             };
-            // `&basket.items` parses the name and then stops at the dot, where
-            // the generic "expected an expression" pointed at a token that was
-            // not the problem. A borrow takes a whole binding, and saying so is
-            // the difference between a reader who knows what to write and one
-            // who thinks the syntax is broken.
-            if matches!(self.peek(), Some(Token::Dot | Token::LBracket)) {
-                let message = format!(
-                    "`&` borrows a whole binding, so `&{name}` cannot be followed by a field or an index; borrowing part of a value is not supported yet. Bind the part first with `.copy()` and borrow that, or borrow `&{name}` and reach the part through it"
-                );
-                return Err(self.fail(message));
+            // `&order.items` borrows a part. The reference still reads through
+            // `order`, so the name stays the root binding and the place records
+            // which part: every pass that asks what is borrowed keeps asking
+            // about the binding, and only the value produced is the field.
+            let place = if matches!(self.peek(), Some(Token::Dot | Token::LBracket)) {
+                let base = ExprKind::Ident(name.clone()).spanned(self.finish_span(__start));
+                Some(Box::new(self.parse_postfix_from(base)?))
+            } else {
+                None
+            };
+            return Ok(ExprKind::Borrow {
+                mutable,
+                name,
+                place,
             }
-            return Ok(ExprKind::Borrow { mutable, name }.spanned(self.finish_span(__start)));
+            .spanned(self.finish_span(__start)));
         }
 
         self.parse_postfix()
@@ -3274,7 +3278,22 @@ impl Parser {
 
     fn parse_postfix(&mut self) -> Result<Expr, String> {
         let __start = self.start_span();
-        let mut expr = self.parse_primary()?;
+        let expr = self.parse_primary()?;
+        self.parse_postfix_from_at(expr, __start)
+    }
+
+    /// Continues postfix parsing from an expression already in hand.
+    ///
+    /// `&order.items` needs this: the name is read before the `&` handler knows
+    /// a field follows, and the suffix belongs to that name rather than to a
+    /// fresh primary.
+    fn parse_postfix_from(&mut self, base: Expr) -> Result<Expr, String> {
+        let start = self.start_span();
+        self.parse_postfix_from_at(base, start)
+    }
+
+    fn parse_postfix_from_at(&mut self, base: Expr, __start: Span) -> Result<Expr, String> {
+        let mut expr = base;
 
         loop {
             match self.peek() {

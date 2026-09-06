@@ -2951,6 +2951,16 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
 
+            // Borrowing a part evaluates the part: a reference is transparent
+            // in the generated code, so `&order.items` is the field's value and
+            // the borrow checker is what makes that sound.
+            Expr {
+                kind:
+                    ExprKind::Borrow {
+                        place: Some(place), ..
+                    },
+                ..
+            } => self.emit_expr(place),
             Expr {
                 kind: ExprKind::Borrow { name, .. },
                 ..

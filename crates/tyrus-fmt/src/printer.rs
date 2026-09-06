@@ -1925,13 +1925,20 @@ impl Printer {
                     self.print_expr(else_expr);
                 }
             }
-            ExprKind::Borrow { mutable, name } => {
+            ExprKind::Borrow {
+                mutable,
+                name,
+                place,
+            } => {
                 if *mutable {
                     self.push("&mut ");
                 } else {
                     self.push("&");
                 }
-                self.push(name);
+                match place {
+                    Some(place) => self.print_expr(place),
+                    None => self.push(name),
+                }
             }
             ExprKind::Unwrap(inner) => {
                 self.print_expr(inner);
@@ -2945,9 +2952,17 @@ fn expr_inline_len(expr: &Expr) -> usize {
         } => {
             expr_inline_len(cond) + 3 + expr_inline_len(then_expr) + 3 + expr_inline_len(else_expr)
         }
-        ExprKind::Borrow { mutable, name } => {
+        ExprKind::Borrow {
+            mutable,
+            name,
+            place,
+        } => {
             let prefix = if *mutable { 5 } else { 1 };
-            prefix + name.len()
+            prefix
+                + match place {
+                    Some(place) => expr_inline_len(place),
+                    None => name.len(),
+                }
         }
         ExprKind::Unwrap(inner) => expr_inline_len(inner) + 1,
         ExprKind::OptionalMethodCall {

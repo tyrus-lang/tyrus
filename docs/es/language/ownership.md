@@ -29,6 +29,10 @@ Las llamadas de función pasan argumentos read-only sin consumir bindings comune
 
 <!-- @include: ../../.fragments/language/ownership/borrowing.md -->
 
+
+Un préstamo puede tomar una parte del valor: `&basket.label` presta el campo. La referencia lee a través de `basket`, así que es `basket` lo que queda prestado, y asignarle mientras la referencia está viva se rechaza. Prestar dos campos distintos a la vez se rechaza por el mismo motivo, lo que es más estricto de lo necesario y nunca es incorrecto.
+
+<!-- @include: ../../.fragments/language/ownership/borrowing-a-field.md -->
 Puedes tener muchos borrows inmutables o un borrow mutable, nunca ambos al mismo tiempo. Los borrows temporales terminan al final del statement. Los borrows almacenados siguen activos hasta que el binding sale de scope. Las referencias no pueden vivir más que el valor al que apuntan.
 
 Dentro de una función `async` un préstamo se comporta igual, con una regla más: no puede seguir vivo en un `await`. Sostener uno a través de una suspensión se rechaza, "borrow `b` of `a` crosses `await`", y eso es justamente lo que hace baratos los préstamos ahí, ya que la máquina de estados guarda los bytes prestados en su frame y no libera ninguno.

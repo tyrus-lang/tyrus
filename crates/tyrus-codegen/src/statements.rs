@@ -3667,6 +3667,50 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value.into_int_value())
     }
 
+    /// Records, in the current scope, what a condition proves about the names
+    /// it tests.
+    ///
+    /// The synchronous `if` grew this inline, and the asynchronous one never
+    /// grew it at all: inside an `if` whose body awaits, `server.close()` on a
+    /// narrowed `HttpServer?` failed to resolve, because the dispatch still saw
+    /// the declared optional. Both call this now, so a condition proves the
+    /// same thing whichever lowering reads it.
+    pub(super) fn apply_condition_narrowing(&mut self, cond: &Expr, in_then: bool) {
+        if in_then {
+            if let Some(name) = Self::detect_optional_presence_narrowing(cond) {
+                if let Some(concrete) = self.optional_present_type(&name) {
+                    self.store_concrete_type(&name, concrete);
+                }
+            }
+        }
+        if let Some((name, success_in_then)) = Self::detect_result_narrowing(cond) {
+            if success_in_then == in_then {
+                if let Some(concrete) = self.result_success_type(&name) {
+                    self.store_concrete_type(&name, concrete);
+                }
+            } else if let Some(concrete) = self.result_error_type(&name) {
+                self.store_concrete_type(&name, concrete);
+            }
+        }
+        if let Some((name, type_name, type_in_then)) = Self::detect_typeof_narrowing(cond) {
+            if let Some(concrete) =
+                self.typeof_branch_type(&name, &type_name, type_in_then == in_then)
+            {
+                self.store_concrete_type(&name, concrete);
+            }
+        }
+        if let Some(narrowing) = self.detect_discriminant_narrowing(cond) {
+            if let Some(concrete) = self.discriminant_branch_type(
+                &narrowing.name,
+                &narrowing.field,
+                &narrowing.literal,
+                narrowing.matches_in_then == in_then,
+            ) {
+                self.store_concrete_type(&narrowing.name, concrete);
+            }
+        }
+    }
+
     pub(super) fn detect_optional_presence_narrowing(cond: &Expr) -> Option<String> {
         match cond.kind() {
             ExprKind::Ident(name) => Some(name.clone()),

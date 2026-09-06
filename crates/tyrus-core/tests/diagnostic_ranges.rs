@@ -279,7 +279,7 @@ const main = (): void => {
 "#,
         ),
         (
-            "E3084: a synchronous throw under an await, inside a suspending try",
+            "E3084: a synchronous throw in a suspending try whose catch also awaits",
             r#"const boom = (): i32 throws string => {
     throw "boom";
 };
@@ -290,10 +290,12 @@ const wait = async (value: i32): Promise<i32> => {
 
 const main = async (): Promise<void> => {
     try {
-        const n: i32 = await wait(boom());
-        console.log(n);
+        const n: i32 = boom();
+        const doubled: i32 = await wait(n);
+        console.log(doubled);
     } catch (error: string) {
-        console.log(error);
+        const reported: i32 = await wait(1);
+        console.log(error, reported);
     }
 };
 "#,

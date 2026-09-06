@@ -1124,6 +1124,7 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
         ExprKind::Borrow {
             mutable: true,
             name,
+            ..
         } => {
             names.insert(name.clone());
         }

@@ -1440,6 +1440,17 @@ fn parses_interfaces_object_literals_and_field_access() {
 }
 
 #[test]
+fn parses_a_borrow_of_a_field() {
+    // `&order.items` used to stop at the dot with a message saying a borrow
+    // takes a whole binding. It takes a place now, and the binding it reads
+    // through is still what the borrow checker guards.
+    let program = parse(
+        "interface Basket { items: i32[]; } const main = (): void => { const basket: Basket = { items: [1] }; const borrowed: &i32[] = &basket.items; };",
+    );
+    assert!(!program.items.is_empty());
+}
+
+#[test]
 fn parses_const_assertions() {
     let program = parse(
         r#"

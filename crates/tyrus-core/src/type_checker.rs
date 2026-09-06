@@ -393,6 +393,8 @@ pub struct TypeChecker {
     /// Tracked here so the compiler can refuse such a program instead of
     /// building one whose `catch` never runs.
     try_body_suspends: Vec<bool>,
+    /// Whether the `catch` of the enclosing `try` contains an `await`.
+    try_catch_suspends: Vec<bool>,
     /// Registrations owned by each lexical scope. This mirrors `scopes`, so the
     /// checker and future lowering share the same lexical finalizer model.
     finalizer_scopes: Vec<Vec<FinalizerRegistration>>,
@@ -516,6 +518,7 @@ impl TypeChecker {
             try_catch_type: Vec::new(),
             awaited_operand: None,
             try_body_suspends: Vec::new(),
+            try_catch_suspends: Vec::new(),
             finalizer_scopes: vec![Vec::new()],
             finalizer_contexts: Vec::new(),
             branch_depth: 0,
@@ -2020,6 +2023,11 @@ impl TypeChecker {
             if !ty.is_copy()
                 && !static_string
                 && !async_promise_handle(&ty)
+                // A handle is one pointer the frame can hold as it is, with or
+                // without a `?` around it. Reading through the `?` is what
+                // stops the checker refusing `let server: HttpServer?;` while
+                // accepting the same declaration without it.
+                && !crate::native_handles::is_handle_type(&ty)
                 && !owned_string
                 && !tracked_string
                 && !owned_array
@@ -4231,7 +4239,15 @@ impl TypeChecker {
                 self.try_catch_type.push(catch_type.clone());
                 self.try_body_suspends
                     .push(first_await_in_block(try_body).is_some());
+                // A suspending `try` gets a jump target for its synchronous
+                // stretches, so a throw there reaches the handler. That target
+                // is a jump inside one poll call, and a `catch` that awaits has
+                // to resume on a later one, which no jump can reach: that is
+                // the case still refused below.
+                self.try_catch_suspends
+                    .push(first_await_in_block(catch_body).is_some());
                 self.check_block(try_body);
+                self.try_catch_suspends.pop();
                 self.try_body_suspends.pop();
                 self.try_catch_type.pop();
 
@@ -5787,15 +5803,29 @@ impl TypeChecker {
                     }
                 }
             }
-            ExprKind::Borrow { mutable, name } => match self.read_symbol(name) {
-                ValueType::Known(ty) if *mutable => {
-                    // A mutable borrow can grow or shrink the array elsewhere.
-                    self.invalidate_array_len(name);
-                    ValueType::Known(Type::MutRef(Box::new(ty)))
+            ExprKind::Borrow {
+                mutable,
+                name,
+                place,
+            } => {
+                // The reference is to the part that was written, while the
+                // binding that must outlive it is the root. Reading the place
+                // is also what reports a field that does not exist, at the
+                // field rather than at the `&`.
+                let borrowed = match place {
+                    Some(place) => self.check_expr(place),
+                    None => self.read_symbol(name),
+                };
+                match borrowed {
+                    ValueType::Known(ty) if *mutable => {
+                        // A mutable borrow can grow or shrink the array elsewhere.
+                        self.invalidate_array_len(name);
+                        ValueType::Known(Type::MutRef(Box::new(ty)))
+                    }
+                    ValueType::Known(ty) => ValueType::Known(Type::Ref(Box::new(ty))),
+                    other => other,
                 }
-                ValueType::Known(ty) => ValueType::Known(Type::Ref(Box::new(ty))),
-                other => other,
-            },
+            }
             ExprKind::Unwrap(inner) => {
                 let subject = expression_subject(inner).map(str::to_string);
                 match self.check_expr(inner) {
@@ -8047,27 +8077,30 @@ impl TypeChecker {
             catch_type == effect
                 || matches!(catch_type, Type::Union(types) if types.contains(effect))
         });
-        // Caught on paper and not in the generated code. Refusing is the honest
-        // answer while the asynchronous lowering cannot install a jump target
-        // for the synchronous stretches of a suspending `try`: the alternative
-        // is a program whose `catch` is written, is read as covering the call,
-        // and never runs.
+        // A synchronous throw inside a suspending `try` now reaches the
+        // handler: the lowering installs a jump target for each synchronous
+        // stretch, valid for as long as the poll call that runs it. What no
+        // jump can reach is a `catch` that awaits, because it has to resume on
+        // a later poll call, on a stack frame this one no longer has. That
+        // combination stays refused, because the alternative is a program whose
+        // `catch` is written, is read as covering the call, and never runs.
         let awaited = self.awaited_operand == Some(span);
         if caught
             && synchronous
             && !awaited
             && self.try_body_suspends.last().copied().unwrap_or(false)
+            && self.try_catch_suspends.last().copied().unwrap_or(false)
         {
             self.error_at_with_help(
                 "E3084",
                 format!(
-                    "{operation} may throw `{effect}`, but the `catch` that would handle it cannot run: this `try` body contains an `await`"
+                    "{operation} may throw `{effect}`, but the `catch` that would handle it cannot run: this `try` body contains an `await` and so does its `catch`"
                 ),
                 span,
                 vec![
-                    "move the throwing call into a `try` of its own, without an `await` in its body".to_string(),
-                    "or await the suspending part outside this `try`".to_string(),
-                    "this is a limitation of the asynchronous lowering, not of the language: a `throw` from the synchronous stretches of a suspending `try` walks past the handler".to_string(),
+                    "take the `await` out of the `catch` body, which is what makes the handler unreachable from the synchronous part of the `try`".to_string(),
+                    "or move the throwing call into a `try` of its own".to_string(),
+                    "this is a limitation of the asynchronous lowering, not of the language: a suspending `catch` resumes on a later poll call, which a jump from this one cannot reach".to_string(),
                 ],
             );
             return;
@@ -21655,6 +21688,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         ExprKind::Borrow {
             mutable: true,
             name,
+            ..
         } => {
             names.insert(name.clone());
         }

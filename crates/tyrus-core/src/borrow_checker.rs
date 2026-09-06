@@ -744,7 +744,7 @@ impl BorrowChecker {
 
     fn active_borrow_for_expr(&self, expr: &Expr) -> Option<ActiveBorrow> {
         match expr.kind() {
-            ExprKind::Borrow { mutable, name } => Some(ActiveBorrow {
+            ExprKind::Borrow { mutable, name, .. } => Some(ActiveBorrow {
                 source: name.clone(),
                 mutable: *mutable,
             }),
@@ -1593,7 +1593,7 @@ impl BorrowChecker {
                 _ => {}
             },
 
-            ExprKind::Borrow { mutable, name } => {
+            ExprKind::Borrow { mutable, name, .. } => {
                 // Extract all needed data first to avoid simultaneous borrows of self
                 let state = self.lookup(name).map(|v| {
                     (
@@ -2174,7 +2174,7 @@ impl BorrowChecker {
         // natural third suggestion, but `&{owner}.{field}` does not parse either:
         // `&` takes a name, not a place expression.
         self.error(format!(
-            "error: cannot move out of `{owner}`: taking ownership of field `{field}` would leave `{owner}` holding a value it no longer owns; use `{owner}.{field}` directly to work on it in place, or `{owner}.{field}.copy()` for an independent value"
+            "error: cannot move out of `{owner}`: taking ownership of field `{field}` would leave `{owner}` holding a value it no longer owns; use `{owner}.{field}` directly to work on it in place, `&{owner}.{field}` to borrow it, or `{owner}.{field}.copy()` for an independent value"
         ));
     }
 

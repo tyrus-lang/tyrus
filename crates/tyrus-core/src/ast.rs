@@ -1024,10 +1024,20 @@ pub enum ExprKind {
         else_expr: Box<Expr>,
     },
 
-    // Borrow: &name  or  &mut name
+    // Borrow: &name, &mut name, &name.field, &mut name.field[0]
     Borrow {
         mutable: bool,
+        /// The binding the borrow ultimately reads through. A borrow of a part
+        /// still names the whole: the reference points into that binding's
+        /// storage, and every pass that asks "what is borrowed here" is asking
+        /// about the binding whose lifetime has to cover the reference.
         name: String,
+        /// The place borrowed, when it is a part rather than the whole
+        /// (`&order.items` carries `order.items` here, `&order` carries
+        /// `None`). Borrowing a part is checked as borrowing the whole, which
+        /// is stricter than it needs to be and never wrong; telling two
+        /// disjoint fields apart is a separate question this does not answer.
+        place: Option<Box<Expr>>,
     },
 
     // Unwrap nullable: expr!

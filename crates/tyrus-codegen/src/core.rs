@@ -3598,16 +3598,7 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .into(),
             Type::Named(name) => {
-                if name == "HttpRouter"
-                    || name == "HttpServer"
-                    || name == "DigestStream"
-                    || name == "FSWatcher"
-                    || name == "TcpStream"
-                    || name == "TcpListener"
-                    || name == "UdpSocket"
-                    || name == "Semaphore"
-                    || name == "SemaphorePermit"
-                {
+                if tyrus_core::native_handles::is_opaque_handle_name(name) {
                     return self
                         .context
                         .ptr_type(inkwell::AddressSpace::default())
@@ -9340,12 +9331,21 @@ impl<'ctx> Codegen<'ctx> {
         }
         if let AsyncAwaitKind::Try {
             after,
+            catch_binding,
+            catch_type,
+            catch_body,
             finally_body,
             final_in_try,
             ..
         } = &await_site.kind
         {
             if *final_in_try {
+                // The stretch after the suspension runs on this poll call, so
+                // it gets a jump target of its own, exactly like the stretch
+                // before it. Without one, a throw here walked past a `catch`
+                // written directly around it.
+                let synchronous_catch =
+                    self.emit_async_synchronous_catch_entry(await_site, catch_await_groups, poll)?;
                 if !finally_body.is_empty() {
                     self.finally_scopes.push(FinallyScope {
                         body: finally_body.clone(),
@@ -9354,16 +9354,34 @@ impl<'ctx> Codegen<'ctx> {
                     });
                 }
                 for statement in after {
+                    if self.current_block_terminated() {
+                        break;
+                    }
                     self.emit_stmt(statement, poll)?;
                 }
                 if !finally_body.is_empty() {
                     self.finally_scopes.pop();
                 }
+                if let Some(entry) = &synchronous_catch {
+                    self.end_async_synchronous_catch_stretch(entry);
+                }
                 if !self.current_block_terminated() {
                     for statement in finally_body {
+                        if self.current_block_terminated() {
+                            break;
+                        }
                         self.emit_stmt(statement, poll)?;
                     }
                 }
+                let pending_handler = synchronous_catch.map(|entry| {
+                    (
+                        entry,
+                        catch_binding.clone(),
+                        catch_type.clone(),
+                        catch_body.clone(),
+                        finally_body.clone(),
+                    )
+                });
                 // The merge block exists as soon as the try has a suspension,
                 // so the success path always joins it — including when the
                 // catch ends in `return` and nothing else branches there.
@@ -9400,6 +9418,18 @@ impl<'ctx> Codegen<'ctx> {
                         } else {
                             self.builder.build_unconditional_branch(recovered).unwrap();
                         }
+                    }
+                    if let Some((entry, binding, ty, body, finally)) = &pending_handler {
+                        self.emit_async_synchronous_catch_handler(
+                            entry,
+                            binding,
+                            ty,
+                            body,
+                            finally,
+                            await_site.outer_index,
+                            blocks,
+                            poll,
+                        )?;
                     }
                     self.builder.position_at_end(recovered);
                 }
@@ -10092,7 +10122,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder.build_unconditional_branch(condition).unwrap();
                 }
                 self.builder.position_at_end(condition);
-                let condition_value = self.emit_expr(cond)?.into_int_value();
+                let condition_value = self.emit_condition_value(cond)?;
                 self.builder
                     .build_conditional_branch(condition_value, loop_body, loop_after)
                     .unwrap();
@@ -10196,6 +10226,268 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Installs a jump target for the synchronous stretch of a suspending
+    /// `try`, when its `catch` can run without suspending.
+    ///
+    /// Returns the pieces the catch block needs, or `None` when the catch
+    /// itself awaits: a suspending catch has to resume on a later poll call and
+    /// cannot be reached by a jump inside this one, so that combination stays
+    /// refused by the checker instead of being miscompiled here.
+    fn emit_async_synchronous_catch_entry(
+        &mut self,
+        await_site: &AsyncAwaitSite,
+        catch_await_groups: &[AsyncCatchAwaitGroup],
+        poll: FunctionValue<'ctx>,
+    ) -> Result<Option<AsyncSynchronousCatch<'ctx>>, String> {
+        let catch_suspends = catch_await_groups
+            .iter()
+            .any(|group| group.outer_index == await_site.outer_index);
+        if catch_suspends {
+            return Ok(None);
+        }
+        // A binding whose type has no layout here is one the asynchronous
+        // machinery already refuses, with a message that says so. Installing a
+        // target for it would replace that refusal with a panic while asking
+        // for the layout.
+        let AsyncAwaitKind::Try { catch_type, .. } = &await_site.kind else {
+            return Ok(None);
+        };
+        if !self.catch_binding_has_a_layout(catch_type) {
+            return Ok(None);
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let context_type = self.catch_ctx_type();
+        let error_slot = self
+            .builder
+            .build_alloca(context_type, "async.sync.try.error.storage")
+            .unwrap();
+        let context_slot = self
+            .builder
+            .build_alloca(context_type, "async.sync.try.context")
+            .unwrap();
+        // Every throw writes the ownership bit of the context it reaches, so
+        // the field has to point at a real slot even on a path whose catch does
+        // not read it back.
+        let owned_slot = self
+            .builder
+            .build_alloca(self.context.bool_type(), "async.sync.try.error.owned")
+            .unwrap();
+        self.builder
+            .build_store(owned_slot, self.context.bool_type().const_zero())
+            .unwrap();
+        let owned_field = self
+            .builder
+            .build_struct_gep(context_type, context_slot, 3, "async.sync.try.owned")
+            .unwrap();
+        self.builder.build_store(owned_field, owned_slot).unwrap();
+        let catch_top = self.get_or_declare_catch_top().as_pointer_value();
+        let previous = self
+            .builder
+            .build_load(pointer, catch_top, "async.sync.try.previous")
+            .unwrap()
+            .into_pointer_value();
+        let previous_field = self
+            .builder
+            .build_struct_gep(context_type, context_slot, 2, "async.sync.try.previous")
+            .unwrap();
+        self.builder.build_store(previous_field, previous).unwrap();
+        let error_field = self
+            .builder
+            .build_struct_gep(context_type, context_slot, 1, "async.sync.try.error")
+            .unwrap();
+        self.builder.build_store(error_field, error_slot).unwrap();
+        self.builder.build_store(catch_top, context_slot).unwrap();
+        let jump_buffer = self
+            .builder
+            .build_struct_gep(context_type, context_slot, 0, "async.sync.try.jump")
+            .unwrap();
+        let jumped = self
+            .builder
+            .build_call(
+                self.declare_setjmp(),
+                &[jump_buffer.into()],
+                "async.sync.try.setjmp",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let caught = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::NE,
+                jumped,
+                self.context.i32_type().const_zero(),
+                "async.sync.try.caught",
+            )
+            .unwrap();
+        let body_block = self.context.append_basic_block(poll, "async.sync.try.body");
+        let catch_block = self
+            .context
+            .append_basic_block(poll, "async.sync.try.catch");
+        self.builder
+            .build_conditional_branch(caught, catch_block, body_block)
+            .unwrap();
+        self.builder.position_at_end(body_block);
+        // Anything that leaves the stretch early — a `return`, a `throw` this
+        // `catch` does not handle — has to put the previous target back before
+        // it goes, or a later throw would jump into a frame that is gone.
+        let scope_depth = self.owned_native_vars.len().saturating_sub(1);
+        self.catch_context_restores
+            .push((catch_top, previous, scope_depth));
+        Ok(Some(AsyncSynchronousCatch {
+            catch_top,
+            previous,
+            error_slot,
+            owned_slot,
+            catch_block,
+        }))
+    }
+
+    /// Whether a catch binding's type is one this module can lay out.
+    ///
+    /// An interface that is not registered here belongs to the refusal path in
+    /// `emit_async_error_binding`, which names it; asking `llvm_type` for it
+    /// panics instead.
+    fn catch_binding_has_a_layout(&self, ty: &Type) -> bool {
+        let resolved = self.resolve_type(ty);
+        match transparent_codegen_type(&resolved) {
+            Type::Named(name) => {
+                self.interfaces.contains_key(name.as_str())
+                    || self.declared_interfaces.contains_key(name.as_str())
+                    || self.enums.contains_key(name.as_str())
+            }
+            _ => true,
+        }
+    }
+
+    /// Emits the `catch` reached by a synchronous throw in a stretch that
+    /// installed a jump target, and rejoins the try's continuation.
+    ///
+    /// The caller owns the success path: it restores the previous target and
+    /// goes wherever that stretch was heading. This only fills in the block the
+    /// jump lands on, and leaves the builder there, so the caller decides where
+    /// emission continues.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_async_synchronous_catch_handler(
+        &mut self,
+        entry: &AsyncSynchronousCatch<'ctx>,
+        catch_binding: &str,
+        catch_type: &Type,
+        catch_body: &[Stmt],
+        finally_body: &[Stmt],
+        outer_index: usize,
+        blocks: &mut AsyncBlockRegistry<'ctx>,
+        poll: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        self.builder.position_at_end(entry.catch_block);
+        self.builder
+            .build_store(entry.catch_top, entry.previous)
+            .unwrap();
+        // The value stays where the throw left it: that storage belongs to this
+        // poll frame, which is the same frame the handler runs on. Binding it
+        // directly is what the synchronous `catch` does, and it keeps one
+        // owner, so the release below is the only one.
+        self.push_scope();
+        self.store_var(catch_binding, entry.error_slot, catch_type.clone());
+        let tracks_owned_error = matches!(catch_type, Type::Str)
+            || matches!(catch_type, Type::Named(name) if name == "Error");
+        if tracks_owned_error {
+            self.catch_error_owned_slots
+                .push((catch_binding.to_string(), entry.owned_slot));
+        }
+        for statement in catch_body {
+            if self.current_block_terminated() {
+                break;
+            }
+            // A statement that leaves the handler releases first, unless it is
+            // handing the caught value onward: `return error;` and
+            // `throw error;` transfer it, everything else abandons it here.
+            let transfers_binding = match statement.kind() {
+                StmtKind::Return(Some(expression)) | StmtKind::Throw(expression) => {
+                    matches!(expression.kind(), ExprKind::Ident(name) if name == catch_binding)
+                }
+                _ => false,
+            };
+            if tracks_owned_error
+                && !transfers_binding
+                && matches!(
+                    statement.kind(),
+                    StmtKind::Return(_)
+                        | StmtKind::Throw(_)
+                        | StmtKind::Break(_)
+                        | StmtKind::Continue
+                )
+            {
+                if matches!(catch_type, Type::Str) {
+                    self.emit_conditional_catch_string_release(
+                        poll,
+                        entry.owned_slot,
+                        entry.error_slot,
+                    )?;
+                } else {
+                    self.emit_conditional_catch_error_release(
+                        poll,
+                        entry.owned_slot,
+                        entry.error_slot,
+                    )?;
+                }
+            }
+            self.emit_stmt(statement, poll)?;
+        }
+        if !self.current_block_terminated() && tracks_owned_error {
+            // Only when the handler falls out of its own end. A `return` or a
+            // rethrow carries the value onward, and releasing it here would
+            // free what the caller is about to read.
+            if matches!(catch_type, Type::Str) {
+                self.emit_conditional_catch_string_release(
+                    poll,
+                    entry.owned_slot,
+                    entry.error_slot,
+                )?;
+            } else {
+                self.emit_conditional_catch_error_release(
+                    poll,
+                    entry.owned_slot,
+                    entry.error_slot,
+                )?;
+            }
+        }
+        if tracks_owned_error {
+            self.catch_error_owned_slots.pop();
+        }
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            for statement in finally_body {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(statement, poll)?;
+            }
+        }
+        if !self.current_block_terminated() {
+            let recovered = blocks
+                .try_blocks
+                .get(&outer_index)
+                .copied()
+                .ok_or_else(|| "internal: async try continuation is missing".to_string())?;
+            self.builder.build_unconditional_branch(recovered).unwrap();
+        }
+        Ok(())
+    }
+
+    /// Restores the jump target the stretch replaced, on the path where nothing
+    /// was thrown.
+    fn end_async_synchronous_catch_stretch(&mut self, entry: &AsyncSynchronousCatch<'ctx>) {
+        self.catch_context_restores.pop();
+        if !self.current_block_terminated() {
+            self.builder
+                .build_store(entry.catch_top, entry.previous)
+                .unwrap();
+        }
+    }
+
     fn emit_async_catch_only_try(
         &mut self,
         group: &AsyncCatchAwaitGroup,
@@ -10492,7 +10784,7 @@ impl<'ctx> Codegen<'ctx> {
                 let join = self
                     .context
                     .append_basic_block(poll, "async.switch.context.if.join");
-                let condition = self.emit_expr(cond)?.into_int_value();
+                let condition = self.emit_condition_value(cond)?;
                 let (then_block, else_block) = if *switch_in_then {
                     (selected, alternative)
                 } else {
@@ -10539,7 +10831,7 @@ impl<'ctx> Codegen<'ctx> {
                     .append_basic_block(poll, "async.switch.context.while.after");
                 self.builder.build_unconditional_branch(condition).unwrap();
                 self.builder.position_at_end(condition);
-                let tested = self.emit_expr(cond)?.into_int_value();
+                let tested = self.emit_condition_value(cond)?;
                 self.builder
                     .build_conditional_branch(tested, body, after)
                     .unwrap();
@@ -10606,7 +10898,7 @@ impl<'ctx> Codegen<'ctx> {
                     .append_basic_block(poll, "async.switch.context.for.after");
                 self.builder.build_unconditional_branch(condition).unwrap();
                 self.builder.position_at_end(condition);
-                let tested = self.emit_expr(cond)?.into_int_value();
+                let tested = self.emit_condition_value(cond)?;
                 self.builder
                     .build_conditional_branch(tested, body, after)
                     .unwrap();
@@ -10890,7 +11182,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder.build_unconditional_branch(condition).unwrap();
                 }
                 self.builder.position_at_end(condition);
-                let tested = self.emit_expr(cond)?.into_int_value();
+                let tested = self.emit_condition_value(cond)?;
                 self.builder
                     .build_conditional_branch(tested, body, loop_after)
                     .unwrap();
@@ -13632,6 +13924,9 @@ impl<'ctx> Codegen<'ctx> {
         }
         if let AsyncAwaitKind::Try {
             before,
+            catch_binding,
+            catch_type,
+            catch_body,
             finally_body,
             ..
         } = &await_site.kind
@@ -13640,6 +13935,19 @@ impl<'ctx> Codegen<'ctx> {
                 .try_blocks
                 .entry(await_site.outer_index)
                 .or_insert_with(|| self.context.append_basic_block(poll, "async.try.recovered"));
+            // The statements before the suspension run inside this poll call,
+            // so a jump target captured here is still valid when one of them
+            // throws. Installing it is what makes the `catch` of a suspending
+            // `try` reachable from its synchronous stretch: without it the
+            // throw walked past the handler and became an unhandled rejection,
+            // with the `catch` sitting right there in the source.
+            //
+            // The context lives only until the suspension, which is exactly as
+            // long as this stack frame does. A later poll call resumes on a
+            // different frame, and the rejection of the awaited value is what
+            // reaches the `catch` from there.
+            let synchronous_catch =
+                self.emit_async_synchronous_catch_entry(await_site, catch_await_groups, poll)?;
             if !finally_body.is_empty() {
                 self.finally_scopes.push(FinallyScope {
                     body: finally_body.clone(),
@@ -13648,10 +13956,33 @@ impl<'ctx> Codegen<'ctx> {
                 });
             }
             for statement in before {
+                if self.current_block_terminated() {
+                    break;
+                }
                 self.emit_stmt(statement, poll)?;
             }
             if !finally_body.is_empty() {
                 self.finally_scopes.pop();
+            }
+            if let Some(entry) = &synchronous_catch {
+                let resume = self
+                    .context
+                    .append_basic_block(poll, "async.sync.try.continue");
+                self.end_async_synchronous_catch_stretch(entry);
+                if !self.current_block_terminated() {
+                    self.builder.build_unconditional_branch(resume).unwrap();
+                }
+                self.emit_async_synchronous_catch_handler(
+                    entry,
+                    catch_binding,
+                    catch_type,
+                    catch_body,
+                    finally_body,
+                    await_site.outer_index,
+                    blocks,
+                    poll,
+                )?;
+                self.builder.position_at_end(resume);
             }
             if self.current_block_terminated() {
                 return Ok(());
@@ -13814,7 +14145,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.builder.build_unconditional_branch(condition).unwrap();
                 self.builder.position_at_end(condition);
-                let condition_value = self.emit_expr(cond)?.into_int_value();
+                let condition_value = self.emit_condition_value(cond)?;
                 self.builder
                     .build_conditional_branch(condition_value, loop_body, after)
                     .unwrap();
@@ -13911,7 +14242,7 @@ impl<'ctx> Codegen<'ctx> {
                     .insert(await_site.outer_index, (condition, after));
                 self.builder.build_unconditional_branch(condition).unwrap();
                 self.builder.position_at_end(condition);
-                let condition_value = self.emit_expr(cond)?.into_int_value();
+                let condition_value = self.emit_condition_value(cond)?;
                 self.builder
                     .build_conditional_branch(condition_value, selected, after)
                     .unwrap();
@@ -14139,7 +14470,7 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap_or(join);
                     blocks.try_blocks.insert(await_site.outer_index, recovered);
                 }
-                let condition = self.emit_expr(cond)?.into_int_value();
+                let condition = self.emit_condition_value(cond)?;
                 let (then_block, else_block) = if *await_in_then {
                     (selected, alternative)
                 } else {
@@ -14150,6 +14481,9 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.builder.position_at_end(alternative);
                 self.push_scope();
+                // The branch without the suspension is the `else` when the
+                // `await` is in the `then`, and the `then` otherwise.
+                self.apply_condition_narrowing(cond, !*await_in_then);
                 if control_context.is_some() {
                     let (_, condition, _, after) = blocks
                         .control_body_blocks
@@ -14178,6 +14512,9 @@ impl<'ctx> Codegen<'ctx> {
             }
             if *first_in_branch {
                 self.push_scope();
+                // The branch that suspends: the `then` when the `await` is
+                // there, the `else` otherwise.
+                self.apply_condition_narrowing(cond, *await_in_then);
             }
             if control_context.is_some() {
                 let (_, condition, _, after) = blocks
@@ -14245,7 +14582,7 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap_or(join);
                 blocks.try_blocks.insert(await_site.outer_index, recovered);
             }
-            let condition = self.emit_expr(cond)?.into_int_value();
+            let condition = self.emit_condition_value(cond)?;
             self.builder
                 .build_conditional_branch(condition, then_entry, else_entry)
                 .unwrap();
@@ -15496,22 +15833,11 @@ impl<'ctx> Codegen<'ctx> {
                         Type::Apply { name, args }
                             if matches!(name.as_str(), "Promise" | "JoinHandle") && args.len() == 1
                     );
-                    let channel_endpoint = matches!(
+                    // One pointer, whether it is written `HttpServer` or
+                    // `HttpServer?`: the frame stores the pointer and absence
+                    // is the null one.
+                    let channel_endpoint = tyrus_core::native_handles::is_handle_type(
                         transparent_codegen_type(&resolved),
-                        Type::Apply { name, args }
-                            if matches!(
-                                name.as_str(),
-                                "Sender"
-                                    | "Receiver"
-                                    | "Mutex"
-                                    | "MutexGuard"
-                                    | "RwLock"
-                                    | "RwReadGuard"
-                                    | "RwWriteGuard"
-                            ) && args.len() == 1
-                    ) || matches!(
-                        transparent_codegen_type(&resolved),
-                        Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit" | "HttpServer")
                     );
                     // A borrow owns nothing, so the frame stores its bytes and
                     // releases none of them. This arm comes first for that
@@ -18257,6 +18583,14 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.builder.position_at_end(merge);
             }
+            // A handle is a pointer to something the runtime owns, with no
+            // fields to walk. Copying the pointer is the whole clone, which is
+            // what the frame already did for a handle it stored directly.
+            Type::Named(ref name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {
+                self.builder
+                    .build_store(destination, value)
+                    .map_err(|error| error.to_string())?;
+            }
             Type::Named(_) | Type::Object(_) => {
                 let fields = self.async_object_fields(&ty).ok_or_else(|| {
                     format!("internal: async object payload `{ty}` has no fields")
@@ -19297,6 +19631,11 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.builder.position_at_end(merge);
             }
+            // Dropping a handle frees nothing here: what it points at belongs
+            // to the runtime, and the program releases it explicitly, the way
+            // `server.close()` does. This mirrors the frame that stores a bare
+            // handle and releases none of it.
+            Type::Named(ref name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {}
             Type::Named(_) | Type::Object(_) => {
                 let fields = self.async_object_fields(&ty).ok_or_else(|| {
                     format!("internal: async object payload `{ty}` has no fields")
@@ -21883,6 +22222,19 @@ struct AsyncCatchAwaitSite {
 }
 
 #[derive(Clone)]
+/// The jump target installed for the synchronous stretch of a suspending
+/// `try`, and what the catch block needs to read the thrown value back.
+struct AsyncSynchronousCatch<'ctx> {
+    catch_top: PointerValue<'ctx>,
+    previous: PointerValue<'ctx>,
+    error_slot: PointerValue<'ctx>,
+    /// The byte the thrower sets to say whether the caught value owns its
+    /// buffer. A catch site can be reached by several throws, not all of them
+    /// owned, so whether to release is a runtime question.
+    owned_slot: PointerValue<'ctx>,
+    catch_block: BasicBlock<'ctx>,
+}
+
 struct AsyncCatchAwaitGroup {
     outer_index: usize,
     recursive_try_depth: Option<usize>,
