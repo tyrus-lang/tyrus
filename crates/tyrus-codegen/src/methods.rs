@@ -4345,8 +4345,19 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_console_log_union(slot, &variants, output)?;
                 }
                 other => {
+                    // Not "internal": nothing is inconsistent here, printing
+                    // simply has no rendering for this type. Saying "internal"
+                    // told the reader their compiler was broken, and the type
+                    // was printed with the module prefix code generation adds,
+                    // so the name in the message was not the name they wrote.
+                    let name = match &other {
+                        Type::Named(name) => {
+                            tyrus_core::module_loader::original_global_name(name).to_string()
+                        }
+                        other => other.to_string(),
+                    };
                     return Err(format!(
-                        "internal: cannot print a value of type `{other}`; printing it emitted nothing at all"
+                        "error: `console.log` cannot render a value of type `{name}` yet; format the parts you want to see, or add a `toString()` to the type"
                     ));
                 }
             }
