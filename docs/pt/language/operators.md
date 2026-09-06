@@ -56,7 +56,7 @@ A condição ternária deve ser `boolean` e os dois branches devem ter o mesmo t
 
 ## typeof
 
-O operador `typeof` retorna uma `string` descrevendo o tipo nativo tyrus de um valor em runtime. Tipos numéricos preservam seus nomes nativos em vez de colapsarem para `"number"` como em JavaScript.
+O operador `typeof` retorna uma `string` com o nome do tipo tyrus do valor em runtime: o nome do próprio tipo, não uma categoria do JavaScript. Os tipos numéricos continuam distintos em vez de colapsar em `"number"`, um array informa o tipo do elemento, uma interface informa o próprio nome e um opcional mantém o `?`. Só duas formas respondem com uma categoria, por não terem nome a dar: um tipo de objeto anônimo (`"object"`) e uma função (`"function"`).
 
 <!-- @include: ../../.fragments/language/operators/typeof-values.md -->
 

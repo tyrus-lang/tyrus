@@ -2417,7 +2417,8 @@ impl<'ctx> Codegen<'ctx> {
                             if let Some(concrete) = self.load_concrete_type(name) {
                                 // Compile-time known concrete type — return string directly
                                 let s = Codegen::type_string_for_variant(&concrete);
-                                let global = self.const_string_abi(s, "typeof").into_struct_value();
+                                let global =
+                                    self.const_string_abi(&s, "typeof").into_struct_value();
                                 return Ok(global.into());
                             }
                             // Runtime — emit tag dispatch
@@ -2435,10 +2436,10 @@ impl<'ctx> Codegen<'ctx> {
                     Self::type_string_for_variant(&ty)
                 } else {
                     self.emit_expr(inner)?;
-                    "unknown"
+                    "unknown".to_string()
                 };
                 let global = self
-                    .const_string_abi(type_str, "typeof")
+                    .const_string_abi(&type_str, "typeof")
                     .into_struct_value();
                 Ok(global.into())
             }

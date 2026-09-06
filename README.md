@@ -3904,13 +3904,14 @@ Non-primitive assertions (object types, arrays) pass through as identity. This i
 
 ### `typeof` Operator
 
-The `typeof` operator returns a string describing the tyrus type of a value. Primitive numeric types keep their native names, so `i32`, `u64`, and `f128` are distinct results instead of collapsing to JavaScript's `"number"`:
+The `typeof` operator returns a string describing the tyrus type of a value: the type's own name, not a JavaScript category. Numeric types stay distinct (`i32`, `u64`, `f128`) instead of collapsing to `"number"`, an array reports its element type (`i32[]`), an interface reports its name, and an optional keeps its `?`. Only two shapes answer with a category, because they have no name to give: an anonymous object type (`"object"`) and a function (`"function"`):
 
 ```typescript
 const t1: string = typeof 42;       // "i32"
 const t2: string = typeof "hello";  // "string"
 const t3: string = typeof true;     // "boolean"
-const t4: string = typeof [1, 2];   // "object"
+const t4: string = typeof [1, 2];   // "i32[]"
+const t5: string = typeof 12.50d;   // "decimal"
 ```
 
 **Type query**, captures the compile-time type of an expression in a type alias:

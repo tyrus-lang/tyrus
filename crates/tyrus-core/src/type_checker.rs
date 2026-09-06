@@ -22297,38 +22297,13 @@ fn type_from_narrowed_variants(variants: Vec<Type>) -> Option<Type> {
     }
 }
 
+/// Whether a value of `ty` answers `typeof` with `type_name`.
+///
+/// The answer comes from [`crate::typeof_name`], which code generation also
+/// uses to produce the string. Two tables for one question is what let
+/// `decimal` be narrowable by the checker and unproducible by the runtime.
 fn type_matches_typeof_name(ty: &Type, type_name: &str) -> bool {
-    match transparent_type(ty) {
-        Type::Str => type_name == "string",
-        Type::Regex => type_name == "object",
-        Type::Bool => type_name == "boolean",
-        Type::Char => type_name == "char",
-        Type::I8 => type_name == "i8",
-        Type::I16 => type_name == "i16",
-        Type::I32 => type_name == "i32",
-        Type::I64 => type_name == "i64",
-        Type::I128 => type_name == "i128",
-        Type::Isize => type_name == "isize",
-        Type::U8 => type_name == "u8",
-        Type::U16 => type_name == "u16",
-        Type::U32 => type_name == "u32",
-        Type::U64 => type_name == "u64",
-        Type::U128 => type_name == "u128",
-        Type::Usize => type_name == "usize",
-        Type::F32 => type_name == "f32",
-        Type::F64 => type_name == "f64",
-        Type::F128 => type_name == "f128",
-        Type::Decimal => type_name == "decimal",
-        Type::Void => type_name == "void",
-        Type::Unknown => type_name == "unknown",
-        Type::Never => type_name == "never",
-        Type::Optional(_) | Type::Array(_) | Type::Object(_) => type_name == "object",
-        Type::Tuple(_) => type_name == "object",
-        Type::Function { .. } | Type::GenericFunction { .. } => type_name == "function",
-        Type::Lit(expr) => literal_underlying_type(expr)
-            .is_some_and(|underlying| type_matches_typeof_name(&underlying, type_name)),
-        _ => false,
-    }
+    crate::typeof_name::matches_typeof_name(transparent_type(ty), type_name)
 }
 
 fn block_always_returns(body: &[Stmt], exhaustive: &HashSet<Span>) -> bool {

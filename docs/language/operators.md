@@ -56,7 +56,7 @@ The ternary condition must be `boolean` and both branches must have the same typ
 
 ## typeof
 
-The `typeof` operator returns a `string` describing the native tyrus type of a value at runtime. Numeric types keep their native names instead of collapsing to JavaScript's `"number"`.
+The `typeof` operator returns a `string` naming the tyrus type of a value at runtime: the type's own name, not a JavaScript category. Numeric types stay distinct instead of collapsing to `"number"`, an array reports its element type, an interface reports its name, and an optional keeps its `?`. Only two shapes answer with a category, because they have no name to give: an anonymous object type (`"object"`) and a function (`"function"`).
 
 <!-- @include: ../.fragments/language/operators/typeof-values.md -->
 

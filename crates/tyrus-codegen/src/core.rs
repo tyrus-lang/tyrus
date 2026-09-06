@@ -3309,36 +3309,14 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Map a variant index to its type string for `typeof`.
-    pub(super) fn type_string_for_variant(variant: &Type) -> &'static str {
-        match transparent_codegen_type(variant) {
-            Type::Str => "string",
-            Type::Regex => "object",
-            Type::Bool => "boolean",
-            Type::Char => "char",
-            Type::I8 => "i8",
-            Type::I16 => "i16",
-            Type::I32 => "i32",
-            Type::I64 => "i64",
-            Type::I128 => "i128",
-            Type::Isize => "isize",
-            Type::U8 => "u8",
-            Type::U16 => "u16",
-            Type::U32 => "u32",
-            Type::U64 => "u64",
-            Type::U128 => "u128",
-            Type::Usize => "usize",
-            Type::F32 => "f32",
-            Type::F64 => "f64",
-            Type::F128 => "f128",
-            Type::Void => "void",
-            Type::Unknown => "unknown",
-            Type::Never => "never",
-            Type::Optional(_) => "object",
-            Type::Array(_) => "object",
-            Type::Object(_) => "object",
-            Type::Function { .. } | Type::GenericFunction { .. } => "function",
-            _ => "unknown",
-        }
+    /// The string `typeof` answers for a value of `variant`.
+    ///
+    /// Shared with the type checker, which decides whether a comparison against
+    /// this string narrows. They used to be two tables, and the one here was
+    /// missing `decimal`: the checker accepted the narrowing and the runtime
+    /// could never produce the string it compared against.
+    pub(super) fn type_string_for_variant(variant: &Type) -> String {
+        tyrus_core::typeof_name::typeof_name(transparent_codegen_type(variant))
     }
 
     /// Emit a runtime switch on the union tag to return the type string.
@@ -3398,10 +3376,8 @@ impl<'ctx> Codegen<'ctx> {
 
             // Store block: put type string into alloca, go to merge
             self.builder.position_at_end(store_bb);
-            let str_val = self.const_string_named(
-                Self::type_string_for_variant(&variants[i]),
-                &format!("typeof.str.{}", i),
-            );
+            let name = Self::type_string_for_variant(&variants[i]);
+            let str_val = self.const_string_named(&name, &format!("typeof.str.{}", i));
             self.builder.build_store(result_alloca, str_val).unwrap();
             self.builder.build_unconditional_branch(merge_bb).unwrap();
 

@@ -57,6 +57,7 @@ pub mod task;
 pub mod temporal;
 pub mod type_checker;
 pub mod type_resolve;
+pub mod typeof_name;
 pub mod validators;
 
 #[cfg(kani)]

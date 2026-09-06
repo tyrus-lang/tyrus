@@ -194,6 +194,90 @@ function main(): void {
 }
 
 #[test]
+fn typeof_narrows_a_decimal_out_of_a_union() {
+    // The type checker accepts `typeof value === "decimal"` as a narrowing, but
+    // the runtime answered "unknown" for a decimal variant, so the comparison
+    // was always false: the branch the compiler proved reachable never ran and
+    // nothing reported an error.
+    let project = JsonProject::new(
+        r#"
+function main(): void {
+    const amount: decimal = 12.50d;
+    console.log(typeof amount);
+    const value: string | decimal = 12.50d;
+    if (typeof value === "decimal") {
+        const parsed: decimal = value;
+        console.log(parsed);
+    } else {
+        console.log("took the wrong branch");
+    }
+    const text: string | decimal = "hi";
+    if (typeof text === "decimal") {
+        console.log("took the wrong branch");
+    } else {
+        const parsed: string = text;
+        console.log(parsed);
+    }
+}
+"#,
+    );
+    assert_eq!(project.build_and_run(), "decimal\n12.5\nhi\n");
+}
+
+#[test]
+fn typeof_answers_with_the_tyrus_type_name() {
+    // A tyrus type answers with its own name, not with JavaScript's collapsed
+    // categories: `[1, 2]` is `i32[]`, the same way `42` is `i32` and not
+    // `number`. Only an anonymous object type and a function answer with a
+    // category, having no name to give.
+    let project = JsonProject::new(
+        r#"
+interface Point {
+    x: i32;
+}
+
+function main(): void {
+    const numbers: i32[] = [1, 2];
+    const nested: string[][] = [["a"]];
+    const point: Point = { x: 1 };
+    const maybe: string? = "x";
+    console.log(typeof 42);
+    console.log(typeof numbers);
+    console.log(typeof nested);
+    console.log(typeof point);
+    console.log(typeof maybe);
+    console.log(typeof 12.50d);
+}
+"#,
+    );
+    assert_eq!(
+        project.build_and_run(),
+        "i32\ni32[]\nstring[][]\nPoint\nstring?\ndecimal\n"
+    );
+}
+
+#[test]
+fn typeof_narrows_a_union_by_the_name_it_reports() {
+    // The string the runtime produces and the string the checker accepts come
+    // from one table now, so a name that prints is a name that narrows.
+    let project = JsonProject::new(
+        r#"
+function main(): void {
+    const value: string | i32[] = [1, 2];
+    console.log(typeof value);
+    if (typeof value === "i32[]") {
+        const numbers: i32[] = value;
+        console.log(numbers.length);
+    } else {
+        console.log("took the wrong branch");
+    }
+}
+"#,
+    );
+    assert_eq!(project.build_and_run(), "i32[]\n2\n");
+}
+
+#[test]
 fn a_decode_failure_takes_the_error_branch_without_crashing() {
     let project = JsonProject::new(
         r#"
