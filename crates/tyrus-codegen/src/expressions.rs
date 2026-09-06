@@ -2848,15 +2848,8 @@ impl<'ctx> Codegen<'ctx> {
                         }
                     }
                 }
-                if matches!(resolved_ty, Type::Union(_)) {
-                    if let Some(concrete) = self.load_concrete_type(name) {
-                        if !matches!(transparent_codegen_type(&concrete), Type::Union(_)) {
-                            // Narrowed to a concrete variant — extract payload.
-                            if let Type::Union(variants) = resolved_ty {
-                                return self.load_union_payload(variants, ptr, &concrete, name);
-                            }
-                        }
-                    }
+                if let Some(value) = self.load_narrowed_variant(name, ptr, resolved_ty) {
+                    return value;
                 }
                 let llvm_ty = self.llvm_type(&ty);
                 let val = self.builder.build_load(llvm_ty, ptr, name).unwrap();
@@ -2967,14 +2960,8 @@ impl<'ctx> Codegen<'ctx> {
                     .load_var(name)
                     .ok_or_else(|| format!("internal: `{name}` not in codegen scope"))?;
                 let resolved_ty = transparent_codegen_type(&ty);
-                if matches!(resolved_ty, Type::Union(_)) {
-                    if let Some(concrete) = self.load_concrete_type(name) {
-                        if !matches!(transparent_codegen_type(&concrete), Type::Union(_)) {
-                            if let Type::Union(variants) = resolved_ty {
-                                return self.load_union_payload(variants, ptr, &concrete, name);
-                            }
-                        }
-                    }
+                if let Some(value) = self.load_narrowed_variant(name, ptr, resolved_ty) {
+                    return value;
                 }
                 let llvm_ty = self.llvm_type(&ty);
                 let val = self.builder.build_load(llvm_ty, ptr, name).unwrap();
@@ -13229,6 +13216,38 @@ impl<'ctx> Codegen<'ctx> {
     /// Only optional chaining wants this: `a?.b` is about the optional itself.
     /// Everything else wants [`Self::expr_type_hint`], which describes the value
     /// that will actually be emitted.
+    /// The value a tagged binding reads as, once a condition proved which
+    /// variant it holds.
+    ///
+    /// A `Result` and a union differ only in how their variants are spelled, so
+    /// two readers that each know one of them is a bug waiting to happen: the
+    /// `Result` case fell through to loading the whole tagged value, and
+    /// binding that to the payload's type wrote every byte of the union into a
+    /// slot sized for the payload. That is a stack overwrite, not a wrong
+    /// value, and it returned into whatever the overwrite left behind.
+    fn load_narrowed_variant(
+        &self,
+        name: &str,
+        ptr: PointerValue<'ctx>,
+        resolved_ty: &Type,
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let variants = match resolved_ty {
+            Type::Union(variants) => variants.clone(),
+            Type::Result { success, error } => {
+                vec![success.as_ref().clone(), error.as_ref().clone()]
+            }
+            _ => return None,
+        };
+        let concrete = self.load_concrete_type(name)?;
+        if matches!(
+            transparent_codegen_type(&concrete),
+            Type::Union(_) | Type::Result { .. }
+        ) {
+            return None;
+        }
+        Some(self.load_union_payload(&variants, ptr, &concrete, name))
+    }
+
     pub(super) fn declared_expr_type_hint(&self, expr: &Expr) -> Option<Type> {
         // Every `styleText` syntax produces a `string`.
         let is_style_text = |name: &str| name == "styleText" && self.load_var(name).is_none();

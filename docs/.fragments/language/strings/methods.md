@@ -26,7 +26,7 @@ help: call `.toString()` first to convert `i32` to `string`
 
 ```tyrus
 const shout: string = "TYRUS";
-const quiet: string = shout.toLowerCase(); // "tyrus"
+const quiet: string = shout.toLowerCase(); // tyrus
 ```
 
 ```tyrus
@@ -153,7 +153,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:50
    |
  2 | const isSource: boolean = filename.startsWith(true);
-   |                                                  ^^^^ expected `string`, found `boolean`
+   |                                               ^^^^ expected `string`, found `boolean`
    |
 help: pass a string literal or variable
 ```
@@ -253,8 +253,8 @@ help: use a `RegExp` literal (`/pattern/`) instead of a string
 
 ```tyrus
 const code: string = "tyrus-lang";
-const lang: string = code.slice(6); // "lang"
-const sub: string = code.slice(0, 5); // "tyrus"
+const lang: string = code.slice(6); // lang
+const sub: string = code.slice(0, 5); // tyrus
 ```
 
 ```tyrus
@@ -276,7 +276,7 @@ help: pass a numeric index
 
 ```tyrus
 const version: string = "v0.1.0";
-const numeric: string = version.substring(1); // "0.1.0"
+const numeric: string = version.substring(1); // 0.1.0
 ```
 
 ```tyrus
@@ -298,7 +298,7 @@ help: pass a numeric index
 
 ```tyrus
 const word: string = "tyrus";
-const letter: string = word.charAt(0); // "t"
+const letter: string = word.charAt(0); // t
 ```
 
 ```tyrus
@@ -344,7 +344,7 @@ help: pass a numeric index
 
 ```tyrus
 const path: string = "src/main.ts";
-const updated: string = path.replace(".ts", ".tyr"); // "src/main.tyr"
+const updated: string = path.replace(".ts", ".tyr"); // src/main.tyr
 ```
 
 ```tyrus
@@ -365,8 +365,8 @@ help: pass a string replacement
 #### repeat
 
 ```tyrus
-const divider: string = "-".repeat(20); // "--------------------"
-const pattern: string = "ab".repeat(3); // "ababab"
+const divider: string = "-".repeat(20); // --------------------
+const pattern: string = "ab".repeat(3); // ababab
 ```
 
 ```tyrus
@@ -387,7 +387,7 @@ help: pass a numeric count
 
 ```tyrus
 const id: string = "42";
-const padded: string = id.padStart(5, "0"); // "00042"
+const padded: string = id.padStart(5, "0"); // 00042
 ```
 
 ```tyrus
@@ -409,7 +409,7 @@ help: pass a numeric target length
 
 ```tyrus
 const label: string = "Name";
-const padded: string = label.padEnd(20, "."); // "Name................"
+const padded: string = label.padEnd(20, "."); // Name................
 ```
 
 ```tyrus
@@ -432,7 +432,7 @@ help: pass a numeric target length
 ```tyrus
 const first: string = "Hello";
 const second: string = " World";
-const combined: string = first.concat(second); // "Hello World"
+const combined: string = first.concat(second); // Hello World
 ```
 
 ```tyrus
