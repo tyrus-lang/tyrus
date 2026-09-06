@@ -417,6 +417,12 @@ fn rejects_semantically_invalid_programs() {
             "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; headerTimeout?: string; maxHeaderSize?: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { maxHeaderSize: '1kb' });",
             "E3112",
         ),
+        // An enum whose members carry payloads has no single value to be on the
+        // wire, and the refusal names the field rather than only the schema.
+        (
+            "interface HttpReply<T> {} enum Shape { Circle(f64), Square(f64) } interface Body { shape: Shape; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/x', { response: { 200: Body }, handler: (request: Body, reply: HttpReply<Body>): void => {} });",
+            "E0308",
+        ),
         // A connection limit of zero is a server that accepts nobody, which is
         // never what a program that wrote a limit meant.
         (

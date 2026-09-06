@@ -510,10 +510,14 @@ fn accepts_http_router_configuration() {
             interface HealthRequest {}
             interface HealthResponse {
                 status: string;
+                role: Role;
+                level: Level;
             }
+            enum Role { Admin = "admin", Member = "member" }
+            enum Level { Low = 1, High = 9 }
             enum HttpStatus { Ok = 200 }
             const health = (request: HealthRequest, reply: HttpReply<HealthResponse>): void => {
-                reply.status(HttpStatus.Ok).send({ status: "ok" });
+                reply.status(HttpStatus.Ok).send({ status: "ok", role: Role.Admin, level: Level.High });
             };
             const app: HttpRouter = __tyrus_http_createRouter();
             app.trustedProxies(["10.0.0.0/8", "127.0.0.1", "::1/128"]);

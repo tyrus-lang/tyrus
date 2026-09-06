@@ -2157,6 +2157,15 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(llvm_type, "http.json.out")
             .unwrap();
+        // Zeroed before the read, because a read that fails is not required to
+        // have written anything. The rejection path releases the value it was
+        // handed, and releasing an unwritten slot frees whatever the stack
+        // happened to hold there. That was a remotely reachable crash: a body
+        // with one field of the wrong type could take the server down, and
+        // whether it did depended on what was left on the stack.
+        self.builder
+            .build_store(out, llvm_type.const_zero())
+            .map_err(|error| error.to_string())?;
         let key = self
             .const_string_abi(field, "http.json.key")
             .into_struct_value();
@@ -2177,6 +2186,22 @@ impl<'ctx> Codegen<'ctx> {
                     result_slot,
                     schema_type,
                     Some((value, ty)),
+                    invalid_message,
+                )?;
+                return Ok(value);
+            }
+            Type::Named(name) if self.http_schema_enum_repr(name).is_some() => {
+                let repr = self
+                    .http_schema_enum_repr(name)
+                    .expect("the guard above proved the repr exists");
+                let value = self.emit_http_json_enum_field(
+                    document,
+                    response_pointer,
+                    result_slot,
+                    schema_type,
+                    field,
+                    name,
+                    &repr,
                     invalid_message,
                 )?;
                 return Ok(value);
@@ -2240,6 +2265,182 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value)
     }
 
+    /// The scalar an enum travels as, when it can travel at all.
+    ///
+    /// Mirrors the type checker's rule of the same name; the checker is what
+    /// refuses an unsupported enum with a diagnostic, and this is what lowers
+    /// the ones it accepted.
+    fn http_schema_enum_repr(&self, name: &str) -> Option<Type> {
+        let info = self.enums.get(name)?;
+        if info.is_algebraic {
+            return None;
+        }
+        matches!(
+            info.repr,
+            Type::Str
+                | Type::Bool
+                | Type::F32
+                | Type::F64
+                | Type::Decimal
+                | Type::I32
+                | Type::I64
+                | Type::Isize
+                | Type::U32
+                | Type::U64
+                | Type::Usize
+        )
+        .then(|| info.repr.clone())
+    }
+
+    /// Reads an enum field and refuses a value that is not a declared member.
+    ///
+    /// The membership check is the whole point. Without it the wire could hand
+    /// the program a `Role` holding `99`, which is not any member the program
+    /// declared: every `switch` over it would fall through, and the invariant
+    /// the enum exists to state would have been broken by a stranger. A value
+    /// outside the set is refused exactly like a value of the wrong type,
+    /// answering `400` and naming the field.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_http_json_enum_field(
+        &mut self,
+        document: PointerValue<'ctx>,
+        response_pointer: PointerValue<'ctx>,
+        result_slot: PointerValue<'ctx>,
+        schema_type: &Type,
+        field: &str,
+        enum_name: &str,
+        repr: &Type,
+        invalid_message: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let Some(runtime) = http_json_scalar_getter(repr) else {
+            return Err(format!(
+                "internal: enum `{enum_name}` has no JSON reader for its `{repr}` representation"
+            ));
+        };
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let llvm_type = self.llvm_type(repr);
+        let out = self
+            .builder
+            .build_alloca(llvm_type, "http.json.enum.out")
+            .map_err(|error| error.to_string())?;
+        // Zeroed for the same reason as every other field slot, and for one
+        // more: the membership comparison below reads this value whether or not
+        // the read succeeded, and comparing a string means dereferencing it.
+        self.builder
+            .build_store(out, llvm_type.const_zero())
+            .map_err(|error| error.to_string())?;
+        let key = self
+            .const_string_abi(field, "http.json.key")
+            .into_struct_value();
+        let function = self.declare_libc_fn(
+            runtime,
+            &[pointer.into(), self.string_abi_type(), pointer.into()],
+            Some(i32_type.into()),
+        );
+        let status = self
+            .builder
+            .build_call(
+                function,
+                &[document.into(), key.into(), out.into()],
+                "http.json.enum.status",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let value = self
+            .builder
+            .build_load(llvm_type, out, "http.json.enum.value")
+            .map_err(|error| error.to_string())?;
+        let members = self
+            .enums
+            .get(enum_name)
+            .map(|info| info.members.clone())
+            .unwrap_or_default();
+        // Starts at "not a member" and turns true on the first match, so an
+        // enum with no members at all refuses everything rather than accepting
+        // everything. That is the safe direction for an empty set.
+        let mut is_member = self.context.bool_type().const_zero();
+        for (member, literal) in &members {
+            let declared = self.emit_expr_as(literal, repr).map_err(|error| {
+                format!("internal: enum `{enum_name}` member `{member}`: {error}")
+            })?;
+            let matches = if matches!(repr, Type::Str) {
+                self.emit_string_equals(
+                    value.into_struct_value(),
+                    declared.into_struct_value(),
+                    "http.json.enum.member",
+                )?
+            } else if matches!(repr, Type::F32 | Type::F64) {
+                self.builder
+                    .build_float_compare(
+                        inkwell::FloatPredicate::OEQ,
+                        value.into_float_value(),
+                        declared.into_float_value(),
+                        "http.json.enum.member",
+                    )
+                    .map_err(|error| error.to_string())?
+            } else {
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        value.into_int_value(),
+                        declared.into_int_value(),
+                        "http.json.enum.member",
+                    )
+                    .map_err(|error| error.to_string())?
+            };
+            is_member = self
+                .builder
+                .build_or(is_member, matches, "http.json.enum.any")
+                .map_err(|error| error.to_string())?;
+        }
+        // A read that already failed keeps its own status: "the field is not a
+        // string" and "the string is not a member" are different mistakes, and
+        // the first one is the more accurate of the two to report.
+        let membership_status = self
+            .builder
+            .build_select(
+                is_member,
+                i32_type.const_zero(),
+                i32_type.const_int(1, false),
+                "http.json.enum.membership",
+            )
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let read_failed = self
+            .builder
+            .build_int_compare(
+                IntPredicate::NE,
+                status,
+                i32_type.const_zero(),
+                "http.json.enum.read_failed",
+            )
+            .map_err(|error| error.to_string())?;
+        let combined = self
+            .builder
+            .build_select(
+                read_failed,
+                status,
+                membership_status,
+                "http.json.enum.check",
+            )
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        self.emit_http_json_status_check(
+            combined,
+            response_pointer,
+            document,
+            result_slot,
+            schema_type,
+            Some((value, repr)),
+            invalid_message,
+        )?;
+        Ok(value)
+    }
+
     /// Reads a field the schema marks optional.
     ///
     /// Three outcomes rather than two: present, absent, and wrong. Absent is
@@ -2272,6 +2473,12 @@ impl<'ctx> Codegen<'ctx> {
         let out = self
             .builder
             .build_alloca(inner_llvm, "http.json.optional.out")
+            .map_err(|error| error.to_string())?;
+        // Zeroed like every other field slot: an absent or malformed field
+        // leaves nothing written here, and what follows must not read it as a
+        // value it owns.
+        self.builder
+            .build_store(out, inner_llvm.const_zero())
             .map_err(|error| error.to_string())?;
         let key = self
             .const_string_abi(field, "http.json.optional.key")
@@ -2688,6 +2895,15 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| error.to_string())?;
             self.emit_string_release(text)?;
             return Ok(());
+        }
+        // An enum travels as the value it is: a member declared `"admin"` is the
+        // JSON string `"admin"`, one declared `0` is the number `0`. Handled
+        // before the object branch below, which would otherwise try to encode
+        // an enum as if it had fields.
+        if let Type::Named(name) = transparent_codegen_type(ty) {
+            if let Some(repr) = self.http_schema_enum_repr(name) {
+                return self.emit_http_json_builder_add(builder, field, value, &repr);
+            }
         }
         if matches!(transparent_codegen_type(ty), Type::Named(_)) {
             let text = self.emit_automatic_json_encode(value.into_struct_value(), ty, false)?;

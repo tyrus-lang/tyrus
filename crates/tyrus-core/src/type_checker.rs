@@ -12656,10 +12656,135 @@ impl TypeChecker {
     ) -> bool {
         match transparent_type(ty) {
             Type::Array(element) => self.is_supported_http_schema_field(element, usage, visiting),
-            Type::Named(name) => self.is_supported_http_interface(name, usage, visiting),
+            Type::Named(name) => {
+                self.http_schema_enum_repr(name).is_some()
+                    || self.is_supported_http_interface(name, usage, visiting)
+            }
             Type::Optional(inner) => usage.allows_optional(inner),
             _ => is_supported_http_scalar_type(ty),
         }
+    }
+
+    /// Why a schema cannot be used, named at the field that makes it so.
+    ///
+    /// The refusal used to say only that the interface was "not supported",
+    /// pointing at its name, with a `help:` about converting numbers that had
+    /// nothing to do with the cause. For an interface of a dozen fields that
+    /// left the reader to guess which one, and reading the rule from the
+    /// compiler source was the only way to find out.
+    fn http_schema_rejection(
+        &self,
+        name: &str,
+        usage: HttpSchemaUse,
+        path: &str,
+        visiting: &mut HashSet<String>,
+    ) -> Option<(String, String)> {
+        if !visiting.insert(name.to_string()) {
+            return Some((
+                path.to_string(),
+                format!("`{name}` contains itself, so a value of it has no finite shape"),
+            ));
+        }
+        let Some(fields) = self.interfaces.get(name) else {
+            visiting.remove(name);
+            // Not "is not an interface": it may well be one, declared in
+            // another file and not imported here. A schema's field types have
+            // to be visible where the route is declared, because that is where
+            // the reader and the writer for them are generated, and saying the
+            // type does not exist sends the reader looking for the wrong thing.
+            return Some((
+                path.to_string(),
+                format!(
+                    "`{name}` is not an interface or enum in this scope; a schema's field types must be imported where the route is declared"
+                ),
+            ));
+        };
+        let fields = fields.clone();
+        let rejection = fields.iter().find_map(|field| {
+            let where_ = if path.is_empty() {
+                field.name.clone()
+            } else {
+                format!("{path}.{}", field.name)
+            };
+            if field.optional || matches!(transparent_type(&field.ty), Type::Optional(_)) {
+                let payload = optional_payload_type(&field.ty);
+                return (!usage.allows_optional(payload)).then(|| {
+                    (
+                        where_,
+                        "an optional field of a request schema must hold a single scalar"
+                            .to_string(),
+                    )
+                });
+            }
+            self.http_schema_field_rejection(&field.ty, usage, &where_, visiting)
+        });
+        visiting.remove(name);
+        rejection
+    }
+
+    fn http_schema_field_rejection(
+        &self,
+        ty: &Type,
+        usage: HttpSchemaUse,
+        path: &str,
+        visiting: &mut HashSet<String>,
+    ) -> Option<(String, String)> {
+        match transparent_type(ty) {
+            Type::Array(element) => {
+                self.http_schema_field_rejection(element, usage, path, visiting)
+            }
+            Type::Named(name) => {
+                if self.http_schema_enum_repr(name).is_some() {
+                    return None;
+                }
+                if let Some(info) = self.enums.get(name) {
+                    let reason = if info.is_algebraic {
+                        format!(
+                            "enum `{name}` has members carrying payloads, which have no single value to be on the wire"
+                        )
+                    } else {
+                        format!(
+                            "enum `{name}` is represented as `{}`, which JSON has no form for",
+                            info.repr
+                        )
+                    };
+                    return Some((path.to_string(), reason));
+                }
+                self.http_schema_rejection(name, usage, path, visiting)
+            }
+            Type::Optional(inner) => (!usage.allows_optional(inner)).then(|| {
+                (
+                    path.to_string(),
+                    "an optional field of a request schema must hold a single scalar".to_string(),
+                )
+            }),
+            other => (!is_supported_http_scalar_type(ty)).then(|| {
+                (
+                    path.to_string(),
+                    format!("`{other}` is not a type an HTTP schema can carry"),
+                )
+            }),
+        }
+    }
+
+    /// The scalar an enum travels as on the wire, when it can travel at all.
+    ///
+    /// An enum value *is* its declared value, so that is what crosses the wire:
+    /// a member declared `"admin"` is the JSON string `"admin"`, and one
+    /// declared `0` is the number `0`. Nothing maps a number to its member name
+    /// on the way out, because then the value in the program and the value on
+    /// the wire would be two different things, and only one of them would be
+    /// what a `switch` in the program compares against.
+    ///
+    /// An enum with tuple or struct payloads has no single scalar to be, which
+    /// is why it is refused here: that is the discriminated-union case, and it
+    /// needs a shape on the wire that says which variant it carries.
+    pub(crate) fn http_schema_enum_repr(&self, name: &str) -> Option<&Type> {
+        let info = self.enums.get(name)?;
+        if info.is_algebraic {
+            return None;
+        }
+        is_supported_http_scalar_type(&info.repr).then_some(&info.repr)
     }
 
     fn require_assignable_on_declaration(
@@ -15695,11 +15820,30 @@ impl TypeChecker {
             self.is_supported_http_schema(name)
         };
         if !supported {
-            self.error(
-                "E0308",
-                format!("HTTP route `{field}` schema `{name}` is not a supported interface"),
-                Some(name),
-            );
+            let usage = if field == "response" {
+                HttpSchemaUse::Write
+            } else {
+                HttpSchemaUse::Read
+            };
+            match self.http_schema_rejection(name, usage, "", &mut HashSet::new()) {
+                Some((where_, reason)) if !where_.is_empty() => self.error_with_help(
+                    "E0308",
+                    format!("HTTP route `{field}` schema `{name}` cannot be used: field `{where_}` is not supported"),
+                    Some(name),
+                    vec![reason],
+                ),
+                Some((_, reason)) => self.error_with_help(
+                    "E0308",
+                    format!("HTTP route `{field}` schema `{name}` cannot be used"),
+                    Some(name),
+                    vec![reason],
+                ),
+                None => self.error(
+                    "E0308",
+                    format!("HTTP route `{field}` schema `{name}` is not a supported interface"),
+                    Some(name),
+                ),
+            }
             return None;
         }
         Some(Type::Named(name.clone()))
@@ -17124,6 +17268,20 @@ impl TypeChecker {
     }
 
     /// A span-anchored error carrying concrete `help:` lines.
+    /// Reports a subject-anchored error and attaches the `help:` lines.
+    fn error_with_help(
+        &mut self,
+        code: &'static str,
+        message: String,
+        subject: Option<&str>,
+        help: Vec<String>,
+    ) {
+        self.error(code, message, subject);
+        if let Some(last) = self.diagnostics.last_mut() {
+            last.help = help;
+        }
+    }
+
     fn error_at_with_help(
         &mut self,
         code: &'static str,
