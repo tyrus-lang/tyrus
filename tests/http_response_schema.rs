@@ -1,19 +1,19 @@
-//! What happens when a handler produces a response its own route does not allow.
+//! A response that breaks its route's schema, and why it is now hard to write.
 //!
-//! Reaching this at all takes a specific shape: field decorations are enforced
-//! where an object is built, so an invalid one normally cannot be held in the
-//! first place. A *mutable* decorated field assigned after construction is the
-//! gap, and it is what makes the response check a live defence rather than a
-//! second opinion that never disagrees.
+//! This started as an end-to-end reproduction: a decorated field assigned after
+//! construction produced an object the schema refused, and the server answered
+//! `500`. The assignment gap that made it possible is closed, so the same
+//! program is now refused while it is still source, which is where a rule about
+//! a field belongs.
 //!
-//! The split this pins down is who hears about it. The client caused nothing
-//! and can fix nothing, and the field names describe the server's own schema,
-//! so it gets a generic `500`. The operator gets the field and the rule.
+//! What is left here is that refusal. The `500` itself still has to behave, and
+//! that is covered by the runtime test in `crates/tyrus-runtime`, which drives
+//! the response path directly rather than through a program the compiler no
+//! longer accepts.
 
 use std::fs;
-use std::io::{Read, Write};
 use std::process::Command;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn project_root(name: &str) -> std::path::PathBuf {
     let suffix = SystemTime::now()
@@ -51,34 +51,8 @@ fn test_port() -> u16 {
         .port()
 }
 
-fn get(port: u16) -> Option<String> {
-    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
-    stream
-        .write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-        .ok()?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).ok()?;
-    Some(raw)
-}
-
-fn wait_for_answer(port: u16) -> String {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while Instant::now() < deadline {
-        if let Some(raw) = get(port) {
-            if !raw.is_empty() {
-                return raw;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    panic!("the server never answered on port {port}");
-}
-
 #[test]
-fn a_response_that_breaks_its_schema_tells_the_client_nothing_and_the_operator_everything() {
+fn a_field_assignment_that_breaks_its_decoration_is_refused() {
     let name = "http-response-schema";
     let root = project_root(name);
     let port = test_port();
@@ -98,9 +72,9 @@ const main = (): void => {{
     app.get("/health", {{
         response: {{ 200: Health }},
         handler: (request, reply): void => {{
-            // Built valid, so the construction check passes, then assigned a
-            // value the rule refuses. Assignment does not re-run decorations,
-            // which is exactly why the response check has to exist.
+            // Built valid, then assigned a value the rule refuses. This used to
+            // compile, hand the router an object its own schema rejected, and
+            // surface as a `500` at run time.
             let value: Health = {{ name: "valid-name" }};
             value.name = "ab";
             reply.status(HttpStatus.Ok).send(value);
@@ -122,54 +96,24 @@ const main = (): void => {{
         .current_dir(&root)
         .output()
         .unwrap();
-    assert!(
-        build.status.success(),
-        "build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
-
-    let mut server = Command::new(root.join("target").join(name))
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-
-    let raw = wait_for_answer(port);
-
-    let _ = server.kill();
-    let _ = server.wait();
-    let mut diagnostics = String::new();
-    if let Some(stderr) = server.stderr.as_mut() {
-        let _ = stderr.read_to_string(&mut diagnostics);
-    }
+    let diagnostics = String::from_utf8_lossy(&build.stderr).to_string();
     let _ = fs::remove_dir_all(&root);
 
-    // The client is told a server error happened, and nothing else.
     assert!(
-        raw.contains("500"),
-        "a response that breaks its own schema was served:\n{raw}"
+        !build.status.success(),
+        "a value the field's own rule refuses was accepted:\n{diagnostics}"
     );
     assert!(
-        raw.contains("internal_server_error"),
-        "a server-side failure was reported to the client as the client's fault:\n{raw}"
+        diagnostics.contains("E3165"),
+        "expected the decoration to reject the assigned value:\n{diagnostics}"
     );
     assert!(
-        !raw.contains("issues"),
-        "the client received the server's issue list:\n{raw}"
+        diagnostics.contains("@minLength(5)") && diagnostics.contains("name"),
+        "the diagnostic did not name the rule and the field:\n{diagnostics}"
     );
+    // The offending value, not the declaration that was valid when written.
     assert!(
-        !raw.contains("minLength") && !raw.contains("name"),
-        "the server's own schema leaked to the client:\n{raw}"
-    );
-
-    // The operator is told which field failed which rule.
-    assert!(
-        diagnostics.contains("does not match its declared schema"),
-        "nothing was written to stderr for a response the server could not produce:\n{diagnostics}"
-    );
-    assert!(
-        diagnostics.contains("name") && diagnostics.contains("@minLength(5)"),
-        "stderr did not name the field and the rule that failed:\n{diagnostics}"
+        diagnostics.contains("value.name = \"ab\";"),
+        "the diagnostic did not point at the assignment:\n{diagnostics}"
     );
 }

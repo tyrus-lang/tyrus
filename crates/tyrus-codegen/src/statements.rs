@@ -1245,6 +1245,7 @@ impl<'ctx> Codegen<'ctx> {
                             "owned.field.replacement.value",
                         )
                         .unwrap();
+                    self.emit_assigned_field_validator_checks(object, field, replacement)?;
                     self.builder.build_store(field_ptr, replacement).unwrap();
                     // The aggregate may have been built entirely from static
                     // values and therefore needed no cleanup at declaration
@@ -1269,6 +1270,7 @@ impl<'ctx> Codegen<'ctx> {
                         self.emit_binop(&binop, &target, value)?
                     }
                 };
+                self.emit_assigned_field_validator_checks(object, field, stored)?;
                 self.builder.build_store(field_ptr, stored).unwrap();
                 Ok(())
             }

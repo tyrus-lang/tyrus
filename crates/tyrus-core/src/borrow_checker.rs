@@ -72,6 +72,10 @@ pub struct BorrowChecker {
     /// Interfaces declared in this module. Their `fromJson` automatic method is
     /// a type-level call, so its receiver is not an ordinary lexical variable.
     data_interface_names: HashSet<String>,
+    /// Enum names, declared as bindings so `Status.Success` resolves, but not
+    /// values anyone can own: `Status.Success` reads a constant, it does not
+    /// take a field out of an object.
+    enum_namespaces: HashSet<String>,
     /// Prefixes whose names are all externally provided (namespace imports).
     external_prefixes: Vec<String>,
     /// Local names imported for native operations that consume their argument.
@@ -101,6 +105,7 @@ impl BorrowChecker {
             warnings: vec![],
             external_names: HashSet::new(),
             data_interface_names: HashSet::new(),
+            enum_namespaces: HashSet::new(),
             external_prefixes: Vec::new(),
             consuming_imports: HashSet::new(),
             replacing_imports: HashSet::new(),
@@ -906,6 +911,7 @@ impl BorrowChecker {
             } else if let Item::EnumDecl { name, .. } = item {
                 // The enum name is a value namespace (`Status.Success`).
                 self.declare(name, false, Type::Named(name.clone()));
+                self.enum_namespaces.insert(name.clone());
             }
         }
         for item in &program.items {
@@ -1148,6 +1154,7 @@ impl BorrowChecker {
                 if let ExprKind::Ident(src) = value.kind() {
                     self.maybe_move(src, ty);
                 }
+                self.reject_move_out_of_field(value, ty);
                 let declare_ty = inferred_type.as_ref().unwrap_or(ty);
                 self.declare_with_active_borrow(
                     name,
@@ -2110,6 +2117,57 @@ impl BorrowChecker {
             | ExprKind::None
             | ExprKind::Topic => {}
         }
+    }
+
+    /// Refuses to take ownership of a non-Copy value out of a field.
+    ///
+    /// Moving a whole binding is tracked: the source is marked moved and using
+    /// it again is an error. A field had no such tracking, so
+    /// `let alias: i32[] = basket.items;` produced a second owner of the same
+    /// buffer with nothing recording it. Mutating through either one then
+    /// reallocated a buffer the other still pointed at, and scope exit freed it
+    /// twice. That is a use-after-free reachable from ordinary code with no
+    /// `unsafe` anywhere, and it did not crash: it left the allocator spinning
+    /// on a corrupted free list, which is a hang with no stack and no exit code.
+    ///
+    /// Refused rather than tracked because tracking it properly means partial
+    /// moves: `basket` would have to stay usable for its other fields while
+    /// `items` alone became unavailable. Until that exists, a borrow is the
+    /// operation the program actually wants, and it is what the help suggests.
+    fn reject_move_out_of_field(&mut self, value: &Expr, declared: &Type) {
+        let ExprKind::FieldAccess { object, field } = value.kind() else {
+            return;
+        };
+        // A `Copy` field is read, not moved: nothing is shared afterwards.
+        if declared.is_copy() || matches!(declared, Type::Infer) {
+            return;
+        }
+        // `Status.Created` is an enum member, not a field of a value: the name
+        // on the left is a namespace, declared as a binding only so the member
+        // resolves. There is nothing to take ownership of, and no binding that
+        // could be left holding a moved-from value.
+        if let ExprKind::Ident(name) = object.kind() {
+            if self.lookup(name).is_none() || self.enum_namespaces.contains(name) {
+                return;
+            }
+        }
+        // A borrow of the field is the supported way to reach it, and it is
+        // already spelled with `&`, so it must not be caught here.
+        if matches!(object.kind(), ExprKind::Borrow { .. }) {
+            return;
+        }
+        let owner = crate::ast::place_root_ident(object).unwrap_or("the object");
+        // `owner` leads the message because the published range is found by
+        // looking up the first name it quotes, and the owner is the name that
+        // appears at the offending access.
+        //
+        // The suggestions are the two forms that exist today. A borrow of the
+        // field would be the natural third, but `&{owner}.{field}` does not
+        // parse: `&` takes a name, not a place expression. Suggesting it would
+        // send the reader to a syntax error.
+        self.error(format!(
+            "error: cannot move out of `{owner}`: taking ownership of field `{field}` would leave `{owner}` holding a value it no longer owns; use `{owner}.{field}` directly to work on it in place, or `[...{owner}.{field}]` for an independent copy"
+        ));
     }
 
     /// Invalidates ownership of `src` if the type is non-Copy.

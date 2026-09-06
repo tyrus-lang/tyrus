@@ -927,7 +927,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                     .to_string(),
             );
         }
-        if diagnostic.code == "async-borrow-across-await" {
+        if diagnostic.code == "E3082" {
             if let Some(await_range) = locate_token_after(Token::Await, &tokens, range.end) {
                 related.push(AnalysisRelatedInformation {
                     range: await_range,
@@ -2263,6 +2263,9 @@ fn push_checker_diagnostic(
             }
             let reference = if message.contains("use of moved value")
                 || message.contains("use of dropped value")
+                // The offending mention is the field access in the initializer,
+                // not the field's own declaration or the literal that filled it.
+                || (message.contains("cannot move") && message.contains("out of"))
             {
                 references
                     .iter()
@@ -2282,7 +2285,7 @@ fn push_checker_diagnostic(
         })
         .unwrap_or(0..0);
     let mut related = checker_related_information(&message, references);
-    if code == "async-borrow-across-await" {
+    if code == "E3082" {
         if let Some(await_range) = locate_token_after(Token::Await, tokens, quoted.end) {
             related.push(AnalysisRelatedInformation {
                 range: await_range,
@@ -2332,8 +2335,10 @@ fn checker_diagnostic_code(fallback: &str, message: &str) -> String {
         || message.contains("while it is mutably borrowed")
     {
         "E0502".to_string()
+    } else if message.contains("cannot move") && message.contains("out of") {
+        "E3081".to_string()
     } else if message.contains("crosses `await`") {
-        "async-borrow-across-await".to_string()
+        "E3082".to_string()
     } else {
         fallback.to_string()
     }

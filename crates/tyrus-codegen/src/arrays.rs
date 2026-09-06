@@ -1154,7 +1154,52 @@ impl<'ctx> Codegen<'ctx> {
             .into_int_value())
     }
 
+    /// Array methods that change how many items the array holds.
+    ///
+    /// Only these can break a `@minItems`/`@maxItems` declared on the field the
+    /// array lives in. `reverse`, `fill` and `copyWithin` rearrange or overwrite
+    /// in place and leave the count alone, so re-checking after them would cost
+    /// something and prove nothing.
+    fn array_method_changes_length(method: &str) -> bool {
+        matches!(method, "push" | "unshift" | "pop" | "shift" | "splice")
+    }
+
     pub(super) fn emit_array_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let result = self.emit_array_method_inner(object, method, args)?;
+        // A decoration on the field is a rule about the array, not about the
+        // moment the object was built, so a mutation through the field has to
+        // answer to it. Only the count is re-checked, and only when the method
+        // could have changed it: the elements were each validated as they were
+        // built, and re-walking them here would make a loop of pushes quadratic
+        // for a guarantee that already holds.
+        if Self::array_method_changes_length(method) {
+            if let ExprKind::FieldAccess {
+                object: owner,
+                field,
+            } = object.kind()
+            {
+                if let Some((decorators, ty)) = self.field_decorators(owner, field) {
+                    let mutated = self.emit_expr(object)?;
+                    let owns_collection = self.validation_depth == 0;
+                    if owns_collection {
+                        self.emit_validation_issues_begin();
+                    }
+                    self.emit_validator_checks(mutated, &ty, &decorators, field)?;
+                    if owns_collection {
+                        self.emit_validation_issues_finish();
+                    }
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    fn emit_array_method_inner(
         &mut self,
         object: &Expr,
         method: &str,

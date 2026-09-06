@@ -120,6 +120,9 @@
 | `E3078` | `try` in a function that returns no result | Type checking |
 | `E3079` | Optional compared against absence | Type checking |
 | `E3080` | `null` literal is not a value | Type checking |
+| `E3081` | Move out of a field | Ownership |
+| `E3082` | Borrow held across an await | Ownership |
+| `E3083` | Environment file not found | Modules |
 | `E3100` | Route without a declared response | Validation |
 | `E3101` | Reply without a status | Control flow |
 | `E3102` | Reply without a body | Control flow |
@@ -145,6 +148,13 @@
 | `E3143` | Invalid environment value | Validation |
 | `E3144` | Environment accessed by index | Validation |
 | `E3145` | Invalid `process` use | Validation |
+| `E3146` | Invalid environment file syntax | Parse |
+| `E3147` | Environment variable without a type | Type checking |
+| `E3148` | Environment variable without a value | Validation |
+| `E3149` | Unknown environment variable type | Type checking |
+| `E3150` | Undefined environment reference | Name resolution |
+| `E3151` | Cyclic environment reference | Name resolution |
+| `E3152` | Invalid environment export decorator | Validation |
 | `E3160` | Unknown validator decoration | Validation |
 | `E3161` | Validator decoration on an invalid target | Validation |
 | `E3162` | Invalid validator decoration argument | Validation |

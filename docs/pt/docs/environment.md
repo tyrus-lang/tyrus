@@ -45,7 +45,7 @@ Um binário compilado não tem interpretador na frente, então o primeiro argume
 
 ## Diagnósticos
 
-Diagnósticos comuns incluem `env-missing-type`, `env-missing-value`, `env-unknown-type`, `env-undefined-reference`, `env-cyclic-reference`, `env-export-raw-decorator`, `E3144`, `env-syntax`, `E3142`, `E3143`, `E3141`, `E3140`, `E3145` e `env-file-missing`.
+Diagnósticos comuns incluem `E3147`, `E3148`, `E3149`, `E3150`, `E3151`, `E3152`, `E3144`, `E3146`, `E3142`, `E3143`, `E3141`, `E3140`, `E3145` e `E3083`.
 
 Um diagnóstico de `.env` nunca imprime o valor que ele rejeita. Ele nomeia a variável e a regra que falhou, e seu code frame mostra o valor como `<redacted>`, e não uma máscara do mesmo tamanho, que ainda publicaria quantos caracteres o segredo tem. Um build que falha escreve seus diagnósticos direto num log de CI, e o code frame imprime a linha para a qual aponta, então uma mensagem cuidadosa sozinha não bastaria.
 

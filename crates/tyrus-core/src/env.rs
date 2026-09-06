@@ -250,7 +250,7 @@ pub fn parse_env_source(source: &str) -> (Vec<EnvVarDecl>, Vec<AnalysisDiagnosti
                     let content = &body[content_start..];
                     let end = content_start + content.trim_end().len();
                     diagnostics.push(env_error(
-                        "env-export-raw-decorator",
+                        "E3152",
                         offset + content_start..offset + end,
                         "a raw validator decoration breaks a shell-sourced env file (it uses `export`)"
                             .to_string(),
@@ -291,7 +291,7 @@ pub fn parse_env_source(source: &str) -> (Vec<EnvVarDecl>, Vec<AnalysisDiagnosti
                 let trimmed = body.trim();
                 let start = offset + (body.len() - body.trim_start().len());
                 diagnostics.push(env_error(
-                    "env-syntax",
+                    "E3146",
                     start..start + trimmed.len(),
                     format!("invalid line in env file: `{trimmed}`"),
                     Some(
@@ -306,7 +306,7 @@ pub fn parse_env_source(source: &str) -> (Vec<EnvVarDecl>, Vec<AnalysisDiagnosti
 
     if let Some(range) = pending.first_range() {
         diagnostics.push(env_error(
-            "env-syntax",
+            "E3146",
             range,
             "validator decorators must be followed by a `KEY=value` line".to_string(),
             Some("move the decorators directly above the variable they validate".to_string()),
@@ -329,7 +329,7 @@ fn resolve_interpolation(vars: &mut [EnvVarDecl], diagnostics: &mut Vec<Analysis
             Ok(value) => var.raw_value = value,
             Err(tyrus_validators::EnvRefError::Undefined(name)) => {
                 diagnostics.push(env_error(
-                    "env-undefined-reference",
+                    "E3150",
                     var.value_range.clone(),
                     format!(
                         "`{}` references undefined environment variable `{name}`",
@@ -342,7 +342,7 @@ fn resolve_interpolation(vars: &mut [EnvVarDecl], diagnostics: &mut Vec<Analysis
             }
             Err(tyrus_validators::EnvRefError::Cyclic(_)) => {
                 diagnostics.push(env_error(
-                    "env-cyclic-reference",
+                    "E3151",
                     var.value_range.clone(),
                     format!("`{}` is part of a `${{...}}` reference cycle", var.name),
                     Some("break the cycle so the value can be resolved".to_string()),
@@ -398,7 +398,7 @@ fn parse_assignment_line(
 
     if key.is_empty() || !is_valid_env_name(key) {
         diagnostics.push(env_error(
-            "env-syntax",
+            "E3146",
             name_range,
             format!("invalid environment variable name `{key}`"),
             Some(
@@ -537,7 +537,7 @@ fn parse_validator_chunk(
         Ok(tokens) => tokens,
         Err(_) => {
             diagnostics.push(env_error(
-                "env-syntax",
+                "E3146",
                 chunk_range,
                 format!("invalid validator decorator `{chunk_text}`"),
                 Some("expected `@validator(arguments...)`".to_string()),
@@ -563,7 +563,7 @@ fn parse_validator_chunk(
         }
         _ => {
             diagnostics.push(env_error(
-                "env-syntax",
+                "E3146",
                 chunk_range,
                 format!("invalid validator decorator `{chunk_text}`"),
                 Some("expected `@validator(arguments...)`".to_string()),
@@ -580,7 +580,7 @@ fn parse_type_decorator(
 ) {
     let invalid = |message: String, help: &str| {
         env_error(
-            "env-syntax",
+            "E3146",
             chunk_range.clone(),
             message,
             Some(help.to_string()),
@@ -609,7 +609,7 @@ fn parse_type_decorator(
     let Some((_, declared_type)) = ENV_TYPE_NAMES.iter().find(|(name, _)| *name == type_name)
     else {
         diagnostics.push(env_error(
-            "env-unknown-type",
+            "E3149",
             type_name_range,
             format!("unknown env variable type `{type_name}`"),
             Some(
@@ -671,7 +671,7 @@ pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
         // type; it is anchored on the variable name.
         if var.type_range.is_none() {
             diagnostics.push(env_error(
-                "env-missing-type",
+                "E3147",
                 var.name_range.clone(),
                 format!(
                     "environment variable `{}` is missing a `@type` declaration",
@@ -697,7 +697,7 @@ pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
         // or `KEY=` is flagged (anchored on the variable name).
         if var.raw_value.is_empty() {
             diagnostics.push(env_error(
-                "env-missing-value",
+                "E3148",
                 var.name_range.clone(),
                 format!("environment variable `{}` has no value", var.name),
                 Some(format!("assign a value, e.g. `{}=...`", var.name)),

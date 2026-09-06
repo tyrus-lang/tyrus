@@ -1944,7 +1944,7 @@ fn async_borrow_across_await_diagnostic_exposes_related_await() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-borrow-across-await")
+        .find(|diagnostic| diagnostic.code == "E3082")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.tyr").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
@@ -4128,7 +4128,7 @@ fn env_file_missing_diagnostic_anchors_on_the_env_file_value() {
     std::fs::write(dir.join("tyrus.json"), config).unwrap();
     let diagnostic =
         crate::backend::env_file_missing_diagnostic(&dir, "env file `.env` was not found")
-            .expect("expected env-file-missing diagnostic");
+            .expect("expected E3083 diagnostic");
     let value_start = config.find("\".env\"").unwrap() + 1;
     let before = &config[..value_start];
     let line = before.matches('\n').count() as u32;
@@ -4137,7 +4137,7 @@ fn env_file_missing_diagnostic_anchors_on_the_env_file_value() {
     assert_eq!(diagnostic.range.start.character, character);
     assert_eq!(
         diagnostic.code,
-        Some(NumberOrString::String("env-file-missing".to_string()))
+        Some(NumberOrString::String("E3083".to_string()))
     );
     std::fs::remove_dir_all(&dir).ok();
 }

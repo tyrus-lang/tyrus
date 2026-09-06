@@ -1133,7 +1133,7 @@ fn async_borrow_across_await_diagnostic_uses_borrow_binding_range() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-borrow-across-await")
+        .find(|diagnostic| diagnostic.code == "E3082")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let declaration = source.find("borrowed").unwrap();
     let await_start = source.find("await").unwrap();

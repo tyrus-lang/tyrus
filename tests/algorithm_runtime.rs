@@ -246,8 +246,11 @@ fn bubble_sort_info_exposes_independent_snapshots_and_metrics() {
 const main = (): void => {
     const input: i32[] = [4, 1, 3, 2];
     const info: BubbleSortInfo = bubbleSortInfo(input);
-    let original: i32[] = info.originalValues;
-    const sorted: i32[] = info.sortedValues;
+    // Copied, not aliased: reading the field into a binding would hand a second
+    // owner the same buffer, and writing through either would be visible in the
+    // other. The spread is what makes the snapshot the name promises.
+    let original: i32[] = [...info.originalValues];
+    const sorted: i32[] = [...info.sortedValues];
     original[0] = 8;
     console.log(input[0], input[1], input[2], input[3]);
     console.log(original[0], original[1], original[2], original[3]);

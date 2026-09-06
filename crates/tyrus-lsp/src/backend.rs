@@ -1613,7 +1613,7 @@ pub(super) fn object_interface_help(
     })
 }
 
-/// Builds an `env-file-missing` diagnostic anchored on the `envFile` string in
+/// Builds an `E3083` diagnostic anchored on the `envFile` string in
 /// tyrus.json when the configured env file cannot be found. Returns `None` when
 /// the JSON cannot be read or the string cannot be located.
 pub(super) fn env_file_missing_diagnostic(root: &Path, message: &str) -> Option<Diagnostic> {
@@ -1629,7 +1629,7 @@ pub(super) fn env_file_missing_diagnostic(root: &Path, message: &str) -> Option<
         range: byte_range_to_lsp(&source, value_start..value_end),
         severity: Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR),
         source: Some("tyrus".to_string()),
-        code: Some(NumberOrString::String("env-file-missing".to_string())),
+        code: Some(NumberOrString::String("E3083".to_string())),
         message: message.to_string(),
         related_information: None,
         data: Some(serde_json::json!({

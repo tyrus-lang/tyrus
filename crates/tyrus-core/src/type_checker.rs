@@ -3467,7 +3467,7 @@ impl TypeChecker {
                 // Ordinary field assignment: `check_field_on_value` resolves the
                 // field type and reports an unknown field, then the value must be
                 // assignable to it.
-                let field_ty = self.check_field_on_value(object_ty, field);
+                let field_ty = self.check_field_on_value(object_ty.clone(), field);
                 if let ValueType::Known(field_ty) = field_ty {
                     let actual = self.check_expr(value);
                     if matches!(op, crate::ast::AssignOp::Assign) {
@@ -3479,6 +3479,7 @@ impl TypeChecker {
                 } else {
                     self.check_expr(value);
                 }
+                self.check_assigned_field_decorators(&object_ty, field, value);
             }
             StmtKind::Return(value) => {
                 if self.in_finalizer() {
@@ -16599,6 +16600,61 @@ impl TypeChecker {
         match value {
             ValueType::Object(fields) => Some(fields.clone()),
             ValueType::Known(ty) => self.resolve_object_type(ty),
+            _ => None,
+        }
+    }
+
+    /// Applies a field's decorations to a value being assigned into it.
+    ///
+    /// The same treatment the field gets when the object is built. A decoration
+    /// that only held at construction is a rule about one moment rather than
+    /// about the field, and the object stays mutable long after that moment: a
+    /// later assignment could put a value in it that the declaration forbids.
+    ///
+    /// A literal that the decoration already rejects is a compile error here,
+    /// exactly as in a literal object. Anything the compiler cannot evaluate
+    /// carries the same `ValidationError` the construction path carries, so the
+    /// caller has to say what happens when the value does not hold.
+    fn check_assigned_field_decorators(
+        &mut self,
+        object_ty: &ValueType,
+        field: &str,
+        value: &Expr,
+    ) {
+        let Some(fields) = self.decorated_object_fields_from_value(object_ty) else {
+            return;
+        };
+        let Some(declared) = fields.iter().find(|candidate| candidate.name == field) else {
+            return;
+        };
+        if declared.decorators.is_empty() {
+            return;
+        }
+        let enum_literal = matches!(transparent_type(&declared.ty), Type::Named(enum_name) if self.enums.contains_key(enum_name))
+            && matches!(value.kind(), ExprKind::FieldAccess { object, .. } if matches!(object.as_ref().kind(), ExprKind::Ident(name) if self.enums.contains_key(name)));
+        if !is_validator_literal(value) && !enum_literal {
+            self.check_unhandled_effect(
+                &Type::Named("ValidationError".to_string()),
+                &format!("assignment to validated field `{field}`"),
+                value.span,
+            );
+        }
+        for decorator in &declared.decorators.clone() {
+            if let Some(message) = validate_literal_value(decorator, value, &declared.ty) {
+                let validator = validator_display(decorator);
+                self.error_at(
+                    "E3165",
+                    format!("`{validator}` failed for `{field}`: {message}"),
+                    value.span,
+                );
+            }
+        }
+    }
+
+    /// The declared fields of whatever `object_ty` names, for decoration lookup.
+    fn decorated_object_fields_from_value(&self, object_ty: &ValueType) -> Option<Vec<Field>> {
+        match object_ty {
+            ValueType::Known(ty) => self.decorated_object_fields(ty),
             _ => None,
         }
     }

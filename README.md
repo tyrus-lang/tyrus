@@ -460,12 +460,12 @@ When `tyrus.json` sets `security.envFile`, the compiler reads that `.env` file a
 The file keeps the standard `KEY=VALUE` format, so it remains readable by other tooling. Parsing rules:
 
 - **Key/value split at the first `=`.** Everything after the first `=` is the value, so secrets may contain further `=` characters (`SECRET=key=with=multiple=equals` is one value).
-- **A value is required.** A bare `KEY` or an empty `KEY=` is an `env-missing-value` error, declaring a type without a value has no meaning. Keep secrets in the (git-ignored) `.env`; the real environment overrides it.
+- **A value is required.** A bare `KEY` or an empty `KEY=` is an `E3148` error, declaring a type without a value has no meaning. Keep secrets in the (git-ignored) `.env`; the real environment overrides it.
 - **Quotes are optional and stripped.** `KEY="value"` and `KEY='value'` both yield `value`. Double quotes process escapes (`\n`, `\t`, `\r`, `\\`, `\"`); single quotes are literal.
 - **`${VAR}` interpolation.** A value may reference another variable in the same file: `URL=http://${HOST}:${PORT}/api`. References always resolve against the file's own values. Single-quoted values are not interpolated. Undefined or cyclic references are errors.
 - **Comments and blank lines** (`# ...`) are ignored.
 - **No inline comments.** A `#` after a value is part of the value.
-- **An `export` prefix is accepted** (`export KEY=value`) for files that are also sourced by a shell. When any variable uses `export`, the whole file is meant to be shell-sourced, so **every** validator decoration must be commented (`# @type(...)`), a raw decorator anywhere in such a file would break the shell and is an `env-export-raw-decorator` error (with a quick fix that comments them all).
+- **An `export` prefix is accepted** (`export KEY=value`) for files that are also sourced by a shell. When any variable uses `export`, the whole file is meant to be shell-sourced, so **every** validator decoration must be commented (`# @type(...)`), a raw decorator anywhere in such a file would break the shell and is an `E3152` error (with a quick fix that comments them all).
 
 Each variable is annotated with Validator Decorations: the `.env`-only `@type(T, message?)` plus any of the existing [Validator Decorations](#validator-decorations) (`@min`, `@max`, `@email`, `@regex`, ...) that are compatible with the declared type.
 
@@ -486,7 +486,7 @@ SECRET=key=with=multiple=equals
 
 #### `@type` is required
 
-Every variable must declare a `@type` so the compiler can give it a concrete static type; a variable without one is an `env-missing-type` error. `@type` accepts `string`, `boolean`, `i32`, `i64`, `u32`, `u64`, `f32`, and `f64`. The optional second argument is a custom message shown when the value fails to parse; when it is omitted, tyrus uses a built-in English message.
+Every variable must declare a `@type` so the compiler can give it a concrete static type; a variable without one is an `E3147` error. `@type` accepts `string`, `boolean`, `i32`, `i64`, `u32`, `u64`, `f32`, and `f64`. The optional second argument is a custom message shown when the value fails to parse; when it is omitted, tyrus uses a built-in English message.
 
 #### Raw or commented decorators
 
@@ -515,20 +515,20 @@ console.log(`[${environment}] listening on ${port}`);
 
 | Code | When |
 | --- | --- |
-| `env-missing-type` | a variable has no `@type` declaration |
-| `env-missing-value` | a variable has no value (bare `KEY` or empty `KEY=`) |
-| `env-unknown-type` | `@type` names a type that is not supported |
-| `env-undefined-reference` | `${VAR}` references a variable not declared in the file |
-| `env-cyclic-reference` | `${VAR}` references form a cycle |
-| `env-export-raw-decorator` | the file uses `export` and has a raw (non-commented) decorator |
+| `E3147` | a variable has no `@type` declaration |
+| `E3148` | a variable has no value (bare `KEY` or empty `KEY=`) |
+| `E3149` | `@type` names a type that is not supported |
+| `E3150` | `${VAR}` references a variable not declared in the file |
+| `E3151` | `${VAR}` references form a cycle |
+| `E3152` | the file uses `export` and has a raw (non-commented) decorator |
 | `E3144` | `process.env` is indexed (`process.env["X"]`) instead of member access |
-| `env-syntax` | a malformed line, decorator, or duplicate/orphan declaration |
+| `E3146` | a malformed line, decorator, or duplicate/orphan declaration |
 | `E3142` | the same variable is declared twice |
 | `E3143` | the value in the `.env` file violates `@type` or a validator |
 | `E3141` | `process.env.X` / destructured `X` is not declared in the `.env` file |
 | `E3140` | `process.env` is used but `security.envFile` is not set |
 | `E3145` | `process` is used as anything other than `process.env` |
-| `env-file-missing` | the configured `envFile` does not exist |
+| `E3083` | the configured `envFile` does not exist |
 
 Undeclared-variable errors anchor on the access itself (the member or the destructuring binding), even when the same name is used again later.
 

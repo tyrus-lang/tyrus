@@ -83,6 +83,61 @@ impl<'ctx> Codegen<'ctx> {
         Ok(function)
     }
 
+    /// The decorations declared on `object.field`, when the object's type names
+    /// an interface that declares any.
+    pub(super) fn field_decorators(
+        &mut self,
+        object: &Expr,
+        field: &str,
+    ) -> Option<(Vec<ValidatorDecorator>, Type)> {
+        let object_ty = self.expr_type_hint(object)?;
+        let Type::Named(name) = transparent_codegen_type(&self.resolve_type(&object_ty)).clone()
+        else {
+            return None;
+        };
+        let declared = self
+            .interfaces
+            .get(name.as_str())?
+            .iter()
+            .find(|candidate| candidate.name == field)?;
+        if declared.decorators.is_empty() {
+            return None;
+        }
+        Some((declared.decorators.clone(), field_storage_type(declared)))
+    }
+
+    /// Re-checks a decorated field against the value being written into it.
+    ///
+    /// A decoration is checked where an object is built, which is not enough on
+    /// its own: the object stays reachable and mutable afterwards, so a later
+    /// assignment could put a value in it that the declaration forbids and
+    /// nothing would notice. Checking the written value here is what makes the
+    /// decoration a property of the field rather than of the moment it was
+    /// first filled.
+    ///
+    /// Only the value being written is checked, never the whole object. The
+    /// rest of it was already valid and did not change, so re-checking it would
+    /// turn a loop of assignments into quadratic work for no added guarantee.
+    pub(super) fn emit_assigned_field_validator_checks(
+        &mut self,
+        object: &Expr,
+        field: &str,
+        stored: BasicValueEnum<'ctx>,
+    ) -> Result<(), String> {
+        let Some((decorators, ty)) = self.field_decorators(object, field) else {
+            return Ok(());
+        };
+        let owns_collection = self.validation_depth == 0;
+        if owns_collection {
+            self.emit_validation_issues_begin();
+        }
+        self.emit_validator_checks(stored, &ty, &decorators, field)?;
+        if owns_collection {
+            self.emit_validation_issues_finish();
+        }
+        Ok(())
+    }
+
     pub(super) fn emit_object_value_validator_checks(
         &mut self,
         value: StructValue<'ctx>,

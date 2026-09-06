@@ -1646,7 +1646,7 @@ fn env_code_actions(
         .filter(|diagnostic| {
             matches!(
                 &diagnostic.code,
-                Some(NumberOrString::String(code)) if code == "env-export-raw-decorator"
+                Some(NumberOrString::String(code)) if code == "E3152"
             )
         })
         .cloned()

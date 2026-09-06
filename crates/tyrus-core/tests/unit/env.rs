@@ -133,7 +133,7 @@ fn empty_value_is_an_error() {
     assert_eq!(vars[0].raw_value, "");
     let diagnostics = check_env_schema(&vars);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-missing-value");
+    assert_eq!(diagnostics[0].code, "E3148");
     assert_eq!(&source[diagnostics[0].range.clone()], "TOKEN");
 }
 
@@ -144,7 +144,7 @@ fn requires_a_type_declaration() {
     assert!(parse_diagnostics.is_empty());
     let diagnostics = check_env_schema(&vars);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-missing-type");
+    assert_eq!(diagnostics[0].code, "E3147");
     assert_eq!(&source[diagnostics[0].range.clone()], "SECRET");
     assert!(!diagnostics[0].help.is_empty());
 }
@@ -161,7 +161,7 @@ fn reports_unknown_type() {
     let source = "@type(u16)\nPORT=3000\n";
     let diagnostics = parse_errors(source);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-unknown-type");
+    assert_eq!(diagnostics[0].code, "E3149");
     assert_eq!(&source[diagnostics[0].range.clone()], "u16");
     assert!(!diagnostics[0].help.is_empty());
 }
@@ -170,7 +170,7 @@ fn reports_unknown_type() {
 fn reports_duplicate_type_decorator() {
     let diagnostics = parse_errors("@type(u32)\n@type(i64)\nPORT=3000\n");
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-syntax");
+    assert_eq!(diagnostics[0].code, "E3146");
     assert!(diagnostics[0].message.contains("duplicate `@type`"));
 }
 
@@ -194,17 +194,17 @@ fn reports_orphan_decorators_at_end_of_file() {
     let source = "PORT=3000\n@min(1)\n";
     let diagnostics = parse_errors(source);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-syntax");
+    assert_eq!(diagnostics[0].code, "E3146");
     assert_eq!(&source[diagnostics[0].range.clone()], "@min(1)");
 }
 
 #[test]
 fn reports_invalid_lines_and_names() {
     let diagnostics = parse_errors("not a variable line\n");
-    assert_eq!(diagnostics[0].code, "env-syntax");
+    assert_eq!(diagnostics[0].code, "E3146");
 
     let diagnostics = parse_errors("MY-NAME=value\n");
-    assert_eq!(diagnostics[0].code, "env-syntax");
+    assert_eq!(diagnostics[0].code, "E3146");
     assert!(diagnostics[0].message.contains("MY-NAME"));
 }
 
@@ -349,7 +349,7 @@ fn bare_key_without_equals_requires_a_value() {
     assert_eq!(vars[0].raw_value, "");
     let diagnostics = check_env_schema(&vars);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-missing-value");
+    assert_eq!(diagnostics[0].code, "E3148");
     assert_eq!(&source[diagnostics[0].range.clone()], "GOOGLE_SECRET_KEY");
 }
 
@@ -399,7 +399,7 @@ fn reports_undefined_interpolation_reference() {
     let source = "@type(string)\nURL=${MISSING}/api\n";
     let diagnostics = parse_errors(source);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-undefined-reference");
+    assert_eq!(diagnostics[0].code, "E3150");
     assert_eq!(&source[diagnostics[0].range.clone()], "${MISSING}/api");
     assert!(diagnostics[0].message.contains("MISSING"));
 }
@@ -408,7 +408,7 @@ fn reports_undefined_interpolation_reference() {
 fn reports_cyclic_interpolation() {
     let source = "@type(string)\nA=${B}\n@type(string)\nB=${A}\n";
     let diagnostics = parse_errors(source);
-    assert!(diagnostics.iter().all(|d| d.code == "env-cyclic-reference"));
+    assert!(diagnostics.iter().all(|d| d.code == "E3151"));
     assert_eq!(diagnostics.len(), 2);
 }
 
@@ -442,7 +442,7 @@ fn export_flags_every_raw_decorator_in_the_file() {
     assert_eq!(diagnostics.len(), 3);
     assert!(diagnostics
         .iter()
-        .all(|diagnostic| diagnostic.code == "env-export-raw-decorator"));
+        .all(|diagnostic| diagnostic.code == "E3152"));
     // Each diagnostic anchors on its own decorator.
     assert_eq!(&source[diagnostics[0].range.clone()], "@type(string)");
     assert_eq!(&source[diagnostics[1].range.clone()], "@type(u32)");
