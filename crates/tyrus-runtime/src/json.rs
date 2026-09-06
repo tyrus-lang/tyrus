@@ -1426,9 +1426,11 @@ mod tests {
                 JSON_OK
             );
             let output = tyrus_json_builder_finish(builder);
+            // The number goes back out as the text it came in as: plain
+            // notation, all 34 digits, no `f64` in the middle.
             assert_eq!(
                 text(&output).unwrap(),
-                r#"{"amount": 1000000000000000000000000000000001e-34}"#
+                r#"{"amount": 0.1000000000000000000000000000000001}"#
             );
             output.release();
             tyrus_json_builder_free(builder);

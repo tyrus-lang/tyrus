@@ -162,17 +162,19 @@ impl TyrusDecimal {
         CoreDecimal::parse(text).map(Into::into)
     }
 
+    /// The JSON number a `decimal` is written as.
+    ///
+    /// Plain notation, the same text the value prints as: `12.50d` is `12.5`,
+    /// not `125e-1`. Both are legal JSON and both read back as the same value,
+    /// but the exponent form made the wire disagree with `console.log` and with
+    /// `toString()` for the very same number, and it is not what a reader on
+    /// the other end expects to find in a field called `balance`. Sharing
+    /// `decimal_text` with printing is what keeps the two from drifting again.
     pub(crate) fn json_number_text(self) -> String {
         let value = CoreDecimal::from(self)
             .normalized()
             .unwrap_or_else(|_| decimal_value_overflow());
-        if value.coefficient == 0 {
-            return "0".to_string();
-        }
-        if value.exponent == 0 {
-            return value.coefficient.to_string();
-        }
-        format!("{}e{}", value.coefficient, value.exponent)
+        decimal_text(value.coefficient, value.exponent)
     }
 }
 
@@ -340,7 +342,22 @@ mod tests {
                 exponent: -2,
             }
             .json_number_text(),
-            "123e-1"
+            "12.3"
         );
+        // The wire text and the printed text are the same text.
+        for (coefficient, exponent, expected) in [
+            (1_250_i128, -2_i32, "12.5"),
+            (-1_250, -2, "-12.5"),
+            (5, -3, "0.005"),
+            (12, 2, "1200"),
+            (0, -5, "0"),
+        ] {
+            let value = TyrusDecimal {
+                coefficient,
+                exponent,
+            };
+            assert_eq!(value.json_number_text(), expected);
+            assert_eq!(decimal_text(coefficient, exponent), expected);
+        }
     }
 }

@@ -160,6 +160,40 @@ function main(): void {
 }
 
 #[test]
+fn a_decimal_is_written_in_the_same_notation_it_prints_in() {
+    // The wire used to carry `125e-1` for a value that printed as `12.5`: legal
+    // JSON, read back as the same number, but the same value spelled two ways
+    // depending on where you looked at it.
+    let project = JsonProject::new(
+        r#"
+interface Priced {
+    balance: decimal;
+    big: decimal;
+    small: decimal;
+    whole: decimal;
+}
+
+function main(): void {
+    const value: Priced = { balance: 12.50d, big: 1200d, small: 0.005d, whole: 7d };
+    console.log(value.toJson());
+    const decoded = Priced.fromJson(value.toJson());
+    if (decoded) {
+        const parsed: Priced = decoded;
+        console.log(parsed.balance);
+        console.log(parsed.small);
+    } else {
+        console.log("failed");
+    }
+}
+"#,
+    );
+    assert_eq!(
+        project.build_and_run(),
+        "{\"balance\": 12.5,\"big\": 1200,\"small\": 0.005,\"whole\": 7}\n12.5\n0.005\n"
+    );
+}
+
+#[test]
 fn a_decode_failure_takes_the_error_branch_without_crashing() {
     let project = JsonProject::new(
         r#"

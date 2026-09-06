@@ -49,7 +49,7 @@ Produces a readable representation in declared field order, quotes and escapes s
 
 ### `toJson(options?: { pretty: boolean })`
 
-Encodes canonical JSON with a space after each colon. Pass `{ pretty: true }` for multi-line JSON with four-space indentation. Keys are written in sorted order, not declaration order, so the same data always produces the same text: adding a field later does not move the ones already there. A `decimal` is written in exponent form when that is what its value is (`12.50d` writes as `125e-1`), which reads back as the same value and never rounds it.
+Encodes canonical JSON with a space after each colon. Pass `{ pretty: true }` for multi-line JSON with four-space indentation. Keys are written in sorted order, not declaration order, so the same data always produces the same text: adding a field later does not move the ones already there. A `decimal` is written in plain notation, the same text it prints as: `12.50d` is `12.5`, with every digit preserved and no rounding.
 
 <!-- @include: ../.fragments/language/objects/automatic-data-to-json.md -->
 

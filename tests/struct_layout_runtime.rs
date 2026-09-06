@@ -424,8 +424,9 @@ function main(): void {{
     assert!(
         tag_body.contains(r#""count": 3"#)
             && tag_body.contains(r#""tags": ["first","second","third"]"#)
-            && tag_body.contains(r#""weight": 25e-1"#)
-            && tag_body.contains(r#""weights": [125e-2,25e-1]"#)
+            // A `decimal` crosses the wire in the same notation it prints in.
+            && tag_body.contains(r#""weight": 2.5"#)
+            && tag_body.contains(r#""weights": [1.25,2.5]"#)
             && tag_body.contains(r#""metadata": {"priority": 2,"source": "form"}"#)
             && tag_body.contains(r#""related": [{"priority": 1,"source": "cache"},{"priority": 3,"source": "import"}]"#),
         "unexpected nested HTTP response body `{tag_body}`\nstderr:\n{}",

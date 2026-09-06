@@ -49,7 +49,7 @@ Produce una representación legible en el orden declarado de los campos, entreco
 
 ### `toJson(options?: { pretty: boolean })`
 
-Emite JSON canónico con un espacio después de cada dos puntos. Pasa `{ pretty: true }` para JSON de varias líneas con sangría de cuatro espacios. Las claves salen en orden alfabético, no en el orden de declaración, para que el mismo dato produzca siempre el mismo texto: añadir un campo después no mueve los que ya estaban. Un `decimal` se escribe en forma exponencial cuando eso es lo que el valor es (`12.50d` sale como `125e-1`), lo que se lee de vuelta como el mismo valor y nunca lo redondea.
+Emite JSON canónico con un espacio después de cada dos puntos. Pasa `{ pretty: true }` para JSON de varias líneas con sangría de cuatro espacios. Las claves salen en orden alfabético, no en el orden de declaración, para que el mismo dato produzca siempre el mismo texto: añadir un campo después no mueve los que ya estaban. Un `decimal` se escribe en notación común, el mismo texto con el que se imprime: `12.50d` sale como `12.5`, con todos los dígitos preservados y sin redondeo.
 
 <!-- @include: ../../.fragments/language/objects/automatic-data-to-json.md -->
 
