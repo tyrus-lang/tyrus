@@ -312,3 +312,109 @@ const main = (): void => {{
     let wrong_media_type = wrong_media_type.expect("no response for the media type case");
     assert_eq!(wrong_media_type.status, 415, "{}", wrong_media_type.body);
 }
+
+/// An optional request field, narrowed, exposes the members of what it holds.
+///
+/// Inside `if (request.query.tag)` the value is a `string`, so `.length` is the
+/// string's and `.toUpperCase()` is a method it has. Reading the declared type
+/// there asked for a member of an optional, and neither expression compiled:
+/// the only way to use an optional request field was to copy it out first.
+#[test]
+fn a_narrowed_optional_request_field_exposes_its_members() {
+    let root = project_root("http-narrowed-query");
+    let port = test_port();
+    fs::write(
+        root.join("src").join("main.tyr"),
+        format!(
+            r#"
+import {{ createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions }} from "tyrus:http";
+
+interface ListQuery {{
+    tag?: string;
+}}
+
+interface ListResponse {{
+    readonly label: string;
+    readonly size: usize;
+}}
+
+const main = (): void => {{
+    const app: HttpRouter = createRouter();
+    app.get("/items", {{
+        query: ListQuery,
+        response: {{ 200: ListResponse }},
+        handler: (request, reply): void => {{
+            if (request.query.tag) {{
+                reply.status(HttpStatus.Ok).send({{
+                    label: request.query.tag.toUpperCase(),
+                    size: request.query.tag.length,
+                }});
+                return;
+            }}
+            reply.status(HttpStatus.Ok).send({{ label: "none", size: 0 }});
+        }},
+    }});
+    try {{
+        app.listen({port}, {{ host: "127.0.0.1" }});
+    }} catch (error: HttpError) {{
+        console.error(`${{error.code}}: ${{error.message}}`);
+    }}
+}};
+"#
+        ),
+    )
+    .unwrap();
+
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let mut server = Command::new(root.join("target").join("http-narrowed-query"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let request = |query: &str| {
+        format!("GET /items{query} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+    };
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut present = None;
+    while Instant::now() < deadline {
+        if let Some(response) = send(port, &request("?tag=ada")) {
+            present = Some(response);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let absent = send(port, &request(""));
+
+    let _ = server.kill();
+    let _ = server.wait();
+    let _ = fs::remove_dir_all(&root);
+
+    let present = present.expect("the server never answered");
+    assert_eq!(present.status, 200, "{}", present.body);
+    assert!(
+        present.body.contains("\"label\": \"ADA\"") && present.body.contains("\"size\": 3"),
+        "the narrowed field did not expose its members: {}",
+        present.body
+    );
+
+    let absent = absent.expect("no response for the absent case");
+    assert_eq!(absent.status, 200, "{}", absent.body);
+    assert!(
+        absent.body.contains("\"label\": \"none\""),
+        "the absent branch did not run: {}",
+        absent.body
+    );
+}

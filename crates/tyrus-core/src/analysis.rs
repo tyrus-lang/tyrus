@@ -2837,20 +2837,51 @@ fn locate_loop_guard_before_await(
 /// offending line (that is the whole point of refusing the move), and both the
 /// first and the last mention are the wrong place to point. Matching the pair
 /// finds the access itself.
+/// Finds the source range of `<owner>.<field>`, where `owner` may itself be a
+/// dotted path such as `request.query`.
+///
+/// Matching the whole path matters for the range as much as for the message: a
+/// two-token match on the last segment would highlight `query.tag` inside
+/// `request.query.tag`, pointing at a fragment rather than at the access.
 fn locate_field_access(tokens: &[SpannedToken], owner: &str, field: &str) -> Option<Range<usize>> {
-    tokens.windows(3).find_map(|window| {
-        let [name, dot, member] = window else {
-            return None;
-        };
-        let Token::Ident(found_owner) = &name.token else {
-            return None;
-        };
-        let Token::Ident(found_field) = &member.token else {
-            return None;
-        };
-        (found_owner == owner && dot.token == Token::Dot && found_field == field)
-            .then(|| name.range.start..member.range.end)
-    })
+    let mut wanted: Vec<&str> = owner.split('.').collect();
+    wanted.push(field);
+    if wanted.iter().any(|segment| segment.is_empty()) {
+        return None;
+    }
+    // Each segment is a name, and every pair of them is separated by a dot, so
+    // the run is one token per segment plus the dots between them.
+    let span = wanted.len() * 2 - 1;
+    let mut first = None;
+    for (start, window) in tokens.windows(span).enumerate() {
+        let mut matched = true;
+        for (index, expected) in wanted.iter().enumerate() {
+            let Token::Ident(found) = &window[index * 2].token else {
+                matched = false;
+                break;
+            };
+            if found != expected
+                || (index + 1 < wanted.len() && window[index * 2 + 1].token != Token::Dot)
+            {
+                matched = false;
+                break;
+            }
+        }
+        if !matched {
+            continue;
+        }
+        let range = window[0].range.start..window[span - 1].range.end;
+        // The rule this serves fires only on `let x = <path>.<field>`, so the
+        // access that caused it is the one an `=` introduces. Preferring that
+        // occurrence is what keeps the range off an earlier mention of the same
+        // path: a program that tests `request.query.tag` and then binds it
+        // would otherwise be pointed at the test, which is not the move.
+        if start > 0 && tokens[start - 1].token == Token::Eq {
+            return Some(range);
+        }
+        first.get_or_insert(range);
+    }
+    first
 }
 
 fn locate_token_after(

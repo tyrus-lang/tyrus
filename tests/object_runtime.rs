@@ -171,3 +171,53 @@ function main(): void {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+/// Member access on an optional field a narrowing has already unwrapped.
+///
+/// Inside `if (inner.items)` the value is a `string[]`, so `.length` is the
+/// array's. The emitter read the declared type instead, asked for a field of an
+/// optional, and refused with "field access requires an object value": the
+/// expression did not compile at all, at any nesting depth.
+#[test]
+fn a_narrowed_optional_field_exposes_its_payload_members() {
+    let root = project_root("narrowed-field-members");
+    fs::write(
+        root.join("src").join("main.tyr"),
+        r#"
+interface Inner {
+    tag?: string;
+    items?: string[];
+}
+
+interface Outer {
+    inner: Inner;
+}
+
+const main = (): void => {
+    const outer: Outer = { inner: { tag: "ada", items: ["a", "b"] } };
+
+    if (outer.inner.items) {
+        console.log(outer.inner.items.length);
+    }
+    if (outer.inner.tag) {
+        console.log(outer.inner.tag.length);
+        console.log(outer.inner.tag.toUpperCase());
+    }
+
+    const inner: Inner = { tag: "bob", items: ["x"] };
+    if (inner.items) {
+        console.log(inner.items.length);
+    }
+};
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "narrowed-field-members");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "2\n3\nADA\n1\n");
+    fs::remove_dir_all(root).unwrap();
+}

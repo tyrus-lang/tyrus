@@ -2156,7 +2156,14 @@ impl BorrowChecker {
         if matches!(object.kind(), ExprKind::Borrow { .. }) {
             return;
         }
-        let owner = crate::ast::place_root_ident(object).unwrap_or("the object");
+        // The whole path, not just its root: for `request.query.tag` the owner
+        // is `request.query`, and naming only `request` made the suggestion
+        // `request.tag`, a field that does not exist. A diagnostic that quotes
+        // back an expression the reader cannot paste is worse than one that
+        // quotes nothing.
+        let owner = crate::ast::place_path(object)
+            .or_else(|| crate::ast::place_root_ident(object).map(str::to_string))
+            .unwrap_or_else(|| "the object".to_string());
         // `owner` leads the message because the published range is found by
         // looking up the first name it quotes, and the owner is the name that
         // appears at the offending access.

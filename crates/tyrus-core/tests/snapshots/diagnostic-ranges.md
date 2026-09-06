@@ -341,3 +341,113 @@ error[E3080]: `null` is not a value in tyrus; use `T?` for nullable types and om
           const value: i32? = null;
                               ^^^^
 ```
+
+## E3081: a nested path, tested before it is bound
+
+```tyrus
+interface Inner {
+    tag?: string;
+}
+
+interface Outer {
+    inner: Inner;
+}
+
+const main = (): void => {
+    const outer: Outer = { inner: { tag: "ada" } };
+    if (outer.inner.tag) {
+        const taken: string = outer.inner.tag;
+        console.log(taken);
+    }
+};
+```
+
+```text
+error[E3081]: cannot move out of `outer.inner`: taking ownership of field `tag` would leave `outer.inner` holding a value it no longer owns; use `outer.inner.tag` directly to work on it in place, or `outer.inner.tag.copy()` for an independent value
+  at 12:31
+              const taken: string = outer.inner.tag;
+                                    ^^^^^^^^^^^^^^^
+```
+
+## E3081: a field of a plain object
+
+```tyrus
+interface Basket {
+    items: string[];
+}
+
+const main = (): void => {
+    const basket: Basket = { items: ["a"] };
+    const taken: string[] = basket.items;
+    console.log(taken.length);
+    console.log(basket.items.length);
+};
+```
+
+```text
+error[E3081]: cannot move out of `basket`: taking ownership of field `items` would leave `basket` holding a value it no longer owns; use `basket.items` directly to work on it in place, or `basket.items.copy()` for an independent value
+  at 7:29
+          const taken: string[] = basket.items;
+                                  ^^^^^^^^^^^^
+```
+
+## E0308: a union return, wrong first and right afterwards
+
+```tyrus
+type Answer = string | i32;
+
+const pick = (flag: boolean): Answer => {
+    if (flag) {
+        return true;
+    }
+    if (!flag) {
+        return "no";
+    }
+    return 7;
+};
+
+const main = (): void => {
+    console.log(pick(true));
+};
+```
+
+```text
+error[E0308]: type mismatch for `return`: expected `string | i32`, found `boolean`
+  at 5:16
+              return true;
+                     ^^^^
+  help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
+```
+
+## E0308: a union of interfaces returning an unrelated object
+
+```tyrus
+interface Ok {
+    value: i32;
+}
+
+interface Fail {
+    reason: string;
+}
+
+type Outcome = Ok | Fail;
+
+const bad = (flag: boolean): Outcome => {
+    if (flag) {
+        return { value: 1 };
+    }
+    return { unexpected: true };
+};
+
+const main = (): void => {
+    console.log(bad(true));
+};
+```
+
+```text
+error[E0308]: type mismatch for `return`: expected `Ok | Fail`, found `object`
+  at 15:12
+          return { unexpected: true };
+                 ^^^^^^^^^^^^^^^^^^^^
+  help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
+```

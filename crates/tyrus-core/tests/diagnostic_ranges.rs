@@ -202,6 +202,82 @@ const main = (): void => {
 };
 "#,
         ),
+        (
+            "E3081: a nested path, tested before it is bound",
+            r#"interface Inner {
+    tag?: string;
+}
+
+interface Outer {
+    inner: Inner;
+}
+
+const main = (): void => {
+    const outer: Outer = { inner: { tag: "ada" } };
+    if (outer.inner.tag) {
+        const taken: string = outer.inner.tag;
+        console.log(taken);
+    }
+};
+"#,
+        ),
+        (
+            "E3081: a field of a plain object",
+            r#"interface Basket {
+    items: string[];
+}
+
+const main = (): void => {
+    const basket: Basket = { items: ["a"] };
+    const taken: string[] = basket.items;
+    console.log(taken.length);
+    console.log(basket.items.length);
+};
+"#,
+        ),
+        (
+            "E0308: a union return, wrong first and right afterwards",
+            r#"type Answer = string | i32;
+
+const pick = (flag: boolean): Answer => {
+    if (flag) {
+        return true;
+    }
+    if (!flag) {
+        return "no";
+    }
+    return 7;
+};
+
+const main = (): void => {
+    console.log(pick(true));
+};
+"#,
+        ),
+        (
+            "E0308: a union of interfaces returning an unrelated object",
+            r#"interface Ok {
+    value: i32;
+}
+
+interface Fail {
+    reason: string;
+}
+
+type Outcome = Ok | Fail;
+
+const bad = (flag: boolean): Outcome => {
+    if (flag) {
+        return { value: 1 };
+    }
+    return { unexpected: true };
+};
+
+const main = (): void => {
+    console.log(bad(true));
+};
+"#,
+        ),
     ]
 }
 

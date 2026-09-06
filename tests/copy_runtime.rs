@@ -117,3 +117,128 @@ const main = (): void => {
     }
     assert_eq!(stdout.matches("assert:").count(), 4);
 }
+
+/// `copy()` on a field a narrowing has already unwrapped.
+///
+/// Inside `if (outer.inner.tag)` the value is a `string`, not a `string?`, but
+/// the type the compiler had recorded for the path still said optional. Cloning
+/// it while believing it was an optional read the string's first word as a
+/// pointer and crashed the compiler, on the exact expression the `E3081`
+/// `help:` tells the reader to write.
+#[test]
+fn copy_works_on_a_narrowed_optional_field() {
+    let root = project_root("copy-narrowed");
+    fs::write(
+        root.join("src").join("main.tyr"),
+        r#"
+interface Inner {
+    tag?: string;
+    items?: string[];
+}
+
+interface Outer {
+    inner: Inner;
+}
+
+const main = (): void => {
+    const outer: Outer = { inner: { tag: "ada", items: ["a", "b"] } };
+
+    if (outer.inner.tag) {
+        const copied: string = outer.inner.tag.copy();
+        console.log("copied", copied);
+        console.log("assert:", "copied", "ada");
+        console.log("source", outer.inner.tag);
+        console.log("assert:", "source", "ada");
+    }
+
+    if (outer.inner.items) {
+        let list: string[] = outer.inner.items.copy();
+        list.push("c");
+        console.log("list", list.length, "source", outer.inner.items.length);
+        console.log("assert:", "list", 3, "source", 2);
+    }
+};
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "copy-narrowed");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    for pair in lines.chunks(2) {
+        let [produced, expected] = pair else { continue };
+        let expected = expected.trim_start_matches("assert: ");
+        assert_eq!(
+            *produced, expected,
+            "a copy of a narrowed field was wrong:\n{stdout}"
+        );
+    }
+    assert_eq!(stdout.matches("assert:").count(), 3);
+}
+
+/// `copy()` of an optional field keeps the value it held.
+///
+/// The clone was boxed a second time: `copy()` already returns an optional, but
+/// nothing recorded that, so binding it to a `T?` wrapped the clone's box in
+/// another box. Reading it then found a pointer where a value should be and
+/// reported the optional as empty. Nothing failed and nothing was reported: the
+/// value simply disappeared, on the expression the `E3081` `help:` recommends,
+/// which is also the only way to bind an optional field at all.
+#[test]
+fn copy_of_an_optional_field_keeps_its_value() {
+    let root = project_root("copy-optional");
+    fs::write(
+        root.join("src").join("main.tyr"),
+        r#"
+interface Profile {
+    nickname?: string;
+    scores?: i32[];
+}
+
+const main = (): void => {
+    const named: Profile = { nickname: "ada", scores: [1, 2] };
+    const anonymous: Profile = { };
+
+    const nickname: string? = named.nickname.copy();
+    console.log("present", nickname ?? "gone");
+    console.log("assert:", "present", "ada");
+    console.log("length", nickname?.length ?? 0);
+    console.log("assert:", "length", 3);
+
+    const missing: string? = anonymous.nickname.copy();
+    console.log("absent", missing ?? "gone");
+    console.log("assert:", "absent", "gone");
+
+    const scores: i32[]? = named.scores.copy();
+    console.log("scores", scores?.length ?? 0);
+    console.log("assert:", "scores", 2);
+};
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "copy-optional");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    for pair in lines.chunks(2) {
+        let [produced, expected] = pair else { continue };
+        let expected = expected.trim_start_matches("assert: ");
+        assert_eq!(
+            *produced, expected,
+            "a copied optional lost its value:\n{stdout}"
+        );
+    }
+    assert_eq!(stdout.matches("assert:").count(), 4);
+}

@@ -13202,7 +13202,34 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
+    /// The type of the value an expression will actually produce.
+    ///
+    /// Not the same as the declared type once a narrowing has unwrapped it:
+    /// inside `if (inner.items)` the emitted value is the `string[]`, while the
+    /// declaration still says `string[]?`. Reading the declared type there asked
+    /// for a member of an optional, so neither `inner.items.length` nor
+    /// `inner.tag.toUpperCase()` compiled at all, at any nesting depth.
+    ///
+    /// Narrowing is applied here, at the single place every consumer goes
+    /// through, rather than at each of the twenty-odd sites that ask a receiver
+    /// for its type: fixing them one at a time is how half of them stay broken.
     pub(super) fn expr_type_hint(&self, expr: &Expr) -> Option<Type> {
+        let declared = self.declared_expr_type_hint(expr)?;
+        let Type::Optional(inner) = transparent_codegen_type(&declared) else {
+            return Some(declared);
+        };
+        let inner = (**inner).clone();
+        let narrowed = super::statements::codegen_expression_path(expr)
+            .is_some_and(|path| self.path_is_narrowed(&path));
+        Some(if narrowed { inner } else { declared })
+    }
+
+    /// The type a field or binding was *declared* with, before any narrowing.
+    ///
+    /// Only optional chaining wants this: `a?.b` is about the optional itself.
+    /// Everything else wants [`Self::expr_type_hint`], which describes the value
+    /// that will actually be emitted.
+    pub(super) fn declared_expr_type_hint(&self, expr: &Expr) -> Option<Type> {
         // Every `styleText` syntax produces a `string`.
         let is_style_text = |name: &str| name == "styleText" && self.load_var(name).is_none();
         if matches!(
@@ -14087,6 +14114,15 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
                 let object_type = self.expr_type_hint(object)?;
+                // `copy()` returns whatever it was called on, and saying so here
+                // is what stops the result being boxed a second time: an
+                // `Optional` copy is already an optional, and a binding that did
+                // not know that wrapped the clone's box in another box. The
+                // value then read as absent, silently, and the compiler was
+                // telling the reader to write `.copy()` in exactly that place.
+                if method == "copy" && args.is_empty() {
+                    return Some(object_type);
+                }
                 let (object_type, optional) = match object_type {
                     Type::Optional(inner) => (*inner, true),
                     other => (other, false),

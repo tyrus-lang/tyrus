@@ -516,6 +516,20 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
 /// The root identifier a place expression ultimately writes through, walking
 /// down field and index accesses (`users[0].address.city` → `users`). Returns
 /// `None` when the base is not a plain variable (e.g. a call result).
+/// Renders a place expression back as the source wrote it: `basket.items`,
+/// `request.query`.
+///
+/// Only names and field accesses, because those are the shapes a diagnostic can
+/// quote back and have the reader paste. An index access would need the index
+/// expression rendered too, and a wrong guess there is worse than no name.
+pub fn place_path(expr: &Expr) -> Option<String> {
+    match expr.kind() {
+        ExprKind::Ident(name) => Some(name.clone()),
+        ExprKind::FieldAccess { object, field } => Some(format!("{}.{field}", place_path(object)?)),
+        _ => None,
+    }
+}
+
 pub fn place_root_ident(expr: &Expr) -> Option<&str> {
     match expr.kind() {
         ExprKind::Ident(name) => Some(name),

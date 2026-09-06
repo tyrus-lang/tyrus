@@ -349,7 +349,9 @@ impl<'ctx> Codegen<'ctx> {
         object: &Expr,
         field: &str,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let Some(Type::Optional(receiver_type)) = self.expr_type_hint(object) else {
+        // The declared type on purpose: `a?.b` is a question about the optional
+        // itself, so a narrowing that unwrapped it would leave nothing to ask.
+        let Some(Type::Optional(receiver_type)) = self.declared_expr_type_hint(object) else {
             return Err("error: optional chaining requires an optional receiver".to_string());
         };
         let Some(result_type) = self.field_type_on(&receiver_type, field) else {
@@ -694,6 +696,11 @@ impl<'ctx> Codegen<'ctx> {
         // rule on the field a value was read from, not a property of the value,
         // so the result is an ordinary value of its own type.
         if method == "copy" && args.is_empty() {
+            // The narrowed type, not the declared one: inside
+            // `if (request.query.tag)` the value is already a `string`, and
+            // cloning it while believing it is a `string?` read the string's
+            // first word as a pointer, crashing the compiler on the very
+            // expression the `E3081` `help:` recommends.
             if let Some(receiver) = self.expr_type_hint(object) {
                 let resolved = self.resolve_type(&receiver);
                 if !resolved.is_copy() && self.async_owned_value_supported(&resolved) {
