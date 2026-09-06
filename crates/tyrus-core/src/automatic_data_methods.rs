@@ -120,15 +120,42 @@ pub fn supports_eq(
     supports_eq_inner(ty, interfaces, data_interfaces, &mut HashSet::new())
 }
 
-/// Whether a type can be encoded and decoded by the automatic JSON methods.
+/// Which half of the JSON contract a type is being checked against.
 ///
-/// JSON has a narrower domain than debug output: values must have a stable JSON
-/// representation and decoding must be able to recreate their ownership-safe
-/// native layout without falling back to a lossy string conversion.
+/// The two directions are not symmetric. Writing a value only has to render
+/// what is already in hand; reading has to rebuild an ownership-safe native
+/// layout from arbitrary text, and to refuse everything it cannot. A shape can
+/// therefore be encodable before it is decodable, and a discriminated union is
+/// exactly that shape today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonDirection {
+    Encode,
+    Decode,
+}
+
+/// Whether a type can be written by `toJson()`.
+pub fn supports_json_encode(
+    ty: &Type,
+    interfaces: &HashMap<String, Vec<Field>>,
+    data_interfaces: &HashSet<String>,
+) -> bool {
+    supports_json_in(ty, interfaces, data_interfaces, JsonDirection::Encode)
+}
+
+/// Whether a type can be read back by `Type.fromJson()`.
 pub fn supports_json(
     ty: &Type,
     interfaces: &HashMap<String, Vec<Field>>,
     data_interfaces: &HashSet<String>,
+) -> bool {
+    supports_json_in(ty, interfaces, data_interfaces, JsonDirection::Decode)
+}
+
+fn supports_json_in(
+    ty: &Type,
+    interfaces: &HashMap<String, Vec<Field>>,
+    data_interfaces: &HashSet<String>,
+    direction: JsonDirection,
 ) -> bool {
     let Type::Named(name) = ty else {
         return false;
@@ -137,7 +164,7 @@ pub fn supports_json(
         return false;
     }
     let mut visiting = HashSet::new();
-    supports_json_named(name, interfaces, data_interfaces, &mut visiting)
+    supports_json_named(name, interfaces, data_interfaces, &mut visiting, direction)
 }
 
 fn supports_json_named(
@@ -145,13 +172,21 @@ fn supports_json_named(
     interfaces: &HashMap<String, Vec<Field>>,
     data_interfaces: &HashSet<String>,
     visiting: &mut HashSet<String>,
+    direction: JsonDirection,
 ) -> bool {
     if !data_interfaces.contains(name) || !visiting.insert(name.to_string()) {
         return false;
     }
     let supported = interfaces.get(name).is_some_and(|fields| {
         fields.iter().all(|field| {
-            supports_json_inner(&field.ty, interfaces, data_interfaces, visiting, false)
+            supports_json_inner(
+                &field.ty,
+                interfaces,
+                data_interfaces,
+                visiting,
+                false,
+                direction,
+            )
         })
     });
     visiting.remove(name);
@@ -164,15 +199,39 @@ fn supports_json_inner(
     data_interfaces: &HashSet<String>,
     visiting: &mut HashSet<String>,
     inside_array: bool,
+    direction: JsonDirection,
 ) -> bool {
     match ty {
-        Type::Optional(inner) if !inside_array => {
-            supports_json_inner(inner, interfaces, data_interfaces, visiting, false)
+        Type::Optional(inner) if !inside_array => supports_json_inner(
+            inner,
+            interfaces,
+            data_interfaces,
+            visiting,
+            false,
+            direction,
+        ),
+        Type::Array(inner) if !inside_array => supports_json_inner(
+            inner,
+            interfaces,
+            data_interfaces,
+            visiting,
+            true,
+            direction,
+        ),
+        Type::Named(name) => {
+            supports_json_named(name, interfaces, data_interfaces, visiting, direction)
         }
-        Type::Array(inner) if !inside_array => {
-            supports_json_inner(inner, interfaces, data_interfaces, visiting, true)
+        // A discriminated union writes as the object its live variant already
+        // is, so encoding needs nothing the plain object path does not have.
+        // Reading is a different problem: it has to pick the variant from the
+        // discriminant and refuse text that matches none, so it stays out until
+        // that refusal exists.
+        Type::Union(variants) if direction == JsonDirection::Encode => {
+            is_discriminated_union(variants)
+                && variants.iter().all(|variant| {
+                    supports_json_variant(variant, interfaces, data_interfaces, visiting, direction)
+                })
         }
-        Type::Named(name) => supports_json_named(name, interfaces, data_interfaces, visiting),
         Type::Str
         | Type::Bool
         | Type::I32
@@ -184,6 +243,96 @@ fn supports_json_inner(
         | Type::Decimal => true,
         _ => false,
     }
+}
+
+/// Every field of one union variant, the literal discriminant included.
+fn supports_json_variant(
+    variant: &Type,
+    interfaces: &HashMap<String, Vec<Field>>,
+    data_interfaces: &HashSet<String>,
+    visiting: &mut HashSet<String>,
+    direction: JsonDirection,
+) -> bool {
+    let Type::Object(fields) = variant else {
+        return false;
+    };
+    fields.iter().all(|field| {
+        if let Type::Lit(literal) = &field.ty {
+            return json_literal_is_renderable(literal);
+        }
+        supports_json_inner(
+            &field.ty,
+            interfaces,
+            data_interfaces,
+            visiting,
+            false,
+            direction,
+        )
+    })
+}
+
+/// A literal type carries its value in the type, and JSON can render it as long
+/// as it is a string, a number or a boolean.
+fn json_literal_is_renderable(literal: &crate::ast::Expr) -> bool {
+    json_literal_key(literal).is_some()
+}
+
+/// The value a literal type holds, written so two literals can be compared by
+/// value.
+///
+/// Comparing the expressions themselves would compare their source spans too,
+/// which would make two variants that both declare `kind: "done"` look
+/// distinct: exactly the union the discriminant cannot tell apart.
+fn json_literal_key(literal: &crate::ast::Expr) -> Option<String> {
+    use crate::ast::ExprKind;
+    Some(match literal.kind() {
+        ExprKind::StrLit(text) => format!("s{text}"),
+        ExprKind::IntLit(value) => format!("i{value}"),
+        ExprKind::UIntLit(value) => format!("u{value}"),
+        ExprKind::FloatLit(value) => format!("f{}", value.value()),
+        ExprKind::BoolLit(value) => format!("b{value}"),
+        _ => return None,
+    })
+}
+
+/// Whether the variants form a discriminated union: every one an object, and
+/// some shared field holding a distinct literal in each.
+///
+/// This is what makes the encoding honest. Without a discriminant the reader
+/// cannot tell the variants apart, so writing one would produce JSON that means
+/// nothing on its own.
+pub fn is_discriminated_union(variants: &[Type]) -> bool {
+    if variants.len() < 2 {
+        return false;
+    }
+    let Some(Type::Object(first)) = variants.first() else {
+        return false;
+    };
+    first.iter().any(|candidate| {
+        if !matches!(candidate.ty, Type::Lit(_)) {
+            return false;
+        }
+        let mut seen: Vec<String> = Vec::new();
+        for variant in variants {
+            let Type::Object(fields) = variant else {
+                return false;
+            };
+            let Some(field) = fields.iter().find(|field| field.name == candidate.name) else {
+                return false;
+            };
+            let Type::Lit(literal) = &field.ty else {
+                return false;
+            };
+            let Some(written) = json_literal_key(literal) else {
+                return false;
+            };
+            if seen.contains(&written) {
+                return false;
+            }
+            seen.push(written);
+        }
+        true
+    })
 }
 
 fn supports_eq_inner(

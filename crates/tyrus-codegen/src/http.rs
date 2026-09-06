@@ -2927,6 +2927,16 @@ impl<'ctx> Codegen<'ctx> {
                 return self.emit_http_json_builder_add(builder, field, value, &repr);
             }
         }
+        // A discriminated union, an inline object and a literal field are all
+        // shapes the automatic JSON encoder already writes. Routing them there
+        // keeps one encoder for both `toJson()` and an HTTP response, which is
+        // the whole point of the shared builder.
+        if matches!(
+            transparent_codegen_type(ty),
+            Type::Union(_) | Type::Object(_) | Type::Lit(_)
+        ) {
+            return self.emit_automatic_json_builder_add(builder, field, value, ty);
+        }
         if matches!(transparent_codegen_type(ty), Type::Named(_)) {
             let text = self.emit_automatic_json_encode(value.into_struct_value(), ty, false)?;
             let add = self.declare_libc_fn(

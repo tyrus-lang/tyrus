@@ -268,6 +268,55 @@ fn emits_automatic_json_for_arrays_and_nested_data_interfaces() {
 }
 
 #[test]
+fn a_decimal_slot_carries_the_alignment_the_runtime_writes_through() {
+    // Without a data layout LLVM aligns `i128` to 8, while the runtime writes a
+    // 16-aligned `TyrusDecimal` through the same pointer. That is undefined
+    // behaviour: the debug runtime aborts on it, and a release build writes to
+    // an address the reader does not look at.
+    let ir = compile_to_ir(
+        r#"
+            interface Priced { amount: decimal; }
+            function main(): void {
+                const decoded = Priced.fromJson("{\"amount\": 1.5}");
+                console.log(1);
+            }
+        "#,
+        "decimal_slot_alignment",
+    );
+    assert!(
+        ir.contains("target datalayout"),
+        "the module must carry a data layout, or LLVM invents its own:\n{ir}"
+    );
+    assert!(
+        !ir.contains("alloca { i128, i32 }, align 8"),
+        "a decimal slot must not be 8-aligned:\n{ir}"
+    );
+}
+
+#[test]
+fn does_not_wrap_a_decoded_result_in_a_second_result() {
+    // `Type.fromJson(...)` already produces a `Result`. Without a type hint
+    // saying so, the caller wrapped it in another one: the outer tag then read
+    // as success whatever happened, and the payload was read as the success
+    // type while it actually held the inner union. The first string field of
+    // that misread payload crashed the program.
+    let ir = compile_to_ir(
+        r#"
+            interface UserSnapshot { name: string; count: i32; }
+            function main(): void {
+                const restored = UserSnapshot.fromJson("{}");
+                console.log(1);
+            }
+        "#,
+        "automatic_json_no_double_wrap",
+    );
+    assert!(
+        !ir.contains("%result.value = alloca"),
+        "the decoded result was wrapped in a second Result:\n{ir}"
+    );
+}
+
+#[test]
 fn emits_automatic_json_decoding_for_scalar_arrays() {
     let ir = compile_to_ir(
         r#"
@@ -10167,7 +10216,10 @@ fn emits_wide_numeric_union_payload_without_truncating_storage() {
     let output = std::env::temp_dir().join(format!("tyrus-union-u128-{}", std::process::id()));
     compile(&program, "union_u128", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
-    assert!(ir.contains("{ i8, [2 x i64] }"));
+    // Sixteen bytes of payload, in an element wide enough to carry `u128`'s
+    // own alignment: a bag of `i64` is only 8-aligned, and storing a 16-aligned
+    // value through it reads back as garbage rather than failing.
+    assert!(ir.contains("{ i8, [1 x i128] }"));
     assert!(ir.contains(r#"c"u128""#));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }

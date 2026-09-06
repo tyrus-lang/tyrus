@@ -1,0 +1,192 @@
+//! Discriminated unions written by the automatic JSON encoder.
+//!
+//! A union goes out as the object its live variant already is: no envelope, and
+//! the discriminant is a field like any other. That is what lets a reader tell
+//! the variants apart, and it is why an indistinguishable union is refused
+//! rather than written.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+struct JsonProject {
+    root: PathBuf,
+    name: String,
+}
+
+impl JsonProject {
+    fn new(source: &str) -> Self {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let name = format!("json-union-runtime-{suffix}");
+        let root = std::env::temp_dir().join(&name);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("tyrus.json"),
+            format!(
+                r#"{{
+  "project": {{ "name": "{name}", "version": "0.1.0", "authors": [], "description": "json union integration test" }},
+  "security": {{ "envFile": ".env", "envSealed": false }},
+  "dependencies": {{}}
+}}
+"#
+            ),
+        )
+        .unwrap();
+        fs::write(root.join(".env"), "").unwrap();
+        fs::write(root.join("src/main.tyr"), source).unwrap();
+        Self { root, name }
+    }
+
+    fn build(&self) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_tyrus"))
+            .arg("build")
+            .current_dir(&self.root)
+            .output()
+            .unwrap()
+    }
+
+    fn run(&self) -> Output {
+        Command::new(self.root.join("target").join(&self.name))
+            .output()
+            .unwrap()
+    }
+
+    fn build_and_run(&self) -> String {
+        let build = self.build();
+        assert!(
+            build.status.success(),
+            "build failed: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let run = self.run();
+        assert!(
+            run.status.success(),
+            "run failed: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        String::from_utf8_lossy(&run.stdout).into_owned()
+    }
+}
+
+impl Drop for JsonProject {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn each_variant_is_written_as_the_object_it_is() {
+    let project = JsonProject::new(
+        r#"
+interface Job {
+    id: i32;
+    state: { kind: "done"; value: i32 } | { kind: "failed"; reason: string };
+}
+
+function main(): void {
+    const done: Job = { id: 1, state: { kind: "done", value: 42 } };
+    console.log(done.toJson());
+    const failed: Job = { id: 2, state: { kind: "failed", reason: "timeout" } };
+    console.log(failed.toJson());
+}
+"#,
+    );
+    assert_eq!(
+        project.build_and_run(),
+        "{\"id\": 1,\"state\": {\"kind\": \"done\",\"value\": 42}}\n{\"id\": 2,\"state\": {\"kind\": \"failed\",\"reason\": \"timeout\"}}\n"
+    );
+}
+
+#[test]
+fn a_union_inside_an_array_is_written_variant_by_variant() {
+    let project = JsonProject::new(
+        r#"
+interface Board {
+    jobs: ({ kind: "done"; value: i32 } | { kind: "pending" })[];
+}
+
+function main(): void {
+    const board: Board = { jobs: [{ kind: "done", value: 7 }, { kind: "pending" }] };
+    console.log(board.toJson());
+}
+"#,
+    );
+    assert_eq!(
+        project.build_and_run(),
+        "{\"jobs\": [{\"kind\": \"done\",\"value\": 7},{\"kind\": \"pending\"}]}\n"
+    );
+}
+
+#[test]
+fn a_union_is_indented_like_any_other_nested_object() {
+    let project = JsonProject::new(
+        r#"
+interface Job {
+    id: i32;
+    state: { kind: "done"; value: i32 } | { kind: "pending" };
+}
+
+function main(): void {
+    const done: Job = { id: 1, state: { kind: "done", value: 42 } };
+    console.log(done.toJson({ pretty: true }));
+}
+"#,
+    );
+    assert_eq!(
+        project.build_and_run(),
+        "{\n    \"id\": 1,\n    \"state\": {\n        \"kind\": \"done\",\n        \"value\": 42\n    }\n}\n"
+    );
+}
+
+#[test]
+fn a_union_whose_variants_share_a_discriminant_is_refused() {
+    // Two variants declaring `kind: "done"` cannot be told apart by a reader,
+    // so writing one would produce JSON that means nothing on its own.
+    let project = JsonProject::new(
+        r#"
+interface Ambiguous {
+    state: { kind: "done"; value: i32 } | { kind: "done"; reason: string };
+}
+
+function main(): void {
+    const value: Ambiguous = { state: { kind: "done", value: 1 } };
+    console.log(value.toJson());
+}
+"#,
+    );
+    let build = project.build();
+    assert!(!build.status.success(), "the build should have failed");
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stderr.contains("toJson` is not supported"),
+        "unexpected diagnostic: {stderr}"
+    );
+}
+
+#[test]
+fn reading_a_union_back_is_refused_and_the_message_says_which_half_is_missing() {
+    let project = JsonProject::new(
+        r#"
+interface Job {
+    id: i32;
+    state: { kind: "done"; value: i32 } | { kind: "pending" };
+}
+
+function main(): void {
+    const decoded = Job.fromJson("{}");
+    console.log(1);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(!build.status.success(), "the build should have failed");
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stderr.contains("`toJson` writes but `fromJson` cannot read back yet"),
+        "the refusal does not say which half is missing: {stderr}"
+    );
+}

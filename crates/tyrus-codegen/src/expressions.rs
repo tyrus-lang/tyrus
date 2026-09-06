@@ -13258,6 +13258,22 @@ impl<'ctx> Codegen<'ctx> {
             ..
         } = expr
         {
+            // `Type.fromJson(text)` produces a `Result`. Without this the hint
+            // says nothing, and a caller that expects a `Result` wraps the
+            // value in a second `Result` layer: the tag then reads as success
+            // whatever happened, and the payload is read as the success type
+            // while it actually holds the inner union. That is a crash on the
+            // first string field, not a wrong value.
+            if method == "fromJson" {
+                if let ExprKind::Ident(type_name) = object.as_ref().kind() {
+                    if self.declared_interfaces.contains_key(type_name.as_str()) {
+                        return Some(Type::Result {
+                            success: Box::new(Type::Named(type_name.clone())),
+                            error: Box::new(Type::Named("JsonError".to_string())),
+                        });
+                    }
+                }
+            }
             // Enum variant constructor: `EnumName.Variant(args)` produces the
             // enum itself. This mirrors the dispatch in `emit_expr`, so the
             // hint stays in step with what is actually emitted.

@@ -672,7 +672,8 @@ fn automatic_data_method_completion_items(
             "Compares this value structurally with another value of the same type.",
         ));
     }
-    if tyrus_core::automatic_data_methods::supports_json(&ty, &interfaces, &data_interfaces) {
+    if tyrus_core::automatic_data_methods::supports_json_encode(&ty, &interfaces, &data_interfaces)
+    {
         items.push(automatic_data_method_completion(
             receiver,
             "toJson",

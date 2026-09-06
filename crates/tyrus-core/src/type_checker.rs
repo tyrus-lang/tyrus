@@ -12720,43 +12720,22 @@ impl TypeChecker {
         self.is_supported_http_interface(name, HttpSchemaUse::Write, &mut HashSet::new())
     }
 
+    /// Whether a schema can be used at all.
+    ///
+    /// This asks the same question `http_schema_rejection` answers, and it asks
+    /// it *through* that function on purpose. The two used to be separate walks
+    /// over the same rule, one deciding and one explaining, and they drifted:
+    /// a field type accepted by the explaining walk was still refused by the
+    /// deciding one, with a message about the interface as a whole. One rule,
+    /// one walk.
     fn is_supported_http_interface(
         &self,
         name: &str,
         usage: HttpSchemaUse,
         visiting: &mut HashSet<String>,
     ) -> bool {
-        if !visiting.insert(name.to_string()) {
-            return false;
-        }
-        let Some(fields) = self.interfaces.get(name) else {
-            return false;
-        };
-        let supported = fields.iter().all(|field| {
-            if field.optional || matches!(transparent_type(&field.ty), Type::Optional(_)) {
-                return usage.allows_optional(optional_payload_type(&field.ty));
-            }
-            self.is_supported_http_schema_field(&field.ty, usage, visiting)
-        });
-        visiting.remove(name);
-        supported
-    }
-
-    fn is_supported_http_schema_field(
-        &self,
-        ty: &Type,
-        usage: HttpSchemaUse,
-        visiting: &mut HashSet<String>,
-    ) -> bool {
-        match transparent_type(ty) {
-            Type::Array(element) => self.is_supported_http_schema_field(element, usage, visiting),
-            Type::Named(name) => {
-                self.http_schema_enum_repr(name).is_some()
-                    || self.is_supported_http_interface(name, usage, visiting)
-            }
-            Type::Optional(inner) => usage.allows_optional(inner),
-            _ => is_supported_http_scalar_type(ty),
-        }
+        self.http_schema_rejection(name, usage, "", visiting)
+            .is_none()
     }
 
     /// Why a schema cannot be used, named at the field that makes it so.
@@ -12852,6 +12831,40 @@ impl TypeChecker {
                     "an optional field of a request schema must hold a single scalar".to_string(),
                 )
             }),
+            // A discriminated union goes out as the object its live variant is,
+            // and the discriminant field is what tells the reader which variant
+            // it got. Reading one back is the other half, and it is not here
+            // yet: choosing the variant from the discriminant and refusing text
+            // that matches none is what a request schema would have to do.
+            Type::Union(variants) => {
+                if matches!(usage, HttpSchemaUse::Read) {
+                    return Some((
+                        path.to_string(),
+                        "a discriminated union can be written to a response, but a request schema cannot read one back yet".to_string(),
+                    ));
+                }
+                if !crate::automatic_data_methods::is_discriminated_union(variants) {
+                    return Some((
+                        path.to_string(),
+                        "a union in a schema must be a discriminated union: every variant an object, with a shared field holding a distinct literal in each".to_string(),
+                    ));
+                }
+                variants.iter().find_map(|variant| {
+                    let Type::Object(fields) = transparent_type(variant) else {
+                        return Some((
+                            path.to_string(),
+                            "every variant of a union in a schema must be an object".to_string(),
+                        ));
+                    };
+                    fields.iter().find_map(|field| {
+                        if matches!(transparent_type(&field.ty), Type::Lit(_)) {
+                            return None;
+                        }
+                        let where_ = format!("{path}.{}", field.name);
+                        self.http_schema_field_rejection(&field.ty, usage, &where_, visiting)
+                    })
+                })
+            }
             other => (!is_supported_http_scalar_type(ty)).then(|| {
                 (
                     path.to_string(),
@@ -17240,7 +17253,7 @@ impl TypeChecker {
                 )
             }
             crate::automatic_data_methods::AutomaticDataMethod::JsonEncode => {
-                crate::automatic_data_methods::supports_json(
+                crate::automatic_data_methods::supports_json_encode(
                     &Type::Named(name.clone()),
                     &self.interfaces,
                     &self.data_interfaces,
@@ -17337,15 +17350,28 @@ impl TypeChecker {
             &self.data_interfaces,
         );
         if !supported {
+            // A shape that writes but does not read is the discriminated union:
+            // saying only "not supported" would leave the reader hunting for a
+            // field type that is, in fact, already encodable.
+            let writes = crate::automatic_data_methods::supports_json_encode(
+                &Type::Named(type_name.to_string()),
+                &self.interfaces,
+                &self.data_interfaces,
+            );
+            let help = if writes {
+                format!(
+                    "`{type_name}` has a discriminated union field, which `toJson` writes but `fromJson` cannot read back yet; use a behavior interface to provide `fromJson` for `{type_name}`"
+                )
+            } else {
+                format!("use a behavior interface or a supported JSON field type for `{type_name}`")
+            };
             self.error_at_with_help(
                 "E0277",
                 format!(
                     "automatic data method `{method}` is not supported by interface `{type_name}`"
                 ),
                 method_span,
-                vec![format!(
-                    "use a behavior interface or a supported JSON field type for `{type_name}`"
-                )],
+                vec![help],
             );
         }
         if args.len() != 1 {

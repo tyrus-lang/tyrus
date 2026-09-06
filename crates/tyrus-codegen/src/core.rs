@@ -46,6 +46,33 @@ impl<'ctx> Codegen<'ctx> {
             inkwell::targets::TargetTriple::create(target.triple())
         };
         module.set_triple(&triple);
+        // Without a data layout LLVM falls back to defaults that disagree with
+        // the platform ABI the runtime is compiled for: `i128` gets alignment
+        // 8, so a `decimal` slot handed to a runtime function that writes a
+        // 16-aligned `TyrusDecimal` through it is misaligned. That is undefined
+        // behaviour, and the debug runtime aborts on it.
+        // `Target::from_triple` answers only for a target that has been
+        // registered, and nothing else in the compiler registers one: native
+        // code is produced by handing the `.ll` file to clang, so no
+        // `TargetMachine` was ever needed.
+        let _ = inkwell::targets::Target::initialize_native(
+            &inkwell::targets::InitializationConfig::default(),
+        );
+        inkwell::targets::Target::initialize_webassembly(
+            &inkwell::targets::InitializationConfig::default(),
+        );
+        if let Ok(resolved) = Target::from_triple(&triple) {
+            if let Some(machine) = resolved.create_target_machine(
+                &triple,
+                "",
+                "",
+                inkwell::OptimizationLevel::None,
+                RelocMode::Default,
+                CodeModel::Default,
+            ) {
+                module.set_data_layout(&machine.get_target_data().get_data_layout());
+            }
+        }
 
         let mut interfaces = tyrus_core::builtin_interfaces::builtin_interfaces();
         for interface in tyrus_core::cli::option_interfaces() {
@@ -2734,6 +2761,20 @@ impl<'ctx> Codegen<'ctx> {
             .map(|variant| self.type_layout(variant).0)
             .max()
             .unwrap_or(8);
+        let largest_align = variants
+            .iter()
+            .map(|variant| self.type_layout(variant).1)
+            .max()
+            .unwrap_or(8);
+        // The payload is a byte bag, but a bag of `i64` is only 8-aligned, and
+        // a variant holding a `decimal` needs 16. Storing one through a cast
+        // pointer into an under-aligned bag is undefined behaviour, and it
+        // reads back as garbage rather than failing: the value simply is not
+        // where the load looks for it.
+        if largest_align >= 16 {
+            let words = largest_size.div_ceil(16).max(1) as u32;
+            return self.context.i128_type().array_type(words).into();
+        }
         let words = largest_size.div_ceil(8).max(1) as u32;
         self.context.i64_type().array_type(words).into()
     }

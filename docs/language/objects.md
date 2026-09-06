@@ -53,6 +53,10 @@ Encodes canonical JSON in declared field order with a space after each colon. Pa
 
 <!-- @include: ../.fragments/language/objects/automatic-data-to-json.md -->
 
+A field holding a discriminated union is written as the object its live variant already is: there is no envelope, and the discriminant field is what tells a reader which variant it got. `fromJson` does not read one back yet, and it says so.
+
+<!-- @include: ../.fragments/language/objects/automatic-data-to-json-union.md -->
+
 ### `Type.fromJson(text: string)`
 
 Validates syntax, fields, types and numeric ranges, returning `JsonError` with stable `code`, readable `message`, and field `path` instead of throwing.

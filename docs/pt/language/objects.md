@@ -53,6 +53,10 @@ Emite JSON canônico na ordem declarada, com espaço após cada dois-pontos. Pas
 
 <!-- @include: ../../.fragments/language/objects/automatic-data-to-json.md -->
 
+Um campo que carrega uma união discriminada é escrito como o objeto que a variante viva já é: não há envelope, e o campo discriminante é o que diz ao leitor qual variante ele recebeu. O `fromJson` ainda não lê uma de volta, e diz isso.
+
+<!-- @include: ../../.fragments/language/objects/automatic-data-to-json-union.md -->
+
 ### `Type.fromJson(text: string)`
 
 Valida sintaxe, campos, tipos e faixas numéricas, retornando `JsonError` com `code` estável, `message` legível e `path` do campo em vez de lançar.

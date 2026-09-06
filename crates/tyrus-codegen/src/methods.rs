@@ -1686,12 +1686,11 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
         pretty: bool,
     ) -> Result<StructValue<'ctx>, String> {
-        let Type::Named(name) = ty else {
-            return Err("internal: automatic JSON encoding requires a named interface".to_string());
-        };
+        // A named interface and a union variant's object type are the same
+        // thing here: a list of fields read out of a struct value.
         let fields = self
             .declared_fields_with_index(ty)
-            .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
+            .ok_or_else(|| format!("error: `{ty}` has no fields to encode as a JSON object"))?;
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let create = self.declare_libc_fn("tyrus_json_builder_new", &[], Some(pointer.into()));
         let builder = self
@@ -1770,7 +1769,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(text)
     }
 
-    fn emit_automatic_json_builder_add(
+    pub(super) fn emit_automatic_json_builder_add(
         &mut self,
         builder: PointerValue<'ctx>,
         field: &str,
@@ -1802,7 +1801,97 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_string_release(text)?;
                 Ok(())
             }
-            Type::Named(_) => {
+            // A literal type carries its value in the type, but the struct
+            // still stores it, so it renders as whatever primitive it is
+            // written as.
+            Type::Lit(literal) => {
+                let underlying = self.lit_underlying_type(literal);
+                return self.emit_automatic_json_builder_add(builder, field, value, &underlying);
+            }
+            // A discriminated union writes as the object its live variant
+            // already is. There is no envelope: the discriminant is a field
+            // like any other, and it is what tells a reader which variant the
+            // object is.
+            Type::Union(variants) => {
+                let variants = variants.clone();
+                let function = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent())
+                    .ok_or("internal: automatic JSON encoding outside a function")?;
+                let union_ty = self.union_llvm_type(&variants);
+                let slot = self.entry_alloca(union_ty, "automatic.json.union")?;
+                self.builder
+                    .build_store(slot, value)
+                    .map_err(|error| error.to_string())?;
+                let tag = self.load_union_tag(&variants, slot)?;
+                let blocks = (0..variants.len())
+                    .map(|index| {
+                        self.context.append_basic_block(
+                            function,
+                            &format!("automatic.json.union.variant{index}"),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let done = self
+                    .context
+                    .append_basic_block(function, "automatic.json.union.done");
+                // Tag 0 is the default arm: every tag a union can hold names a
+                // variant, so no arm is left for an impossible value.
+                let cases = blocks
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .map(|(index, block)| {
+                        (
+                            self.context.i8_type().const_int(index as u64, false),
+                            *block,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                self.builder
+                    .build_switch(tag, blocks[0], &cases)
+                    .map_err(|error| error.to_string())?;
+                for (index, variant) in variants.iter().enumerate() {
+                    self.builder.position_at_end(blocks[index]);
+                    let payload = self.load_union_payload(
+                        &variants,
+                        slot,
+                        variant,
+                        "automatic.json.union.value",
+                    )?;
+                    let text = self.emit_automatic_json_encode(
+                        payload.into_struct_value(),
+                        variant,
+                        false,
+                    )?;
+                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                    let add = self.declare_libc_fn(
+                        "tyrus_json_builder_add_raw",
+                        &[
+                            pointer.into(),
+                            self.string_abi_type(),
+                            self.string_abi_type(),
+                        ],
+                        Some(self.context.i32_type().into()),
+                    );
+                    let key = self.const_string_abi(field, "automatic.json.union.key");
+                    self.builder
+                        .build_call(
+                            add,
+                            &[builder.into(), key.into(), text.into()],
+                            "automatic.json.add_union",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    self.emit_string_release(text)?;
+                    self.builder
+                        .build_unconditional_branch(done)
+                        .map_err(|error| error.to_string())?;
+                }
+                self.builder.position_at_end(done);
+                return Ok(());
+            }
+            Type::Named(_) | Type::Object(_) => {
                 let text = self.emit_automatic_json_encode(value.into_struct_value(), ty, false)?;
                 let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                 let add = self.declare_libc_fn(
@@ -2043,7 +2132,91 @@ impl<'ctx> Codegen<'ctx> {
                     pointer.into(),
                 )
             }
-            Type::Named(_) => {
+            // A literal type carries its value in the type, but the struct
+            // still stores it, so it renders as whatever primitive it is
+            // written as.
+            Type::Lit(literal) => {
+                let underlying = self.lit_underlying_type(literal);
+                return self.emit_automatic_json_array_add(builder, value, &underlying);
+            }
+            // A discriminated union writes as the object its live variant
+            // already is. There is no envelope: the discriminant is a field
+            // like any other, and it is what tells a reader which variant the
+            // object is.
+            Type::Union(variants) => {
+                let variants = variants.clone();
+                let function = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent())
+                    .ok_or("internal: automatic JSON encoding outside a function")?;
+                let union_ty = self.union_llvm_type(&variants);
+                let slot = self.entry_alloca(union_ty, "automatic.json.union")?;
+                self.builder
+                    .build_store(slot, value)
+                    .map_err(|error| error.to_string())?;
+                let tag = self.load_union_tag(&variants, slot)?;
+                let blocks = (0..variants.len())
+                    .map(|index| {
+                        self.context.append_basic_block(
+                            function,
+                            &format!("automatic.json.union.variant{index}"),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let done = self
+                    .context
+                    .append_basic_block(function, "automatic.json.union.done");
+                // Tag 0 is the default arm: every tag a union can hold names a
+                // variant, so no arm is left for an impossible value.
+                let cases = blocks
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .map(|(index, block)| {
+                        (
+                            self.context.i8_type().const_int(index as u64, false),
+                            *block,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                self.builder
+                    .build_switch(tag, blocks[0], &cases)
+                    .map_err(|error| error.to_string())?;
+                for (index, variant) in variants.iter().enumerate() {
+                    self.builder.position_at_end(blocks[index]);
+                    let payload = self.load_union_payload(
+                        &variants,
+                        slot,
+                        variant,
+                        "automatic.json.union.value",
+                    )?;
+                    let text = self.emit_automatic_json_encode(
+                        payload.into_struct_value(),
+                        variant,
+                        false,
+                    )?;
+                    let add = self.declare_libc_fn(
+                        "tyrus_json_array_builder_add_raw",
+                        &[pointer.into(), self.string_abi_type()],
+                        Some(self.context.i32_type().into()),
+                    );
+                    self.builder
+                        .build_call(
+                            add,
+                            &[builder.into(), text.into()],
+                            "automatic.json.array.add_union",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    self.emit_string_release(text)?;
+                    self.builder
+                        .build_unconditional_branch(done)
+                        .map_err(|error| error.to_string())?;
+                }
+                self.builder.position_at_end(done);
+                return Ok(());
+            }
+            Type::Named(_) | Type::Object(_) => {
                 let text = self.emit_automatic_json_encode(value.into_struct_value(), ty, false)?;
                 let add = self.declare_libc_fn(
                     "tyrus_json_array_builder_add_raw",
