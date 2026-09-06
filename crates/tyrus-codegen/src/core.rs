@@ -17607,7 +17607,14 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_struct_value();
         let owned_message = self.emit_string_clone(message, "async.error.message.clone")?;
-        let net_code = if matches!(&resolved, Type::Named(name) if name == "NetError") {
+        // Whether this binding is a structured `code`/`message` error is
+        // decided by the shape the interface actually declares, not by its
+        // name. Materializing on a naming convention was tried and reverted:
+        // it accepted any `<Module>Error`, including one whose fields were not
+        // two strings, and filled it with whatever happened to be there. The
+        // layout is the only thing that says this code can fill it correctly.
+        let structured = self.is_structured_error_binding(&resolved);
+        let net_code = if structured {
             let error_code = self.declare_libc_fn(
                 "tyrus_promise_error_code",
                 &[pointer.into()],
@@ -17645,16 +17652,16 @@ impl<'ctx> Codegen<'ctx> {
                 .into_struct_value()
                 .into(),
             Type::Str => owned_message,
-            Type::Named(name) if name == "NetError" => {
+            Type::Named(_) if structured => {
                 let code =
-                    net_code.ok_or_else(|| "error: missing network error code".to_string())?;
+                    net_code.ok_or_else(|| "error: missing structured error code".to_string())?;
                 let error_type = self.llvm_type(&resolved).into_struct_type();
                 let error = self
                     .builder
-                    .build_insert_value(error_type.const_zero(), code, 0, "async.net.error.code")
+                    .build_insert_value(error_type.const_zero(), code, 0, "async.error.code")
                     .map_err(|error| error.to_string())?;
                 self.builder
-                    .build_insert_value(error, owned_message, 1, "async.net.error.message")
+                    .build_insert_value(error, owned_message, 1, "async.error.message")
                     .map_err(|error| error.to_string())?
                     .into_struct_value()
                     .into()
@@ -17683,6 +17690,28 @@ impl<'ctx> Codegen<'ctx> {
             },
             None => AsyncErrorCleanup::Message(owned_message),
         })
+    }
+
+    /// Whether an async `catch` binding is a structured error this code can
+    /// fill: exactly a `code` string followed by a `message` string.
+    ///
+    /// The rejected promise carries those two and nothing else, so a type with
+    /// any other shape cannot be materialized from it. Refusing at compile time
+    /// is the point: the alternative that was tried filled whatever fields
+    /// existed and produced a caught error holding garbage, which is worse than
+    /// not compiling.
+    fn is_structured_error_binding(&self, ty: &Type) -> bool {
+        let Type::Named(name) = ty else {
+            return false;
+        };
+        let Some(fields) = self.interfaces.get(name) else {
+            return false;
+        };
+        fields.len() == 2
+            && fields[0].name == "code"
+            && matches!(fields[0].ty, Type::Str)
+            && fields[1].name == "message"
+            && matches!(fields[1].ty, Type::Str)
     }
 
     fn emit_async_error_cleanup(&mut self, cleanup: &AsyncErrorCleanup<'ctx>) {

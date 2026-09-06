@@ -758,11 +758,64 @@ fn materializes_structured_net_error_bindings_in_async_catches() {
     compile(&program, "net_error", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("@tyrus_promise_error_code"), "{ir}");
-    assert!(ir.contains("async.net.error.code"), "{ir}");
-    assert!(ir.contains("async.net.error.message"), "{ir}");
+    // The value names are no longer net-specific: the same materialization
+    // serves every module error shaped as `code` then `message`.
+    assert!(ir.contains("async.error.code"), "{ir}");
+    assert!(ir.contains("async.error.message"), "{ir}");
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// A binding whose type is not two strings named `code` and `message` is still
+/// refused, and refused at compile time.
+///
+/// This is the half of the generalization that matters. Deciding by name once
+/// accepted anything called `<Module>Error` and filled whatever fields it
+/// found, producing a caught error holding garbage; deciding by shape means the
+/// only types accepted are the ones a rejected promise can actually fill.
+#[test]
+fn refuses_an_async_catch_binding_that_is_not_a_structured_error() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-async-catch-shape-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { NetError, tcpConnect } from "tyrus:net";
+            interface Mismatch { code: string; detail: string; }
+            async function connectOrReport(): Promise<void> throws NetError {
+                try {
+                    const stream = await tcpConnect("127.0.0.1:1", 1);
+                    stream.close();
+                } catch (error: Mismatch) {
+                    console.log(error.code);
+                }
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-async-catch-shape-out-{}",
+        std::process::id()
+    ));
+    let result = compile(
+        &program,
+        "async_catch_shape",
+        output.to_str().unwrap(),
+        false,
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+    let error = result.expect_err("a binding the promise cannot fill must not compile");
+    assert!(
+        error.contains("must use `Error`"),
+        "expected the async catch binding refusal, got: {error}"
+    );
 }
 
 #[test]

@@ -153,11 +153,12 @@ const main = async (): Promise<void> => {{
         ),
     );
 
-    let mut server = Command::new(root.join("target").join("http-server-lifecycle"))
+    let server = Command::new(root.join("target").join("http-server-lifecycle"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    let mut server = ServerProcess::new(server);
 
     let serving = wait_until_serving(port, &get("/health"));
     assert_eq!(serving.status, 200, "body: {}", serving.body);
@@ -184,9 +185,8 @@ const main = async (): Promise<void> => {{
     }
     // The program must still be running: a refusal observed after it exited
     // would say nothing about `close`.
-    let still_running = server.try_wait().unwrap().is_none();
-    let _ = server.kill();
-    let _ = server.wait();
+    let still_running = server.still_running();
+    drop(server);
     let _ = fs::remove_dir_all(&root);
     assert!(
         still_running,
@@ -248,11 +248,12 @@ const main = async (): Promise<void> => {{
         ),
     );
 
-    let mut server = Command::new(root.join("target").join("http-server-drain"))
+    let server = Command::new(root.join("target").join("http-server-drain"))
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    let server = ServerProcess::new(server);
 
     // Wait for the server to be up using the fast route, so the slow request
     // below is the first thing in flight rather than a connect retry.
@@ -263,8 +264,7 @@ const main = async (): Promise<void> => {{
     // handler takes three seconds, so a close that waits for it cannot resolve
     // before then, and one that does not resolves right at the signal.
     let slow = send_once(port, &get("/slow"), Duration::from_secs(20));
-    let _ = server.kill();
-    let _ = server.wait();
+    drop(server);
     let _ = fs::remove_dir_all(&root);
 
     let slow = slow.expect("the in-flight request was dropped by the shutdown");
@@ -320,11 +320,12 @@ const main = async (): Promise<void> => {{
         ),
     );
 
-    let mut server = Command::new(root.join("target").join("http-server-deadline"))
+    let server = Command::new(root.join("target").join("http-server-deadline"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    let server = ServerProcess::new(server);
 
     let ready = wait_until_serving(port, &get("/ready"));
     assert_eq!(ready.status, 200);
@@ -336,8 +337,7 @@ const main = async (): Promise<void> => {{
     let started = Instant::now();
     let slow = send_once(port, &get("/slow"), Duration::from_secs(20));
     let elapsed = started.elapsed();
-    let _ = server.kill();
-    let _ = server.wait();
+    drop(server);
     let _ = fs::remove_dir_all(&root);
 
     assert!(
@@ -408,11 +408,12 @@ const main = async (): Promise<void> => {{
         ),
     );
 
-    let mut server = Command::new(root.join("target").join("http-server-deadline-cut"))
+    let server = Command::new(root.join("target").join("http-server-deadline-cut"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    let server = ServerProcess::new(server);
 
     let ready = wait_until_serving(port, &get("/ready"));
     assert_eq!(ready.status, 200);
@@ -423,8 +424,7 @@ const main = async (): Promise<void> => {{
     let started = Instant::now();
     let slow = send_once(port, &get("/slow"), Duration::from_secs(30));
     let elapsed = started.elapsed();
-    let _ = server.kill();
-    let _ = server.wait();
+    drop(server);
     let _ = fs::remove_dir_all(&root);
 
     assert!(
@@ -484,16 +484,236 @@ const main = async (): Promise<void> => {{
         ),
     );
 
-    let mut server = Command::new(root.join("target").join("http-server-no-host"))
+    let server = Command::new(root.join("target").join("http-server-no-host"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    let server = ServerProcess::new(server);
 
     let ready = wait_until_serving(port, &get("/ready"));
-    let _ = server.kill();
-    let _ = server.wait();
+    drop(server);
     let _ = fs::remove_dir_all(&root);
 
     assert_eq!(ready.status, 200);
+}
+
+/// A close that had to cut live requests reports it, with a code the program
+/// can compare against.
+///
+/// Without this the deadline is invisible to the program: the only thing that
+/// noticed was a client whose connection died, and the process that decided to
+/// shut down cannot tell a graceful stop from a forced one.
+#[test]
+fn a_shutdown_that_missed_its_deadline_rejects_with_a_stable_code() {
+    let root = project_root("http-server-deadline-error");
+    let port = test_port();
+    build_project(
+        &root,
+        format!(
+            r#"
+import {{ createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions }} from "tyrus:http";
+import {{ sleepAsync }} from "tyrus:task";
+
+interface Slow {{
+    readonly done: boolean;
+}}
+
+const startServer = (): HttpServer => {{
+    const app: HttpRouter = createRouter();
+    app.get("/slow", {{
+        response: {{ 200: Slow }},
+        handler: async (request, reply): Promise<void> => {{
+            await sleepAsync(20000);
+            reply.status(HttpStatus.Ok).send({{ done: true }});
+        }},
+    }});
+    app.get("/ready", {{
+        response: {{ 200: Slow }},
+        handler: (request, reply): void => {{
+            reply.status(HttpStatus.Ok).send({{ done: true }});
+        }},
+    }});
+    try {{
+        return app.start({port}, {{ host: "127.0.0.1", shutdownTimeout: "1s" }});
+    }} catch (error: HttpError) {{
+        console.error(`${{error.code}}: ${{error.message}}`);
+        process.exit(1);
+    }}
+}};
+
+const main = async (): Promise<void> => {{
+    const server: HttpServer = startServer();
+    // Long enough for the test to get its slow request in flight first.
+    await sleepAsync(4000);
+    try {{
+        await server.close();
+        console.log("closed cleanly");
+    }} catch (error: HttpError) {{
+        console.log(error.code);
+        console.log(error.message);
+    }}
+    process.exit(0);
+}};
+"#
+        ),
+    );
+
+    let server = Command::new(root.join("target").join("http-server-deadline-error"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let server = ServerProcess::new(server);
+
+    let ready = wait_until_serving(port, &get("/ready"));
+    assert_eq!(ready.status, 200);
+
+    // Held open in a thread of its own: the close has to find this request
+    // running, and the deadline has to be what ends it.
+    let slow = std::thread::spawn(move || send_once(port, &get("/slow"), Duration::from_secs(30)));
+
+    let output = server.into_output();
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let _ = slow.join();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(
+        stdout.contains("ERR_HTTP_SHUTDOWN_TIMEOUT"),
+        "the forced shutdown was not reported to the program:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("closed cleanly"),
+        "a shutdown that cut live requests reported itself as clean:\n{stdout}"
+    );
+}
+
+/// What a program that does not catch the shutdown failure sees.
+///
+/// Encoded as a test because it is the one behaviour change that reaches
+/// programs written before `close` could fail, and it should not be possible to
+/// change it without noticing.
+#[test]
+fn an_uncaught_shutdown_failure_stops_the_program() {
+    let root = project_root("http-server-uncaught-shutdown");
+    let port = test_port();
+    build_project(
+        &root,
+        format!(
+            r#"
+import {{ createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions }} from "tyrus:http";
+import {{ sleepAsync }} from "tyrus:task";
+
+interface Slow {{
+    readonly done: boolean;
+}}
+
+const startServer = (): HttpServer => {{
+    const app: HttpRouter = createRouter();
+    app.get("/slow", {{
+        response: {{ 200: Slow }},
+        handler: async (request, reply): Promise<void> => {{
+            await sleepAsync(20000);
+            reply.status(HttpStatus.Ok).send({{ done: true }});
+        }},
+    }});
+    app.get("/ready", {{
+        response: {{ 200: Slow }},
+        handler: (request, reply): void => {{
+            reply.status(HttpStatus.Ok).send({{ done: true }});
+        }},
+    }});
+    try {{
+        return app.start({port}, {{ host: "127.0.0.1", shutdownTimeout: "1s" }});
+    }} catch (error: HttpError) {{
+        console.error(`${{error.code}}: ${{error.message}}`);
+        process.exit(1);
+    }}
+}};
+
+const main = async (): Promise<void> => {{
+    const server: HttpServer = startServer();
+    await sleepAsync(4000);
+    await server.close();
+    console.log("after close");
+    process.exit(0);
+}};
+"#
+        ),
+    );
+
+    let server = Command::new(root.join("target").join("http-server-uncaught-shutdown"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let server = ServerProcess::new(server);
+
+    let ready = wait_until_serving(port, &get("/ready"));
+    assert_eq!(ready.status, 200);
+    let slow = std::thread::spawn(move || send_once(port, &get("/slow"), Duration::from_secs(30)));
+
+    let output = server.into_output();
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let status = output.status;
+    let _ = slow.join();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(
+        !status.success(),
+        "a shutdown that cut live requests left the process claiming success"
+    );
+    assert!(
+        !stdout.contains("after close"),
+        "the program carried on past a `close` that failed:\n{stdout}"
+    );
+    // The stable code, not only the prose: this line is all that is left of an
+    // error nobody caught, and the code is the half a log search can match.
+    assert!(
+        stderr.contains("ERR_HTTP_SHUTDOWN_TIMEOUT"),
+        "the failure reached stderr without its stable code:\n{stderr}"
+    );
+}
+
+/// A server process that is killed however the test ends.
+///
+/// A test that panics between spawning and killing leaves the server running
+/// and holding its port. Nothing notices at the time: the failure lands on
+/// whatever test runs next and finds an address in use, or worse, gets an
+/// answer from a server it did not start.
+struct ServerProcess(Option<std::process::Child>);
+
+impl ServerProcess {
+    fn new(child: std::process::Child) -> Self {
+        Self(Some(child))
+    }
+
+    /// Whether the process is still running, without waiting for it.
+    fn still_running(&mut self) -> bool {
+        self.0
+            .as_mut()
+            .expect("the child is only taken at the end")
+            .try_wait()
+            .unwrap()
+            .is_none()
+    }
+
+    /// Waits for the process to end on its own and takes its output.
+    fn into_output(mut self) -> std::process::Output {
+        self.0
+            .take()
+            .expect("the child is taken exactly once")
+            .wait_with_output()
+            .unwrap()
+    }
+}
+
+impl Drop for ServerProcess {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }

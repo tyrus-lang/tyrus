@@ -2178,7 +2178,13 @@ pub unsafe extern "C" fn tyrus_http_server_closed(
         promise: promise as usize,
     };
     let Some(handle) = (unsafe { server.as_ref() }) else {
-        unsafe { owner.fulfill_void() };
+        // Reporting success for a close that closed nothing is the worst of the
+        // options: the program goes on believing its server is down. There is
+        // no handle to stop, so the only honest answer is that the close did
+        // not happen.
+        unsafe {
+            owner.reject_structured("ERR_HTTP_SHUTDOWN", "the server handle was not created")
+        };
         return promise;
     };
     let mut stopped = handle.stopped.subscribe();
@@ -2260,6 +2266,20 @@ pub unsafe extern "C" fn tyrus_http_server_close(
                 // and waiting on it here would reintroduce the hang.
                 if tokio::time::timeout(deadline, wait).await.is_err() {
                     let _ = hard_stop.send(true);
+                    // The close is reported as a failure because it was one: a
+                    // shutdown that had to cut live requests is not the graceful
+                    // stop the program asked for, and a program that settles
+                    // its exit code, flushes a log or reports to an orchestrator
+                    // has no other way to learn the difference. Resolving here
+                    // would make the deadline invisible to everything except a
+                    // client whose connection died.
+                    unsafe {
+                        owner.reject_structured(
+                            "ERR_HTTP_SHUTDOWN_TIMEOUT",
+                            "the shutdown deadline expired and the requests still running were ended",
+                        )
+                    };
+                    return;
                 }
             }
         }

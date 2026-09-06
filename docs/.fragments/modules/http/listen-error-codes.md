@@ -18,3 +18,5 @@
 | `ERR_HTTP_TLS` | "the key file holds no usable private key" |
 | `ERR_HTTP_TLS` | "the private key does not match the certificate, or the certificate chain is out of order" |
 | `ERR_HTTP_CONNECTION` | "the server stopped accepting connections" |
+| `ERR_HTTP_SHUTDOWN` | "the server handle was not created" |
+| `ERR_HTTP_SHUTDOWN_TIMEOUT` | "the shutdown deadline expired and the requests still running were ended" |

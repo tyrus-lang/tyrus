@@ -57,7 +57,7 @@ fn test_port() -> u16 {
 }
 
 /// Builds and starts a server whose `listen` options are written by the caller.
-fn build_server(name: &str, port: u16, options: &str) -> (std::path::PathBuf, std::process::Child) {
+fn build_server(name: &str, port: u16, options: &str) -> (std::path::PathBuf, ServerProcess) {
     let root = project_root(name);
     fs::write(
         root.join("src").join("main.tyr"),
@@ -105,7 +105,39 @@ const main = (): void => {{
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    (root, server)
+    (root, ServerProcess::new(server))
+}
+
+/// A server process that is killed however the test ends.
+///
+/// A test that panics between spawning and killing leaves the server running
+/// and holding its port. Nothing notices at the time: the failure lands on
+/// whatever test runs next and finds an address in use, or worse, gets an
+/// answer from a server it did not start.
+struct ServerProcess(Option<std::process::Child>);
+
+impl ServerProcess {
+    fn new(child: std::process::Child) -> Self {
+        Self(Some(child))
+    }
+
+    /// Waits for the process to end on its own and takes its output.
+    fn into_output(mut self) -> std::process::Output {
+        self.0
+            .take()
+            .expect("the child is taken exactly once")
+            .wait_with_output()
+            .unwrap()
+    }
+}
+
+impl Drop for ServerProcess {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }
 
 /// A client that trusts exactly the test authority and nothing else.
@@ -166,9 +198,8 @@ fn wait_until_serving_https(port: u16) {
     panic!("the HTTPS server never answered on port {port}: {last}");
 }
 
-fn stop(root: std::path::PathBuf, mut server: std::process::Child) {
-    let _ = server.kill();
-    let _ = server.wait();
+fn stop(root: std::path::PathBuf, server: ServerProcess) {
+    drop(server);
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -242,7 +273,7 @@ fn a_missing_certificate_is_reported_by_listen() {
         fixture("localhost.key.pem").display()
     );
     let (root, server) = build_server("http-tls-missing-cert", port, &options);
-    let stderr = String::from_utf8_lossy(&server.wait_with_output().unwrap().stderr).into_owned();
+    let stderr = String::from_utf8_lossy(&server.into_output().stderr).into_owned();
     let _ = fs::remove_dir_all(&root);
 
     assert!(
@@ -302,7 +333,7 @@ fn a_key_that_does_not_match_the_certificate_is_refused() {
         other_key.display()
     );
     let (root, server) = build_server("http-tls-mismatch", port, &options);
-    let stderr = String::from_utf8_lossy(&server.wait_with_output().unwrap().stderr).into_owned();
+    let stderr = String::from_utf8_lossy(&server.into_output().stderr).into_owned();
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&keys);
 

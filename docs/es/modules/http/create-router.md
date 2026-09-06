@@ -152,7 +152,7 @@ Detrás de un proxy listado el servidor lee `Forwarded`, o `X-Forwarded-For`, en
 
 <!-- @include: ../../../.fragments/modules/http/listen-catch.md -->
 
-`code` es un identificador estable para comparar; `message` es la mitad legible y nunca se analiza. Ambos son texto fijo, así que ninguno reserva memoria en la ruta de fallo.
+`code` es un identificador estable para comparar; `message` es la mitad legible y nunca se analiza. Ambos son texto fijo, así que ninguno reserva memoria en la ruta de fallo. El mismo `HttpError` es lo que rechaza un `close` fallido, así que la tabla de abajo cubre los fallos operativos del módulo y no solo los que `listen` puede producir.
 
 <!-- @include: ../../../.fragments/modules/http/listen-error-codes.md -->
 
@@ -177,6 +177,8 @@ Ninguna de las dos acepta un valor que las desactive: `maxHeaderSize: "off"` se 
 `server.port()` es el puerto realmente vinculado, y es la única forma de conocerlo tras pedir `0`. `server.close()` deja de aceptar conexiones nuevas y se resuelve cuando terminan las peticiones que ya estaban en curso. `server.closed()` se resuelve igual sin pedir el cierre, así una parte del programa puede esperar una parada que decide otra.
 
 `shutdownTimeout` limita cuánto espera `close`, y limita también las peticiones mismas: pasado el plazo, las conexiones aún abiertas se terminan, lo que trunca lo que estuvieran enviando. Ese corte es deliberado. Una petición que pasó el plazo es, por definición, una que no terminó en el tiempo que el programa permitió, y la alternativa a cortarla no es una respuesta íntegra, sino un proceso que un único handler atascado puede mantener vivo para siempre. Sin un `shutdownTimeout` la espera es ilimitada y nada se corta.
+
+Un cierre que tuvo que cortar peticiones **falla**: la promesa se rechaza con `HttpError` llevando `ERR_HTTP_SHUTDOWN_TIMEOUT`, porque un apagado que terminó peticiones vivas no es la parada elegante que el programa pidió, y un programa que fija un código de salida, vuelca un log o informa a un orquestador no tiene otra manera de saber la diferencia. Un programa que no lo captura se detiene ahí, con el código y el mensaje en stderr y un estado de salida distinto de cero, que es lo mismo que hace cualquier rechazo no capturado. Cerrar un handle que nunca se creó se rechaza con `ERR_HTTP_SHUTDOWN`; informar éxito para un cierre que no cerró nada dejaría al programa creyendo que su servidor está caído.
 
 Liberar el handle no detiene el servidor. Detenerlo es algo que el programa pide, así que un handle que sale de ámbito deja el proceso sirviendo, igual que hace `listen`.
 

@@ -152,7 +152,7 @@ Behind a listed proxy the server reads `Forwarded`, or `X-Forwarded-For`, instea
 
 <!-- @include: ../../.fragments/modules/http/listen-catch.md -->
 
-`code` is a stable identifier to compare against; `message` is the readable half and is never parsed. Both are fixed text, so neither allocates on the failure path.
+`code` is a stable identifier to compare against; `message` is the readable half and is never parsed. Both are fixed text, so neither allocates on the failure path. The same `HttpError` is what a failed `close` rejects with, so the table below covers the module's operational failures rather than only the ones `listen` can produce.
 
 <!-- @include: ../../.fragments/modules/http/listen-error-codes.md -->
 
@@ -177,6 +177,8 @@ Neither option accepts a value that turns it off: `maxHeaderSize: "off"` is refu
 `server.port()` is the port actually bound, which is the only way to learn it after asking for `0`. `server.close()` stops accepting new connections and settles once the requests already running have finished. `server.closed()` settles the same way without asking for the close, so one part of a program can wait for a stop another part decides.
 
 `shutdownTimeout` bounds how long `close` waits, and it bounds the requests themselves: past the deadline the connections still open are ended, which truncates whatever they were sending. That cut is deliberate. A request that has passed the deadline is by definition one that did not finish in the time the program allowed, and the alternative to cutting it is not a clean response but a process that a single stuck handler can keep alive forever. Without a `shutdownTimeout` the wait is unbounded and nothing is ever cut.
+
+A close that had to cut requests **fails**: the promise rejects with `HttpError` carrying `ERR_HTTP_SHUTDOWN_TIMEOUT`, because a shutdown that ended live requests is not the graceful stop the program asked for, and a program setting an exit code, flushing a log or reporting to an orchestrator has no other way to learn the difference. A program that does not catch it stops there, with the code and message on stderr and a non-zero exit status, which is the same thing every uncaught rejection does. Closing a handle that was never created rejects with `ERR_HTTP_SHUTDOWN`; reporting success for a close that closed nothing would leave the program believing its server was down.
 
 Releasing the handle does not stop the server. Stopping is something a program asks for, so a handle that goes out of scope leaves the process serving, exactly as `listen` does.
 

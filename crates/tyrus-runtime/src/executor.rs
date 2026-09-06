@@ -204,6 +204,22 @@ impl PromiseTaskOwner {
             );
         }
     }
+
+    /// Rejects the promise with a stable code and a readable message, under the
+    /// same ownership discipline as `fulfill_void`.
+    ///
+    /// Both strings must be static: this is a failure path, and a message
+    /// formatted at the moment of failure is a message that can fail to be
+    /// produced.
+    pub(crate) unsafe fn reject_structured(&self, code: &'static str, message: &'static str) {
+        unsafe {
+            crate::tyrus_promise_reject_pending_structured(
+                self.promise as *mut TyrusPromise,
+                tyrus_string::TyrusString::literal(code),
+                tyrus_string::TyrusString::literal(message),
+            );
+        }
+    }
 }
 
 #[repr(C)]
@@ -427,10 +443,18 @@ pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32
         0
     } else {
         let message = crate::tyrus_promise_error_message(promise);
-        if message.is_null() {
-            eprintln!("tyrus asynchronous operation failed with state {state}");
-        } else {
-            eprintln!("{}", unsafe { message.as_str() });
+        // The stable code is printed alongside the prose, in the same
+        // `code: message` shape a `catch` block would write. This is the one
+        // place where nobody caught the error, so the log line is all that is
+        // left of it, and the code is the half that can be compared against
+        // without parsing English.
+        let code = crate::tyrus_promise_error_code(promise);
+        match (message.is_null(), code.is_null()) {
+            (true, _) => eprintln!("tyrus asynchronous operation failed with state {state}"),
+            (false, true) => eprintln!("{}", unsafe { message.as_str() }),
+            (false, false) => eprintln!("{}: {}", unsafe { code.as_str() }, unsafe {
+                message.as_str()
+            }),
         }
         state
     }

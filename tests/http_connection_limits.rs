@@ -46,7 +46,7 @@ fn test_port() -> u16 {
         .port()
 }
 
-fn build_server(name: &str, port: u16, options: &str) -> (std::path::PathBuf, std::process::Child) {
+fn build_server(name: &str, port: u16, options: &str) -> (std::path::PathBuf, ServerProcess) {
     let root = project_root(name);
     fs::write(
         root.join("src").join("main.tyr"),
@@ -94,7 +94,7 @@ const main = (): void => {{
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    (root, server)
+    (root, ServerProcess::new(server))
 }
 
 /// Sends one request on a fresh connection and reads whatever comes back.
@@ -126,10 +126,41 @@ fn wait_until_serving(port: u16) {
     panic!("the server never answered on port {port}");
 }
 
-fn stop(root: std::path::PathBuf, mut server: std::process::Child) {
-    let _ = server.kill();
-    let _ = server.wait();
+fn stop(root: std::path::PathBuf, server: ServerProcess) {
+    drop(server);
     let _ = fs::remove_dir_all(&root);
+}
+
+/// A server process that is killed however the test ends.
+///
+/// A test that panics between spawning and killing leaves the server running
+/// and holding its port. Nothing notices at the time: the failure lands on
+/// whatever test runs next and finds an address in use, or worse, gets an
+/// answer from a server it did not start.
+struct ServerProcess(Option<std::process::Child>);
+
+impl ServerProcess {
+    fn new(child: std::process::Child) -> Self {
+        Self(Some(child))
+    }
+
+    /// Waits for the process to end on its own and takes its output.
+    fn into_output(mut self) -> std::process::Output {
+        self.0
+            .take()
+            .expect("the child is taken exactly once")
+            .wait_with_output()
+            .unwrap()
+    }
+}
+
+impl Drop for ServerProcess {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }
 
 /// Reads one response off a connection that stays open afterwards.
