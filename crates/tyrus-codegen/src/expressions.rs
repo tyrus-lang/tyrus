@@ -13258,6 +13258,16 @@ impl<'ctx> Codegen<'ctx> {
             ..
         } = expr
         {
+            // Enum variant constructor: `EnumName.Variant(args)` produces the
+            // enum itself. This mirrors the dispatch in `emit_expr`, so the
+            // hint stays in step with what is actually emitted.
+            if let ExprKind::Ident(type_name) = object.as_ref().kind() {
+                if let Some(enum_info) = self.enums.get(type_name) {
+                    if enum_info.members.iter().any(|(member, _)| member == method) {
+                        return Some(Type::Named(type_name.clone()));
+                    }
+                }
+            }
             if matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "Array")
                 && self.load_var("Array").is_none()
             {

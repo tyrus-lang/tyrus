@@ -4117,7 +4117,7 @@ impl TypeChecker {
                 self.control_stack.push(ControlContext::Branch("match"));
                 for (i, arm) in arms.iter().enumerate() {
                     self.push_scope();
-                    self.check_match_pattern_support(&arm.pattern, &expr_ty);
+                    self.check_match_pattern_support(&arm.pattern, &expr_ty, arm.pattern_span);
                     self.declare_match_bindings(&arm.pattern, &expr_ty, i);
                     if let Some(guard) = &arm.guard {
                         let guard_ty = self.check_expr(guard);
@@ -16697,7 +16697,12 @@ impl TypeChecker {
         }
     }
 
-    fn check_match_pattern_support(&mut self, pattern: &MatchPattern, subject_ty: &ValueType) {
+    fn check_match_pattern_support(
+        &mut self,
+        pattern: &MatchPattern,
+        subject_ty: &ValueType,
+        pattern_span: Span,
+    ) {
         match pattern {
             MatchPattern::Array { elements, span } => {
                 let ValueType::Known(subject) = subject_ty else {
@@ -16838,7 +16843,7 @@ impl TypeChecker {
             MatchPattern::Lit(_) | MatchPattern::Wildcard | MatchPattern::Binding(_) => {}
             MatchPattern::Tuple(elements) => {
                 for element in elements {
-                    self.check_match_pattern_support(element, subject_ty);
+                    self.check_match_pattern_support(element, subject_ty, pattern_span);
                 }
             }
             MatchPattern::EnumVariant {
@@ -16860,8 +16865,8 @@ impl TypeChecker {
                                     MatchPattern::Tuple(elements),
                                 ) => {
                                     if payload_types.len() != elements.len() {
-                                        self.error(
-                                            "E0063",
+                                        self.error_at_with_help(
+                                            "E3292",
                                             format!(
                                                 "variant `{}.{}` expects {} field(s), but {} were given",
                                                 enum_name,
@@ -16869,24 +16874,58 @@ impl TypeChecker {
                                                 payload_types.len(),
                                                 elements.len()
                                             ),
-                                            None,
+                                            pattern_span,
+                                            vec![format!(
+                                                "bind every field, as in `{}.{}({})`",
+                                                enum_name,
+                                                variant,
+                                                enum_payload_binding_list(payload_types.len())
+                                            )],
                                         );
                                     }
+                                }
+                                (EnumPayload::Tuple(payload_types), MatchPattern::Binding(_))
+                                    if payload_types.len() > 1 =>
+                                {
+                                    // A single name cannot stand for a multi-field
+                                    // payload: there is no way to read the fields
+                                    // back out of it, and code generation would bind
+                                    // the enum value itself under the payload's type.
+                                    self.error_at_with_help(
+                                        "E3292",
+                                        format!(
+                                            "variant `{}.{}` expects {} field(s), but 1 was given",
+                                            enum_name,
+                                            variant,
+                                            payload_types.len()
+                                        ),
+                                        pattern_span,
+                                        vec![format!(
+                                            "bind every field, as in `{}.{}({})`",
+                                            enum_name,
+                                            variant,
+                                            enum_payload_binding_list(payload_types.len())
+                                        )],
+                                    );
                                 }
                                 (EnumPayload::Tuple(payload_types), _)
                                     if !payload_types.is_empty() =>
                                 {
-                                    // Single binding on a multi-field variant: OK (binds the whole tuple).
+                                    // A wildcard or nested pattern needs no arity check.
                                 }
                                 (EnumPayload::Unit, _) => {
                                     // Binding on a unit variant is an error.
-                                    self.error(
-                                        "E0063",
+                                    self.error_at_with_help(
+                                        "E3292",
                                         format!(
                                             "variant `{}.{}` has no payload, but a binding was given",
                                             enum_name, variant
                                         ),
-                                        None,
+                                        pattern_span,
+                                        vec![format!(
+                                            "drop the binding and write `{}.{}`",
+                                            enum_name, variant
+                                        )],
                                     );
                                 }
                                 _ => {}
@@ -22097,6 +22136,23 @@ fn match_pattern_variant_indices(pattern: &MatchPattern, variants: &[Type]) -> V
                 .collect()
         }
     }
+}
+
+/// Placeholder binding names for an enum payload of `count` fields, used by
+/// the `help:` of the arity diagnostics: `a`, `a, b`, `a, b, c`, and so on.
+fn enum_payload_binding_list(count: usize) -> String {
+    (0..count)
+        .map(|index| {
+            let letter = char::from(b'a' + (index % 26) as u8);
+            let round = index / 26;
+            if round == 0 {
+                letter.to_string()
+            } else {
+                format!("{letter}{round}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn match_variant_literal(variant: &Type, literal: &Expr) -> bool {

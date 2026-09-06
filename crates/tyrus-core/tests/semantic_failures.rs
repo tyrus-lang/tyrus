@@ -2114,8 +2114,55 @@ fn rejects_enum_variant_arity_mismatch() {
             "#,
     );
     assert!(
-        codes.contains(&"E0063"),
-        "must report E0063 for arity mismatch, got: {:?}",
+        codes.contains(&"E3292"),
+        "must report E3292 for arity mismatch, got: {:?}",
+        codes
+    );
+}
+
+#[test]
+fn rejects_a_single_binding_for_a_multi_field_variant() {
+    // One name cannot stand for a two-field payload: there is no way to read
+    // the fields back out of it, and code generation used to bind the enum
+    // value itself under the payload's type.
+    let codes = error_codes(
+        r#"
+            enum Command {
+                Move(i32, i32),
+            }
+            function main(): void {
+                const cmd: Command = Command.Move(10, 20);
+                match (cmd) {
+                    Command.Move(position) => { console.log(1); }
+                }
+            }
+            "#,
+    );
+    assert!(
+        codes.contains(&"E3292"),
+        "must report E3292 for a single binding on a multi-field variant, got: {:?}",
+        codes
+    );
+}
+
+#[test]
+fn accepts_a_single_binding_for_a_one_field_variant() {
+    let codes = error_codes(
+        r#"
+            enum Command {
+                Move(i32),
+            }
+            function main(): void {
+                const cmd: Command = Command.Move(10);
+                match (cmd) {
+                    Command.Move(distance) => { console.log(distance); }
+                }
+            }
+            "#,
+    );
+    assert!(
+        !codes.contains(&"E3292"),
+        "a one-field payload takes a single binding, got: {:?}",
         codes
     );
 }
@@ -2136,7 +2183,7 @@ fn rejects_binding_on_unit_variant() {
             }
             "#
         )
-        .contains(&"E0063"),
-        "must report E0063 for binding on unit variant"
+        .contains(&"E3292"),
+        "must report E3292 for binding on unit variant"
     );
 }

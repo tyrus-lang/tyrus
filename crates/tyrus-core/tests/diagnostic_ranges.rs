@@ -298,6 +298,22 @@ const main = async (): Promise<void> => {
 };
 "#,
         ),
+        (
+            "E3292: the offending match arm, with a well-formed arm after it",
+            r#"enum Command {
+    Move(i32, i32),
+    Quit,
+}
+
+const main = (): void => {
+    const command: Command = Command.Move(10, 20);
+    match (command) {
+        Command.Move(position) => { console.log(1); }
+        Command.Quit => { console.log(0); }
+    }
+};
+"#,
+        ),
     ]
 }
 

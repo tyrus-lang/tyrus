@@ -1415,6 +1415,9 @@ pub struct SwitchCase {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchArm {
     pub pattern: MatchPattern,
+    /// Source range of `pattern`, used by diagnostics that point at the
+    /// pattern itself rather than at the whole `match`.
+    pub pattern_span: Span,
     pub guard: Option<Expr>,
     /// Whether this arm was written in the compact `pattern => expression;`
     /// form. Compact arms are represented internally as an implicit return so

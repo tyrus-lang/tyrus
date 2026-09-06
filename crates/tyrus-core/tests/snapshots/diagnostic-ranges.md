@@ -482,3 +482,28 @@ error[E3084]: call to `boom` may throw `string`, but the `catch` that would hand
   help: or await the suspending part outside this `try`
   help: this is a limitation of the asynchronous lowering, not of the language: a `throw` from the synchronous stretches of a suspending `try` walks past the handler
 ```
+
+## E3292: the offending match arm, with a well-formed arm after it
+
+```tyrus
+enum Command {
+    Move(i32, i32),
+    Quit,
+}
+
+const main = (): void => {
+    const command: Command = Command.Move(10, 20);
+    match (command) {
+        Command.Move(position) => { console.log(1); }
+        Command.Quit => { console.log(0); }
+    }
+};
+```
+
+```text
+error[E3292]: variant `Command.Move` expects 2 field(s), but 1 was given
+  at 9:9
+              Command.Move(position) => { console.log(1); }
+              ^^^^^^^^^^^^^^^^^^^^^^
+  help: bind every field, as in `Command.Move(a, b)`
+```

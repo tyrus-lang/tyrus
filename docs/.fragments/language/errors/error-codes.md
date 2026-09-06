@@ -202,3 +202,4 @@
 | `E3280` | Unsupported JWT claim field | Type checking |
 | `E3290` | Pipe stage is not callable | Type checking |
 | `E3291` | Topic reference outside a pipe | Control flow |
+| `E3292` | Enum variant payload arity | Enums |

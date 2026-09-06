@@ -329,6 +329,7 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E3280", "Unsupported JWT claim field", Type),
     diagnostic!("E3290", "Pipe stage is not callable", Type),
     diagnostic!("E3291", "Topic reference outside a pipe", ControlFlow),
+    diagnostic!("E3292", "Enum variant payload arity", Enum),
 ];
 
 pub fn codes() -> &'static [DiagnosticCode] {

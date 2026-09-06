@@ -4808,7 +4808,41 @@ impl<'ctx> Codegen<'ctx> {
 
                 // If there's a binding, extract payload fields.
                 if let Some(binding) = binding {
-                    match binding.as_ref() {
+                    // `Variant(x)` parses as a single pattern rather than a
+                    // one-element tuple, but a one-field payload still lives in
+                    // the tagged union like any other tuple payload. Normalize
+                    // it here: without this the plain-binding path below binds
+                    // the whole enum value under the payload's type, which reads
+                    // the tag byte as if it were the payload.
+                    let single_field_payload = if let Type::Named(type_name) =
+                        transparent_codegen_type(&resolved_subject_ty)
+                    {
+                        self.enums.get(type_name).is_some_and(|enum_info| {
+                            enum_info
+                                .members
+                                .iter()
+                                .position(|(name, _)| name == variant)
+                                .is_some_and(|index| {
+                                    matches!(
+                                        &enum_info.member_kinds[index],
+                                        EnumPayload::Tuple(types) if types.len() == 1
+                                    )
+                                })
+                        })
+                    } else {
+                        false
+                    };
+                    let normalized;
+                    let binding = match binding.as_ref() {
+                        pattern @ (MatchPattern::Binding(_) | MatchPattern::Wildcard)
+                            if single_field_payload =>
+                        {
+                            normalized = MatchPattern::Tuple(vec![pattern.clone()]);
+                            &normalized
+                        }
+                        pattern => pattern,
+                    };
+                    match binding {
                         MatchPattern::Tuple(elements) => {
                             // Extract individual fields from the tagged union payload.
                             if let Type::Named(type_name) =

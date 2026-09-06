@@ -4623,7 +4623,9 @@ impl Parser {
         let default = None;
 
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            let __pattern_start = self.start_span();
             let pattern = self.parse_match_pattern()?;
+            let pattern_span = self.finish_span(__pattern_start);
             let guard = if matches!(self.peek(), Some(Token::If)) {
                 self.advance();
                 self.expect(&Token::LParen)?;
@@ -4653,6 +4655,7 @@ impl Parser {
             };
             arms.push(MatchArm {
                 pattern,
+                pattern_span,
                 guard,
                 compact,
                 body,

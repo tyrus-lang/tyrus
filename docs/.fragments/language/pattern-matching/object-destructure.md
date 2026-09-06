@@ -21,7 +21,7 @@ const describe = (point: Point): string => {
     }
 };
 
-console.log(describe({ x: 0, y: 5 })); // "On Y-axis at 5"
-console.log(describe({ x: 3, y: 0 })); // "On X-axis at 3"
-console.log(describe({ x: 1, y: 2 })); // "Point at (1, 2)"
+console.log(describe({ x: 0, y: 5 })); // On Y-axis at 5
+console.log(describe({ x: 3, y: 0 })); // On X-axis at 3
+console.log(describe({ x: 1, y: 2 })); // Point at (1, 2)
 ```

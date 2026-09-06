@@ -2723,6 +2723,7 @@ Enums are validated for safety:
 - Members must be homogeneous, mixing integers, strings, and booleans is an error (`E0702`).
 - A primitive enum cannot mix automatic and valued members (`E0703`).
 - Float values are rejected (`E0701`).
+- A variant pattern binds one name per payload field (`E3292`): a two-field variant needs two bindings, and a variant without a payload takes none.
 - A member value that does not fit the enum's representation is rejected (`E0705`): an inferred `i32` value suggests `i64` or `i128`, and a declared representation reports its own bounds.
 - There is no implicit conversion from an enum to its underlying primitive. An enum is **not** assignable to its representation type, so `const s: string =   Role.Admin;` is an error, unwrap it with an explicit `as` cast   (`const s: string = Role.Admin as string;`).
 
