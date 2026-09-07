@@ -1243,6 +1243,123 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpClientResponse")
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let response = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "status" if args.is_empty() => {
+                    let status = self.declare_libc_fn(
+                        "tyrus_http_client_response_status",
+                        &[pointer.into()],
+                        Some(self.context.i32_type().into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(status, &[response.into()], "http.response.status")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: response status returned nothing")?);
+                }
+                "ok" if args.is_empty() => {
+                    let ok = self.declare_libc_fn(
+                        "tyrus_http_client_response_ok",
+                        &[pointer.into()],
+                        Some(self.context.bool_type().into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(ok, &[response.into()], "http.response.ok")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: response ok returned nothing")?);
+                }
+                "text" if args.is_empty() => {
+                    let text = self.declare_libc_fn(
+                        "tyrus_http_client_response_text",
+                        &[pointer.into()],
+                        Some(self.string_abi_type()),
+                    );
+                    let result = self
+                        .builder
+                        .build_call(text, &[response.into()], "http.response.text")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: response text returned nothing")?;
+                    self.record_owned_native_result(result, Type::Str);
+                    return Ok(result);
+                }
+                "header" if args.len() == 1 => {
+                    let name = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                    // The runtime hands back the `string?` already boxed: a
+                    // null pointer for a header the response did not carry, and
+                    // a box that owns its text otherwise. Building that here
+                    // meant branching on a null string and deciding who frees
+                    // it, and the two attempts got opposite halves of that
+                    // wrong, one reading freed memory and one freeing twice.
+                    let header = self.declare_libc_fn(
+                        "tyrus_http_client_response_header",
+                        &[pointer.into(), self.string_abi_type()],
+                        Some(pointer.into()),
+                    );
+                    let result = self
+                        .builder
+                        .build_call(
+                            header,
+                            &[response.into(), name.into()],
+                            "http.response.header",
+                        )
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: response header returned nothing")?;
+                    // The box and the text inside it are the caller's now.
+                    // Without this each header read leaked both, once per
+                    // request, which a server calling one is a program that
+                    // grows until it is killed.
+                    self.record_owned_native_result(result, Type::Optional(Box::new(Type::Str)));
+                    return Ok(result);
+                }
+                "bytes" if args.is_empty() => {
+                    let array_type = self
+                        .llvm_type(&Type::Array(Box::new(Type::U8)))
+                        .into_struct_type();
+                    let output = self.entry_alloca(array_type, "http.response.bytes")?;
+                    let bytes = self.declare_libc_fn(
+                        "tyrus_http_client_response_bytes",
+                        &[pointer.into(), pointer.into()],
+                        None,
+                    );
+                    self.builder
+                        .build_call(
+                            bytes,
+                            &[response.into(), output.into()],
+                            "http.response.bytes.copy",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    return self
+                        .builder
+                        .build_load(array_type, output, "http.response.bytes.value")
+                        .map_err(|error| error.to_string());
+                }
+                "close" if args.is_empty() => {
+                    let free = self.declare_libc_fn(
+                        "tyrus_http_client_response_free",
+                        &[pointer.into()],
+                        None,
+                    );
+                    self.builder
+                        .build_call(free, &[response.into()], "http.response.close")
+                        .map_err(|error| error.to_string())?;
+                    return Ok(self.context.i32_type().const_zero().into());
+                }
+                _ => {}
+            }
+        }
+
         if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "TcpListener")
         {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());

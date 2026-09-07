@@ -1,0 +1,450 @@
+//! The HTTP client behind `fetch`.
+//!
+//! A response is a handle rather than a struct, so `text()` and `bytes()` can
+//! be two views of one body instead of two copies of it stored side by side.
+//! The body is read into memory when the request finishes, bounded before a
+//! byte of it is kept; streaming is a separate contract that needs cancellation
+//! and backpressure, which this does not have.
+//!
+//! A status is not a failure. `4xx` and `5xx` arrive as an ordinary response
+//! with `ok` false, because the request reached a server and got an answer:
+//! collapsing that into the same rejection as a DNS failure would leave a
+//! program unable to tell "the server said no" from "there was no server".
+
+use crate::abi::TyrusArray;
+use crate::promise::TyrusPromise;
+use std::ffi::c_void;
+use std::time::Duration;
+use tyrus_string::TyrusString;
+
+/// One request header, as generated code lays it out.
+#[repr(C)]
+pub struct HttpHeader {
+    pub name: TyrusString,
+    pub value: TyrusString,
+}
+
+/// What `fetch` was asked to do, beyond the URL.
+///
+/// Every field is the language ABI for an omitted option: a nullable pointer
+/// for the boxed ones, `-1` for the numbers. The durations and byte sizes
+/// arrive already parsed, because their text format is read during compilation
+/// and the runtime must not carry a second parser that could disagree.
+#[repr(C)]
+pub struct FetchOptions {
+    pub method: *const TyrusString,
+    pub headers: *const TyrusArray,
+    pub body: *const TyrusString,
+    pub timeout_millis: i64,
+    pub max_body_bytes: i64,
+    pub redirects: i64,
+}
+
+/// How much of a response body is kept when the caller does not say.
+pub const DEFAULT_MAX_BODY_BYTES: u64 = 8 * 1024 * 1024;
+
+/// How many redirects are followed when the caller does not say.
+///
+/// Not zero, because following them is what a caller expects, and not unbounded,
+/// because a server that redirects to itself would otherwise never end.
+pub const DEFAULT_REDIRECTS: i64 = 5;
+
+/// A response the program holds: its head, and the body already read.
+pub struct HttpClientResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// The one client, built once.
+///
+/// A pool that is rebuilt per request is not a pool: every call would pay a new
+/// connection, a new TLS handshake and a new resolver.
+fn client() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| reqwest::Client::builder().build().unwrap_or_default())
+}
+
+fn reject(promise: *mut TyrusPromise, code: &'static str, message: &'static str) {
+    unsafe {
+        crate::tyrus_promise_reject_pending_structured(
+            promise,
+            TyrusString::literal(code),
+            TyrusString::literal(message),
+        )
+    };
+}
+
+/// Which refusal a transport failure is.
+///
+/// Each names something the caller can act on differently: a name that does not
+/// resolve is not a server that refused the connection, and neither is a clock
+/// that ran out.
+fn transport_failure(error: &reqwest::Error) -> (&'static str, &'static str) {
+    if error.is_timeout() {
+        return ("ERR_HTTP_FETCH_TIMEOUT", "the request took too long");
+    }
+    if error.is_connect() {
+        return (
+            "ERR_HTTP_FETCH_CONNECT",
+            "the connection to the server failed",
+        );
+    }
+    if error.is_redirect() {
+        return (
+            "ERR_HTTP_FETCH_REDIRECT",
+            "the request was redirected more times than allowed",
+        );
+    }
+    if error.is_body() || error.is_decode() {
+        return ("ERR_HTTP_FETCH_BODY", "the response body could not be read");
+    }
+    ("ERR_HTTP_FETCH", "the request failed")
+}
+
+unsafe fn read_optional_string(value: *const TyrusString) -> Option<String> {
+    value.as_ref().map(|value| value.as_str().to_owned())
+}
+
+unsafe fn read_headers(headers: *const TyrusArray) -> Vec<(String, String)> {
+    let Some(array) = headers.as_ref() else {
+        return Vec::new();
+    };
+    if array.data.is_null() || array.length == 0 || array.length > array.capacity {
+        return Vec::new();
+    }
+    let entries = array.data.cast::<HttpHeader>();
+    (0..array.length)
+        .map(|index| {
+            let entry = &*entries.add(index);
+            (
+                entry.name.as_str().to_owned(),
+                entry.value.as_str().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// Performs one request and settles the promise with the response.
+///
+/// # Safety
+///
+/// `url` must be readable, and `options` must be null or address a live
+/// [`FetchOptions`] for the duration of this call.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_fetch(
+    url: TyrusString,
+    options: *const FetchOptions,
+) -> *mut TyrusPromise {
+    let promise = crate::tyrus_promise_pending();
+    if url.is_null() {
+        crate::tyrus_promise_retain(promise);
+        let address = promise as usize;
+        crate::executor::executor().spawn(async move {
+            let promise = address as *mut TyrusPromise;
+            reject(promise, "ERR_HTTP_FETCH_URL", "the request URL is empty");
+            crate::tyrus_promise_free(promise);
+        });
+        return promise;
+    }
+    let url = url.as_str().to_owned();
+    // Everything the options point at is read here, on the calling thread,
+    // because the pointers are borrowed for exactly this call and the request
+    // below outlives it.
+    let (method, headers, body, timeout, max_body_bytes, redirects) = match options.as_ref() {
+        None => (
+            None,
+            Vec::new(),
+            None,
+            None,
+            DEFAULT_MAX_BODY_BYTES,
+            DEFAULT_REDIRECTS,
+        ),
+        Some(options) => (
+            read_optional_string(options.method),
+            read_headers(options.headers),
+            read_optional_string(options.body),
+            (options.timeout_millis >= 0)
+                .then(|| Duration::from_millis(options.timeout_millis as u64)),
+            if options.max_body_bytes >= 0 {
+                options.max_body_bytes as u64
+            } else {
+                DEFAULT_MAX_BODY_BYTES
+            },
+            if options.redirects >= 0 {
+                options.redirects
+            } else {
+                DEFAULT_REDIRECTS
+            },
+        ),
+    };
+    crate::tyrus_promise_retain(promise);
+    let address = promise as usize;
+    crate::executor::executor().spawn(async move {
+        // The raw pointer is materialized after the await, not before: a raw
+        // pointer held across a suspension makes the whole future non-`Send`,
+        // and the executor cannot spawn one.
+        let outcome = perform(
+            url,
+            method,
+            headers,
+            body,
+            timeout,
+            max_body_bytes,
+            redirects,
+        )
+        .await;
+        let promise = address as *mut TyrusPromise;
+        match outcome {
+            Ok(response) => fulfill(promise, response),
+            Err((code, message)) => reject(promise, code, message),
+        }
+        crate::tyrus_promise_free(promise);
+    });
+    promise
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn perform(
+    url: String,
+    method: Option<String>,
+    headers: Vec<(String, String)>,
+    body: Option<String>,
+    timeout: Option<Duration>,
+    max_body_bytes: u64,
+    redirects: i64,
+) -> Result<HttpClientResponse, (&'static str, &'static str)> {
+    let method = match method.as_deref() {
+        None => reqwest::Method::GET,
+        Some(name) => reqwest::Method::from_bytes(name.as_bytes())
+            .map_err(|_| ("ERR_HTTP_FETCH_METHOD", "the request method is not valid"))?,
+    };
+    // A redirect policy per request rather than per client: two calls in one
+    // program can want different answers, and a client is shared by all of them.
+    let policy = if redirects <= 0 {
+        reqwest::redirect::Policy::none()
+    } else {
+        reqwest::redirect::Policy::limited(redirects as usize)
+    };
+    let mut request = client().request(method, &url);
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    if let Some(body) = body {
+        request = request.body(body);
+    }
+    if let Some(timeout) = timeout {
+        request = request.timeout(timeout);
+    }
+    let request = request
+        .build()
+        .map_err(|_| ("ERR_HTTP_FETCH_URL", "the request URL is not valid"))?;
+    let response = redirecting_client(policy)
+        .execute(request)
+        .await
+        .map_err(|error| transport_failure(&error))?;
+    let status = response.status().as_u16();
+    let head = response
+        .headers()
+        .iter()
+        .filter_map(|(name, value)| {
+            value
+                .to_str()
+                .ok()
+                .map(|value| (name.as_str().to_owned(), value.to_owned()))
+        })
+        .collect::<Vec<_>>();
+    // The declared length is checked before the body is read, so an oversized
+    // response costs nothing beyond its head; the read is bounded again below
+    // for a server that did not declare one or lied about it.
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_body_bytes)
+    {
+        return Err((
+            "ERR_HTTP_FETCH_BODY_TOO_LARGE",
+            "the response body is larger than the caller allows",
+        ));
+    }
+    let body = read_bounded_body(response, max_body_bytes).await?;
+    Ok(HttpClientResponse {
+        status,
+        headers: head,
+        body,
+    })
+}
+
+/// A client with the redirect policy this request asked for.
+fn redirecting_client(policy: reqwest::redirect::Policy) -> reqwest::Client {
+    reqwest::Client::builder()
+        .redirect(policy)
+        .build()
+        .unwrap_or_else(|_| client().clone())
+}
+
+/// Reads the body a chunk at a time, stopping at the limit.
+///
+/// Not `bytes()`: that reads to the end first and checks afterwards, which is
+/// the opposite of a limit. A server that declares no length, or declares a
+/// small one and sends more, is stopped here rather than after it has filled
+/// memory.
+async fn read_bounded_body(
+    mut response: reqwest::Response,
+    max_body_bytes: u64,
+) -> Result<Vec<u8>, (&'static str, &'static str)> {
+    let mut body = Vec::new();
+    loop {
+        let chunk = response
+            .chunk()
+            .await
+            .map_err(|error| transport_failure(&error))?;
+        let Some(chunk) = chunk else {
+            return Ok(body);
+        };
+        if body.len() as u64 + chunk.len() as u64 > max_body_bytes {
+            return Err((
+                "ERR_HTTP_FETCH_BODY_TOO_LARGE",
+                "the response body is larger than the caller allows",
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+}
+
+fn fulfill(promise: *mut TyrusPromise, response: HttpClientResponse) {
+    let handle = Box::into_raw(Box::new(response));
+    let payload = Box::into_raw(Box::new(handle));
+    unsafe {
+        crate::tyrus_promise_fulfill_owned(promise, payload.cast(), Some(drop_response_payload))
+    };
+}
+
+unsafe extern "C" fn drop_response_payload(value: *mut c_void) {
+    if value.is_null() {
+        return;
+    }
+    let slot = Box::from_raw(value.cast::<*mut HttpClientResponse>());
+    if !slot.is_null() {
+        drop(Box::from_raw(*slot));
+    }
+}
+
+/// The status the server answered with.
+///
+/// # Safety
+///
+/// `handle` must be a live response handle.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_client_response_status(handle: *mut c_void) -> i32 {
+    handle
+        .cast::<HttpClientResponse>()
+        .as_ref()
+        .map_or(0, |response| i32::from(response.status))
+}
+
+/// Whether the status is one the server used to say it succeeded.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_client_response_ok(handle: *mut c_void) -> bool {
+    handle
+        .cast::<HttpClientResponse>()
+        .as_ref()
+        .is_some_and(|response| (200..300).contains(&response.status))
+}
+
+/// One response header by name, as a `string?`.
+///
+/// The box is built here rather than by generated code, which is the
+/// convention every other optional string crossing this ABI already follows: a
+/// null pointer is the absent one, and a present one owns its text. Boxing on
+/// the other side needed a branch on a null string and a decision about who
+/// frees it, and got both wrong before this.
+///
+/// Matched without regard to case, which is what the protocol says a header
+/// name is; a caller that wrote `Content-Type` and a server that sent
+/// `content-type` mean the same header.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_client_response_header(
+    handle: *mut c_void,
+    name: TyrusString,
+) -> *const TyrusString {
+    let (Some(response), false) = (handle.cast::<HttpClientResponse>().as_ref(), name.is_null())
+    else {
+        return std::ptr::null();
+    };
+    let wanted = name.as_str().to_ascii_lowercase();
+    let Some((_, value)) = response
+        .headers
+        .iter()
+        .find(|(header, _)| header.eq_ignore_ascii_case(&wanted))
+    else {
+        return std::ptr::null();
+    };
+    let boxed = libc::malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
+    if boxed.is_null() {
+        return std::ptr::null();
+    }
+    boxed.write(crate::strings::alloc_string(value));
+    boxed
+}
+
+/// The body as text.
+///
+/// A body that is not UTF-8 gets replacement characters rather than being cut
+/// short, which is the same answer a request body gets on the server side: this
+/// is the text view, and `bytes` is the one that keeps every byte.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_client_response_text(handle: *mut c_void) -> TyrusString {
+    handle
+        .cast::<HttpClientResponse>()
+        .as_ref()
+        .map(|response| crate::strings::alloc_string(&String::from_utf8_lossy(&response.body)))
+        .unwrap_or_else(TyrusString::null)
+}
+
+/// The body as the bytes that arrived, copied into an array the caller owns.
+///
+/// # Safety
+///
+/// `output` must address writable `TyrusArray` storage.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_client_response_bytes(
+    handle: *mut c_void,
+    output: *mut TyrusArray,
+) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    let empty = TyrusArray {
+        data: std::ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let Some(response) = handle.cast::<HttpClientResponse>().as_ref() else {
+        *output = empty;
+        return;
+    };
+    if response.body.is_empty() {
+        *output = empty;
+        return;
+    }
+    let length = response.body.len();
+    let data = libc::malloc(length).cast::<u8>();
+    if data.is_null() {
+        crate::panic::tyrus_panic(c"a response body did not fit in memory".as_ptr());
+    }
+    std::ptr::copy_nonoverlapping(response.body.as_ptr(), data, length);
+    *output = TyrusArray {
+        data,
+        length,
+        capacity: length,
+    };
+}
+
+/// Releases the response.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_client_response_free(handle: *mut c_void) {
+    if handle.is_null() {
+        return;
+    }
+    drop(Box::from_raw(handle.cast::<HttpClientResponse>()));
+}

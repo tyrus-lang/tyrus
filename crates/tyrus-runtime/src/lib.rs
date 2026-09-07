@@ -73,6 +73,7 @@ mod fs;
 mod graph;
 mod hld;
 mod http;
+mod http_client;
 mod http_multipart;
 mod http_tls;
 mod json;

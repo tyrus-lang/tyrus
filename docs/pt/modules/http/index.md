@@ -10,7 +10,7 @@ description: APIs HTTP nativas para services tyrus e projetos API gerados.
 ## Imports
 
 ```tyrus
-import { CookieOptions, CorsOptions, createRouter, HttpCacheOptions, HttpError, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions } from "tyrus:http";
+import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, HttpCacheOptions, HttpClientResponse, HttpError, HttpHeader, HttpMethod, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions } from "tyrus:http";
 ```
 
 ## Itens exportados
@@ -30,6 +30,13 @@ import { CookieOptions, CorsOptions, createRouter, HttpCacheOptions, HttpError, 
 | `ServerOptions` | `interface ServerOptions` | Host, timeout de requisição e limite de concorrência passados para `app.listen(...)`. |
 | `HttpError` | `interface HttpError` | Falha recuperável lançada por `app.listen(...)`, com um `code` estável e uma `message` legível. |
 | `HttpServer` | `type HttpServer` | Servidor em execução devolvido por `app.start(...)`, com `port()`, `close()` e `closed()`. |
+| `fetch` | `(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError` | Envia uma requisição e lê a resposta. |
+| `HttpClientResponse` | `type HttpClientResponse` | A resposta que um `fetch` recebeu, com `status()`, `ok()`, `header(name)`, `text()`, `bytes()` e `close()`. |
+| `FetchOptions` | `interface FetchOptions` | Método, headers, corpo, timeout, limite de corpo e contagem de redirecionamentos de um `fetch`. |
+| `HttpHeader` | `interface HttpHeader` | Um header de requisição, escrito como `{ name, value }`. |
+| `HttpMethod` | `type HttpMethod` | Os métodos que o `fetch` envia, como união de literais. |
+
+O `fetch` é o cliente. Ele envia uma requisição e lê a resposta, e um status não é uma falha: `404` e `500` chegam como uma resposta comum com `ok` falso, porque a requisição alcançou um servidor e recebeu uma resposta. O que rejeita é não receber nenhuma, como um `HttpError` cujo `code` diz qual: `ERR_HTTP_FETCH_CONNECT`, `ERR_HTTP_FETCH_TIMEOUT`, `ERR_HTTP_FETCH_REDIRECT`, `ERR_HTTP_FETCH_BODY_TOO_LARGE`. O corpo é lido para a memória quando a requisição termina, limitado por `maxBodySize` (8 MB por padrão), então `text()` e `bytes()` são duas vistas de um corpo e não duas cópias dele; streaming é um contrato à parte. As opções são escritas na chamada, porque `timeout` e `maxBodySize` são lidos em compilação, a mesma regra que as opções de servidor seguem.
 
 ## Início rápido
 

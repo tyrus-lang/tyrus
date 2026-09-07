@@ -1099,6 +1099,67 @@ pub fn bytes_body_fields() -> Vec<Field> {
     Vec::new()
 }
 
+/// One request header, as `fetch` options carry it.
+///
+/// A pair rather than an object keyed by name, because the language has no map
+/// literal and a header may legitimately appear more than once.
+pub fn http_header_fields() -> Vec<Field> {
+    vec![field("name", Type::Str), field("value", Type::Str)]
+}
+
+/// What a `fetch` was asked to do, beyond the URL.
+///
+/// `timeout` and `maxBodySize` are written the way every other duration and
+/// byte size in this module is, and read during compilation for the same
+/// reason: the runtime must not carry a second parser that could disagree with
+/// the checker. That is what makes the options a literal at the call.
+pub fn fetch_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("method", http_method_type()),
+        optional_field(
+            "headers",
+            Type::Array(Box::new(Type::Named("HttpHeader".to_string()))),
+        ),
+        optional_field("body", Type::Str),
+        optional_field("timeout", Type::Str),
+        optional_field("maxBodySize", Type::Str),
+        // Zero follows none. Absent is the default, which follows a few: a
+        // caller expects a redirect to be followed, and a server that redirects
+        // to itself must still end.
+        optional_field("redirects", Type::I32),
+    ]
+}
+
+/// What code generation lays the `fetch` options out as.
+///
+/// The two text sizes are already numbers here: `timeout` and `maxBodySize`
+/// are read during compilation, like `bodyLimit` and every duration in this
+/// module, so the runtime never carries a second parser. `-1` is an option the
+/// program did not write. See `cors_options_abi_fields` for the same split.
+pub fn fetch_options_abi_fields() -> Vec<Field> {
+    vec![
+        optional_field("method", Type::Str),
+        optional_field(
+            "headers",
+            Type::Array(Box::new(Type::Named("HttpHeader".to_string()))),
+        ),
+        optional_field("body", Type::Str),
+        field("timeoutMillis", Type::I64),
+        field("maxBodyBytes", Type::I64),
+        field("redirects", Type::I64),
+    ]
+}
+
+/// The methods `fetch` will send.
+///
+/// A union of literals rather than a free string, so a typo is a compile error
+/// rather than a request the server answers with `405`.
+pub fn http_method_type() -> Type {
+    string_literal_union(&[
+        "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "QUERY", "TRACE",
+    ])
+}
+
 /// A request body read as `multipart/form-data` parts.
 ///
 /// Declared like [`text_body_fields`] and [`bytes_body_fields`], and only on a
@@ -1256,6 +1317,8 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("BytesBody".to_string(), bytes_body_fields());
     interfaces.insert("MultipartBody".to_string(), multipart_body_fields());
     interfaces.insert("MultipartPart".to_string(), multipart_part_fields());
+    interfaces.insert("HttpHeader".to_string(), http_header_fields());
+    interfaces.insert("FetchOptions".to_string(), fetch_options_abi_fields());
     interfaces.insert("CorsOptions".to_string(), cors_options_abi_fields());
     interfaces.insert("CookieOptions".to_string(), cookie_options_abi_fields());
     interfaces.insert("UserInfo".to_string(), user_info_fields());

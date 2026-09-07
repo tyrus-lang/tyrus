@@ -3800,6 +3800,32 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
+                    "__tyrus_http_fetch" => {
+                        if args.is_empty() || args.len() > 2 {
+                            return Err(format!(
+                                "error: `fetch` expects 1 to 2 argument(s), found {}",
+                                args.len()
+                            ));
+                        }
+                        let url = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let options = match args.get(1) {
+                            Some(options) => self.emit_fetch_options(options)?,
+                            None => pointer.const_null(),
+                        };
+                        let fetch = self.declare_libc_fn(
+                            "tyrus_http_fetch",
+                            &[self.string_abi_type(), pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fetch, &[url.into(), options.into()], "http.fetch")
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or("internal: `fetch` did not return a promise")?);
+                    }
                     "__tyrus_net_tcpConnect" => {
                         if !(args.len() == 1 || args.len() == 2) {
                             return Err(format!(
@@ -13266,6 +13292,26 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn declared_expr_type_hint(&self, expr: &Expr) -> Option<Type> {
+        // What a response answers with. Every consumer asks here: the renderer,
+        // which printed `ok()` as `1` without it because an `i1` with no type
+        // behind it is just a small integer, and the reader of a `string?`,
+        // which took the box `header()` returns and read the pointer itself as
+        // the string, printing whatever followed it in memory.
+        if let ExprKind::MethodCall { object, method, .. } = expr.kind() {
+            if matches!(
+                self.declared_expr_type_hint(object),
+                Some(Type::Named(ref name)) if name == "HttpClientResponse"
+            ) {
+                return match method.as_str() {
+                    "status" => Some(Type::I32),
+                    "ok" => Some(Type::Bool),
+                    "text" => Some(Type::Str),
+                    "bytes" => Some(Type::Array(Box::new(Type::U8))),
+                    "header" => Some(Type::Optional(Box::new(Type::Str))),
+                    _ => None,
+                };
+            }
+        }
         // Every `styleText` syntax produces a `string`.
         let is_style_text = |name: &str| name == "styleText" && self.load_var(name).is_none();
         if matches!(

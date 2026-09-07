@@ -10,7 +10,7 @@ description: Native HTTP APIs for tyrus services and generated API projects.
 ## Imports
 
 ```tyrus
-import { CookieOptions, CorsOptions, createRouter, HttpCacheOptions, HttpError, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions } from "tyrus:http";
+import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, HttpCacheOptions, HttpClientResponse, HttpError, HttpHeader, HttpMethod, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions } from "tyrus:http";
 ```
 
 ## Exported Items
@@ -30,6 +30,13 @@ import { CookieOptions, CorsOptions, createRouter, HttpCacheOptions, HttpError, 
 | `ServerOptions` | `interface ServerOptions` | Host, request timeout and concurrency limit passed to `app.listen(...)`. |
 | `HttpError` | `interface HttpError` | Recoverable failure thrown by `app.listen(...)`, with a stable `code` and a readable `message`. |
 | `HttpServer` | `type HttpServer` | Running server returned by `app.start(...)`, with `port()`, `close()` and `closed()`. |
+| `fetch` | `(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError` | Sends one request and reads the answer. |
+| `HttpClientResponse` | `type HttpClientResponse` | The answer a `fetch` got, with `status()`, `ok()`, `header(name)`, `text()`, `bytes()` and `close()`. |
+| `FetchOptions` | `interface FetchOptions` | Method, headers, body, timeout, body limit and redirect count for a `fetch`. |
+| `HttpHeader` | `interface HttpHeader` | One request header, written as `{ name, value }`. |
+| `HttpMethod` | `type HttpMethod` | The methods `fetch` sends, as a union of literals. |
+
+`fetch` is the client. It sends one request and reads the answer, and a status is not a failure: `404` and `500` arrive as an ordinary response with `ok` false, because the request reached a server and got an answer. What rejects is never getting one, as an `HttpError` whose `code` says which: `ERR_HTTP_FETCH_CONNECT`, `ERR_HTTP_FETCH_TIMEOUT`, `ERR_HTTP_FETCH_REDIRECT`, `ERR_HTTP_FETCH_BODY_TOO_LARGE`. The body is read into memory when the request finishes, bounded by `maxBodySize` (8 MB by default), so `text()` and `bytes()` are two views of one body rather than two copies of it; streaming is a separate contract. The options are written at the call, because `timeout` and `maxBodySize` are read during compilation, the same rule the server options follow.
 
 ## Quick Start
 

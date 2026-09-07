@@ -41,6 +41,9 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         ("tyrus:http", "BytesBody") => Some(Type::Named("BytesBody".to_string())),
         ("tyrus:http", "MultipartBody") => Some(Type::Named("MultipartBody".to_string())),
         ("tyrus:http", "MultipartPart") => Some(Type::Named("MultipartPart".to_string())),
+        ("tyrus:http", "HttpClientResponse") => Some(Type::Named("HttpClientResponse".to_string())),
+        ("tyrus:http", "FetchOptions") => Some(Type::Named("FetchOptions".to_string())),
+        ("tyrus:http", "HttpHeader") => Some(Type::Named("HttpHeader".to_string())),
         ("tyrus:http", "CorsOptions") => Some(Type::Named("CorsOptions".to_string())),
         ("tyrus:http", "CookieOptions") => Some(Type::Named("CookieOptions".to_string())),
         // `styleText` is polymorphic (three syntaxes), so it carries the marker
@@ -647,6 +650,17 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "TextBody") => Some("type TextBody"),
         ("tyrus:http", "BytesBody") => Some("type BytesBody"),
         ("tyrus:http", "MultipartBody") => Some("type MultipartBody"),
+        ("tyrus:http", "fetch") => Some(
+            "(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError",
+        ),
+        ("tyrus:http", "HttpClientResponse") => Some("type HttpClientResponse"),
+        ("tyrus:http", "HttpHeader") => Some("interface HttpHeader { name: string, value: string }"),
+        ("tyrus:http", "FetchOptions") => Some(
+            "interface FetchOptions { method?: HttpMethod, headers?: HttpHeader[], body?: string, timeout?: string, maxBodySize?: string, redirects?: i32 }",
+        ),
+        ("tyrus:http", "HttpMethod") => Some(
+            "type HttpMethod = \"GET\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\" | \"HEAD\" | \"OPTIONS\" | \"CONNECT\" | \"QUERY\" | \"TRACE\"",
+        ),
         ("tyrus:http", "MultipartPart") => Some(
             "interface MultipartPart { name: string, fileName: string?, contentType: string?, bytes: u8[] }",
         ),
@@ -1276,8 +1290,10 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "tyrus:http",
             "HttpRequest" | "HttpResponse" | "CorsOptions" | "CookieOptions" | "HttpCacheOptions"
             | "HttpReplyOptions" | "ServerOptions" | "RateLimit" | "TlsOptions" | "TextBody"
-            | "BytesBody" | "MultipartBody" | "MultipartPart" | "HttpError" | "HttpServer",
+            | "BytesBody" | "MultipartBody" | "MultipartPart" | "HttpError" | "HttpServer"
+            | "HttpClientResponse" | "FetchOptions" | "HttpHeader" | "HttpMethod",
         ) => &[][..],
+        ("tyrus:http", "fetch") => &["url", "options"][..],
         ("tyrus:net", "udpBind") => &["address"][..],
         ("tyrus:net", "ping" | "traceroute") => &["address", "timeoutMs"][..],
         ("tyrus:net", "supportsIcmp") => &[][..],
@@ -1511,6 +1527,21 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:http", "MultipartPart") => Some(format!(
             "const parts: {local}[] = request.body.copy();"
+        )),
+        ("tyrus:http", "fetch") => Some(format!(
+            "const answer: HttpClientResponse = await {local}(\"https://example.com\");"
+        )),
+        ("tyrus:http", "HttpClientResponse") => Some(format!(
+            "const answer: {local} = await fetch(\"https://example.com\");"
+        )),
+        ("tyrus:http", "FetchOptions") => Some(format!(
+            "const answer: HttpClientResponse = await fetch(url, {{ method: \"POST\", timeout: \"10s\" }}); // options: {local}"
+        )),
+        ("tyrus:http", "HttpHeader") => Some(format!(
+            "const headers: {local}[] = [{{ name: \"accept\", value: \"application/json\" }}];"
+        )),
+        ("tyrus:http", "HttpMethod") => Some(format!(
+            "const verb: {local} = \"POST\";"
         )),
         ("tyrus:http", "CorsOptions") => Some(format!("const cors: {local} = {{ origin: [], methods: [], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 }};")),
         ("tyrus:http", "CookieOptions") => Some(format!("const options: {local} = {{ httpOnly: true, path: \"/\", sameSite: \"lax\" }};")),
@@ -2016,6 +2047,11 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:http", "BytesBody"),
         ("tyrus:http", "MultipartBody"),
         ("tyrus:http", "MultipartPart"),
+        ("tyrus:http", "fetch"),
+        ("tyrus:http", "HttpClientResponse"),
+        ("tyrus:http", "FetchOptions"),
+        ("tyrus:http", "HttpHeader"),
+        ("tyrus:http", "HttpMethod"),
         ("tyrus:http", "HttpCacheOptions"),
         ("tyrus:http", "HttpReplyOptions"),
         ("tyrus:http", "CorsOptions"),

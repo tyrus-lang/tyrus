@@ -952,6 +952,78 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "fetch".to_string(),
+            ExportInfo {
+                target: "__tyrus_http_fetch".to_string(),
+                ty: Type::Function {
+                    params: vec![
+                        Type::Str,
+                        Type::Optional(Box::new(Type::Named("FetchOptions".to_string()))),
+                    ],
+                    ret: Box::new(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Named("HttpClientResponse".to_string())],
+                    }),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                // A status is not a failure: `4xx` and `5xx` arrive as a
+                // response. What rejects is the request never getting an
+                // answer, which is what `HttpError` describes.
+                throws: vec![Type::Named("HttpError".to_string())],
+            },
+        ),
+        (
+            "HttpClientResponse".to_string(),
+            ExportInfo {
+                target: "HttpClientResponse".to_string(),
+                ty: Type::Named("HttpClientResponse".to_string()),
+                interface_fields: Some(Vec::new()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "FetchOptions".to_string(),
+            ExportInfo {
+                target: "FetchOptions".to_string(),
+                ty: Type::Named("FetchOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::fetch_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpHeader".to_string(),
+            ExportInfo {
+                target: "HttpHeader".to_string(),
+                ty: Type::Named("HttpHeader".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::http_header_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpMethod".to_string(),
+            ExportInfo {
+                target: "HttpMethod".to_string(),
+                ty: crate::builtin_interfaces::http_method_type(),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: Some(crate::builtin_interfaces::http_method_type()),
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "MultipartBody".to_string(),
             ExportInfo {
                 target: "MultipartBody".to_string(),

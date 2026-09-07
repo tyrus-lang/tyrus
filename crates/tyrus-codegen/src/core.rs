@@ -2602,6 +2602,15 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn async_owned_copy_array_expression(&self, expression: &Expr) -> bool {
+        if let ExprKind::MethodCall { object, method, .. } = expression.kind() {
+            if tyrus_core::async_types::owned_array_handle_method(method)
+                && self.expr_type_hint(object).is_some_and(|ty| {
+                    tyrus_core::native_handles::is_handle_type(transparent_codegen_type(&ty))
+                })
+            {
+                return true;
+            }
+        }
         self.owned_user_function_call(expression)
             || matches!(expression.kind(), ExprKind::ArrayLit(_))
             || matches!(expression.kind(), ExprKind::ArrayRepeat { .. })

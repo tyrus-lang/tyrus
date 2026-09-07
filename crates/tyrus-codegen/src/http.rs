@@ -16,10 +16,6 @@ enum HttpServerOptionKind {
     Count,
     /// `true` or `false`.
     Flag,
-    /// The `max` half of the `rateLimit` object.
-    RateLimitMax,
-    /// The `timeWindow` half of the `rateLimit` object.
-    RateLimitWindow,
 }
 
 /// One numeric field of the `HttpServerOptions` struct the runtime reads.
@@ -485,41 +481,6 @@ impl<'ctx> Codegen<'ctx> {
                     option.name
                 )),
             },
-            // The whole `rateLimit` object is read here, like every other
-            // option, and each half lands in its own numeric field.
-            HttpServerOptionKind::RateLimitMax | HttpServerOptionKind::RateLimitWindow => {
-                let ExprKind::ObjectLit(rate_limit) = value.kind() else {
-                    return Err(
-                        "error: `rateLimit` must be an object literal like `{ max: 100, timeWindow: \"1 minute\" }`"
-                            .to_string(),
-                    );
-                };
-                if matches!(option.kind, HttpServerOptionKind::RateLimitMax) {
-                    let Some((_, ExprKind::IntLit(max))) = rate_limit
-                        .iter()
-                        .find(|(name, _)| name == "max")
-                        .map(|(name, value)| (name, value.kind()))
-                    else {
-                        return Err("error: `rateLimit.max` must be an integer literal".to_string());
-                    };
-                    return Ok(i64::try_from(*max).unwrap_or(i64::MAX));
-                }
-                let Some((_, ExprKind::StrLit(window))) = rate_limit
-                    .iter()
-                    .find(|(name, _)| name == "timeWindow")
-                    .map(|(name, value)| (name, value.kind()))
-                else {
-                    return Err(
-                        "error: `rateLimit.timeWindow` must be a string literal like `\"1 minute\"`"
-                            .to_string(),
-                    );
-                };
-                Ok(tyrus_core::http_config::parse_time_window(window)
-                    .map_err(|reason| format!("error: {reason}"))?
-                    .as_millis()
-                    .try_into()
-                    .unwrap_or(i64::MAX))
-            }
         }
     }
 
@@ -1108,6 +1069,138 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap())
+    }
+
+    /// Lowers the `fetch` options into the struct the runtime reads.
+    ///
+    /// Built field by field rather than emitted as a value, because two of them
+    /// are not values by the time the runtime sees them: `timeout` and
+    /// `maxBodySize` are written as text and read here, during compilation,
+    /// which is what keeps a second parser out of the runtime. That is also why
+    /// the options are a literal at the call.
+    pub(super) fn emit_fetch_options(
+        &mut self,
+        options: &Expr,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let ExprKind::ObjectLit(fields) = options.kind() else {
+            return Err(
+                "error: `fetch` options must be written out at the call, as in `{ method: \"POST\", timeout: \"10s\" }`"
+                    .to_string(),
+            );
+        };
+        let options_type = Type::Named("FetchOptions".to_string());
+        let struct_type = self.llvm_type(&options_type).into_struct_type();
+        let mut value = struct_type.const_zero();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+
+        let boxed = |this: &mut Self, name: &str, ty: Type| -> Result<_, String> {
+            match fields.iter().find(|(field, _)| field == name) {
+                Some((_, expr)) => {
+                    let inner = this.emit_expr_as(expr, &ty)?;
+                    this.emit_optional_box(inner, &ty)
+                }
+                None => Ok(pointer.const_null().into()),
+            }
+        };
+        for (index, (name, ty)) in [
+            ("method", Type::Str),
+            (
+                "headers",
+                Type::Array(Box::new(Type::Named("HttpHeader".to_string()))),
+            ),
+            ("body", Type::Str),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let field = boxed(self, name, ty)?;
+            value = self
+                .builder
+                .build_insert_value(value, field, index as u32, &format!("http.fetch.{name}"))
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+        }
+
+        let i64_type = self.context.i64_type();
+        // `-1` is the option the program did not write, which is how the
+        // runtime tells "no timeout asked for" from "a timeout of zero".
+        let numbers: [(&str, i64); 3] = [
+            (
+                "timeout",
+                match fields.iter().find(|(field, _)| field == "timeout") {
+                    Some((_, value)) => {
+                        let ExprKind::StrLit(text) = value.kind() else {
+                            return Err(
+                                "error: `fetch` option `timeout` must be a string literal like `\"10s\"`"
+                                    .to_string(),
+                            );
+                        };
+                        i64::try_from(
+                            tyrus_core::http_config::parse_time_window(text)
+                                .map_err(|reason| format!("error: {reason}"))?
+                                .as_millis(),
+                        )
+                        .unwrap_or(i64::MAX)
+                    }
+                    None => -1,
+                },
+            ),
+            (
+                "maxBodySize",
+                match fields.iter().find(|(field, _)| field == "maxBodySize") {
+                    Some((_, value)) => {
+                        let ExprKind::StrLit(text) = value.kind() else {
+                            return Err(
+                                "error: `fetch` option `maxBodySize` must be a string literal like `\"2mb\"`"
+                                    .to_string(),
+                            );
+                        };
+                        match tyrus_core::http_config::parse_body_limit(text)
+                            .map_err(|reason| format!("error: {reason}"))?
+                        {
+                            tyrus_core::http_config::BodyLimit::Bytes(bytes) => {
+                                i64::try_from(bytes).unwrap_or(i64::MAX)
+                            }
+                            tyrus_core::http_config::BodyLimit::Off => i64::MAX,
+                        }
+                    }
+                    None => -1,
+                },
+            ),
+            (
+                "redirects",
+                match fields.iter().find(|(field, _)| field == "redirects") {
+                    Some((_, value)) => match value.kind() {
+                        ExprKind::IntLit(number) => i64::try_from(*number).unwrap_or(i64::MAX),
+                        ExprKind::UIntLit(number) => i64::try_from(*number).unwrap_or(i64::MAX),
+                        _ => {
+                            return Err(
+                                "error: `fetch` option `redirects` must be an integer literal"
+                                    .to_string(),
+                            );
+                        }
+                    },
+                    None => -1,
+                },
+            ),
+        ];
+        for (offset, (name, number)) in numbers.iter().enumerate() {
+            value = self
+                .builder
+                .build_insert_value(
+                    value,
+                    i64_type.const_int(*number as u64, true),
+                    (offset + 3) as u32,
+                    &format!("http.fetch.{name}"),
+                )
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+        }
+        let slot = self.entry_alloca(struct_type, "http.fetch.options")?;
+        self.builder
+            .build_store(slot, value)
+            .map_err(|error| error.to_string())?;
+        Ok(slot)
     }
 
     pub(super) fn emit_http_router_method(

@@ -166,7 +166,19 @@ pub fn owned_copy_array_frame_method(method: &str) -> bool {
 /// allocation every time. Without this, reading an address into a local made an
 /// `async` function refuse to compile at all.
 pub fn owned_string_handle_method(method: &str) -> bool {
-    matches!(method, "localAddress" | "peerAddress")
+    // `text` is the response body rendered as text, built fresh on each call
+    // rather than stored beside the bytes: two views of one body, not two
+    // copies of it.
+    matches!(method, "localAddress" | "peerAddress" | "text")
+}
+
+/// Whether a method on a native handle returns an array the caller owns.
+///
+/// The array counterpart of [`owned_string_handle_method`], and separate from
+/// the array-method list for the same reason: that one asks for an array
+/// receiver, and a handle is not one.
+pub fn owned_array_handle_method(method: &str) -> bool {
+    matches!(method, "bytes")
 }
 
 /// Whether a string method returns an array whose buffer and every string

@@ -11480,6 +11480,57 @@ impl TypeChecker {
             }
             return optional_value_type(ValueType::Known(Type::Void), optional_receiver);
         }
+        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpClientResponse")
+        {
+            // `text` and `bytes` are two views of one body that was already
+            // read, so neither suspends and neither is a `Promise`. Making them
+            // asynchronous would say a wait happens where none does.
+            let expected: Option<Vec<Type>> = match method {
+                "status" | "ok" | "text" | "bytes" | "close" => Some(Vec::new()),
+                "header" => Some(vec![Type::Str]),
+                _ => None,
+            };
+            let Some(expected) = expected else {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for type `HttpClientResponse`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            };
+            if args.len() != expected.len() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "method `{method}` expects {} argument(s), but {} were provided",
+                        expected.len(),
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for (index, arg) in args.iter().enumerate() {
+                let actual = self.check_expr(arg);
+                if let Some(expected) = expected.get(index) {
+                    self.require_assignable(expected, &actual, method, "E0308");
+                }
+            }
+            let result = match method {
+                "status" => Type::I32,
+                "ok" => Type::Bool,
+                "text" => Type::Str,
+                "bytes" => Type::Array(Box::new(Type::U8)),
+                // A header the response did not carry is absent, not empty: a
+                // server that sends `x-total: ` and one that sends nothing are
+                // different answers.
+                "header" => Type::Optional(Box::new(Type::Str)),
+                _ => Type::Void,
+            };
+            return optional_value_type(ValueType::Known(result), optional_receiver);
+        }
         if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "TcpStream") {
             let expected = match method {
                 "read" => Some(vec![Type::U32, Type::Optional(Box::new(Type::U64))]),
@@ -18896,8 +18947,17 @@ fn native_function_type(name: &str) -> Option<Type> {
 /// Number of trailing parameters a native (non-`fn_param_metadata`) import
 /// may omit. Native imports carry no `Param` AST nodes, so this is the only
 /// place that can express "this native's last N parameters are optional."
+/// How many trailing parameters of a native function may be left out.
+///
+/// This restates what the signature already says for most of these: a trailing
+/// `Type::Optional(_)` is exactly an omittable parameter, and deriving the count
+/// from the signature would remove the list. Two entries block that today,
+/// `cpuTemp` and `notify`, whose signatures declare the trailing parameter as a
+/// plain type and lean on this table instead. Making those two say what they
+/// mean is what would let this go.
 fn native_optional_trailing_param_count(callee: &str) -> usize {
     match callee {
+        "fetch" | "__tyrus_http_fetch" => 1,
         "cpuTemp" => 1,
         "notify" => 1,
         "approxEqual" => 1,

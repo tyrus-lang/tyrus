@@ -15,6 +15,7 @@ use crate::ast::Type;
 const OPAQUE_HANDLE_NAMES: &[&str] = &[
     "DigestStream",
     "FSWatcher",
+    "HttpClientResponse",
     "HttpRouter",
     "HttpServer",
     "Semaphore",
