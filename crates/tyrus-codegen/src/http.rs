@@ -1686,9 +1686,16 @@ impl<'ctx> Codegen<'ctx> {
         body: &[Stmt],
         contract: &HttpRouteContract,
     ) -> Result<(String, FunctionValue<'ctx>, Vec<Type>, Type), String> {
-        if params.len() != 1 && params.len() != 2 {
+        // Exactly two, never one. A handler that took only a request returned
+        // its response instead of sending it, and that shape has been refused
+        // by the type checker (`E3108`) since the reply became the only way to
+        // answer. What remained here was the machinery to compile it, which
+        // nothing could reach: a second way to lower a route, kept alive by
+        // nobody, quietly diverging from the one that runs.
+        if params.len() != 2 {
             return Err(
-                "error: inline HTTP handler must accept a request parameter and optional reply parameter".to_string(),
+                "internal: an inline HTTP handler reaching code generation takes `(request, reply)`"
+                    .to_string(),
             );
         }
         let ParamPattern::Name(param_name) = &params[0].pattern else {
@@ -1701,40 +1708,26 @@ impl<'ctx> Codegen<'ctx> {
         } else {
             self.resolve_type(&params[0].ty)
         };
-        let reply_param = params
-            .get(1)
-            .map(|param| {
-                let ParamPattern::Name(name) = &param.pattern else {
-                    return Err(
-                        "error: inline HTTP handler reply parameter must be a simple name"
-                            .to_string(),
-                    );
-                };
-                let ty = if matches!(param.ty, Type::Infer) {
-                    contract.reply_type()
-                } else {
-                    self.resolve_type(&param.ty)
-                };
-                Ok((name.clone(), ty))
-            })
-            .transpose()?;
+        let ParamPattern::Name(reply_name) = &params[1].pattern else {
+            return Err(
+                "error: inline HTTP handler reply parameter must be a simple name".to_string(),
+            );
+        };
+        let reply_name = reply_name.clone();
+        let reply_ty = if matches!(params[1].ty, Type::Infer) {
+            contract.reply_type()
+        } else {
+            self.resolve_type(&params[1].ty)
+        };
+        // A handler answers through the reply, so it returns nothing. The route
+        // still says what each status carries; that is read from `response`, not
+        // from the handler's return type.
         let response_ty = if matches!(ret_type, Type::Infer) {
-            if reply_param.is_some() {
-                Type::Void
-            } else {
-                contract
-                    .responses
-                    .first()
-                    .map(|(_, schema)| schema.clone())
-                    .ok_or_else(|| "error: HTTP route response schema is required".to_string())?
-            }
+            Type::Void
         } else {
             self.resolve_type(ret_type)
         };
-        let mut param_types = vec![request_ty.clone()];
-        if let Some((_, reply_ty)) = &reply_param {
-            param_types.push(reply_ty.clone());
-        }
+        let param_types = vec![request_ty.clone(), reply_ty.clone()];
         let symbol = format!("__tyrus_http_inline_handler_{}", self.arrow_fn_count);
         self.arrow_fn_count += 1;
         if is_async {
@@ -1812,15 +1805,13 @@ impl<'ctx> Codegen<'ctx> {
             let value = function.get_nth_param(0).unwrap();
             self.builder.build_store(alloca, value).unwrap();
             self.store_var(param_name, alloca, request_ty.clone());
-            if let Some((reply_name, reply_ty)) = &reply_param {
-                let alloca = self
-                    .builder
-                    .build_alloca(self.llvm_type(reply_ty), reply_name)
-                    .unwrap();
-                let value = function.get_nth_param(1).unwrap();
-                self.builder.build_store(alloca, value).unwrap();
-                self.store_var(reply_name, alloca, reply_ty.clone());
-            }
+            let alloca = self
+                .builder
+                .build_alloca(self.llvm_type(&reply_ty), &reply_name)
+                .unwrap();
+            let value = function.get_nth_param(1).unwrap();
+            self.builder.build_store(alloca, value).unwrap();
+            self.store_var(&reply_name, alloca, reply_ty.clone());
             for stmt in body {
                 self.emit_stmt(stmt, function)?;
             }

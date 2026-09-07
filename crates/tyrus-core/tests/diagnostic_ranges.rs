@@ -26,6 +26,25 @@ const SNAPSHOT: &str = "tests/snapshots/diagnostic-ranges.md";
 fn cases() -> Vec<(&'static str, &'static str)> {
     vec![
         (
+            "E3108: an inline handler that answers by returning",
+            r#"import { createRouter, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
+
+interface Health {
+    ok: boolean;
+}
+
+const main = (): void => {
+    const app: HttpRouter = createRouter();
+    app.get("/health", {
+        response: { 200: Health },
+        handler: (request): Health => {
+            return { ok: true };
+        },
+    });
+};
+"#,
+        ),
+        (
             "E3011: the offending call comes before a handled one",
             r#"const readAge = (): i32 => 16;
 

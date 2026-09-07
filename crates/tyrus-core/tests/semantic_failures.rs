@@ -293,8 +293,12 @@ fn rejects_semantically_invalid_programs() {
             "interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.post('/users', { body: MissingBody, response: { 200: Response }, handler: (request) => ({ ok: true }) });",
             "E0308",
         ),
+        // Reading a channel the route never declared. The handler takes
+        // `(request, reply)` on purpose: written with one parameter it is the
+        // wrong shape outright, and `E3108` says so instead, which is right but
+        // would leave this property untested.
         (
-            "interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.post('/users', { response: { 200: Response }, handler: (request) => ({ ok: request.body.name }) });",
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.post('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: request.body.name }); } });",
             "E0609",
         ),
         (

@@ -14823,10 +14823,23 @@ impl TypeChecker {
             params: vec![request_ty.clone()],
             ret: Box::new(response_ty),
         };
+        // Anchor handler diagnostics on the handler itself: a named handler
+        // resolves to its `handler: name` reference; an inline handler falls
+        // back to the `handler` key.
+        let handler_subject: &str = match handler.kind() {
+            ExprKind::Ident(name) => name,
+            _ => "handler",
+        };
+        // The arity is decided before the handler is checked against anything.
+        // A handler that takes only a request answers by returning, which the
+        // language no longer has a way to do, so checking it against that shape
+        // would report every way it fails to be a thing that does not exist,
+        // ahead of the one message that says so.
+        if self.takes_only_a_request(handler) {
+            self.refuse_direct_http_route_handler(handler, handler_subject, contract);
+            return;
+        }
         let actual = match handler.kind() {
-            ExprKind::ArrowFn { params, .. } if params.len() == 1 => {
-                self.check_expr_as(handler, &direct_expected)
-            }
             ExprKind::ArrowFn {
                 is_async: true,
                 params,
@@ -14838,20 +14851,12 @@ impl TypeChecker {
             ExprKind::Ident(_) => self.check_expr(handler),
             _ => self.check_expr_as(handler, &reply_expected),
         };
-        // Anchor handler diagnostics on the handler itself: a named handler
-        // resolves to its `handler: name` reference; an inline handler falls back
-        // to the `handler` key. Using the method name (`get`) fails to resolve and
-        // the message text (`return \`void\``) would misfire the generic fallback.
-        let handler_subject: &str = match handler.kind() {
-            ExprKind::Ident(name) => name,
-            _ => "handler",
-        };
-        if self.is_direct_http_route_handler(handler, &actual, &direct_expected) {
-            self.error(
-                "E3108",
-                "HTTP route `handler` must use `(request, reply)` and send responses with `reply.status(HttpStatus.X).send(value)`".to_string(),
-                Some(handler_subject),
-            );
+        // The same shape recognized from the type alone, for a handler whose
+        // arity this file cannot see.
+        if self.is_assignable(&direct_expected, &actual)
+            || self.is_legacy_http_schema_handler(&actual)
+        {
+            self.refuse_direct_http_route_handler(handler, handler_subject, contract);
             return;
         }
         let inline_reply_handler =
@@ -14987,12 +14992,8 @@ impl TypeChecker {
             && written.iter().all(|ty| declared.contains(ty))
     }
 
-    fn is_direct_http_route_handler(
-        &self,
-        handler: &Expr,
-        actual: &ValueType,
-        direct_expected: &Type,
-    ) -> bool {
+    /// Whether the handler was written to answer by returning.
+    fn takes_only_a_request(&self, handler: &Expr) -> bool {
         matches!(handler.kind(), ExprKind::ArrowFn { params, .. } if params.len() == 1)
             || matches!(
                 handler,
@@ -15002,8 +15003,48 @@ impl TypeChecker {
                         .get(name)
                         .is_some_and(|metadata| metadata.params.len() == 1)
             )
-            || self.is_assignable(direct_expected, actual)
-            || self.is_legacy_http_schema_handler(actual)
+    }
+
+    /// Says what the handler has to become, on the handler itself.
+    ///
+    /// The range used to be the whole `app.get(...)` call, because the subject
+    /// was the word `handler` and an inline arrow has no such token to resolve
+    /// against; a caret a hundred and fifty characters wide says nothing about
+    /// where to type. The status in the `help:` is the route's own when it
+    /// declares exactly one, since that is the value the rewritten line needs
+    /// and the route already knows it.
+    fn refuse_direct_http_route_handler(
+        &mut self,
+        handler: &Expr,
+        handler_subject: &str,
+        contract: &HttpRouteContract,
+    ) {
+        // Read from the registered enum rather than from a table of its own: a
+        // second copy of the status names is a second thing to keep in step
+        // with the first, and this file has been bitten by exactly that.
+        let status = match contract.responses.as_slice() {
+            [(status, _)] => self
+                .enums
+                .get("HttpStatus")
+                .and_then(|info| {
+                    info.members.iter().find_map(|(name, value)| {
+                        matches!(value.kind(), ExprKind::IntLit(code) if *code == i128::from(*status))
+                            .then(|| format!("HttpStatus.{name}"))
+                    })
+                })
+                .unwrap_or_else(|| "HttpStatus.X".to_string()),
+            _ => "HttpStatus.X".to_string(),
+        };
+        let help = vec![format!(
+            "take `(request, reply)` and replace `return value` with `reply.status({status}).send(value)`; a handler answers through the reply and returns nothing"
+        )];
+        let message = "HTTP route `handler` must use `(request, reply)` and send responses with `reply.status(HttpStatus.X).send(value)`".to_string();
+        match handler.kind() {
+            ExprKind::Ident(_) => {
+                self.error_with_help("E3108", message, Some(handler_subject), help)
+            }
+            _ => self.error_at_with_help("E3108", message, handler.span, help),
+        }
     }
 
     fn check_http_reply_flow(&mut self, handler: &Expr) {
@@ -16387,6 +16428,17 @@ impl TypeChecker {
             })
             .map(|(name, _)| name.clone())
             .collect::<Vec<_>>();
+        // Sorted, because the scope is a `HashMap` and its iteration order is
+        // not stable between runs. A file with two unused imports published
+        // them in a different order each time, which shuffles the list a reader
+        // sees and made a snapshot of published ranges fail depending on which
+        // other tests happened to run alongside it.
+        //
+        // By name rather than by position: the warning is anchored by re-finding
+        // the name in the token stream, so this pass has no position to sort by,
+        // and a stable order the reader can predict is what the property needs.
+        let mut unused = unused;
+        unused.sort();
         for name in unused {
             self.warning("W0001", format!("unused import `{name}`"), Some(&name));
         }
