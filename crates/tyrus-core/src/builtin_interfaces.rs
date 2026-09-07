@@ -1113,9 +1113,15 @@ pub fn http_header_fields() -> Vec<Field> {
 /// byte size in this module is, and read during compilation for the same
 /// reason: the runtime must not carry a second parser that could disagree with
 /// the checker. That is what makes the options a literal at the call.
+///
+/// The ABI shape still carries a method, because the verb fills it; see
+/// [`fetch_options_abi_fields`].
 pub fn fetch_options_fields() -> Vec<Field> {
     vec![
-        optional_field("method", http_method_type()),
+        // No `method`. The verb is what names it: `fetch.post(url, options)`,
+        // and a plain `fetch(url)` sends `GET`. An option beside the verb would
+        // be a second place saying what the request is, and two places saying
+        // one thing eventually disagree.
         optional_field(
             "headers",
             Type::Array(Box::new(Type::Named("HttpHeader".to_string()))),
@@ -1148,16 +1154,6 @@ pub fn fetch_options_abi_fields() -> Vec<Field> {
         field("maxBodyBytes", Type::I64),
         field("redirects", Type::I64),
     ]
-}
-
-/// The methods `fetch` will send.
-///
-/// A union of literals rather than a free string, so a typo is a compile error
-/// rather than a request the server answers with `405`.
-pub fn http_method_type() -> Type {
-    string_literal_union(&[
-        "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "CONNECT", "QUERY", "TRACE",
-    ])
 }
 
 /// A request body read as `multipart/form-data` parts.

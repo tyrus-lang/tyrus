@@ -10,7 +10,7 @@ description: APIs HTTP nativas para services tyrus e projetos API gerados.
 ## Imports
 
 ```tyrus
-import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, HttpCacheOptions, HttpClientResponse, HttpError, HttpHeader, HttpMethod, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions } from "tyrus:http";
+import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, HttpCacheOptions, HttpClientResponse, HttpError, HttpHeader, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions } from "tyrus:http";
 ```
 
 ## Itens exportados
@@ -34,11 +34,10 @@ import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, HttpCach
 | `HttpClientResponse` | `type HttpClientResponse` | A resposta que um `fetch` recebeu, com `status()`, `ok()`, `header(name)`, `text()`, `bytes()` e `close()`. |
 | `FetchOptions` | `interface FetchOptions` | Método, headers, corpo, timeout, limite de corpo e contagem de redirecionamentos de um `fetch`. |
 | `HttpHeader` | `interface HttpHeader` | Um header de requisição, escrito como `{ name, value }`. |
-| `HttpMethod` | `type HttpMethod` | Os métodos que o `fetch` envia, como união de literais. |
 
 O `fetch` é o cliente. Ele envia uma requisição e lê a resposta, e um status não é uma falha: `404` e `500` chegam como uma resposta comum com `ok` falso, porque a requisição alcançou um servidor e recebeu uma resposta. O que rejeita é não receber nenhuma, como um `HttpError` cujo `code` diz qual: `ERR_HTTP_FETCH_CONNECT`, `ERR_HTTP_FETCH_TIMEOUT`, `ERR_HTTP_FETCH_REDIRECT`, `ERR_HTTP_FETCH_BODY_TOO_LARGE`. O corpo é lido para a memória quando a requisição termina, limitado por `maxBodySize` (8 MB por padrão), então `text()` e `bytes()` são duas vistas de um corpo e não duas cópias dele; streaming é um contrato à parte. As opções são escritas na chamada, porque `timeout` e `maxBodySize` são lidos em compilação, a mesma regra que as opções de servidor seguem.
 
-Os verbos penduram no próprio `fetch`: `fetch.get(url)`, `fetch.post(url, options)`, e o mesmo para `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` e `trace`. Eles não são exportados sozinhos, porque `import { get, post }` traria esses nomes para o escopo de todo arquivo que quisesse um, e `get` é um nome que um programa tem usos próprios para. O verbo decide o método, então escrever `method` nas opções de um é recusado em vez de resolvido por uma regra de precedência: dois lugares dizendo o que a requisição é acabariam discordando. Um programa é livre para nomear um valor seu de `fetch`, e aí os métodos são dele.
+Os verbos penduram no próprio `fetch`: `fetch.get(url)`, `fetch.post(url, options)`, e o mesmo para `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` e `trace`. Eles não são exportados sozinhos, porque `import { get, post }` traria esses nomes para o escopo de todo arquivo que quisesse um, e `get` é um nome que um programa tem usos próprios para. O verbo é a única forma de nomear um método: `FetchOptions` não tem campo `method`, então um `fetch(url, options)` simples envia `GET` e todo o resto é verbo. Escrever `method` mesmo assim é recusado com uma mensagem que nomeia o verbo a usar. Um programa é livre para nomear um valor seu de `fetch`, e aí os métodos são dele.
 
 ## Início rápido
 

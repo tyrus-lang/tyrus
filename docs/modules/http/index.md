@@ -10,7 +10,7 @@ description: Native HTTP APIs for tyrus services and generated API projects.
 ## Imports
 
 ```tyrus
-import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, HttpCacheOptions, HttpClientResponse, HttpError, HttpHeader, HttpMethod, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions } from "tyrus:http";
+import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, HttpCacheOptions, HttpClientResponse, HttpError, HttpHeader, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions } from "tyrus:http";
 ```
 
 ## Exported Items
@@ -34,11 +34,10 @@ import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, HttpCach
 | `HttpClientResponse` | `type HttpClientResponse` | The answer a `fetch` got, with `status()`, `ok()`, `header(name)`, `text()`, `bytes()` and `close()`. |
 | `FetchOptions` | `interface FetchOptions` | Method, headers, body, timeout, body limit and redirect count for a `fetch`. |
 | `HttpHeader` | `interface HttpHeader` | One request header, written as `{ name, value }`. |
-| `HttpMethod` | `type HttpMethod` | The methods `fetch` sends, as a union of literals. |
 
 `fetch` is the client. It sends one request and reads the answer, and a status is not a failure: `404` and `500` arrive as an ordinary response with `ok` false, because the request reached a server and got an answer. What rejects is never getting one, as an `HttpError` whose `code` says which: `ERR_HTTP_FETCH_CONNECT`, `ERR_HTTP_FETCH_TIMEOUT`, `ERR_HTTP_FETCH_REDIRECT`, `ERR_HTTP_FETCH_BODY_TOO_LARGE`. The body is read into memory when the request finishes, bounded by `maxBodySize` (8 MB by default), so `text()` and `bytes()` are two views of one body rather than two copies of it; streaming is a separate contract. The options are written at the call, because `timeout` and `maxBodySize` are read during compilation, the same rule the server options follow.
 
-The verbs hang off `fetch` itself: `fetch.get(url)`, `fetch.post(url, options)`, and the same for `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` and `trace`. They are not exported on their own, because `import { get, post }` would put those names in the scope of every file that wanted one, and `get` is a name a program has its own uses for. The verb decides the method, so writing `method` in the options of one is refused rather than resolved by a precedence rule: two places saying what a request is would eventually disagree. A program is free to name its own value `fetch`, and then the methods are its own.
+The verbs hang off `fetch` itself: `fetch.get(url)`, `fetch.post(url, options)`, and the same for `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` and `trace`. They are not exported on their own, because `import { get, post }` would put those names in the scope of every file that wanted one, and `get` is a name a program has its own uses for. The verb is the only way to name a method: `FetchOptions` has no `method` field, so a plain `fetch(url, options)` sends `GET` and everything else is a verb. Writing `method` anyway is refused with a message that names the verb to use. A program is free to name its own value `fetch`, and then the methods are its own.
 
 ## Quick Start
 

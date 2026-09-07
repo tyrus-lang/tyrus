@@ -1743,8 +1743,7 @@ try {
 ```typescript
 import { fetch, FetchOptions, HttpClientResponse, HttpError, HttpHeader } from "tyrus:http";
 
-const answer: HttpClientResponse = await fetch("https://example.com/users", {
-    method: "POST",
+const answer: HttpClientResponse = await fetch.post("https://example.com/users", {
     headers: [{ name: "content-type", value: "application/json" }],
     body: "{\"name\": \"Ada\"}",
     timeout: "10s",
@@ -1754,7 +1753,7 @@ console.log(answer.text());
 answer.close();
 ```
 
-The verbs hang off `fetch` itself: `fetch.get(url)`, `fetch.post(url, options)`, and the same for `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` and `trace`. They are not exported on their own, because `import { get, post }` would put those names in the scope of every file that wanted one, and `get` is a name a program has its own uses for. The verb decides the method, so writing `method` in the options of one is refused rather than resolved by a precedence rule: two places saying what a request is would eventually disagree. A program is free to name its own value `fetch`, and then the methods are its own.
+The verbs hang off `fetch` itself: `fetch.get(url)`, `fetch.post(url, options)`, and the same for `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` and `trace`. They are not exported on their own, because `import { get, post }` would put those names in the scope of every file that wanted one, and `get` is a name a program has its own uses for. The verb is the only way to name a method: `FetchOptions` has no `method` field, so a plain `fetch(url, options)` sends `GET` and everything else is a verb. Writing `method` anyway is refused with a message that names the verb to use. A program is free to name its own value `fetch`, and then the methods are its own.
 
 ```typescript
 await fetch.get(url);

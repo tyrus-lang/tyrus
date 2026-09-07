@@ -1012,18 +1012,6 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
-            "HttpMethod".to_string(),
-            ExportInfo {
-                target: "HttpMethod".to_string(),
-                ty: crate::builtin_interfaces::http_method_type(),
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: Some(crate::builtin_interfaces::http_method_type()),
-                enum_info: None,
-                throws: Vec::new(),
-            },
-        ),
-        (
             "MultipartBody".to_string(),
             ExportInfo {
                 target: "MultipartBody".to_string(),

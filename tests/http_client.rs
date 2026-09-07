@@ -147,8 +147,7 @@ async function main(): Promise<void> {
         console.log(raw.length as i32, raw[0] as i32, raw[1] as i32);
         blob.close();
 
-        const posted: HttpClientResponse = await fetch("http://127.0.0.1:PORT/echo", {
-            method: "POST",
+        const posted: HttpClientResponse = await fetch.post("http://127.0.0.1:PORT/echo", {
             headers: [{ name: "content-type", value: "text/plain" }],
             body: "sent by the client",
             timeout: "10s",
@@ -475,9 +474,14 @@ async function main(): Promise<void> {
     );
 }
 
-/// The verb and the option cannot both say what the request is.
+/// `method` is not an option at all: the verb is what names it.
+///
+/// Refused in both forms, because a reader arriving from the web `fetch` will
+/// write it in either. The generic "expected `FetchOptions`, found `object`"
+/// that a removed field otherwise produces is suppressed, since it says nothing
+/// the reader can act on once the specific message named the fix.
 #[test]
-fn a_verb_refuses_a_method_written_beside_it() {
+fn a_method_option_is_refused_and_says_what_to_write() {
     let root = project_root("http-verbs-method");
     fs::write(
         root.join("src").join("main.tyr"),
@@ -486,8 +490,10 @@ import { fetch, FetchOptions, HttpClientResponse, HttpError } from "tyrus:http";
 
 async function main(): Promise<void> {
     try {
-        const answer: HttpClientResponse = await fetch.post("http://example.com", { method: "GET" });
-        answer.close();
+        const verb: HttpClientResponse = await fetch.post("http://example.com", { method: "GET" });
+        verb.close();
+        const plain: HttpClientResponse = await fetch("http://example.com", { method: "POST" });
+        plain.close();
     } catch (error: HttpError) {
         console.log(error.code);
     }
@@ -503,10 +509,24 @@ async function main(): Promise<void> {
     let stderr = String::from_utf8_lossy(&build.stderr).into_owned();
     let _ = fs::remove_dir_all(&root);
 
-    assert!(!build.status.success(), "the call should be refused");
+    assert!(!build.status.success(), "both calls should be refused");
+    assert_eq!(
+        stderr.matches("E3295").count(),
+        2,
+        "both forms should be refused, once each:\n{stderr}"
+    );
     assert!(
-        stderr.contains("E3295") && stderr.contains("`fetch.post` already sends `POST`"),
+        stderr.contains("`method` is not a `fetch` option"),
         "unexpected diagnostic:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("write `fetch.post(url, ...)`"),
+        "the refusal does not say what to write instead:\n{stderr}"
+    );
+    // The generic mismatch would repeat the complaint without naming the fix.
+    assert!(
+        !stderr.contains("found `object`"),
+        "the generic mismatch was not suppressed:\n{stderr}"
     );
 }
 

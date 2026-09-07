@@ -658,9 +658,6 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "FetchOptions") => Some(
             "interface FetchOptions { method?: HttpMethod, headers?: HttpHeader[], body?: string, timeout?: string, maxBodySize?: string, redirects?: i32 }",
         ),
-        ("tyrus:http", "HttpMethod") => Some(
-            "type HttpMethod = \"GET\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\" | \"HEAD\" | \"OPTIONS\" | \"CONNECT\" | \"QUERY\" | \"TRACE\"",
-        ),
         ("tyrus:http", "MultipartPart") => Some(
             "interface MultipartPart { name: string, fileName: string?, contentType: string?, bytes: u8[] }",
         ),
@@ -1291,7 +1288,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "HttpRequest" | "HttpResponse" | "CorsOptions" | "CookieOptions" | "HttpCacheOptions"
             | "HttpReplyOptions" | "ServerOptions" | "RateLimit" | "TlsOptions" | "TextBody"
             | "BytesBody" | "MultipartBody" | "MultipartPart" | "HttpError" | "HttpServer"
-            | "HttpClientResponse" | "FetchOptions" | "HttpHeader" | "HttpMethod",
+            | "HttpClientResponse" | "FetchOptions" | "HttpHeader",
         ) => &[][..],
         ("tyrus:http", "fetch") => &["url", "options"][..],
         ("tyrus:net", "udpBind") => &["address"][..],
@@ -1539,9 +1536,6 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:http", "HttpHeader") => Some(format!(
             "const headers: {local}[] = [{{ name: \"accept\", value: \"application/json\" }}];"
-        )),
-        ("tyrus:http", "HttpMethod") => Some(format!(
-            "const verb: {local} = \"POST\";"
         )),
         ("tyrus:http", "CorsOptions") => Some(format!("const cors: {local} = {{ origin: [], methods: [], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 }};")),
         ("tyrus:http", "CookieOptions") => Some(format!("const options: {local} = {{ httpOnly: true, path: \"/\", sameSite: \"lax\" }};")),
@@ -2051,7 +2045,6 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:http", "HttpClientResponse"),
         ("tyrus:http", "FetchOptions"),
         ("tyrus:http", "HttpHeader"),
-        ("tyrus:http", "HttpMethod"),
         ("tyrus:http", "HttpCacheOptions"),
         ("tyrus:http", "HttpReplyOptions"),
         ("tyrus:http", "CorsOptions"),

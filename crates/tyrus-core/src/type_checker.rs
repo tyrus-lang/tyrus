@@ -4775,9 +4775,33 @@ impl TypeChecker {
         // Hooked on the expected type rather than on the `cors(...)` call site so
         // that `const cors: CorsOptions = { ... }` is checked too: the example
         // that names the value is the one a program is most likely to copy.
-        if let (Type::Named(name), ExprKind::ObjectLit(fields)) = (&resolved, expr.kind()) {
+        // Through the `?`: `fetch`'s options parameter is `FetchOptions?`, and
+        // without looking past it the literal is compared to an optional and
+        // the named branch below never runs.
+        let resolved_named = match transparent_type(&resolved) {
+            Type::Optional(inner) => (**inner).clone(),
+            other => other.clone(),
+        };
+        if let (Type::Named(name), ExprKind::ObjectLit(fields)) = (&resolved_named, expr.kind()) {
             if name == "CorsOptions" {
                 self.check_http_cors_literals(fields);
+            }
+            // Hooked on the expected type rather than on the call, so it
+            // reaches `fetch(url, { method })` and `fetch.post(url, { method })`
+            // alike. Worth its own message because a reader arriving from the
+            // web `fetch` will write it, and the generic "unknown property"
+            // would leave them looking for a spelling rather than a verb.
+            if name == "FetchOptions" {
+                if let Some((_, value)) = fields.iter().find(|(field, _)| field == "method") {
+                    self.error_at_with_help(
+                        "E3295",
+                        "`method` is not a `fetch` option; the verb is what names it".to_string(),
+                        value.span,
+                        vec![
+                            "write `fetch.post(url, ...)`, `fetch.put(url, ...)` and so on; a plain `fetch(url, ...)` sends `GET`".to_string(),
+                        ],
+                    );
+                }
             }
         }
         // A `char` is written as a string literal of exactly one Unicode scalar
@@ -7227,12 +7251,19 @@ impl TypeChecker {
         };
         for (index, arg) in args.iter().enumerate().take(fixed_count) {
             let expected = sig_params.get(index);
+            // Counted around the argument's own check so a specific complaint
+            // about it suppresses the generic one: an options literal carrying
+            // a field the interface removed is reported by name and by fix, and
+            // repeating "expected X, found object" after that says nothing the
+            // reader can act on.
+            let before = self.diagnostics.len();
             let actual = expected
                 .map(|expected| self.check_expr_as(arg, expected))
                 .unwrap_or_else(|| self.check_expr(arg));
+            let reported_specifically = self.diagnostics.len() > before;
             if let Some(expected) = expected {
                 let label = format!("argument {} of `{callee}`", index + 1);
-                if !self.is_assignable(expected, &actual) {
+                if !reported_specifically && !self.is_assignable(expected, &actual) {
                     self.error(
                         "E0308",
                         format!(
@@ -14911,21 +14942,16 @@ impl TypeChecker {
             );
         }
         if let Some(options) = args.get(1) {
-            if let ExprKind::ObjectLit(fields) = options.kind() {
-                if let Some((_, value)) = fields.iter().find(|(field, _)| field == "method") {
-                    self.error_at_with_help(
-                        "E3295",
-                        format!("`fetch.{verb}` already sends `{}`", crate::http_body::fetch_verb_method(verb).unwrap_or("")),
-                        value.span,
-                        vec![format!(
-                            "remove `method` here, or call `fetch(url, {{ method: ... }})` instead of `fetch.{verb}`"
-                        )],
-                    );
-                }
-            }
+            // `method` is refused where the options are checked against
+            // `FetchOptions`, which is one place and reaches every form. Its
+            // message names the fix, so the generic mismatch that follows a
+            // literal carrying it is suppressed the same way the plain call
+            // suppresses one.
             let expected = Type::Named("FetchOptions".to_string());
+            let before = self.diagnostics.len();
             let actual = self.check_expr_as(options, &expected);
-            if !self.is_assignable(&expected, &actual) {
+            let reported_specifically = self.diagnostics.len() > before;
+            if !reported_specifically && !self.is_assignable(&expected, &actual) {
                 self.error_at(
                     "E0308",
                     format!(
