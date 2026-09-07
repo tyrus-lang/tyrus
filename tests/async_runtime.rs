@@ -5990,3 +5990,54 @@ function main(): void {
         "unexpected diagnostic: {stderr}"
     );
 }
+
+/// A socket address read into a local can cross an `await`.
+///
+/// `localAddress` and `peerAddress` build the text from the address and hand
+/// back a fresh allocation every time, so a frame holding one owns it. The
+/// proof needed a list of its own: the existing one is about methods *on a
+/// string* and asks for a `Str` receiver, which a `TcpListener` never is, so
+/// putting the name there would have changed nothing.
+///
+/// Before this, the only way to use an address inside an `async` function was
+/// to never bind it, which is not a workaround anyone would find on purpose.
+#[test]
+fn a_socket_address_is_owned_enough_to_cross_an_await() {
+    let project = AsyncProject::new(
+        r#"import { NetError, tcpListen, TcpListener } from "tyrus:net";
+
+async function seven(): Promise<i32> {
+    return 7;
+}
+
+async function inspect(): Promise<void> throws NetError {
+    const listener: TcpListener = await tcpListen("127.0.0.1:0");
+    const address: string = listener.localAddress();
+    const value: i32 = await seven();
+    console.log(address.startsWith("127.0.0.1:"), value);
+    listener.close();
+}
+
+async function main(): Promise<void> {
+    try {
+        await inspect();
+    } catch (error: NetError) {
+        console.log(error.code);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "true 7\n");
+}

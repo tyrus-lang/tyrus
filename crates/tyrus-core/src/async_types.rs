@@ -97,6 +97,18 @@ pub fn owned_copy_array_frame_method(method: &str) -> bool {
     )
 }
 
+/// Whether a method on a native handle returns a string the caller owns.
+///
+/// Separate from [`owned_string_frame_method`] because that list is about
+/// methods *on a string*, and asks for a `Str` receiver: a `TcpListener` never
+/// matches it, so adding a name there would have been inert. All four natives
+/// that answer an address build the text from it and hand back a fresh
+/// allocation every time. Without this, reading an address into a local made an
+/// `async` function refuse to compile at all.
+pub fn owned_string_handle_method(method: &str) -> bool {
+    matches!(method, "localAddress" | "peerAddress")
+}
+
 /// Whether a string method returns an array whose buffer and every string
 /// element are newly allocated and may therefore receive deep cleanup.
 pub fn owned_string_array_frame_method(method: &str) -> bool {

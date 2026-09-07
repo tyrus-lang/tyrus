@@ -2409,6 +2409,13 @@ impl<'ctx> Codegen<'ctx> {
         {
             return true;
         }
+        if tyrus_core::async_types::owned_string_handle_method(method)
+            && self.expr_type_hint(object).is_some_and(|ty| {
+                tyrus_core::native_handles::is_handle_type(transparent_codegen_type(&ty))
+            })
+        {
+            return true;
+        }
         if self.numeric_to_string_allocates(object, method, args) {
             return true;
         }
