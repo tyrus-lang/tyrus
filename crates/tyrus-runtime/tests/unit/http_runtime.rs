@@ -214,6 +214,35 @@ unsafe extern "C" fn expected_error_handler(
     ptr::null_mut()
 }
 
+/// Mirrors what a generated `BytesBody` route does: hand the bytes over and
+/// let the response take a copy it owns.
+unsafe extern "C" fn binary_body_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    // 0xFF is not valid UTF-8 and 0x00 ends a C string: a body that survives
+    // both is a body no text representation is filtering.
+    let bytes: [u8; 5] = [0, 255, 10, 0, 66];
+    (*response).status = 200;
+    assert_eq!(
+        tyrus_http_reply_bytes(response, bytes.as_ptr(), bytes.len()),
+        0
+    );
+    ptr::null_mut()
+}
+
+/// A binary route that answers with nothing. An empty array has no buffer to
+/// point at, and the response has to describe that rather than read from a
+/// null pointer.
+unsafe extern "C" fn empty_binary_body_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    (*response).status = 200;
+    assert_eq!(tyrus_http_reply_bytes(response, ptr::null(), 0), 0);
+    ptr::null_mut()
+}
+
 unsafe extern "C" fn invalid_response_handler(
     _: *const HttpRequest,
     _: *mut HttpResponse,
@@ -2125,6 +2154,88 @@ async fn a_route_without_a_body_schema_ignores_the_media_type() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+/// A binary body reaches the socket byte for byte, defaults to
+/// `application/octet-stream`, and is released exactly once.
+///
+/// The last part is why this test lives here rather than only in the
+/// end-to-end suite: the copy the response takes is freed by
+/// `finalize_response`, and a wrong answer about who owns that buffer is a
+/// double free or a leak that only a request driven through the real pipeline
+/// under a sanitizer can show.
+#[tokio::test]
+async fn serves_a_binary_body_unchanged() {
+    let router = tyrus_http_router_new();
+    let icon = TyrusString::literal("/icon");
+    let empty = TyrusString::literal("/empty");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                icon.borrow(),
+                Some(binary_body_handler),
+                -1,
+                -1,
+                -1,
+                0,
+                std::ptr::null(),
+                0
+            ),
+            0
+        );
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                empty.borrow(),
+                Some(empty_binary_body_handler),
+                -1,
+                -1,
+                -1,
+                0,
+                std::ptr::null(),
+                0
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let response = app
+        .clone()
+        .oneshot(Request::builder().uri("/icon").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok()),
+        Some("application/octet-stream")
+    );
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+        &[0u8, 255, 10, 0, 66]
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/empty")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap()
+        .is_empty());
 
     unsafe { tyrus_http_router_free(router) };
 }

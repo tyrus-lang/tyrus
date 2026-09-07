@@ -42,6 +42,7 @@ pub mod encoding;
 pub mod env;
 pub mod escape_analysis;
 pub mod figlet;
+pub mod http_body;
 pub mod http_config;
 pub mod keywords;
 pub mod lexer;

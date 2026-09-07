@@ -7,15 +7,15 @@ description: Crie um router HTTP por tyrus:http.
 
 `createRouter` cria um router HTTP nativo. Rotas são declaradas com um objeto de rota: `response` mapeia cada status code para a interface que descreve seu payload, e `handler` recebe `(request, reply)`. Todo status que um handler envia precisa estar declarado em `response`, então `reply.status(...).send(...)` é validado contra o schema. Schemas de requisição e resposta aceitam campos escalares, interfaces aninhadas declaradas e arrays de ambos; campos de resposta podem ser opcionais e, nesse caso, um campo ausente é omitido do objeto JSON. Schemas de requisição continuam estritos e rejeitam propriedades que não são declaradas em qualquer nível do objeto.
 
-
 Uma rota pode responder com texto em vez de um objeto JSON declarando `TextBody` como sua resposta, importado de `tyrus:http` como qualquer outro tipo que o módulo exporta. O `send` passa a receber uma `string`, e o corpo é essa string como foi escrita, com `content-type: text/plain; charset=utf-8` a menos que `reply.type(...)` diga outra coisa. Quem decide é a declaração, não o valor: uma rota `TextBody` recusa um objeto e uma rota de objeto recusa uma string, então o que a rota responde continua legível na rota e não na última linha do handler. `TextBody` não tem campos, porque não há o que descrever: quem dá forma ao texto é a aplicação.
+
+Uma rota pode responder com bytes em vez de texto ou JSON declarando `BytesBody`, e pode lê-los do mesmo jeito com `body: BytesBody`. O `send` passa a receber um `u8[]`, o `request.body` é um `u8[]`, e os bytes cruzam o fio exatamente como são: sem codificação, sem caracteres de substituição para o que não é texto, e com `content-type: application/octet-stream` a menos que `reply.type(...)` nomeie o formato. O `body: TextBody` é o equivalente para texto, entregando ao handler o corpo como uma `string` em vez de um objeto. Os dois são declarados na rota e não inferidos de um content type que o remetente escolheu, e os dois são recusados em qualquer lugar que não seja `body` e `response`: eles descrevem um corpo, e `params`, `query`, `headers` e `cookies` são pares nome-valor sem uma única string de texto ou de bytes para ser. Uma rota que lê um corpo sem forma aceita qualquer content type, já que não há formato sobre o qual o remetente possa discordar.
+
 <SignatureBlock>createRouter(): HttpRouter</SignatureBlock>
 
 ## HttpRouter
 
 `HttpRouter` é o valor nativo de router retornado por `createRouter()`. Ele registra rotas e expõe as funções de método HTTP (`get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` e `trace`), `fallback`, `cors` e `listen`. Uma requisição `HEAD` preserva o status e os headers da resposta, mas nunca transfere um corpo.
-
-
 
 ```tyrus
 import { CorsOptions, createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";

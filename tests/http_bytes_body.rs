@@ -1,0 +1,496 @@
+//! A response whose body is bytes rather than text or a JSON object.
+//!
+//! Declared as a type in the route's `response` and in its `body`, like
+//! `TextBody` and for the same reason: those two are the contract a reader
+//! consults, and a route that quietly stopped producing or parsing JSON because
+//! of a value's type or a header the sender chose would leave that contract
+//! silent about what it answers with and what it accepts.
+
+use std::fs;
+use std::io::{Read, Write};
+use std::process::Command;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+fn project_root(name: &str) -> std::path::PathBuf {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("tyrus-{name}-{suffix}"));
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        format!(
+            r#"{{
+  "project": {{
+    "name": "{name}",
+    "version": "0.1.0",
+    "authors": [],
+    "description": "http bytes body test"
+  }},
+  "dependencies": {{}}
+}}
+"#
+        ),
+    )
+    .unwrap();
+    root
+}
+
+fn test_port() -> u16 {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .expect("the loopback interface always has a free port")
+        .local_addr()
+        .expect("a bound listener has an address")
+        .port()
+}
+
+struct ServerProcess(Option<std::process::Child>);
+
+impl Drop for ServerProcess {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Reads the raw response as bytes.
+///
+/// The point of this route is bodies that are not text, so nothing here may go
+/// through a `String`: a lossy decode would turn the very bytes under test into
+/// replacement characters and the assertions would pass on the wrong data.
+fn get_raw(port: u16, path: &str) -> Option<Vec<u8>> {
+    let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+    socket.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    socket
+        .write_all(
+            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )
+        .ok()?;
+    let mut raw = Vec::new();
+    let _ = socket.read_to_end(&mut raw);
+    if raw.is_empty() {
+        None
+    } else {
+        Some(raw)
+    }
+}
+
+/// Splits a raw response into its lowercased headers and its body bytes.
+fn split(response: &[u8]) -> (String, Vec<u8>) {
+    let separator = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .expect("a response has a header section");
+    let headers = String::from_utf8_lossy(&response[..separator]).to_ascii_lowercase();
+    (headers, response[separator + 4..].to_vec())
+}
+
+/// Bytes that are not text, an explicit content type, an empty body and a JSON
+/// route on the same server, so the binary path cannot be passing by changing
+/// the default for everyone.
+#[test]
+fn a_bytes_body_is_sent_unchanged_and_the_other_paths_are_untouched() {
+    let root = project_root("http-bytes-body");
+    let port = test_port();
+    fs::write(
+        root.join("src").join("main.tyr"),
+        format!(
+            r#"
+import {{ BytesBody, createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions }} from "tyrus:http";
+
+interface Doc {{
+    readonly value: string;
+}}
+
+const main = (): void => {{
+    const app: HttpRouter = createRouter();
+    app.get("/icon", {{
+        response: {{ 200: BytesBody }},
+        handler: (request, reply): void => {{
+            // 0xFF is not valid UTF-8 and 0x00 ends a C string: a body that
+            // survives both is a body no text representation is filtering.
+            const pixels: u8[] = [0, 255, 10, 0, 66];
+            reply.status(HttpStatus.Ok).send(pixels);
+        }},
+    }});
+    app.get("/png", {{
+        response: {{ 200: BytesBody }},
+        handler: (request, reply): void => {{
+            const bytes: u8[] = [137, 80, 78, 71];
+            reply.type("image/png").status(HttpStatus.Ok).send(bytes);
+        }},
+    }});
+    app.get("/empty", {{
+        response: {{ 200: BytesBody }},
+        handler: (request, reply): void => {{
+            const nothing: u8[] = [];
+            reply.status(HttpStatus.Ok).send(nothing);
+        }},
+    }});
+    app.get("/json", {{
+        response: {{ 200: Doc }},
+        handler: (request, reply): void => {{
+            reply.status(HttpStatus.Ok).send({{ value: "x" }});
+        }},
+    }});
+    try {{
+        app.listen({port}, {{ host: "127.0.0.1" }});
+    }} catch (error: HttpError) {{
+        console.error(`${{error.code}}: ${{error.message}}`);
+    }}
+}};
+"#
+        ),
+    )
+    .unwrap();
+
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let server = ServerProcess(Some(
+        Command::new(root.join("target").join("http-bytes-body"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut icon = None;
+    while Instant::now() < deadline {
+        if let Some(response) = get_raw(port, "/icon") {
+            icon = Some(response);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let png = get_raw(port, "/png");
+    let empty = get_raw(port, "/empty");
+    let json = get_raw(port, "/json");
+    drop(server);
+    let _ = fs::remove_dir_all(&root);
+
+    let icon = icon.expect("the server never answered");
+    let (headers, body) = split(&icon);
+    assert!(
+        headers.contains("content-type: application/octet-stream"),
+        "a bytes body was not served as bytes:\n{headers}"
+    );
+    assert!(
+        headers.contains("content-length: 5"),
+        "the length does not describe the bytes:\n{headers}"
+    );
+    assert_eq!(
+        body,
+        vec![0u8, 255, 10, 0, 66],
+        "the bytes did not survive the wire"
+    );
+
+    let (headers, body) = split(&png.expect("no response for the explicit content type"));
+    assert!(
+        headers.contains("content-type: image/png"),
+        "`reply.type` did not override the binary default:\n{headers}"
+    );
+    assert_eq!(body, b"\x89PNG".to_vec());
+
+    let (headers, body) = split(&empty.expect("no response for the empty body"));
+    assert!(
+        headers.contains("content-length: 0"),
+        "an empty array did not produce an empty body:\n{headers}"
+    );
+    assert!(body.is_empty(), "an empty array produced {body:?}");
+
+    let (headers, body) = split(&json.expect("no response for the JSON route"));
+    assert!(
+        headers.contains("content-type: application/json; charset=utf-8"),
+        "the JSON path changed:\n{headers}"
+    );
+    assert_eq!(body, b"{\"value\": \"x\"}".to_vec());
+}
+
+/// The route's declared response decides, in both directions.
+///
+/// A `BytesBody` route sending an object is refused, and so is an object route
+/// sending an array. Without the second half the feature would have made `send`
+/// accept a `u8[]` anywhere, which is the opposite of what declaring the
+/// response is for.
+#[test]
+fn the_declared_response_decides_what_a_bytes_send_accepts() {
+    let root = project_root("http-bytes-body-mismatch");
+    fs::write(
+        root.join("src").join("main.tyr"),
+        r#"
+import { BytesBody, createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions } from "tyrus:http";
+
+interface Doc {
+    readonly value: string;
+}
+
+const main = (): void => {
+    const app: HttpRouter = createRouter();
+    app.get("/a", {
+        response: { 200: BytesBody },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send({ value: "x" });
+        },
+    });
+    app.get("/b", {
+        response: { 200: Doc },
+        handler: (request, reply): void => {
+            const bytes: u8[] = [1, 2];
+            reply.status(HttpStatus.Ok).send(bytes);
+        },
+    });
+    try {
+        app.listen(0, { host: "127.0.0.1" });
+    } catch (error: HttpError) {
+        console.error(`${error.code}: ${error.message}`);
+    }
+};
+"#,
+    )
+    .unwrap();
+
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&build.stderr).into_owned();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(!build.status.success(), "both sends should be refused");
+    assert!(
+        stderr.contains("`reply.send` expects `u8[]`, found `object`"),
+        "a bytes route accepted an object:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("`reply.send` expects `Doc`, found `u8[]`"),
+        "an object route accepted an array:\n{stderr}"
+    );
+}
+
+/// Posts a body and reads the raw response back.
+fn post_raw(port: u16, path: &str, content_type: &str, body: &[u8]) -> Option<Vec<u8>> {
+    let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+    socket.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    socket.write_all(head.as_bytes()).ok()?;
+    socket.write_all(body).ok()?;
+    let mut raw = Vec::new();
+    let _ = socket.read_to_end(&mut raw);
+    if raw.is_empty() {
+        None
+    } else {
+        Some(raw)
+    }
+}
+
+/// A request body arrives as the bytes that were sent.
+///
+/// The round trip is the assertion that matters: a body that goes out equal to
+/// what came in cannot have passed through a text decode, which is what the
+/// `string` body would have done to `0xFF`. The `TextBody` route is here so the
+/// two forms cannot be sharing one path, and the content type is deliberately
+/// not JSON: a route reading a shapeless body has no format to refuse.
+#[test]
+fn a_request_body_arrives_as_the_bytes_that_were_sent() {
+    let root = project_root("http-bytes-request");
+    let port = test_port();
+    fs::write(
+        root.join("src").join("main.tyr"),
+        format!(
+            r#"
+import {{ BytesBody, createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions, TextBody }} from "tyrus:http";
+
+interface Shape {{
+    readonly size: i32;
+    readonly first: i32;
+    readonly last: i32;
+}}
+
+const main = (): void => {{
+    const app: HttpRouter = createRouter();
+    app.post("/shape", {{
+        body: BytesBody,
+        response: {{ 200: Shape }},
+        handler: (request, reply): void => {{
+            const bytes: u8[] = request.body.copy();
+            const size: i32 = bytes.length as i32;
+            const first: i32 = size > 0 ? bytes[0] as i32 : -1;
+            const last: i32 = size > 0 ? bytes[size - 1] as i32 : -1;
+            reply.status(HttpStatus.Ok).send({{ size: size, first: first, last: last }});
+        }},
+    }});
+    app.post("/mirror", {{
+        body: BytesBody,
+        response: {{ 200: BytesBody }},
+        handler: (request, reply): void => {{
+            reply.status(HttpStatus.Ok).send(request.body.copy());
+        }},
+    }});
+    app.post("/note", {{
+        body: TextBody,
+        response: {{ 200: TextBody }},
+        handler: (request, reply): void => {{
+            reply.status(HttpStatus.Ok).send(`got: ${{request.body}}`);
+        }},
+    }});
+    try {{
+        app.listen({port}, {{ host: "127.0.0.1" }});
+    }} catch (error: HttpError) {{
+        console.error(`${{error.code}}: ${{error.message}}`);
+    }}
+}};
+"#
+        ),
+    )
+    .unwrap();
+
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let server = ServerProcess(Some(
+        Command::new(root.join("target").join("http-bytes-request"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+
+    let blob: [u8; 5] = [0, 255, 10, 0, 66];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut shape = None;
+    while Instant::now() < deadline {
+        if let Some(response) = post_raw(port, "/shape", "image/png", &blob) {
+            shape = Some(response);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mirrored = post_raw(port, "/mirror", "application/octet-stream", &blob);
+    let empty = post_raw(port, "/shape", "application/octet-stream", &[]);
+    let note = post_raw(port, "/note", "text/plain", b"hello");
+    drop(server);
+    let _ = fs::remove_dir_all(&root);
+
+    let (_, body) = split(&shape.expect("the server never answered"));
+    assert_eq!(
+        String::from_utf8_lossy(&body),
+        "{\"first\": 0,\"last\": 66,\"size\": 5}",
+        "the body did not arrive as the bytes that were sent"
+    );
+
+    let (_, body) = split(&mirrored.expect("no response for the mirror route"));
+    assert_eq!(
+        body,
+        blob.to_vec(),
+        "a body that went out and came back is not the one that was sent"
+    );
+
+    let (_, body) = split(&empty.expect("no response for the empty body"));
+    assert_eq!(
+        String::from_utf8_lossy(&body),
+        "{\"first\": -1,\"last\": -1,\"size\": 0}",
+        "an empty body was not read as empty"
+    );
+
+    let (_, body) = split(&note.expect("no response for the text route"));
+    assert_eq!(
+        String::from_utf8_lossy(&body),
+        "got: hello",
+        "a `TextBody` request did not reach the handler as its text"
+    );
+}
+
+/// `TextBody` and `BytesBody` describe a body, so a channel that is not one
+/// refuses them.
+///
+/// Both have no fields, which is why this needs saying: every walk looking for
+/// an unsupported field accepts an interface that has none, so `params:
+/// TextBody` compiled and handed the handler an empty object.
+#[test]
+fn a_shapeless_body_is_refused_where_there_is_no_body() {
+    let root = project_root("http-bytes-wrong-channel");
+    fs::write(
+        root.join("src").join("main.tyr"),
+        r#"
+import { BytesBody, createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions, TextBody } from "tyrus:http";
+
+interface Doc {
+    readonly value: string;
+}
+
+const main = (): void => {
+    const app: HttpRouter = createRouter();
+    app.get("/a/:id", {
+        params: TextBody,
+        response: { 200: Doc },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send({ value: "x" });
+        },
+    });
+    app.get("/b", {
+        query: BytesBody,
+        response: { 200: Doc },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send({ value: "x" });
+        },
+    });
+    try {
+        app.listen(0, { host: "127.0.0.1" });
+    } catch (error: HttpError) {
+        console.error(`${error.code}: ${error.message}`);
+    }
+};
+"#,
+    )
+    .unwrap();
+
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&build.stderr).into_owned();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(!build.status.success(), "both routes should be refused");
+    assert!(
+        stderr.contains("`TextBody` describes a body, and `params` is not one"),
+        "`params: TextBody` was accepted:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("`BytesBody` describes a body, and `query` is not one"),
+        "`query: BytesBody` was accepted:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("E3293"),
+        "the refusal has no diagnostic code:\n{stderr}"
+    );
+}

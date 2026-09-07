@@ -105,7 +105,10 @@ impl HttpRouteContract {
                 .iter()
                 .map(|schema| Field {
                     name: schema.part.clone(),
-                    ty: Type::Named(schema.schema.clone()),
+                    // The same rule the checker used to give the handler its
+                    // parameter type. These two agree field for field or the
+                    // handler reads a channel through the wrong one.
+                    ty: tyrus_core::http_body::request_channel_type(&schema.part, &schema.schema),
                     readonly: true,
                     optional: false,
                     decorators: Vec::new(),
@@ -833,6 +836,15 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_http_reply_body(reply, text, "text/plain; charset=utf-8")?;
                 return Ok(self.context.i32_type().const_zero().into());
             }
+            // Same for bytes: there is no schema to serialize against, and the
+            // body is the array as it stands.
+            if schema == "BytesBody" {
+                let bytes = self
+                    .emit_expr_as(value, &Type::Array(Box::new(Type::U8)))?
+                    .into_struct_value();
+                self.emit_http_reply_bytes_body(reply, bytes)?;
+                return Ok(self.context.i32_type().const_zero().into());
+            }
             let response = self
                 .emit_expr_as(value, &Type::Named(schema.clone()))?
                 .into_struct_value();
@@ -893,6 +905,67 @@ impl<'ctx> Codegen<'ctx> {
             .build_struct_gep(response_type, reply, 1, "http.reply.body.ptr")
             .map_err(|error| error.to_string())?;
         self.builder.build_store(body_ptr, body).unwrap();
+        self.emit_http_reply_content_type(reply, content_type)
+    }
+
+    /// Stores a binary body by handing the bytes to the runtime, which copies
+    /// them into memory the response owns.
+    ///
+    /// The text and JSON paths store the value itself because a `string` says
+    /// whether it owns its buffer, so the response can release one and leave
+    /// the other alone. A `u8[]` says nothing of the sort, and the array a
+    /// handler sends may be a local it still uses; the copy is what settles who
+    /// frees what.
+    fn emit_http_reply_bytes_body(
+        &mut self,
+        reply: PointerValue<'ctx>,
+        bytes: StructValue<'ctx>,
+    ) -> Result<(), String> {
+        let array_type = self
+            .llvm_type(&Type::Array(Box::new(Type::U8)))
+            .into_struct_type();
+        let slot = self.entry_alloca(array_type, "http.reply.bytes")?;
+        self.builder.build_store(slot, bytes).unwrap();
+        let data_ptr = self
+            .builder
+            .build_struct_gep(array_type, slot, 0, "http.reply.bytes.data.ptr")
+            .map_err(|error| error.to_string())?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let data = self
+            .builder
+            .build_load(pointer, data_ptr, "http.reply.bytes.data")
+            .map_err(|error| error.to_string())?;
+        let length_ptr = self
+            .builder
+            .build_struct_gep(array_type, slot, 1, "http.reply.bytes.length.ptr")
+            .map_err(|error| error.to_string())?;
+        let length = self
+            .builder
+            .build_load(self.usize_type(), length_ptr, "http.reply.bytes.length")
+            .map_err(|error| error.to_string())?;
+        let function = self.declare_libc_fn(
+            "tyrus_http_reply_bytes",
+            &[pointer.into(), pointer.into(), self.usize_type().into()],
+            Some(self.context.i32_type().into()),
+        );
+        self.builder
+            .build_call(
+                function,
+                &[reply.into(), data.into(), length.into()],
+                "http.reply.bytes.store",
+            )
+            .map_err(|error| error.to_string())?;
+        self.emit_http_reply_content_type(reply, "application/octet-stream")
+    }
+
+    fn emit_http_reply_content_type(
+        &mut self,
+        reply: PointerValue<'ctx>,
+        content_type: &str,
+    ) -> Result<(), String> {
+        let response_type = self
+            .llvm_type(&Type::Named("HttpResponse".to_string()))
+            .into_struct_type();
         let content_type = self.emit_optional_box(
             self.const_string_abi(content_type, "http.reply.content_type")
                 .into(),
@@ -1251,13 +1324,13 @@ impl<'ctx> Codegen<'ctx> {
             // Bit 0 says the route reads a JSON body, which is what lets the
             // runtime answer `415` to content in another format instead of
             // handing it to a parser that can only report it as bad data.
-            let route_flags = i64::from(
-                route
-                    .contract
-                    .request_schemas
-                    .iter()
-                    .any(|schema| schema.part == "body"),
-            );
+            let route_flags = i64::from(route.contract.request_schemas.iter().any(|schema| {
+                // A route reading raw text or raw bytes has no format to
+                // disagree with the sender about, so answering `415` for a
+                // content type that is not JSON would refuse exactly the
+                // requests it exists to accept.
+                schema.part == "body" && !tyrus_core::http_body::is_shapeless_body(&schema.schema)
+            }));
             values.push(i64_type.const_int(route_flags as u64, true).into());
             values.push(pre_handlers_ptr.into());
             values.push(usize_type.const_int(pre_handlers_len as u64, false).into());
@@ -1975,11 +2048,17 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or_else(|| "error: declarative HTTP request must be an object type".to_string())?;
         let mut result = self.llvm_type(request_ty).into_struct_type().get_undef();
         for (index, field) in fields.iter() {
+            // A shapeless body is not read against a schema: there are no
+            // fields to parse and none to validate, so it goes straight to the
+            // handler as the text or the bytes that arrived.
             let Type::Named(schema) = &field.ty else {
-                return Err(format!(
-                    "error: HTTP request part `{}` must reference a named schema",
-                    field.name
-                ));
+                let value = self.emit_http_shapeless_body(&field.ty, raw_request)?;
+                result = self
+                    .builder
+                    .build_insert_value(result, value, *index, &field.name)
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value();
+                continue;
             };
             let source = self.http_raw_request_source(raw_request, &field.name)?;
             let value = self.emit_http_schema_request_from_json(
@@ -2015,6 +2094,54 @@ impl<'ctx> Codegen<'ctx> {
                 .into_struct_value();
         }
         Ok(result)
+    }
+
+    /// Builds the value a `TextBody` or `BytesBody` request channel carries.
+    ///
+    /// The text is the `body` field the runtime already lends. The bytes are
+    /// the buffer as it arrived, copied so the handler owns a value it can keep
+    /// past the call that borrowed it.
+    fn emit_http_shapeless_body(
+        &mut self,
+        ty: &Type,
+        raw_request: StructValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if matches!(ty, Type::Str) {
+            return Ok(self.http_raw_request_source(raw_request, "body")?.into());
+        }
+        let Type::Array(_) = ty else {
+            return Err(format!(
+                "internal: HTTP request body has no shapeless form for `{ty}`"
+            ));
+        };
+        let data = self
+            .builder
+            .build_extract_value(raw_request, 7, "http.request.raw_body")
+            .map_err(|error| error.to_string())?;
+        let length = self
+            .builder
+            .build_extract_value(raw_request, 8, "http.request.raw_body.length")
+            .map_err(|error| error.to_string())?;
+        let array_type = self
+            .llvm_type(&Type::Array(Box::new(Type::U8)))
+            .into_struct_type();
+        let output = self.entry_alloca(array_type, "http.request.body.bytes")?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.declare_libc_fn(
+            "tyrus_http_request_body_bytes",
+            &[pointer.into(), self.usize_type().into(), pointer.into()],
+            None,
+        );
+        self.builder
+            .build_call(
+                function,
+                &[data.into(), length.into(), output.into()],
+                "http.request.body.bytes.copy",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_load(array_type, output, "http.request.body.bytes.value")
+            .map_err(|error| error.to_string())
     }
 
     /// Reads one request channel into its declared schema.

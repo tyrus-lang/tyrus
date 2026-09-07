@@ -7,15 +7,15 @@ description: Crea un router HTTP mediante tyrus:http.
 
 `createRouter` crea un router HTTP nativo. Las rutas se declaran con un objeto de ruta: `response` mapea cada status code a la interface que describe su payload, y `handler` recibe `(request, reply)`. Los schemas de solicitud y respuesta aceptan campos escalares, interfaces anidadas declaradas y arrays de ambos; los campos de respuesta pueden ser opcionales y, en ese caso, un campo ausente se omite del objeto JSON. Los schemas de solicitud siguen siendo estrictos y rechazan propiedades que no están declaradas en cualquier nivel del objeto.
 
-
 Una ruta puede responder con texto en vez de un objeto JSON declarando `TextBody` como su respuesta, importado de `tyrus:http` como cualquier otro tipo que el módulo exporta. `send` pasa a recibir un `string`, y el cuerpo es esa cadena tal como se escribió, con `content-type: text/plain; charset=utf-8` salvo que `reply.type(...)` diga otra cosa. Quien decide es la declaración, no el valor: una ruta `TextBody` rechaza un objeto y una ruta de objeto rechaza una cadena, así que lo que responde una ruta sigue siendo legible en la ruta y no en la última línea del handler. `TextBody` no tiene campos, porque no hay nada que describir: quien da forma al texto es la aplicación.
+
+Una ruta puede responder con bytes en vez de texto o JSON declarando `BytesBody`, y puede leerlos del mismo modo con `body: BytesBody`. `send` pasa a recibir un `u8[]`, `request.body` es un `u8[]`, y los bytes cruzan el cable exactamente como son: sin codificación, sin caracteres de reemplazo para lo que no es texto, y con `content-type: application/octet-stream` salvo que `reply.type(...)` nombre el formato. `body: TextBody` es el equivalente para texto, entregando al handler el cuerpo como un `string` en vez de un objeto. Ambos se declaran en la ruta y no se infieren de un content type que el remitente eligió, y ambos se rechazan en cualquier lugar que no sea `body` y `response`: describen un cuerpo, y `params`, `query`, `headers` y `cookies` son pares nombre-valor sin una única cadena de texto o de bytes que ser. Una ruta que lee un cuerpo sin forma acepta cualquier content type, ya que no hay formato sobre el cual el remitente pueda discrepar.
+
 <SignatureBlock>createRouter(): HttpRouter</SignatureBlock>
 
 ## HttpRouter
 
 `HttpRouter` es el valor nativo de router devuelto por `createRouter()`. Registra rutas y expone las funciones de método HTTP (`get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` y `trace`), `fallback`, `cors` y `listen`. Una solicitud `HEAD` conserva el estado y los headers de la respuesta, pero nunca transfiere un cuerpo.
-
-
 
 ```tyrus
 import { CorsOptions, createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
@@ -235,7 +235,6 @@ El editor también ofrece `content-security-policy` y `strict-transport-security
 Nada de esto hace que una aplicación sea segura frente a cross-site scripting. Estas cabeceras reducen lo que el navegador hace con una respuesta; no dicen nada sobre lo que la aplicación pone en ella.
 
 Una respuesta que el propio router produjo, como un `404` para una ruta sin coincidencia, no pasó por ningún handler y por eso no lleva ninguna de ellas.
-
 
 ## Respuestas que no encajan con su schema
 

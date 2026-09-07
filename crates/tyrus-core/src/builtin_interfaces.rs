@@ -961,6 +961,25 @@ pub fn http_request_fields() -> Vec<Field> {
     ]
 }
 
+/// What code generation lays an `HttpRequest` out from.
+///
+/// Two fields more than the public interface: the body as it arrived, which a
+/// route declaring `BytesBody` reads instead of the `string`. They are not part
+/// of the public type because a program has no use for a loose pointer and a
+/// length, and the route already says which of the two forms it wants. See
+/// `cors_options_abi_fields` for the same split.
+pub fn http_request_abi_fields() -> Vec<Field> {
+    let mut fields = http_request_fields();
+    // An optional scalar is a nullable pointer to it, which is exactly the
+    // borrowed `*const u8` the runtime fills, and a length beside it. Not a
+    // `u8[]`: an array value carries a capacity and would be cloned and
+    // released along with the request, and this buffer belongs to the request
+    // the server read, not to the handler.
+    fields.push(optional_field("rawBody", Type::U8));
+    fields.push(field("rawBodyLength", Type::Usize));
+    fields
+}
+
 pub fn http_response_fields() -> Vec<Field> {
     vec![
         field("statusCode", Type::Named("HttpStatus".to_string())),
@@ -1056,6 +1075,21 @@ pub fn server_options_fields() -> Vec<Field> {
 /// It has no fields on purpose. There is nothing to describe: the body is the
 /// string, and what shapes it is the application, not a schema.
 pub fn text_body_fields() -> Vec<Field> {
+    Vec::new()
+}
+
+/// A response whose body is the bytes the handler sends, unchanged.
+///
+/// The companion of [`text_body_fields`], declared the same way and for the
+/// same reason: the route says what each status answers with, so a reader of
+/// the route knows an image or an archive comes back rather than JSON. `send`
+/// takes a `u8[]`, the body is exactly those bytes, and the default content
+/// type is `application/octet-stream`, which `reply.type(...)` overrides for a
+/// format that has a name of its own.
+///
+/// It has no fields for the same reason: bytes have no shape a schema could
+/// describe.
+pub fn bytes_body_fields() -> Vec<Field> {
     Vec::new()
 }
 
@@ -1170,7 +1204,7 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
 /// caller — see the module docs for why it needs the full set unconditionally.
 pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     let mut interfaces = ambient_builtin_interfaces();
-    interfaces.insert("HttpRequest".to_string(), http_request_fields());
+    interfaces.insert("HttpRequest".to_string(), http_request_abi_fields());
     interfaces.insert("HttpResponse".to_string(), http_response_fields());
     interfaces.insert("HttpCacheOptions".to_string(), http_cache_options_fields());
     interfaces.insert("HttpReplyOptions".to_string(), http_reply_options_fields());
@@ -1181,6 +1215,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("RateLimit".to_string(), rate_limit_fields());
     interfaces.insert("TlsOptions".to_string(), tls_options_fields());
     interfaces.insert("TextBody".to_string(), text_body_fields());
+    interfaces.insert("BytesBody".to_string(), bytes_body_fields());
     interfaces.insert("CorsOptions".to_string(), cors_options_abi_fields());
     interfaces.insert("CookieOptions".to_string(), cookie_options_abi_fields());
     interfaces.insert("UserInfo".to_string(), user_info_fields());

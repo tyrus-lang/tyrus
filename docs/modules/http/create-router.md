@@ -9,13 +9,14 @@ description: Create an HTTP router through tyrus:http.
 
 A route may answer with text instead of a JSON object by declaring `TextBody` as its response, imported from `tyrus:http` like any other type the module exports. `send` then takes a `string`, and the body is that string as it was written, with `content-type: text/plain; charset=utf-8` unless `reply.type(...)` says otherwise. The declaration is what decides, not the value: a `TextBody` route refuses an object and an object route refuses a string, so what a route answers with stays readable from the route rather than from the handler's last line. `TextBody` has no fields, because there is nothing to describe: what shapes the text is the application.
 
+A route may answer with bytes instead of text or JSON by declaring `BytesBody`, and it may read them the same way with `body: BytesBody`. `send` then takes a `u8[]`, `request.body` is a `u8[]`, and the bytes cross the wire exactly as they are: no encoding, no replacement characters for what is not text, and `content-type: application/octet-stream` unless `reply.type(...)` names the format. `body: TextBody` is the same for text, handing the handler the body as a `string` rather than an object. Both are declared in the route rather than inferred from a content type the sender chose, and both are refused anywhere other than `body` and `response`: they describe a body, and `params`, `query`, `headers` and `cookies` are name-value pairs with no single text or byte string to be. A route reading a shapeless body accepts any content type, since there is no format for the sender to disagree with.
+
+
 <SignatureBlock>createRouter(): HttpRouter</SignatureBlock>
 
 ## HttpRouter
 
 `HttpRouter` is the native router value returned by `createRouter()`. It owns route registration and exposes the HTTP method functions (`get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `query`, and `trace`), `fallback`, `cors`, and `listen`. A `HEAD` request preserves the response status and headers but never transfers a body.
-
-
 
 ```tyrus
 import { CorsOptions, createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";

@@ -14,6 +14,17 @@ pub struct HttpRequest {
     pub query: TyrusString,
     pub headers: TyrusString,
     pub cookies: TyrusString,
+    /// The body exactly as it arrived, alongside the `body` field rather than
+    /// instead of it.
+    ///
+    /// `body` is a `string`, so a request that is not UTF-8 reaches it with
+    /// replacement characters: fine for JSON, which is text by definition, and
+    /// destructive for an image. These two describe the same bytes without
+    /// deciding anything about them, and a route that declares `BytesBody`
+    /// reads them instead. They borrow the buffer the request was read into and
+    /// are valid for the handler call, like every other field here.
+    pub raw_body: *const u8,
+    pub raw_body_length: usize,
 }
 
 #[repr(C)]
@@ -42,6 +53,21 @@ impl HttpBody {
 
     pub unsafe fn text(&self) -> Option<&TyrusString> {
         (self.tag == 0).then(|| &*self.payload.as_ptr().cast::<TyrusString>())
+    }
+
+    /// A binary body the response owns.
+    ///
+    /// The caller hands over a buffer allocated the way [`release`] frees one.
+    /// A `u8[]` carries no ownership bit the way a `string` does, so nothing in
+    /// a borrowed buffer would tell this apart from one it may reclaim: the
+    /// value stored here is always the response's own.
+    ///
+    /// [`release`]: HttpBody::release
+    pub fn from_owned_bytes(data: *mut u8, length: usize) -> Self {
+        let mut body = Self::empty_text();
+        body.tag = 1;
+        body.payload = [data as u64, length as u64, length as u64];
+        body
     }
 
     pub unsafe fn bytes(&self) -> Option<(*mut u8, usize)> {

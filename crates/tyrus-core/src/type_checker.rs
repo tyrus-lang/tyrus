@@ -14431,6 +14431,15 @@ impl TypeChecker {
                                 contract.params_schema = Some(name.clone());
                             }
                         }
+                        // `body: TextBody` and `body: BytesBody` hand the
+                        // handler the text or the bytes themselves rather than
+                        // an object, which is the whole of what those two names are for.
+                        let schema = match &schema {
+                            Type::Named(name) => {
+                                crate::http_body::request_channel_type(field, name)
+                            }
+                            other => other.clone(),
+                        };
                         contract.request_fields.push(Field {
                             name: field.clone(),
                             ty: schema,
@@ -15815,14 +15824,15 @@ impl TypeChecker {
                     return Some(ValueType::Known(Type::Void));
                 }
                 if let Some(arg) = args.first() {
-                    // `TextBody` names a body that is the text itself, so what
-                    // `send` takes is a `string`. The route still declares the
-                    // response, which is what a reader consults; only the value
-                    // stops being an object.
-                    let expected = if matches!(&schema, Type::Named(name) if name == "TextBody") {
-                        Type::Str
-                    } else {
-                        schema.clone()
+                    // `TextBody` names a body that is the text itself, and
+                    // `BytesBody` one that is the bytes themselves, so what
+                    // `send` takes is a `string` or a `u8[]`. The route still
+                    // declares the response, which is what a reader consults;
+                    // only the value stops being an object.
+                    let expected = match &schema {
+                        Type::Named(name) if name == "TextBody" => Type::Str,
+                        Type::Named(name) if name == "BytesBody" => Type::Array(Box::new(Type::U8)),
+                        other => other.clone(),
                     };
                     let actual = self.check_expr_as(arg, &expected);
                     if !self.is_assignable(&expected, &actual) {
@@ -15955,6 +15965,22 @@ impl TypeChecker {
             );
             return None;
         };
+        // `TextBody` and `BytesBody` have no fields, so every walk that looks
+        // for an unsupported one accepts them everywhere. That silence is the
+        // problem: `params: TextBody` used to compile and hand the handler an
+        // object with nothing in it, which is not what anyone writing it meant.
+        // They describe a body, and only `body` and `response` have one.
+        if crate::http_body::is_shapeless_body(name) && !matches!(field, "body" | "response") {
+            self.error_with_help(
+                "E3293",
+                format!("`{name}` describes a body, and `{field}` is not one"),
+                Some(name),
+                vec![format!(
+                    "declare an interface for `{field}`, whose fields are the names the request carries; `{name}` can only be a route's `body` or `response`"
+                )],
+            );
+            return None;
+        }
         let supported = if field == "response" {
             self.is_supported_http_response_schema(name)
         } else {

@@ -38,6 +38,7 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         ("tyrus:http", "RateLimit") => Some(Type::Named("RateLimit".to_string())),
         ("tyrus:http", "TlsOptions") => Some(Type::Named("TlsOptions".to_string())),
         ("tyrus:http", "TextBody") => Some(Type::Named("TextBody".to_string())),
+        ("tyrus:http", "BytesBody") => Some(Type::Named("BytesBody".to_string())),
         ("tyrus:http", "CorsOptions") => Some(Type::Named("CorsOptions".to_string())),
         ("tyrus:http", "CookieOptions") => Some(Type::Named("CookieOptions".to_string())),
         // `styleText` is polymorphic (three syntaxes), so it carries the marker
@@ -642,6 +643,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "RateLimit") => Some("interface RateLimit"),
         ("tyrus:http", "TlsOptions") => Some("interface TlsOptions"),
         ("tyrus:http", "TextBody") => Some("type TextBody"),
+        ("tyrus:http", "BytesBody") => Some("type BytesBody"),
         ("tyrus:http", "CorsOptions") => Some("interface CorsOptions"),
         ("tyrus:http", "CookieOptions") => Some("interface CookieOptions"),
         ("tyrus:net", "udpBind") => Some("(address: string) => Promise<UdpSocket> throws NetError"),
@@ -1268,7 +1270,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "tyrus:http",
             "HttpRequest" | "HttpResponse" | "CorsOptions" | "CookieOptions" | "HttpCacheOptions"
             | "HttpReplyOptions" | "ServerOptions" | "RateLimit" | "TlsOptions" | "TextBody"
-            | "HttpError" | "HttpServer",
+            | "BytesBody" | "HttpError" | "HttpServer",
         ) => &[][..],
         ("tyrus:net", "udpBind") => &["address"][..],
         ("tyrus:net", "ping" | "traceroute") => &["address", "timeoutMs"][..],
@@ -1494,6 +1496,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:http", "TextBody") => Some(format!(
             "app.get(\"/robots.txt\", {{ response: {{ 200: {local} }}, handler: robots }});"
+        )),
+        ("tyrus:http", "BytesBody") => Some(format!(
+            "app.get(\"/favicon.ico\", {{ response: {{ 200: {local} }}, handler: icon }});"
         )),
         ("tyrus:http", "CorsOptions") => Some(format!("const cors: {local} = {{ origin: [], methods: [], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 }};")),
         ("tyrus:http", "CookieOptions") => Some(format!("const options: {local} = {{ httpOnly: true, path: \"/\", sameSite: \"lax\" }};")),
@@ -1996,6 +2001,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:http", "RateLimit"),
         ("tyrus:http", "TlsOptions"),
         ("tyrus:http", "TextBody"),
+        ("tyrus:http", "BytesBody"),
         ("tyrus:http", "HttpCacheOptions"),
         ("tyrus:http", "HttpReplyOptions"),
         ("tyrus:http", "CorsOptions"),

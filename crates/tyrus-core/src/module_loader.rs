@@ -940,6 +940,18 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "BytesBody".to_string(),
+            ExportInfo {
+                target: "BytesBody".to_string(),
+                ty: Type::Named("BytesBody".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::bytes_body_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "TlsOptions".to_string(),
             ExportInfo {
                 target: "TlsOptions".to_string(),

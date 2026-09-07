@@ -1,6 +1,7 @@
 //! Native HTTP routing, handler dispatch, and server lifecycle.
 
 use super::*;
+use crate::abi::TyrusArray;
 use crate::temporal::Instant;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
@@ -956,7 +957,8 @@ async fn invoke(
         // A `string` is UTF-8, so a body that is not gets replacement
         // characters rather than being cut short. The old path could not say
         // anything about encoding — it only stopped at the first NUL.
-        let body = String::from_utf8_lossy(body.as_ref());
+        let body_bytes = body.as_ref();
+        let body = String::from_utf8_lossy(body_bytes);
         // SAFETY: every source outlives this scope, which ends before the await.
         let lend =
             |text: &str| unsafe { TyrusString::lend(text) }.unwrap_or_else(TyrusString::null);
@@ -968,6 +970,11 @@ async fn invoke(
             query: lend(&query),
             headers: lend(&headers),
             cookies: lend(&cookies),
+            // The bytes as they were read, before the lossy decode above. A
+            // route that declares a binary body reads these; every other route
+            // reads `body` and never looks.
+            raw_body: body_bytes.as_ptr(),
+            raw_body_length: body_bytes.len(),
         };
         // Run the preHandler chain: the first one that produces a response
         // short-circuits and its response is served; the handler never runs.
@@ -1068,7 +1075,9 @@ fn finalize_response(
                 .ok_or(())
                 .and_then(|body_text| text(body_text).map(|value| value.into_bytes())),
             1 => response.body.bytes().ok_or(()).map(|(data, length)| {
-                if data.is_null() && length != 0 {
+                // An empty binary body has nothing to point at, and building a
+                // slice from a null pointer is not allowed even for zero bytes.
+                if data.is_null() || length == 0 {
                     Vec::new()
                 } else {
                     std::slice::from_raw_parts(data, length).to_vec()
@@ -2659,6 +2668,80 @@ pub unsafe extern "C" fn tyrus_http_reply_type(
     value: TyrusString,
 ) -> i32 {
     set_reply_header(response, TyrusString::literal("content-type"), value, false)
+}
+
+/// Hands a route the request body as bytes it owns.
+///
+/// The request's own buffer is borrowed and lives only for the handler call,
+/// while the `u8[]` a handler receives is a value it may keep, slice, or send
+/// back. Copying is what separates the two lifetimes; a program that only reads
+/// the body pays one pass over it, which is what parsing it would cost anyway.
+///
+/// # Safety
+///
+/// `output` must address writable `TyrusArray` storage, and `data` must be
+/// valid for `length` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_request_body_bytes(
+    data: *const u8,
+    length: usize,
+    output: *mut TyrusArray,
+) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    if data.is_null() || length == 0 {
+        *output = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        return;
+    }
+    let allocation = libc::malloc(length).cast::<u8>();
+    if allocation.is_null() {
+        crate::panic::tyrus_panic(c"a request body did not fit in memory".as_ptr());
+    }
+    std::ptr::copy_nonoverlapping(data, allocation, length);
+    *output = TyrusArray {
+        data: allocation,
+        length,
+        capacity: length,
+    };
+}
+
+/// Stores a binary response body, copying it into memory the response owns.
+///
+/// The copy is what makes ownership unambiguous. A `string` carries a bit that
+/// says whether it owns its buffer, so releasing one that owns nothing is a
+/// no-op; a `u8[]` carries no such bit, and the array a handler sends may be a
+/// local it still uses, a slice of another array, or a literal that lives in
+/// read-only memory. Freeing any of those would be wrong, and freeing none of
+/// them would leak every body a handler allocates. Copying costs one pass over
+/// bytes the runtime is about to write to a socket anyway.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_reply_bytes(
+    response: *mut HttpResponse,
+    data: *const u8,
+    length: usize,
+) -> i32 {
+    let Some(response) = response.as_mut() else {
+        return reject_reply(format_args!("a reply body has no response to store it in"));
+    };
+    response.body.release();
+    if length == 0 || data.is_null() {
+        response.body = HttpBody::from_owned_bytes(std::ptr::null_mut(), 0);
+        return 0;
+    }
+    let copy = libc::malloc(length).cast::<u8>();
+    if copy.is_null() {
+        return reject_reply(format_args!(
+            "a reply body of {length} byte(s) did not fit in memory"
+        ));
+    }
+    std::ptr::copy_nonoverlapping(data, copy, length);
+    response.body = HttpBody::from_owned_bytes(copy, length);
+    0
 }
 
 unsafe fn set_reply_header(
