@@ -258,3 +258,137 @@ async function main(): Promise<void> {
         "ERR_HTTP_FETCH_CONNECT\n"
     );
 }
+
+/// A redirect to another origin does not carry the credentials.
+///
+/// This is the property nobody notices breaking: the request still succeeds,
+/// the body still arrives, and the only difference is that a bearer token was
+/// handed to a host the caller never addressed. It is pinned here because it is
+/// inherited from the transport rather than written in this repository, and an
+/// inherited guarantee is one a dependency bump can quietly remove.
+///
+/// The same-origin half is what keeps the rule from being over-broad: stripping
+/// on every redirect would break the ordinary case of a server sending a client
+/// from one of its own paths to another.
+#[test]
+fn a_redirect_to_another_origin_drops_the_credentials() {
+    let first = test_port();
+    let second = test_port();
+    let mut origins = Command::new("python3")
+        .arg("-c")
+        .arg(
+            ORIGINS
+                .replace("FIRST_PORT", &first.to_string())
+                .replace("SECOND_PORT", &second.to_string()),
+        )
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The script prints one line once both listeners are bound.
+    {
+        use std::io::{BufRead, BufReader};
+        let stdout = origins.stdout.take().unwrap();
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "ready", "the origins did not start");
+    }
+
+    let root = project_root("http-client-redirect");
+    build(
+        &root,
+        "client",
+        &r#"
+import { fetch, FetchOptions, HttpClientResponse, HttpError, HttpHeader } from "tyrus:http";
+
+async function probe(url: string): Promise<void> throws HttpError {
+    const answer: HttpClientResponse = await fetch(url, {
+        headers: [
+            { name: "authorization", value: "Bearer secret" },
+            { name: "cookie", value: "session=secret" },
+        ],
+    });
+    console.log(answer.text());
+    answer.close();
+}
+
+async function main(): Promise<void> {
+    try {
+        await probe("http://127.0.0.1:PORT_A/same");
+        await probe("http://127.0.0.1:PORT_A/cross");
+        // `redirects: 0` follows none, so the redirect itself is the answer.
+        const direct: HttpClientResponse = await fetch("http://127.0.0.1:PORT_A/cross", { redirects: 0 });
+        console.log(direct.status());
+        direct.close();
+    } catch (error: HttpError) {
+        console.log("unexpected", error.code);
+    }
+}
+"#
+        .replace("PORT_A", &first.to_string()),
+    );
+    let output = Command::new(root.join("target").join("http-client-redirect"))
+        .output()
+        .unwrap();
+    let _ = origins.kill();
+    let _ = origins.wait();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(
+        output.status.success(),
+        "the client failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        concat!(
+            "authorization=Bearer secret|cookie=session=secret\n",
+            "authorization=<absent>|cookie=<absent>\n",
+            "302\n",
+        )
+    );
+}
+
+/// Two origins on the loopback: one redirects, both echo what they received.
+///
+/// A different port is a different origin, which is all this needs to be.
+const ORIGINS: &str = r#"
+import http.server, threading, time
+
+PORT_A, PORT_B = FIRST_PORT, SECOND_PORT
+
+def echo(handler):
+    auth = handler.headers.get("Authorization", "<absent>")
+    cookie = handler.headers.get("Cookie", "<absent>")
+    body = f"authorization={auth}|cookie={cookie}".encode()
+    handler.send_response(200)
+    handler.send_header("Content-Type", "text/plain")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+class A(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/cross":
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{PORT_B}/landing")
+            self.end_headers()
+        elif self.path == "/same":
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{PORT_A}/landing")
+            self.end_headers()
+        else:
+            echo(self)
+    def log_message(self, *a): pass
+
+class B(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        echo(self)
+    def log_message(self, *a): pass
+
+for port, handler in ((PORT_A, A), (PORT_B, B)):
+    srv = http.server.HTTPServer(("127.0.0.1", port), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+print("ready", flush=True)
+time.sleep(120)
+"#;
