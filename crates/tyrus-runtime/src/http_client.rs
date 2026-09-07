@@ -13,7 +13,9 @@
 
 use crate::abi::TyrusArray;
 use crate::promise::TyrusPromise;
+use std::collections::HashMap;
 use std::ffi::c_void;
+use std::sync::Mutex;
 use std::time::Duration;
 use tyrus_string::TyrusString;
 
@@ -56,13 +58,38 @@ pub struct HttpClientResponse {
     pub body: Vec<u8>,
 }
 
-/// The one client, built once.
+/// The client for a redirect limit, built once per distinct limit.
 ///
-/// A pool that is rebuilt per request is not a pool: every call would pay a new
-/// connection, a new TLS handshake and a new resolver.
-fn client() -> &'static reqwest::Client {
-    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    CLIENT.get_or_init(|| reqwest::Client::builder().build().unwrap_or_default())
+/// A pool that is rebuilt per request is not a pool. That is exactly what this
+/// started as: the redirect policy belongs to a client rather than to a
+/// request, so a client was built per call, and ten requests to one host opened
+/// ten connections and, over HTTPS, performed ten handshakes.
+///
+/// Keyed by the limit because that is the only thing that varies, and a program
+/// uses one or two distinct values. The clients live for the process, which is
+/// what lets their connections outlive the request that opened them.
+fn client_for(redirects: i64) -> reqwest::Client {
+    static CLIENTS: std::sync::OnceLock<Mutex<HashMap<i64, reqwest::Client>>> =
+        std::sync::OnceLock::new();
+    let clients = CLIENTS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut clients = match clients.lock() {
+        Ok(clients) => clients,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    clients
+        .entry(redirects)
+        .or_insert_with(|| {
+            let policy = if redirects <= 0 {
+                reqwest::redirect::Policy::none()
+            } else {
+                reqwest::redirect::Policy::limited(redirects as usize)
+            };
+            reqwest::Client::builder()
+                .redirect(policy)
+                .build()
+                .unwrap_or_default()
+        })
+        .clone()
 }
 
 fn reject(promise: *mut TyrusPromise, code: &'static str, message: &'static str) {
@@ -77,14 +104,44 @@ fn reject(promise: *mut TyrusPromise, code: &'static str, message: &'static str)
 
 /// Which refusal a transport failure is.
 ///
-/// Each names something the caller can act on differently: a name that does not
-/// resolve is not a server that refused the connection, and neither is a clock
-/// that ran out.
+/// Each names something the caller can act on differently, and this used to
+/// claim that while answering `ERR_HTTP_FETCH_CONNECT` to all three of them: a
+/// name that does not resolve is usually a typo or a stale configuration, a
+/// refused connection is often transient and worth retrying, and a handshake
+/// that fails is a certificate or a protocol problem that retrying will not
+/// change. A code that cannot tell them apart is a code the caller has to parse
+/// `message` to use, which is the thing having a code is for.
+///
+/// The two named cases are read from the error chain, whose wording comes from
+/// the transport rather than from here; the tests pin all three so a rename
+/// shows up as a failure rather than as a wrong code. The remaining case is
+/// decided structurally instead: what is left inside a connect failure to an
+/// `https` URL is the handshake, and a plain `http` URL has no handshake to
+/// fail, so it stays a connect failure whatever the wording says.
 fn transport_failure(error: &reqwest::Error) -> (&'static str, &'static str) {
     if error.is_timeout() {
         return ("ERR_HTTP_FETCH_TIMEOUT", "the request took too long");
     }
     if error.is_connect() {
+        let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+        let mut chain = String::new();
+        while let Some(level) = source {
+            chain.push_str(&level.to_string());
+            chain.push('\n');
+            source = level.source();
+        }
+        if chain.contains("dns error") {
+            return ("ERR_HTTP_FETCH_DNS", "the host name could not be resolved");
+        }
+        let is_https = error
+            .url()
+            .is_some_and(|url| url.scheme().eq_ignore_ascii_case("https"));
+        if is_https && !chain.contains("tcp connect error") {
+            return (
+                "ERR_HTTP_FETCH_TLS",
+                "the secure connection could not be established",
+            );
+        }
         return (
             "ERR_HTTP_FETCH_CONNECT",
             "the connection to the server failed",
@@ -219,14 +276,11 @@ async fn perform(
         Some(name) => reqwest::Method::from_bytes(name.as_bytes())
             .map_err(|_| ("ERR_HTTP_FETCH_METHOD", "the request method is not valid"))?,
     };
-    // A redirect policy per request rather than per client: two calls in one
-    // program can want different answers, and a client is shared by all of them.
-    let policy = if redirects <= 0 {
-        reqwest::redirect::Policy::none()
-    } else {
-        reqwest::redirect::Policy::limited(redirects as usize)
-    };
-    let mut request = client().request(method, &url);
+    // Two calls in one program can want different redirect answers, and the
+    // policy belongs to a client, so there is a client per limit rather than a
+    // client per call.
+    let client = client_for(redirects);
+    let mut request = client.request(method, &url);
     for (name, value) in headers {
         request = request.header(name, value);
     }
@@ -239,7 +293,7 @@ async fn perform(
     let request = request
         .build()
         .map_err(|_| ("ERR_HTTP_FETCH_URL", "the request URL is not valid"))?;
-    let response = redirecting_client(policy)
+    let response = client
         .execute(request)
         .await
         .map_err(|error| transport_failure(&error))?;
@@ -272,14 +326,6 @@ async fn perform(
         headers: head,
         body,
     })
-}
-
-/// A client with the redirect policy this request asked for.
-fn redirecting_client(policy: reqwest::redirect::Policy) -> reqwest::Client {
-    reqwest::Client::builder()
-        .redirect(policy)
-        .build()
-        .unwrap_or_else(|_| client().clone())
 }
 
 /// Reads the body a chunk at a time, stopping at the limit.

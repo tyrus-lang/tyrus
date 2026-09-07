@@ -571,3 +571,302 @@ function main(): void {
     let _ = fs::remove_dir_all(&root);
     assert_eq!(String::from_utf8_lossy(&output.stdout), "local\n");
 }
+
+/// Every way a request can end, each with a code of its own.
+///
+/// The codes are the point: a name that does not resolve is usually a typo or a
+/// stale configuration, a refused connection is often transient and worth
+/// retrying, and a handshake that fails is a certificate or protocol problem
+/// that retrying will not change. Answering the same code to all three would
+/// leave a caller parsing `message` to tell them apart, which is what having a
+/// code is for.
+///
+/// The two named cases are read from an error chain whose wording belongs to
+/// the transport, so this test is what turns a rename into a failure rather
+/// than a wrong code.
+#[test]
+fn each_way_a_request_ends_has_a_code_of_its_own() {
+    let port = test_port();
+    let plain = test_port();
+    let mut origin = Command::new("python3")
+        .arg("-c")
+        .arg(
+            EDGES
+                .replace("EDGE_PORT", &port.to_string())
+                .replace("PLAIN_PORT", &plain.to_string()),
+        )
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::{BufRead, BufReader};
+        let stdout = origin.stdout.take().unwrap();
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "ready", "the origin did not start");
+    }
+
+    let root = project_root("http-client-edges");
+    build(
+        &root,
+        "client",
+        &CLIENT_EDGES
+            .replace("EDGE_PORT", &port.to_string())
+            .replace("PLAIN_PORT", &plain.to_string()),
+    );
+    let output = Command::new(root.join("target").join("http-client-edges"))
+        .output()
+        .unwrap();
+    let _ = origin.kill();
+    let _ = origin.wait();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(
+        output.status.success(),
+        "the client failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        concat!(
+            // A body with no declared length is read to its end.
+            "chunked 200 first\n",
+            // Within the limit it arrives whole; past it the read stops.
+            "large 200 200000\n",
+            "too-large ERR_HTTP_FETCH_BODY_TOO_LARGE\n",
+            // A server that declares a small length and sends a large body is
+            // stopped by the reading limit rather than by the declared one.
+            "lying ERR_HTTP_FETCH_BODY_TOO_LARGE\n",
+            "timeout ERR_HTTP_FETCH_TIMEOUT\n",
+            "dns ERR_HTTP_FETCH_DNS\n",
+            "refused ERR_HTTP_FETCH_CONNECT\n",
+            "tls ERR_HTTP_FETCH_TLS\n",
+            "url ERR_HTTP_FETCH_URL\n",
+        )
+    );
+}
+
+/// Ten requests to one host open one connection.
+///
+/// The pool is what makes a client worth having, and it was absent: the redirect
+/// policy belongs to a client rather than to a request, so a client was built
+/// per call and each one brought a pool of its own. Ten requests opened ten
+/// connections and, over HTTPS, would have performed ten handshakes. Counted on
+/// the server side, because nothing on the client side shows it.
+#[test]
+fn requests_to_one_host_reuse_the_connection() {
+    let port = test_port();
+    let mut counter = Command::new("python3")
+        .arg("-c")
+        .arg(COUNTER.replace("COUNT_PORT", &port.to_string()))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::{BufRead, BufReader, Write as _};
+    let mut reader = BufReader::new(counter.stdout.take().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert_eq!(line.trim(), "ready", "the counter did not start");
+
+    let root = project_root("http-client-reuse");
+    build(
+        &root,
+        "client",
+        &r#"
+import { fetch, HttpClientResponse, HttpError } from "tyrus:http";
+
+async function once(): Promise<i32> throws HttpError {
+    const answer: HttpClientResponse = await fetch.get("http://127.0.0.1:COUNT_PORT/x");
+    const status: i32 = answer.status();
+    answer.close();
+    return status;
+}
+
+async function main(): Promise<void> {
+    let round: i32 = 0;
+    while (round < 10) {
+        try {
+            const got: i32 = await once();
+            if (got !== 200) {
+                console.log("unexpected", got);
+            }
+        } catch (error: HttpError) {
+            console.log(error.code);
+        }
+        round = round + 1;
+    }
+}
+"#
+        .replace("COUNT_PORT", &port.to_string()),
+    );
+    let output = Command::new(root.join("target").join("http-client-reuse"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stdout.is_empty(),
+        "the client did not make ten clean requests: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    counter.stdin.take().unwrap().write_all(b"\n").unwrap();
+    let mut count = String::new();
+    reader.read_line(&mut count).unwrap();
+    let _ = counter.kill();
+    let _ = counter.wait();
+    let _ = fs::remove_dir_all(&root);
+
+    assert_eq!(
+        count.trim(),
+        "connections=1",
+        "ten requests to one host should share one connection"
+    );
+}
+
+/// A server that answers every path differently, for the edge cases above.
+const EDGES: &str = r#"
+import socket, threading, time
+
+def serve(conn):
+    conn.settimeout(10)
+    try:
+        request = conn.recv(8192).decode(errors="replace")
+        path = request.split(" ")[1] if " " in request else "/"
+        if path.startswith("/chunked"):
+            # No content-length: the size only appears as it is read.
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n")
+            for piece in (b"fi", b"rs", b"t"):
+                conn.sendall(b"%x\r\n%s\r\n" % (len(piece), piece))
+            conn.sendall(b"0\r\n\r\n")
+        elif path.startswith("/big"):
+            body = b"x" * 200000
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+        elif path.startswith("/lies"):
+            # Declares nothing and sends a lot: only the reading limit stops it.
+            body = b"y" * 200000
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n")
+            conn.sendall(b"%x\r\n%s\r\n" % (len(body), body))
+            conn.sendall(b"0\r\n\r\n")
+        elif path.startswith("/slow"):
+            time.sleep(5)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        else:
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+    except Exception:
+        pass
+    finally:
+        conn.close()
+
+def listener(port, handler):
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", port))
+    srv.listen(64)
+    def loop():
+        while True:
+            conn, _ = srv.accept()
+            threading.Thread(target=handler, args=(conn,), daemon=True).start()
+    threading.Thread(target=loop, daemon=True).start()
+
+# The second listener speaks plain HTTP, so an `https` request to it fails in
+# the handshake rather than in the connection.
+listener(EDGE_PORT, serve)
+listener(PLAIN_PORT, serve)
+print("ready", flush=True)
+time.sleep(120)
+"#;
+
+const CLIENT_EDGES: &str = r#"
+import { fetch, FetchOptions, HttpClientResponse, HttpError } from "tyrus:http";
+
+async function main(): Promise<void> {
+    try {
+        const a: HttpClientResponse = await fetch("http://127.0.0.1:EDGE_PORT/chunked", { timeout: "10s" });
+        console.log("chunked", a.status(), a.text());
+        a.close();
+    } catch (error: HttpError) { console.log("chunked", error.code); }
+    try {
+        const b: HttpClientResponse = await fetch("http://127.0.0.1:EDGE_PORT/big", { maxBodySize: "1mb" });
+        console.log("large", b.status(), b.text().length as i32);
+        b.close();
+    } catch (error: HttpError) { console.log("large", error.code); }
+    try {
+        const c: HttpClientResponse = await fetch("http://127.0.0.1:EDGE_PORT/big", { maxBodySize: "1kb" });
+        console.log("too-large", c.status());
+        c.close();
+    } catch (error: HttpError) { console.log("too-large", error.code); }
+    try {
+        const d: HttpClientResponse = await fetch("http://127.0.0.1:EDGE_PORT/lies", { maxBodySize: "1kb" });
+        console.log("lying", d.status());
+        d.close();
+    } catch (error: HttpError) { console.log("lying", error.code); }
+    try {
+        const e: HttpClientResponse = await fetch("http://127.0.0.1:EDGE_PORT/slow", { timeout: "1s" });
+        console.log("timeout", e.status());
+        e.close();
+    } catch (error: HttpError) { console.log("timeout", error.code); }
+    try {
+        const f: HttpClientResponse = await fetch("http://a-name-that-does-not-exist.invalid/x", { timeout: "5s" });
+        console.log("dns", f.status());
+        f.close();
+    } catch (error: HttpError) { console.log("dns", error.code); }
+    try {
+        const g: HttpClientResponse = await fetch("http://127.0.0.1:1/x", { timeout: "5s" });
+        console.log("refused", g.status());
+        g.close();
+    } catch (error: HttpError) { console.log("refused", error.code); }
+    try {
+        const h: HttpClientResponse = await fetch("https://127.0.0.1:PLAIN_PORT/x", { timeout: "5s" });
+        console.log("tls", h.status());
+        h.close();
+    } catch (error: HttpError) { console.log("tls", error.code); }
+    try {
+        const i: HttpClientResponse = await fetch("not-a-url", { timeout: "5s" });
+        console.log("url", i.status());
+        i.close();
+    } catch (error: HttpError) { console.log("url", error.code); }
+}
+"#;
+
+/// Counts the connections it accepts, and reports on a line of input.
+const COUNTER: &str = r#"
+import socket, threading, sys
+
+connections = 0
+lock = threading.Lock()
+
+def serve(conn):
+    global connections
+    with lock:
+        connections += 1
+    conn.settimeout(3)
+    try:
+        while True:
+            if not conn.recv(4096):
+                break
+            conn.sendall(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                b"Content-Length: 2\r\nConnection: keep-alive\r\n\r\nok"
+            )
+    except Exception:
+        pass
+    finally:
+        conn.close()
+
+srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", COUNT_PORT))
+srv.listen(64)
+
+def loop():
+    while True:
+        conn, _ = srv.accept()
+        threading.Thread(target=serve, args=(conn,), daemon=True).start()
+
+threading.Thread(target=loop, daemon=True).start()
+print("ready", flush=True)
+sys.stdin.readline()
+print(f"connections={connections}", flush=True)
+"#;
