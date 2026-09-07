@@ -10205,6 +10205,27 @@ impl TypeChecker {
                 }
             }
         }
+        // `fetch.get(url)`, `fetch.post(url, options)`. The verbs hang off
+        // `fetch` rather than being exported on their own, which would put
+        // `get` and `post` in the scope of every file that imports one.
+        //
+        // Guarded on `fetch` not being a local: a program is free to name its
+        // own value `fetch`, and if it does, its methods are its own.
+        if !optional {
+            if let ExprKind::Ident(name) = object.kind() {
+                // The import, not a local of the same name: a program is free
+                // to name its own value `fetch`, and if it does, its methods
+                // are its own.
+                if name == "fetch"
+                    && self
+                        .lookup(name)
+                        .is_some_and(|symbol| symbol.kind == SymbolKind::Import)
+                    && crate::http_body::fetch_verb_method(method).is_some()
+                {
+                    return self.check_fetch_verb(method, method_span, args, object.span);
+                }
+            }
+        }
         // `copy()` on a value that owns a buffer, answered once for every type
         // instead of per method table. A named interface keeps its own automatic
         // `copy()` below, which already exists and carries its own rules.
@@ -14850,6 +14871,81 @@ impl TypeChecker {
                 );
             }
         }
+    }
+
+    /// `fetch.<verb>(url, options?)`.
+    ///
+    /// The same request `fetch` makes, with the method decided by the verb. The
+    /// options are the same ones, minus `method`: the verb already said it, and
+    /// two places saying what a request is would eventually disagree.
+    fn check_fetch_verb(
+        &mut self,
+        verb: &str,
+        method_span: Option<Span>,
+        args: &[Expr],
+        object_span: Span,
+    ) -> ValueType {
+        if args.is_empty() || args.len() > 2 {
+            self.error(
+                "E0061",
+                format!(
+                    "`fetch.{verb}` expects 1 to 2 argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(verb),
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        }
+        let url = self.check_expr_as(&args[0], &Type::Str);
+        if !self.is_assignable(&Type::Str, &url) {
+            self.error_at(
+                "E0308",
+                format!(
+                    "`fetch.{verb}` expects a `string` URL, found `{}`",
+                    url.display()
+                ),
+                args[0].span,
+            );
+        }
+        if let Some(options) = args.get(1) {
+            if let ExprKind::ObjectLit(fields) = options.kind() {
+                if let Some((_, value)) = fields.iter().find(|(field, _)| field == "method") {
+                    self.error_at_with_help(
+                        "E3295",
+                        format!("`fetch.{verb}` already sends `{}`", crate::http_body::fetch_verb_method(verb).unwrap_or("")),
+                        value.span,
+                        vec![format!(
+                            "remove `method` here, or call `fetch(url, {{ method: ... }})` instead of `fetch.{verb}`"
+                        )],
+                    );
+                }
+            }
+            let expected = Type::Named("FetchOptions".to_string());
+            let actual = self.check_expr_as(options, &expected);
+            if !self.is_assignable(&expected, &actual) {
+                self.error_at(
+                    "E0308",
+                    format!(
+                        "`fetch.{verb}` options expect `FetchOptions`, found `{}`",
+                        actual.display()
+                    ),
+                    options.span,
+                );
+            }
+        }
+        self.check_unhandled_effect(
+            &Type::Named("HttpError".to_string()),
+            &format!("call to `fetch.{verb}`"),
+            method_span.unwrap_or(object_span),
+            true,
+        );
+        ValueType::Known(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Named("HttpClientResponse".to_string())],
+        })
     }
 
     fn check_http_route_handler(&mut self, handler: &Expr, contract: &HttpRouteContract) {

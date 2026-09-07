@@ -38,6 +38,8 @@ import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, HttpCach
 
 `fetch` is the client. It sends one request and reads the answer, and a status is not a failure: `404` and `500` arrive as an ordinary response with `ok` false, because the request reached a server and got an answer. What rejects is never getting one, as an `HttpError` whose `code` says which: `ERR_HTTP_FETCH_CONNECT`, `ERR_HTTP_FETCH_TIMEOUT`, `ERR_HTTP_FETCH_REDIRECT`, `ERR_HTTP_FETCH_BODY_TOO_LARGE`. The body is read into memory when the request finishes, bounded by `maxBodySize` (8 MB by default), so `text()` and `bytes()` are two views of one body rather than two copies of it; streaming is a separate contract. The options are written at the call, because `timeout` and `maxBodySize` are read during compilation, the same rule the server options follow.
 
+The verbs hang off `fetch` itself: `fetch.get(url)`, `fetch.post(url, options)`, and the same for `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` and `trace`. They are not exported on their own, because `import { get, post }` would put those names in the scope of every file that wanted one, and `get` is a name a program has its own uses for. The verb decides the method, so writing `method` in the options of one is refused rather than resolved by a precedence rule: two places saying what a request is would eventually disagree. A program is free to name its own value `fetch`, and then the methods are its own.
+
 ## Quick Start
 
 A minimal REST API with typed responses and validation:

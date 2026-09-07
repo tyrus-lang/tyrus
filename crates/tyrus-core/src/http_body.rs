@@ -61,3 +61,25 @@ pub fn request_channel_type(channel: &str, schema: &str) -> Type {
         _ => Type::Named(schema.to_string()),
     }
 }
+
+/// The verb a `fetch.<verb>(...)` names, as the method it sends.
+///
+/// Written on `fetch` itself rather than exported as bare `get`/`post`, which
+/// would put those two names in the scope of every file that wanted one. The
+/// verb sets the method, so writing `method` in the options of one is refused:
+/// two places saying what a request is would eventually disagree.
+pub fn fetch_verb_method(verb: &str) -> Option<&'static str> {
+    Some(match verb {
+        "get" => "GET",
+        "post" => "POST",
+        "put" => "PUT",
+        "patch" => "PATCH",
+        "delete" => "DELETE",
+        "head" => "HEAD",
+        "options" => "OPTIONS",
+        "connect" => "CONNECT",
+        "query" => "QUERY",
+        "trace" => "TRACE",
+        _ => return None,
+    })
+}

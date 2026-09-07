@@ -1243,6 +1243,41 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        // `fetch.get(url)`, `fetch.post(url, options)`. The verb decides the
+        // method and everything else is the same request, so this reaches the
+        // one entry point rather than a second one beside it.
+        if let ExprKind::Ident(name) = object.kind() {
+            // The import target, not the source spelling: by the time an
+            // expression reaches code generation the module loader has replaced
+            // `fetch` with the symbol it resolves to. A local shadowing the
+            // name never becomes this one.
+            if name == "__tyrus_http_fetch" {
+                if let Some(verb_method) = tyrus_core::http_body::fetch_verb_method(method) {
+                    if args.is_empty() || args.len() > 2 {
+                        return Err(format!(
+                            "error: `fetch.{method}` expects 1 to 2 argument(s), found {}",
+                            args.len()
+                        ));
+                    }
+                    let url = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                    let options = self.emit_fetch_options(args.get(1), Some(verb_method))?;
+                    let fetch = self.declare_libc_fn(
+                        "tyrus_http_fetch",
+                        &[self.string_abi_type(), pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(fetch, &[url.into(), options.into()], "http.fetch.verb")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: `fetch` did not return a promise")?);
+                }
+            }
+        }
+
         if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpClientResponse")
         {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());

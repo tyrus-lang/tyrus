@@ -651,7 +651,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "BytesBody") => Some("type BytesBody"),
         ("tyrus:http", "MultipartBody") => Some("type MultipartBody"),
         ("tyrus:http", "fetch") => Some(
-            "(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError",
+            "(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError; verbs: fetch.get, fetch.post, fetch.put, fetch.patch, fetch.delete, fetch.head, fetch.options, fetch.connect, fetch.query, fetch.trace",
         ),
         ("tyrus:http", "HttpClientResponse") => Some("type HttpClientResponse"),
         ("tyrus:http", "HttpHeader") => Some("interface HttpHeader { name: string, value: string }"),

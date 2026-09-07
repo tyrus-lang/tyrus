@@ -205,3 +205,4 @@
 | `E3292` | Enum variant payload arity | Enums |
 | `E3293` | Shapeless body in the wrong place | Type checking |
 | `E3294` | Server policy written in the wrong place | Type checking |
+| `E3295` | Request method written twice | Type checking |

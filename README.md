@@ -1754,6 +1754,14 @@ console.log(answer.text());
 answer.close();
 ```
 
+The verbs hang off `fetch` itself: `fetch.get(url)`, `fetch.post(url, options)`, and the same for `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` and `trace`. They are not exported on their own, because `import { get, post }` would put those names in the scope of every file that wanted one, and `get` is a name a program has its own uses for. The verb decides the method, so writing `method` in the options of one is refused rather than resolved by a precedence rule: two places saying what a request is would eventually disagree. A program is free to name its own value `fetch`, and then the methods are its own.
+
+```typescript
+await fetch.get(url);
+await fetch.post(url, { body: payload });
+await fetch.delete(url);
+```
+
 The server-wide rate limit is not one of these options. It is a policy of the server rather than of the connection, so it is set on the router with `app.rateLimit({ max: 100, timeWindow: "1 minute" })`, beside `app.cors(...)` and `app.trustedProxies(...)`: a reader of the router sees everything the server enforces in one place, while `listen` keeps to the address and the connection. A limit that has to be repeated on every route is one some route will end up missing, so the router is where a limit belongs by default; a route that declares `config.rateLimit` still counts against its own.
 
 ```typescript

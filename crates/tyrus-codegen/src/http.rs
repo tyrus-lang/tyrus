@@ -1080,13 +1080,23 @@ impl<'ctx> Codegen<'ctx> {
     /// the options are a literal at the call.
     pub(super) fn emit_fetch_options(
         &mut self,
-        options: &Expr,
+        options: Option<&Expr>,
+        verb_method: Option<&str>,
     ) -> Result<PointerValue<'ctx>, String> {
-        let ExprKind::ObjectLit(fields) = options.kind() else {
-            return Err(
-                "error: `fetch` options must be written out at the call, as in `{ method: \"POST\", timeout: \"10s\" }`"
-                    .to_string(),
-            );
+        // `fetch.post(url)` has no options object and still has a method, so
+        // the object is optional here and the method arrives beside it.
+        let empty: Vec<(String, Expr)> = Vec::new();
+        let fields: &[(String, Expr)] = match options {
+            None => &empty,
+            Some(options) => {
+                let ExprKind::ObjectLit(fields) = options.kind() else {
+                    return Err(
+                        "error: `fetch` options must be written out at the call, as in `{ method: \"POST\", timeout: \"10s\" }`"
+                            .to_string(),
+                    );
+                };
+                fields
+            }
         };
         let options_type = Type::Named("FetchOptions".to_string());
         let struct_type = self.llvm_type(&options_type).into_struct_type();
@@ -1102,6 +1112,15 @@ impl<'ctx> Codegen<'ctx> {
                 None => Ok(pointer.const_null().into()),
             }
         };
+        if let Some(verb_method) = verb_method {
+            let literal = self.const_string_abi(verb_method, "http.fetch.method");
+            let boxed = self.emit_optional_box(literal.into(), &Type::Str)?;
+            value = self
+                .builder
+                .build_insert_value(value, boxed, 0, "http.fetch.method")
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+        }
         for (index, (name, ty)) in [
             ("method", Type::Str),
             (
@@ -1113,6 +1132,9 @@ impl<'ctx> Codegen<'ctx> {
         .into_iter()
         .enumerate()
         {
+            if index == 0 && verb_method.is_some() {
+                continue;
+            }
             let field = boxed(self, name, ty)?;
             value = self
                 .builder

@@ -3810,7 +3810,7 @@ impl<'ctx> Codegen<'ctx> {
                         let url = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let options = match args.get(1) {
-                            Some(options) => self.emit_fetch_options(options)?,
+                            Some(options) => self.emit_fetch_options(Some(options), None)?,
                             None => pointer.const_null(),
                         };
                         let fetch = self.declare_libc_fn(

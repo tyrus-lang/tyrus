@@ -332,6 +332,7 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E3292", "Enum variant payload arity", Enum),
     diagnostic!("E3293", "Shapeless body in the wrong place", Type),
     diagnostic!("E3294", "Server policy written in the wrong place", Type),
+    diagnostic!("E3295", "Request method written twice", Type),
 ];
 
 pub fn codes() -> &'static [DiagnosticCode] {

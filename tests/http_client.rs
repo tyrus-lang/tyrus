@@ -392,3 +392,162 @@ for port, handler in ((PORT_A, A), (PORT_B, B)):
 print("ready", flush=True)
 time.sleep(120)
 "#;
+
+/// The verbs hang off `fetch` itself.
+///
+/// Not exported on their own: `import { get, post }` would put those two names
+/// in the scope of every file that wanted one, and `get` is a name a program
+/// has its own uses for. Written on `fetch`, they cost no name at all.
+///
+/// The verb decides the method, so writing `method` in the options of one is
+/// refused rather than resolved by a precedence rule: two places saying what a
+/// request is would eventually disagree, and the reader would have to know
+/// which one wins.
+#[test]
+fn the_verbs_send_what_they_name() {
+    let port = test_port();
+    let server_root = project_root("http-verbs-server");
+    build(
+        &server_root,
+        "server",
+        &SERVER.replace("PORT", &port.to_string()),
+    );
+    let client_root = project_root("http-verbs");
+    build(
+        &client_root,
+        "client",
+        &r#"
+import { fetch, FetchOptions, HttpClientResponse, HttpError, HttpHeader } from "tyrus:http";
+
+async function main(): Promise<void> {
+    try {
+        const got: HttpClientResponse = await fetch.get("http://127.0.0.1:PORT/hello");
+        console.log(got.status(), got.text());
+        got.close();
+
+        const posted: HttpClientResponse = await fetch.post("http://127.0.0.1:PORT/echo", {
+            headers: [{ name: "content-type", value: "text/plain" }],
+            body: "by the verb",
+        });
+        console.log(posted.status(), posted.text());
+        posted.close();
+
+        // A verb with no options at all still sends its method, which `HEAD`
+        // proves by answering with the headers and no body.
+        const head: HttpClientResponse = await fetch.head("http://127.0.0.1:PORT/hello");
+        console.log(head.status(), head.text().length as i32);
+        head.close();
+    } catch (error: HttpError) {
+        console.log("unexpected", error.code);
+    }
+}
+"#
+        .replace("PORT", &port.to_string()),
+    );
+
+    let server = ServerProcess(Some(
+        Command::new(server_root.join("target").join("http-verbs-server"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+    wait_until_serving(port);
+    let output = Command::new(client_root.join("target").join("http-verbs"))
+        .output()
+        .unwrap();
+    drop(server);
+    let _ = fs::remove_dir_all(&server_root);
+    let _ = fs::remove_dir_all(&client_root);
+
+    assert!(
+        output.status.success(),
+        "the client failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        concat!(
+            "200 hello from tyrus\n",
+            "200 {\"got\": \"by the verb\",\"size\": 11}\n",
+            "200 0\n",
+        )
+    );
+}
+
+/// The verb and the option cannot both say what the request is.
+#[test]
+fn a_verb_refuses_a_method_written_beside_it() {
+    let root = project_root("http-verbs-method");
+    fs::write(
+        root.join("src").join("main.tyr"),
+        r#"
+import { fetch, FetchOptions, HttpClientResponse, HttpError } from "tyrus:http";
+
+async function main(): Promise<void> {
+    try {
+        const answer: HttpClientResponse = await fetch.post("http://example.com", { method: "GET" });
+        answer.close();
+    } catch (error: HttpError) {
+        console.log(error.code);
+    }
+}
+"#,
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&build.stderr).into_owned();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(!build.status.success(), "the call should be refused");
+    assert!(
+        stderr.contains("E3295") && stderr.contains("`fetch.post` already sends `POST`"),
+        "unexpected diagnostic:\n{stderr}"
+    );
+}
+
+/// A program may name its own value `fetch`, and then the methods are its own.
+///
+/// The recognizer keys on the import rather than on the spelling, which is what
+/// keeps a language feature from claiming a name a program already used.
+#[test]
+fn a_local_named_fetch_keeps_its_own_methods() {
+    let root = project_root("http-verbs-shadow");
+    fs::write(
+        root.join("src").join("main.tyr"),
+        r#"
+interface Mine {
+    readonly name: string;
+}
+
+const nameOf = (value: &Mine): string => {
+    return value.name.copy();
+};
+
+function main(): void {
+    const fetch: Mine = { name: "local" };
+    console.log(nameOf(&fetch));
+}
+"#,
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "a local named `fetch` was refused:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = Command::new(root.join("target").join("http-verbs-shadow"))
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&root);
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "local\n");
+}
