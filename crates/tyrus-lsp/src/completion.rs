@@ -2480,6 +2480,11 @@ pub(super) fn http_router_completion_items() -> Vec<CompletionItem> {
         ),
         ("cors", "(options: CorsOptions) => void", &["options"][..]),
         (
+            "rateLimit",
+            "(limit: { max: i64, timeWindow: string }) => void",
+            &["limit"][..],
+        ),
+        (
             "trustedProxies",
             "(proxies: string[]) => void",
             &["proxies"][..],

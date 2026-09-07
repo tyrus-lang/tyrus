@@ -9355,7 +9355,7 @@ impl<'ctx> Codegen<'ctx> {
                 // same reasoning as `emit_method_call`'s own registration:
                 // the array is untouched, so a `string` inside the box still
                 // aliases the array's own copy and only the box may be freed.
-                if crate::methods::array_method_allocates(method) {
+                if tyrus_core::async_types::array_method_allocates(method) {
                     let ty = self.resolve_type(expected);
                     match transparent_codegen_type(&ty) {
                         Type::Array(_) | Type::Tuple(_) => {

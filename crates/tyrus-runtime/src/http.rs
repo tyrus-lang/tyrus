@@ -500,21 +500,6 @@ pub(crate) unsafe fn apply_server_options(
         }
         _ => None,
     };
-    // Both halves are needed or neither is: a `max` without a window has no
-    // window to count in, and a window without a `max` has nothing to count to.
-    // The type checker refuses a partial literal, so this only fails closed for
-    // a value the runtime received out of range.
-    let rate_limit = match (options.rate_limit_max, options.rate_limit_window_millis) {
-        (max, window) if max > 0 && window > 0 => Some(RateLimiter::new(max, window)),
-        (max, window) if max < 0 && window < 0 => None,
-        _ => {
-            set_http_error(
-                "ERR_HTTP_LISTEN",
-                "`rateLimit` needs both `max` and `timeWindow` greater than zero",
-            );
-            return -1;
-        }
-    };
     let max_connections = match options.max_connections {
         limit if limit > 0 => {
             let limit = usize::try_from(limit).unwrap_or(usize::MAX);
@@ -545,7 +530,6 @@ pub(crate) unsafe fn apply_server_options(
     };
     config.request_timeout = request_timeout;
     config.concurrency = concurrency;
-    config.rate_limit = rate_limit;
     config.max_connections = max_connections;
     config.keep_alive = keep_alive;
     config.tls = tls;
@@ -1746,6 +1730,35 @@ route_function!(tyrus_http_router_trace, Method::TRACE);
 /// entry is malformed is deliberate: a typo that silently dropped one network
 /// would leave those clients sharing the proxy's bucket, which is the failure
 /// this setting exists to prevent.
+/// Sets the rate limit every route counts against unless it declares its own.
+///
+/// A policy of the server, so it is set where the other server policies are:
+/// on the router, beside `cors` and `trustedProxies`. It used to live in the
+/// `listen` options, which put server policy in two places and left a reader of
+/// the router unable to see what it enforces.
+///
+/// Both halves are validated during compilation, so a value arriving here out
+/// of range means the caller bypassed the checker; it fails closed.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_router_rate_limit(
+    router: *mut HttpRouter,
+    max: i64,
+    window_millis: i64,
+) -> i32 {
+    let Some(router) = router.as_mut() else {
+        return -1;
+    };
+    if max <= 0 || window_millis <= 0 {
+        return -1;
+    }
+    let mut config = match router.config.write() {
+        Ok(config) => config,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    config.rate_limit = Some(RateLimiter::new(max, window_millis));
+    0
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_trusted_proxies(
     router: *mut HttpRouter,

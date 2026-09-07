@@ -449,21 +449,23 @@ fn rejects_semantically_invalid_programs() {
             "interface ServerOptions { host?: string; tls?: TlsOptions; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { tls: { cert: 'a.crt', key: 'a.key' } });",
             "E0412",
         ),
-        // The server-wide rate limit is checked exactly like a route's own.
+        // The server-wide rate limit is checked exactly like a route's own. It
+        // is set on the router rather than in `listen` options, beside `cors`
+        // and `trustedProxies`.
         (
-            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; rateLimit?: RateLimit; } interface RateLimit { max: i32; timeWindow: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { rateLimit: { max: 20 } });",
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 20 });",
             "E2741",
         ),
         (
-            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; rateLimit?: RateLimit; } interface RateLimit { max: i32; timeWindow: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { rateLimit: { max: 0, timeWindow: '1 minute' } });",
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 0, timeWindow: '1 minute' });",
             "E0707",
         ),
         (
-            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; rateLimit?: RateLimit; } interface RateLimit { max: i32; timeWindow: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { rateLimit: { max: 20, timeWindow: '2 fortnights' } });",
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 20, timeWindow: '2 fortnights' });",
             "E3115",
         ),
         (
-            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; rateLimit?: RateLimit; } interface RateLimit { max: i32; timeWindow: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { rateLimit: { max: 20, timeWindow: '1 minute', key: 'authorization' } });",
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 20, timeWindow: '1 minute', key: 'authorization' });",
             "E0609",
         ),
         // A route no longer keys its limit by a header either.

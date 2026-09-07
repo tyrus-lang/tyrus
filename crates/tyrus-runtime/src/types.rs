@@ -233,17 +233,19 @@ pub struct HttpRouter {
 /// Server settings supplied to `listen`, already resolved.
 ///
 /// The duration is milliseconds rather than the `"30s"` the source writes:
-/// the format is parsed and validated during compilation, next to `bodyLimit`
-/// and `rateLimit.timeWindow`, so the runtime never carries a second parser
-/// that could disagree with the checker. `-1` is an omitted field.
+/// the format is parsed and validated during compilation, next to `bodyLimit`,
+/// so the runtime never carries a second parser that could disagree with the
+/// checker. `-1` is an omitted field.
+///
+/// The server-wide rate limit is not here. It is a policy of the server, set on
+/// the router by `app.rateLimit(...)` beside `cors` and `trustedProxies`, so
+/// that everything the server enforces is readable from one place.
 #[repr(C)]
 pub struct HttpServerOptions {
     pub host: TyrusString,
     pub request_timeout_millis: i64,
     pub max_concurrent_requests: i64,
     pub shutdown_timeout_millis: i64,
-    pub rate_limit_max: i64,
-    pub rate_limit_window_millis: i64,
     pub header_timeout_millis: i64,
     pub max_header_bytes: i64,
     pub max_connections: i64,

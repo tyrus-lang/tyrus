@@ -1,5 +1,9 @@
-//! Where a rate limit is written: `listen` options cover every route, and a
-//! route's own `config.rateLimit` replaces that default for itself.
+//! Where a rate limit is written: `app.rateLimit(...)` covers every route, and
+//! a route's own `config.rateLimit` replaces that default for itself.
+//!
+//! The server-wide limit is set on the router, beside `cors` and
+//! `trustedProxies`, because it is a policy of the server; `listen` carries the
+//! address and the connection.
 //!
 //! Only a real client shows the difference. A limit that has to be repeated on
 //! every route is a limit some route will be missing, so the server-wide form
@@ -81,14 +85,14 @@ fn wait_until_serving(port: u16, path: &str) -> u16 {
 }
 
 #[test]
-fn the_listen_limit_covers_a_route_and_the_route_can_replace_it() {
+fn the_server_limit_covers_a_route_and_the_route_can_replace_it() {
     let root = project_root("http-rate-limit-scope");
     let port = test_port();
     fs::write(
         root.join("src").join("main.tyr"),
         format!(
             r#"
-import {{ createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, RateLimit, ServerOptions }} from "tyrus:http";
+import {{ createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions }} from "tyrus:http";
 
 interface Health {{
     readonly ok: boolean;
@@ -96,6 +100,7 @@ interface Health {{
 
 const main = (): void => {{
     const app: HttpRouter = createRouter();
+    app.rateLimit({{ max: 2, timeWindow: "1 minute" }});
     app.get("/health", {{
         response: {{ 200: Health }},
         handler: (request, reply): void => {{
@@ -110,10 +115,7 @@ const main = (): void => {{
         }},
     }});
     try {{
-        app.listen({port}, {{
-            host: "127.0.0.1",
-            rateLimit: {{ max: 2, timeWindow: "1 minute" }},
-        }});
+        app.listen({port}, {{ host: "127.0.0.1" }});
     }} catch (error: HttpError) {{
         console.error(`${{error.code}}: ${{error.message}}`);
     }}
@@ -142,7 +144,7 @@ const main = (): void => {{
         .unwrap();
 
     // `/health` declares no limit of its own, so it counts against the two the
-    // `listen` options allow.
+    // router allows.
     let first = wait_until_serving(port, "/health");
     let second = get(port, "/health");
     let third = get(port, "/health");
@@ -161,7 +163,7 @@ const main = (): void => {{
     assert_eq!(
         third,
         Some(429),
-        "the `listen` rate limit did not reach a route without its own"
+        "the server rate limit did not reach a route without its own"
     );
     assert_eq!(open_first, Some(200));
     assert_eq!(open_second, Some(200));
@@ -169,5 +171,52 @@ const main = (): void => {{
         open_third,
         Some(200),
         "a route's own limit must replace the server-wide default, not add to it"
+    );
+}
+
+/// The limit written where it no longer belongs says where it goes.
+///
+/// A migration this mechanical deserves a diagnostic that performs it for the
+/// reader: the field moved, the replacement has the same shape, and the
+/// per-route form did not change at all.
+#[test]
+fn a_limit_in_the_listen_options_says_where_it_moved() {
+    let root = project_root("http-rate-limit-moved");
+    fs::write(
+        root.join("src").join("main.tyr"),
+        r#"
+import { createRouter, HttpError, HttpRouter, ServerOptions } from "tyrus:http";
+
+const main = (): void => {
+    const app: HttpRouter = createRouter();
+    try {
+        app.listen(0, {
+            host: "127.0.0.1",
+            rateLimit: { max: 2, timeWindow: "1 minute" },
+        });
+    } catch (error: HttpError) {
+        console.error(`${error.code}: ${error.message}`);
+    }
+};
+"#,
+    )
+    .unwrap();
+
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&build.stderr).into_owned();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(!build.status.success(), "the option should be refused");
+    assert!(
+        stderr.contains("E3294") && stderr.contains("`rateLimit` is a server policy"),
+        "unexpected diagnostic:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("app.rateLimit({ max: ..., timeWindow: ... })"),
+        "the refusal does not name the replacement:\n{stderr}"
     );
 }

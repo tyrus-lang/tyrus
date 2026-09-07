@@ -2667,7 +2667,15 @@ fn completes_http_router_methods() {
         Some("app")
     );
     let items = http_router_completion_items();
-    assert_eq!(items.len(), 14);
+    assert_eq!(items.len(), 15);
+    // The three server policies are router methods, which is what makes the
+    // router the one place a reader consults for what the server enforces.
+    for policy in ["cors", "rateLimit", "trustedProxies"] {
+        assert!(
+            items.iter().any(|item| item.label == policy),
+            "`{policy}` is a server policy and belongs on the router"
+        );
+    }
     assert!(
         !items.iter().any(|item| item.label == "securityHeaders"),
         "security headers are written with `reply.header`, not by a router method"

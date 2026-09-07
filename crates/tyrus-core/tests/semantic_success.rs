@@ -500,7 +500,7 @@ fn accepts_narrowing_an_optional_field_through_an_immutable_root() {
 fn accepts_http_router_configuration() {
     assert_well_typed(
         r#"
-            interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; rateLimit?: RateLimit; headerTimeout?: string; maxHeaderSize?: string; maxConnections?: i32; keepAlive?: boolean; tls?: TlsOptions; }
+            interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; headerTimeout?: string; maxHeaderSize?: string; maxConnections?: i32; keepAlive?: boolean; tls?: TlsOptions; }
             interface RateLimit { max: i32; timeWindow: string; }
             interface TlsOptions { cert: string; key: string; }
             interface HttpError { code: string; message: string; }
@@ -543,7 +543,8 @@ fn accepts_http_router_configuration() {
                 handler: health
             });
             try {
-                app.listen(3000, { host: "127.0.0.1", requestTimeout: "30s", maxConcurrentRequests: 1024, rateLimit: { max: 100, timeWindow: "1 minute" }, headerTimeout: "10s", maxHeaderSize: "32kib", maxConnections: 512, keepAlive: true, tls: { cert: "certs/server.crt", key: "certs/server.key" } });
+                app.rateLimit({ max: 100, timeWindow: "1 minute" });
+                app.listen(3000, { host: "127.0.0.1", requestTimeout: "30s", maxConcurrentRequests: 1024, headerTimeout: "10s", maxHeaderSize: "32kib", maxConnections: 512, keepAlive: true, tls: { cert: "certs/server.crt", key: "certs/server.key" } });
             } catch (error: HttpError) {
                 console.log(error.code);
             }

@@ -55,16 +55,6 @@ const HTTP_SERVER_NUMERIC_OPTIONS: &[HttpServerNumericOption] = &[
         example: "10s",
     },
     HttpServerNumericOption {
-        name: "rateLimit",
-        kind: HttpServerOptionKind::RateLimitMax,
-        example: "{ max: 100, timeWindow: \"1 minute\" }",
-    },
-    HttpServerNumericOption {
-        name: "rateLimit",
-        kind: HttpServerOptionKind::RateLimitWindow,
-        example: "{ max: 100, timeWindow: \"1 minute\" }",
-    },
-    HttpServerNumericOption {
         name: "headerTimeout",
         kind: HttpServerOptionKind::Duration,
         example: "10s",
@@ -1155,6 +1145,71 @@ impl<'ctx> Codegen<'ctx> {
             // and got none, which is the one outcome a security setting must
             // never fail into. The runtime already explained the rejection.
             self.emit_http_exit_if_negative(status, "http.cors")?;
+            return Ok(status.into());
+        }
+        if method == "rateLimit" {
+            // Both halves are read at compile time, like a route's own limit
+            // and like `bodyLimit`: the format is validated by the checker, so
+            // the runtime never carries a second parser that could disagree
+            // with it.
+            let ExprKind::ObjectLit(fields) = args[0].kind() else {
+                return Err(
+                    "error: `rateLimit` must be an object literal like `{ max: 100, timeWindow: \"1 minute\" }`"
+                        .to_string(),
+                );
+            };
+            let Some((_, ExprKind::IntLit(max))) = fields
+                .iter()
+                .find(|(name, _)| name == "max")
+                .map(|(name, value)| (name, value.kind()))
+            else {
+                return Err("error: `rateLimit.max` must be an integer literal".to_string());
+            };
+            let Some((_, ExprKind::StrLit(window))) = fields
+                .iter()
+                .find(|(name, _)| name == "timeWindow")
+                .map(|(name, value)| (name, value.kind()))
+            else {
+                return Err(
+                    "error: `rateLimit.timeWindow` must be a string literal like `\"1 minute\"`"
+                        .to_string(),
+                );
+            };
+            let window_millis = tyrus_core::http_config::parse_time_window(window)
+                .map_err(|reason| format!("error: {reason}"))?
+                .as_millis();
+            let i64_type = self.context.i64_type();
+            let function = self.declare_libc_fn(
+                "tyrus_http_router_rate_limit",
+                &[pointer.into(), i64_type.into(), i64_type.into()],
+                Some(i32_type.into()),
+            );
+            let status = self
+                .builder
+                .build_call(
+                    function,
+                    &[
+                        router.into(),
+                        i64_type
+                            .const_int(i64::try_from(*max).unwrap_or(i64::MAX) as u64, true)
+                            .into(),
+                        i64_type
+                            .const_int(
+                                i64::try_from(window_millis).unwrap_or(i64::MAX) as u64,
+                                true,
+                            )
+                            .into(),
+                    ],
+                    "http_rate_limit",
+                )
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or("internal: rateLimit did not return a status")?
+                .into_int_value();
+            // A rejected limit would leave the server with no limit at all,
+            // which is the outcome the setting exists to prevent.
+            self.emit_http_exit_if_negative(status, "http.rate_limit")?;
             return Ok(status.into());
         }
         if method == "trustedProxies" {

@@ -6041,3 +6041,76 @@ async function main(): Promise<void> {
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "true 7\n");
 }
+
+/// The values an `async` function may hold across a suspension come from one
+/// list, not three.
+///
+/// Which array methods return a freshly allocated array was written down twice:
+/// once for synchronous code and once, smaller, for async frames. The second
+/// copy had drifted, so `unique`, `scan`, `map` and `filter` on a `string[]`,
+/// `toSorted`, and every other name the smaller list had never gained could not
+/// be held across an `await` at all, while the synchronous side had always
+/// released them correctly. The async lists now ask the shared one.
+///
+/// The deep cleanup this authorizes for a `string[]` is correct because every
+/// one of these builds its result through the push that takes a reference of
+/// its own per element: the array owns its strings whether they came from a
+/// literal, from another array, or from a closure that returned its input
+/// unchanged. Both of those `map` shapes are here for that reason.
+#[test]
+fn every_allocating_method_result_can_cross_an_await() {
+    let project = AsyncProject::new(
+        r#"interface Holder {
+    readonly label: string;
+    readonly size: i32;
+}
+
+async function seven(): Promise<i32> {
+    return 7;
+}
+
+async function probe(): Promise<void> {
+    const text: string = "abcdef";
+    const nums: i32[] = [3, 1, 3, 2];
+    const words: string[] = ["beta", "alpha", "beta"];
+    const holder: Holder = { label: "x", size: 1 };
+
+    const letter: string = text.charAt(1);
+    const rendered: string = holder.toJson();
+    const distinct: i32[] = nums.unique();
+    const running: i32[] = nums.scan(0, (acc: i32, n: i32): i32 => acc + n);
+    const sorted: string[] = words.toSorted();
+    const kept: string[] = words.filter((w: string): boolean => w.length > 4);
+    const shouted: string[] = words.map((w: string): string => w.toUpperCase());
+    const same: string[] = words.map((w: string): string => w);
+
+    const value: i32 = await seven();
+
+    console.log(letter, rendered, distinct.length, running.length);
+    console.log(sorted[0], kept.length, shouted[0], same[0], value);
+}
+
+async function main(): Promise<void> {
+    await probe();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        // `scan` carries the seed, so four inputs give five outputs, and only
+        // `alpha` is longer than four characters.
+        "b {\"label\": \"x\",\"size\": 1} 3 5\nalpha 1 BETA beta 7\n"
+    );
+}

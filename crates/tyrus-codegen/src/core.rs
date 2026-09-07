@@ -2409,6 +2409,24 @@ impl<'ctx> Codegen<'ctx> {
         {
             return true;
         }
+        // The automatic data methods that render a value as text. Each builds a
+        // fresh string, and the synchronous side already claims it
+        // (`record_owned_native_result`); the frame needs the same proof stated
+        // as a shape, because inside an `async` function that registration is
+        // never made and the release is reconstructed from the initializer
+        // alone. Their receiver is an interface value, so the `Str`-receiver
+        // branch above never sees them: without this, serializing a value and
+        // then awaiting the send of it did not compile.
+        if matches!(
+            tyrus_core::automatic_data_methods::AutomaticDataMethod::instance(method),
+            Some(
+                tyrus_core::automatic_data_methods::AutomaticDataMethod::JsonEncode
+                    | tyrus_core::automatic_data_methods::AutomaticDataMethod::Debug
+            )
+        ) && self.automatic_data_method_for(object, method).is_some()
+        {
+            return true;
+        }
         if tyrus_core::async_types::owned_string_handle_method(method)
             && self.expr_type_hint(object).is_some_and(|ty| {
                 tyrus_core::native_handles::is_handle_type(transparent_codegen_type(&ty))
@@ -2561,7 +2579,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn owned_array_method_call(&self, expression: &Expr) -> bool {
         matches!(
             expression.kind(),
-            ExprKind::MethodCall { method, .. } if crate::methods::array_method_allocates(method)
+            ExprKind::MethodCall { method, .. } if tyrus_core::async_types::array_method_allocates(method)
         )
     }
 

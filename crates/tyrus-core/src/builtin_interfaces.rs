@@ -1063,7 +1063,6 @@ pub fn server_options_fields() -> Vec<Field> {
         optional_field("requestTimeout", Type::Str),
         optional_field("maxConcurrentRequests", Type::I32),
         optional_field("shutdownTimeout", Type::Str),
-        optional_field("rateLimit", Type::Named("RateLimit".to_string())),
         optional_field("headerTimeout", Type::Str),
         optional_field("maxHeaderSize", Type::Str),
         optional_field("maxConnections", Type::I32),

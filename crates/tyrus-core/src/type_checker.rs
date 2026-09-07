@@ -11306,6 +11306,35 @@ impl TypeChecker {
                 }
                 return ValueType::Error;
             }
+            // The limit every route counts against unless it declares its own.
+            // Set on the router, beside the other two server policies, rather
+            // than in the `listen` options: a reader of the router sees
+            // everything the server enforces, and `listen` keeps to the address
+            // and the connection.
+            //
+            // Checked structurally rather than against the `RateLimit` name, as
+            // a route's own `config.rateLimit` already is. The object is read
+            // during compilation and never becomes a value, so requiring the
+            // program to import a type it never writes would be friction with
+            // nothing behind it.
+            if method == "rateLimit" {
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`rateLimit` expects 1 argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return ValueType::Known(Type::Void);
+                }
+                self.check_http_rate_limit(&args[0], "server");
+                return ValueType::Known(Type::Void);
+            }
             if method == "start" {
                 self.check_http_listen(args);
                 if !self.interfaces.contains_key("HttpServer") {
@@ -14569,7 +14598,7 @@ impl TypeChecker {
     }
 
     /// `subject` names where the limit was written, so the same check serves
-    /// a route's `config` and the `listen` options that cover every route.
+    /// a route's `config` and the `app.rateLimit(...)` that covers every route.
     fn check_http_rate_limit(&mut self, value: &Expr, subject: &str) {
         let Expr {
             kind: ExprKind::ObjectLit(fields),
@@ -14577,10 +14606,17 @@ impl TypeChecker {
         } = value
         else {
             self.check_expr(value);
-            self.error(
+            // Why a literal and not a value: `timeWindow` is written as text
+            // (`"1 minute"`) and read during compilation, so the runtime never
+            // carries a second parser that could disagree with the checker. The
+            // same rule applies to `bodyLimit` and to a route's own limit.
+            self.error_at_with_help(
                 "E0308",
-                format!("{subject} `rateLimit` must be an object literal"),
-                Some("rateLimit"),
+                format!("{subject} `rateLimit` must be written out here, not passed as a value"),
+                value.span,
+                vec![
+                    "write the object at the call, as in `{ max: 100, timeWindow: \"1 minute\" }`: `timeWindow` is read during compilation, so it has to be visible here".to_string(),
+                ],
             );
             return;
         };
@@ -15074,7 +15110,11 @@ impl TypeChecker {
         // names neither the field nor the missing import. Reporting the missing
         // type here also gives the editor the import code action it already
         // offers for `E0412`.
-        for (field, named) in [("rateLimit", "RateLimit"), ("tls", "TlsOptions")] {
+        // `rateLimit` is deliberately absent: it is no longer a `listen` option,
+        // and telling its reader to import a type would send them further from
+        // the fix rather than toward it. The migration diagnostic below names
+        // where the limit goes instead.
+        for (field, named) in [("tls", "TlsOptions")] {
             if self.http_listen_options_field(options, field).is_some()
                 && !self.interfaces.contains_key(named)
             {
@@ -15263,8 +15303,20 @@ impl TypeChecker {
                         );
                     }
                 }
+                // The server-wide limit moved to the router, beside the other
+                // two server policies. `listen` carries the address and the
+                // connection; what the server enforces is readable from the
+                // router, in one place, instead of being split between the two.
                 "rateLimit" => {
-                    self.check_http_rate_limit(value, "`listen` options");
+                    self.check_http_rate_limit(value, "server");
+                    self.error_at_with_help(
+                        "E3294",
+                        "`rateLimit` is a server policy, and `listen` options carry the address and the connection".to_string(),
+                        value.span,
+                        vec![
+                            "move it to `app.rateLimit({ max: ..., timeWindow: ... })`, beside `app.cors(...)` and `app.trustedProxies(...)`; a route that declares `config.rateLimit` still counts against its own".to_string(),
+                        ],
+                    );
                 }
                 // Both are slowloris defences, and both are on by default. The
                 // check here is only that a value written down is usable: an
