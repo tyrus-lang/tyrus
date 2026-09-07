@@ -12352,10 +12352,16 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .into())
                 } else {
+                    // Unordered, not ordered: `!==` is the negation of `===`,
+                    // and `===` is `OEQ`, which is false when either side is
+                    // NaN. Its negation must therefore be true there, which is
+                    // `UNE`. `ONE` is false for NaN as well, so with it both
+                    // `NaN === NaN` and `NaN !== NaN` answered `false` and a
+                    // program had no operator that could tell a NaN apart.
                     Ok(self
                         .builder
                         .build_float_compare(
-                            inkwell::FloatPredicate::ONE,
+                            inkwell::FloatPredicate::UNE,
                             lv.into_float_value(),
                             rv.into_float_value(),
                             "fneq",

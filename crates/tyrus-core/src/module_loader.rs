@@ -952,6 +952,30 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "MultipartBody".to_string(),
+            ExportInfo {
+                target: "MultipartBody".to_string(),
+                ty: Type::Named("MultipartBody".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::multipart_body_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "MultipartPart".to_string(),
+            ExportInfo {
+                target: "MultipartPart".to_string(),
+                ty: Type::Named("MultipartPart".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::multipart_part_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "TlsOptions".to_string(),
             ExportInfo {
                 target: "TlsOptions".to_string(),

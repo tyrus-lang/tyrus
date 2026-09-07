@@ -15981,6 +15981,21 @@ impl TypeChecker {
             );
             return None;
         }
+        // `MultipartBody` is the one shapeless body that reads only. A route
+        // answering in multipart is rare enough that guessing at the contract
+        // would be worse than not having one, and a response is where the
+        // guess would have to be made.
+        if crate::http_body::is_request_only_body(name) && field == "response" {
+            self.error_with_help(
+                "E3293",
+                format!("`{name}` reads a request body, so a `response` cannot be one"),
+                Some(name),
+                vec![
+                    "answer with an interface, `TextBody` or `BytesBody`; `MultipartBody` only appears as a route's `body`".to_string(),
+                ],
+            );
+            return None;
+        }
         let supported = if field == "response" {
             self.is_supported_http_response_schema(name)
         } else {

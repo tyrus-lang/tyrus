@@ -20477,10 +20477,18 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
                     validate_codegen_expr(default_value)?;
                 }
             }
-            if !*is_async {
+            // The same split `Item::FnDecl` makes, for the same reason: an
+            // `async` body is checked by the async walk, which allows `await`,
+            // and a synchronous one by the walk that refuses it. Without the
+            // branch an async arrow that stayed an expression, rather than
+            // being a named declaration, had its body read as synchronous, and
+            // every `await` in it was reported as unimplemented codegen.
+            if *is_async {
+                validate_async_codegen_stmts(body)?;
+            } else {
                 validate_codegen_type(ret_type)?;
+                validate_codegen_stmts(body)?;
             }
-            validate_codegen_stmts(body)?;
         }
         ExprKind::ObjectLit(fields) => {
             for (_, value) in fields {

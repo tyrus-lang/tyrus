@@ -977,6 +977,13 @@ pub fn http_request_abi_fields() -> Vec<Field> {
     // the server read, not to the handler.
     fields.push(optional_field("rawBody", Type::U8));
     fields.push(field("rawBodyLength", Type::Usize));
+    // The same shape again for the parsed parts of a multipart body: a
+    // borrowed pointer to the first one and how many follow.
+    fields.push(optional_field(
+        "parts",
+        Type::Named("MultipartPart".to_string()),
+    ));
+    fields.push(field("partsLength", Type::Usize));
     fields
 }
 
@@ -1091,6 +1098,38 @@ pub fn text_body_fields() -> Vec<Field> {
 /// describe.
 pub fn bytes_body_fields() -> Vec<Field> {
     Vec::new()
+}
+
+/// A request body read as `multipart/form-data` parts.
+///
+/// Declared like [`text_body_fields`] and [`bytes_body_fields`], and only on a
+/// route's `body`: there is no response counterpart, because a server that
+/// answers with multipart is a rare enough thing that guessing at its contract
+/// would be worse than not having one.
+///
+/// It has no fields of its own. What the route hands the handler is a
+/// `MultipartPart[]`, and that is where the shape lives.
+pub fn multipart_body_fields() -> Vec<Field> {
+    Vec::new()
+}
+
+/// One part of a `multipart/form-data` body.
+///
+/// `fileName` and `contentType` are optional because absence is a real state
+/// here, not an empty value: a plain text field of a form genuinely has no file
+/// name, and a sender is allowed not to say what a part contains. The file name
+/// is reduced to its last segment before the program sees it, so it can never
+/// name a directory.
+pub fn multipart_part_fields() -> Vec<Field> {
+    vec![
+        readonly_field("name", Type::Str),
+        // `string?`, not an `optional` flag: the flag lets a literal leave a
+        // field out, and nothing constructs one of these. What the program
+        // needs is a type it narrows.
+        readonly_field("fileName", Type::Optional(Box::new(Type::Str))),
+        readonly_field("contentType", Type::Optional(Box::new(Type::Str))),
+        readonly_field("bytes", Type::Array(Box::new(Type::U8))),
+    ]
 }
 
 /// The certificate and key a server serves HTTPS with.
@@ -1216,6 +1255,8 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("TlsOptions".to_string(), tls_options_fields());
     interfaces.insert("TextBody".to_string(), text_body_fields());
     interfaces.insert("BytesBody".to_string(), bytes_body_fields());
+    interfaces.insert("MultipartBody".to_string(), multipart_body_fields());
+    interfaces.insert("MultipartPart".to_string(), multipart_part_fields());
     interfaces.insert("CorsOptions".to_string(), cors_options_abi_fields());
     interfaces.insert("CookieOptions".to_string(), cookie_options_abi_fields());
     interfaces.insert("UserInfo".to_string(), user_info_fields());

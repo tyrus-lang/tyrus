@@ -5845,3 +5845,148 @@ async function main(): Promise<void> {
     let run = project.run();
     assert_eq!(String::from_utf8_lossy(&run.stdout), "10\n");
 }
+
+/// A `.copy()` result can be held across an `await`.
+///
+/// `copy()` lowers to the same deep clone the frame itself uses to take
+/// ownership, so its result is always a buffer of its own: the one thing the
+/// frame's ownership lists exist to establish. It was missing from all three of
+/// them anyway, which made this the sharpest edge of the gap: `E3081` refuses to
+/// read a non-Copy field out of a value and points the reader at `.copy()`, and
+/// the expression it recommends could not then survive a suspension.
+///
+/// All three shapes at once, because each is a separate list: the plain buffer
+/// of a `u8[]`, a `string`, and a `string[]`, whose elements are cloned too.
+#[test]
+fn a_copy_is_owned_enough_to_cross_an_await() {
+    let project = AsyncProject::new(
+        r#"interface Bag {
+    readonly bytes: u8[];
+    readonly label: string;
+    readonly names: string[];
+}
+
+async function seven(): Promise<i32> {
+    return 7;
+}
+
+async function inspect(bag: Bag): Promise<void> {
+    const bytes: u8[] = bag.bytes.copy();
+    const label: string = bag.label.copy();
+    const names: string[] = bag.names.copy();
+    const value: i32 = await seven();
+    console.log(bytes.length, label, names[1], value);
+}
+
+async function main(): Promise<void> {
+    const bag: Bag = { bytes: [1, 2, 3], label: "hello", names: ["alpha", "beta"] };
+    await inspect(bag);
+    // The source is read again afterwards: a clone that aliased it would have
+    // been freed by the frame above, and this would read released memory.
+    await inspect(bag);
+    console.log(bag.names[0]);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "3 hello beta 7\n3 hello beta 7\nalpha\n"
+    );
+}
+
+/// An `async` arrow that stays an expression runs its `await`.
+///
+/// A named `const f = async () => { ... }` becomes a declaration and was always
+/// fine. One nested inside an object literal is not, and its body was being
+/// read by the walk that checks synchronous code, which refuses `await` as
+/// unimplemented codegen. The codegen was there all along; only the gate was
+/// wrong, so this test asserts the value the `await` produced rather than
+/// merely that the build succeeded.
+///
+/// The function holding the literal is deliberately synchronous. Inside an
+/// `async` one the object literal is never walked by that check at all, so the
+/// same nesting there proves nothing: this is how the HTTP route that found it
+/// was written, with an inline handler on a router built by a plain function.
+#[test]
+fn an_async_arrow_nested_in_an_object_literal_can_await() {
+    let project = AsyncProject::new(
+        r#"interface Work {
+    readonly run: () => Promise<i32>;
+}
+
+async function seven(): Promise<i32> {
+    return 7;
+}
+
+function build(): Work {
+    return {
+        run: async (): Promise<i32> => {
+            const value: i32 = await seven();
+            return value + 1;
+        },
+    };
+}
+
+async function main(): Promise<void> {
+    const work: Work = build();
+    const result: i32 = await work.run();
+    console.log(result);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "8\n");
+}
+
+/// A synchronous function still refuses `await`.
+///
+/// The fix above is a branch, not a removal: the walk that refuses `await` is
+/// the right one for a body that is not `async`, and an arrow without the
+/// keyword must keep reaching it.
+#[test]
+fn a_synchronous_arrow_still_refuses_an_await() {
+    let project = AsyncProject::new(
+        r#"async function seven(): Promise<i32> {
+    return 7;
+}
+
+function main(): void {
+    const run = (): void => {
+        const value = await seven();
+        console.log(value);
+    };
+    run();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(!build.status.success(), "the build should have failed");
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stderr.contains("`await` can only be used inside an async function"),
+        "unexpected diagnostic: {stderr}"
+    );
+}

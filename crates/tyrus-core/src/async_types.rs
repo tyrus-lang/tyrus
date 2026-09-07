@@ -38,7 +38,14 @@ pub fn error_interfaces() -> HashMap<String, Vec<Field>> {
 pub fn owned_string_frame_method(method: &str) -> bool {
     matches!(
         method,
-        "slice"
+        // `copy()` is the deep clone itself: it lowers to the same walk the
+        // frame uses to take ownership, so its result is always a buffer of its
+        // own. Leaving it out was worth a diagnostic of its own, because it is
+        // the expression the compiler tells you to write: `E3081` refuses to
+        // read a non-Copy field out of a value and points at `.copy()`, which
+        // then could not be held across an `await`.
+        "copy"
+            | "slice"
             | "substring"
             | "trim"
             | "trimStart"
@@ -70,7 +77,10 @@ pub fn owned_string_frame_method(method: &str) -> bool {
 pub fn owned_copy_array_frame_method(method: &str) -> bool {
     matches!(
         method,
-        "of" | "from"
+        // See `owned_string_frame_method` for why `copy` belongs here.
+        "copy"
+            | "of"
+            | "from"
             | "map"
             | "filter"
             | "toSorted"
@@ -92,7 +102,11 @@ pub fn owned_copy_array_frame_method(method: &str) -> bool {
 pub fn owned_string_array_frame_method(method: &str) -> bool {
     matches!(
         method,
-        "split"
+        // The clone `copy()` performs walks into the elements for a `string[]`,
+        // so the frame owns the buffer and every string in it, which is exactly
+        // what this list means.
+        "copy"
+            | "split"
             | "splice"
             | "slice"
             | "concat"

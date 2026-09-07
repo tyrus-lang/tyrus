@@ -1321,16 +1321,25 @@ impl<'ctx> Codegen<'ctx> {
             values.push(i64_type.const_int(route.body_limit as u64, true).into());
             values.push(rate_limit_max.into());
             values.push(rate_limit_window_millis.into());
-            // Bit 0 says the route reads a JSON body, which is what lets the
-            // runtime answer `415` to content in another format instead of
-            // handing it to a parser that can only report it as bad data.
-            let route_flags = i64::from(route.contract.request_schemas.iter().any(|schema| {
-                // A route reading raw text or raw bytes has no format to
-                // disagree with the sender about, so answering `415` for a
-                // content type that is not JSON would refuse exactly the
-                // requests it exists to accept.
-                schema.part == "body" && !tyrus_core::http_body::is_shapeless_body(&schema.schema)
-            }));
+            let body_schema = route
+                .contract
+                .request_schemas
+                .iter()
+                .find(|schema| schema.part == "body")
+                .map(|schema| schema.schema.as_str());
+            // Bit 0 says the route reads a JSON body and bit 1 a multipart one,
+            // which is what lets the runtime answer `415` to content in another
+            // format instead of handing it to a parser that can only report it
+            // as bad data. A route reading raw text or raw bytes sets neither:
+            // it has no format to disagree with the sender about, so refusing a
+            // content type would refuse exactly the requests it exists to
+            // accept. Multipart is the opposite case, and needs the header even
+            // to find the boundary.
+            let route_flags = match body_schema {
+                Some(tyrus_core::http_body::MULTIPART_BODY) => 2i64,
+                Some(schema) if !tyrus_core::http_body::is_shapeless_body(schema) => 1i64,
+                _ => 0i64,
+            };
             values.push(i64_type.const_int(route_flags as u64, true).into());
             values.push(pre_handlers_ptr.into());
             values.push(usize_type.const_int(pre_handlers_len as u64, false).into());
@@ -1766,6 +1775,15 @@ impl<'ctx> Codegen<'ctx> {
                 .and_then(|block| block.get_terminator())
                 .is_none()
             {
+                // The same duty a named function performs before falling off
+                // its own end, and the one this path skipped: a handler that
+                // ends without writing `return` still leaves its scope, and
+                // what that scope owns has to go with it. Without this every
+                // `.copy()` in an inline handler leaked, once per request, for
+                // the life of the server. An explicit `return` was never
+                // affected, because that goes through the statement that
+                // already cleans up.
+                self.emit_owned_closure_cleanups(None)?;
                 if matches!(response_ty, Type::Void) {
                     self.builder.build_return(None).unwrap();
                 } else {
@@ -1860,17 +1878,36 @@ impl<'ctx> Codegen<'ctx> {
         // for compactness, and passing a struct built in route order would hand
         // it every channel through the wrong field.
         let request_ty = self.http_wrapper_request_type(params, contract);
-        let request = self
-            .emit_http_declarative_request(
-                &request_ty,
-                raw_request.into_struct_value(),
-                response_pointer,
-            )?
-            .into();
+        let request_value = self.emit_http_declarative_request(
+            &request_ty,
+            raw_request.into_struct_value(),
+            response_pointer,
+        )?;
+        // Everything in this value was built here and belongs to nobody else:
+        // the decoded schema structs, the copied body bytes, the copied parts.
+        // What the runtime lent is the raw request above, which this one only
+        // read from. So this is where it is released, and the slot exists to
+        // give the drop a place to walk.
+        //
+        // Nothing the handler did can have taken any of it away: reading a
+        // non-Copy field out of a borrowed value is refused without `.copy()`,
+        // and a copy is a value of its own.
+        let request_slot = self.entry_alloca(
+            self.llvm_type(&request_ty).into_struct_type(),
+            "http.request.owned",
+        )?;
+        self.builder
+            .build_store(request_slot, request_value)
+            .map_err(|error| error.to_string())?;
         let result = self
             .builder
-            .build_call(handler, &[request, response_pointer.into()], "response")
+            .build_call(
+                handler,
+                &[request_value.into(), response_pointer.into()],
+                "response",
+            )
             .unwrap();
+        self.emit_async_drop_value_in_place(wrapper, request_slot, &request_ty)?;
         let promise = if is_async {
             result
                 .try_as_basic_value()
@@ -2109,26 +2146,48 @@ impl<'ctx> Codegen<'ctx> {
         if matches!(ty, Type::Str) {
             return Ok(self.http_raw_request_source(raw_request, "body")?.into());
         }
-        let Type::Array(_) = ty else {
-            return Err(format!(
-                "internal: HTTP request body has no shapeless form for `{ty}`"
-            ));
+        // Bytes and parts differ only in which borrowed pair of fields the
+        // runtime filled and which copier turns it into a value the handler
+        // owns. Both are a copy for the same reason: what the request holds
+        // lives only for this call.
+        let (data_index, length_index, element, copier, label) = match ty {
+            Type::Array(element) if matches!(**element, Type::U8) => (
+                7,
+                8,
+                Type::U8,
+                "tyrus_http_request_body_bytes",
+                "http.request.body.bytes",
+            ),
+            Type::Array(element) if matches!(&**element, Type::Named(name) if name == "MultipartPart") => {
+                (
+                    9,
+                    10,
+                    Type::Named("MultipartPart".to_string()),
+                    "tyrus_http_request_multipart_parts",
+                    "http.request.body.parts",
+                )
+            }
+            _ => {
+                return Err(format!(
+                    "internal: HTTP request body has no shapeless form for `{ty}`"
+                ));
+            }
         };
         let data = self
             .builder
-            .build_extract_value(raw_request, 7, "http.request.raw_body")
+            .build_extract_value(raw_request, data_index, &format!("{label}.source"))
             .map_err(|error| error.to_string())?;
         let length = self
             .builder
-            .build_extract_value(raw_request, 8, "http.request.raw_body.length")
+            .build_extract_value(raw_request, length_index, &format!("{label}.length"))
             .map_err(|error| error.to_string())?;
         let array_type = self
-            .llvm_type(&Type::Array(Box::new(Type::U8)))
+            .llvm_type(&Type::Array(Box::new(element)))
             .into_struct_type();
-        let output = self.entry_alloca(array_type, "http.request.body.bytes")?;
+        let output = self.entry_alloca(array_type, label)?;
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let function = self.declare_libc_fn(
-            "tyrus_http_request_body_bytes",
+            copier,
             &[pointer.into(), self.usize_type().into(), pointer.into()],
             None,
         );
@@ -2136,11 +2195,11 @@ impl<'ctx> Codegen<'ctx> {
             .build_call(
                 function,
                 &[data.into(), length.into(), output.into()],
-                "http.request.body.bytes.copy",
+                &format!("{label}.copy"),
             )
             .map_err(|error| error.to_string())?;
         self.builder
-            .build_load(array_type, output, "http.request.body.bytes.value")
+            .build_load(array_type, output, &format!("{label}.value"))
             .map_err(|error| error.to_string())
     }
 

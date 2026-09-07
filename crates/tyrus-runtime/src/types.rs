@@ -1,6 +1,7 @@
 //! Stable C-compatible layouts shared by runtime subsystems.
 
 use super::*;
+use crate::abi::TyrusArray;
 use crate::temporal::Instant;
 use std::ffi::c_void;
 use tyrus_string::TyrusString;
@@ -25,7 +26,34 @@ pub struct HttpRequest {
     /// are valid for the handler call, like every other field here.
     pub raw_body: *const u8,
     pub raw_body_length: usize,
+    /// The parsed parts of a `multipart/form-data` body, for a route that
+    /// declared one. Empty for every other route: the parse costs a pass over
+    /// the body and a copy of every part, and a route that does not read parts
+    /// should not pay for them.
+    pub parts: *const MultipartPart,
+    pub parts_length: usize,
 }
+
+/// One part of a `multipart/form-data` body, as generated code reads it.
+///
+/// The optional fields are nullable pointers because that is what a `string?`
+/// is in the language ABI, and absence here is a real state rather than an
+/// empty string: a text field genuinely has no file name, and a sender is
+/// allowed not to say what a part contains.
+#[repr(C)]
+pub struct MultipartPart {
+    pub name: TyrusString,
+    pub file_name: *const TyrusString,
+    pub content_type: *const TyrusString,
+    pub bytes: TyrusArray,
+}
+
+// The parts are built by the task serving the request and read only by the
+// handler that task calls. They are never shared: what crosses a thread is the
+// request future carrying them, which is a move and not an alias, and that is
+// exactly what `Send` asserts. Without this the raw pointers inside make the
+// whole future non-`Send`, which the server cannot spawn.
+unsafe impl Send for MultipartPart {}
 
 #[repr(C)]
 pub struct HttpBody {

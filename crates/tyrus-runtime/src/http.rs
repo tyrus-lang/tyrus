@@ -655,6 +655,34 @@ fn payload_too_large_response() -> Response<Body> {
         .unwrap()
 }
 
+/// The answer to a multipart body the route cannot accept.
+///
+/// Three different refusals, because they ask the sender for three different
+/// things: send this route the format it declared, send a body that parses, or
+/// send less of it.
+fn multipart_refusal_response(refusal: crate::http_multipart::MultipartRefusal) -> Response<Body> {
+    use crate::http_multipart::MultipartRefusal;
+    let (code, message) = match refusal {
+        MultipartRefusal::NotMultipart => (
+            "unsupported_media_type",
+            "Request body must be multipart/form-data",
+        ),
+        MultipartRefusal::Malformed => (
+            "malformed_body",
+            "Request body could not be read as multipart/form-data",
+        ),
+        MultipartRefusal::TooLarge => ("payload_too_large", "Request body is too large"),
+    };
+    let status = refusal.status();
+    let body = http_error_json(i32::from(status), code, message);
+    Response::builder()
+        .status(status)
+        .header("content-type", "application/json; charset=utf-8")
+        .header("content-length", body.len())
+        .body(Body::from(body))
+        .unwrap()
+}
+
 fn malformed_body_response() -> Response<Body> {
     let body = http_error_json(400, "malformed_body", "Request body could not be read");
     Response::builder()
@@ -920,6 +948,16 @@ async fn invoke(
             }
         }
     }
+    // A multipart route needs the header even to find the boundary, so an
+    // absent one is refused here rather than becoming a parse failure later.
+    let multipart_content_type = if route_flags & ROUTE_EXPECTS_MULTIPART_BODY != 0 {
+        match declared_request_content_type(&request) {
+            Some(content_type) => Some(content_type),
+            None => return omit_body_for_head(unsupported_media_type_response(), is_head),
+        }
+    } else {
+        None
+    };
     // Waiting for a permit is backpressure, and the request clock is what keeps
     // that wait bounded: a server at its limit answers 503 instead of queueing
     // without end.
@@ -941,6 +979,26 @@ async fn invoke(
         }
         Err(_) => {
             return omit_body_for_head(malformed_body_response(), is_head);
+        }
+    };
+    // Parsed before the handler exists, beside the body limit and the content
+    // type check: everything it can refuse is a policy of the route, not of the
+    // program the route calls.
+    let multipart_parts = match multipart_content_type {
+        None => Vec::new(),
+        Some(content_type) => {
+            match crate::http_multipart::parse_multipart(
+                body.clone(),
+                &content_type,
+                crate::http_multipart::DEFAULT_MAX_PART_BYTES,
+            )
+            .await
+            {
+                Ok(parts) => unsafe { crate::http_multipart::into_abi_parts(parts) },
+                Err(refusal) => {
+                    return omit_body_for_head(multipart_refusal_response(refusal), is_head);
+                }
+            }
         }
     };
     let slot = ResponseSlot::new();
@@ -975,6 +1033,10 @@ async fn invoke(
             // reads `body` and never looks.
             raw_body: body_bytes.as_ptr(),
             raw_body_length: body_bytes.len(),
+            // Borrowed for exactly this call, like every other field: the
+            // vector below outlives the scope and is released after it.
+            parts: multipart_parts.as_ptr(),
+            parts_length: multipart_parts.len(),
         };
         // Run the preHandler chain: the first one that produces a response
         // short-circuits and its response is served; the handler never runs.
@@ -999,6 +1061,11 @@ async fn invoke(
         }
         (unsafe { handler(&request, slot.as_ptr()) }) as usize
     };
+    // The handler has returned, so nothing points into the parts any more. A
+    // handler that kept them took its own copy, which is what the language
+    // requires of it: reading a non-Copy value out of a borrowed one is refused
+    // without `.copy()`.
+    unsafe { crate::http_multipart::release_parts(multipart_parts) };
     if promise_address != 0 {
         // The waiting task holds its own reference to the slot. `spawn_blocking`
         // is not cancelled when the future awaiting it is dropped, so this
@@ -1535,6 +1602,11 @@ unsafe fn collect_pre_handlers(
 /// other format cannot be read and is refused with `415` rather than parsed
 /// into a validation failure that blames the sender's data.
 const ROUTE_EXPECTS_JSON_BODY: i64 = 1;
+
+/// A route reads the body as `multipart/form-data` parts. Like the JSON bit
+/// above, this is a format the route names and the sender must match, so a body
+/// in some other format is `415` rather than a parse failure.
+const ROUTE_EXPECTS_MULTIPART_BODY: i64 = 2;
 
 #[allow(clippy::too_many_arguments)]
 unsafe fn add_route(
@@ -2708,6 +2780,87 @@ pub unsafe extern "C" fn tyrus_http_request_body_bytes(
         length,
         capacity: length,
     };
+}
+
+/// Hands a route the multipart parts as an array it owns.
+///
+/// The same trade as `tyrus_http_request_body_bytes` beside it: what the
+/// request holds is borrowed and lives only for the handler call, and what the
+/// handler receives is a value it may keep. Each part is copied whole, strings
+/// and bytes included, so nothing in the result points back at the request.
+///
+/// # Safety
+///
+/// `parts` must be valid for `length` parts, and `output` must address writable
+/// `TyrusArray` storage.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_request_multipart_parts(
+    parts: *const crate::types::MultipartPart,
+    length: usize,
+    output: *mut TyrusArray,
+) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    let element_size = std::mem::size_of::<crate::types::MultipartPart>();
+    if parts.is_null() || length == 0 {
+        *output = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        return;
+    }
+    let storage = libc::malloc(length * element_size).cast::<crate::types::MultipartPart>();
+    if storage.is_null() {
+        crate::panic::tyrus_panic(c"a multipart body did not fit in memory".as_ptr());
+    }
+    for index in 0..length {
+        let source = &*parts.add(index);
+        storage.add(index).write(crate::types::MultipartPart {
+            name: source.name.share(),
+            file_name: clone_optional_string(source.file_name),
+            content_type: clone_optional_string(source.content_type),
+            bytes: clone_owned_bytes(&source.bytes),
+        });
+    }
+    *output = TyrusArray {
+        data: storage.cast::<u8>(),
+        length,
+        capacity: length,
+    };
+}
+
+unsafe fn clone_optional_string(value: *const TyrusString) -> *const TyrusString {
+    if value.is_null() {
+        return std::ptr::null();
+    }
+    let boxed = libc::malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
+    if boxed.is_null() {
+        return std::ptr::null();
+    }
+    boxed.write((*value).share());
+    boxed
+}
+
+unsafe fn clone_owned_bytes(source: &TyrusArray) -> TyrusArray {
+    if source.data.is_null() || source.length == 0 {
+        return TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+    }
+    let data = libc::malloc(source.length).cast::<u8>();
+    if data.is_null() {
+        crate::panic::tyrus_panic(c"a multipart part did not fit in memory".as_ptr());
+    }
+    std::ptr::copy_nonoverlapping(source.data, data, source.length);
+    TyrusArray {
+        data,
+        length: source.length,
+        capacity: source.length,
+    }
 }
 
 /// Stores a binary response body, copying it into memory the response owns.

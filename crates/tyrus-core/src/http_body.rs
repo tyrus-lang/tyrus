@@ -20,13 +20,29 @@ pub const TEXT_BODY: &str = "TextBody";
 /// A body that is the bytes themselves.
 pub const BYTES_BODY: &str = "BytesBody";
 
+/// A body read as `multipart/form-data` parts.
+pub const MULTIPART_BODY: &str = "MultipartBody";
+
 /// The value a shapeless body carries, or `None` for a schema with fields.
 pub fn shapeless_body_type(schema: &str) -> Option<Type> {
     match schema {
         TEXT_BODY => Some(Type::Str),
         BYTES_BODY => Some(Type::Array(Box::new(Type::U8))),
+        MULTIPART_BODY => Some(Type::Array(Box::new(Type::Named(
+            "MultipartPart".to_string(),
+        )))),
         _ => None,
     }
+}
+
+/// Whether a body of this shape can only be read, never written.
+///
+/// `MultipartBody` is the one: a route reads parts a sender wrote, and a server
+/// that answers with multipart is rare enough that guessing at that contract
+/// would be worse than not offering one. Saying so here keeps the refusal a
+/// property of the type rather than a special case at the one place that asks.
+pub fn is_request_only_body(schema: &str) -> bool {
+    schema == MULTIPART_BODY
 }
 
 /// Whether a schema names a body that has no fields to describe.

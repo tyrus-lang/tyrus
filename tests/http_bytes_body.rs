@@ -494,3 +494,103 @@ const main = (): void => {
         "the refusal has no diagnostic code:\n{stderr}"
     );
 }
+
+/// The body of one function in the emitted IR.
+///
+/// Matched on the line that *defines* the symbol, not on any line that mentions
+/// it: `main` passes the callback's address to the route registration, so a
+/// search for the name alone finds `main` first and asserts about the wrong
+/// function entirely.
+fn function_body<'a>(ir: &'a str, symbol: &str) -> Option<&'a str> {
+    ir.split("\ndefine ").find(|body| {
+        body.lines()
+            .next()
+            .is_some_and(|signature| signature.contains(symbol))
+    })
+}
+
+/// An inline handler releases what its locals own.
+///
+/// Two leaks met here, one per request each, for the life of a server. The
+/// request value the route wrapper builds is owned by nobody else, and nothing
+/// released it: a `body` schema with a single `string` field lost its buffer on
+/// every call. And an inline handler that ends without writing `return` skipped
+/// the scope cleanup a named function performs in the same position, so every
+/// `.copy()` in one leaked too.
+///
+/// Both are invisible to an assertion on output, which is why this test asserts
+/// on the emitted IR instead: what the fixes add is a release, and a release
+/// that stops being emitted is exactly the regression to catch. The bytes the
+/// program prints would be identical either way.
+#[test]
+fn an_inline_handler_releases_what_it_owns() {
+    let root = project_root("http-inline-release");
+    fs::write(
+        root.join("src").join("main.tyr"),
+        r#"
+import { createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions } from "tyrus:http";
+
+interface NameBody {
+    readonly name: string;
+}
+
+interface Answer {
+    size: i32;
+}
+
+const main = (): void => {
+    const app: HttpRouter = createRouter();
+    app.post("/name", {
+        body: NameBody,
+        response: { 200: Answer },
+        handler: (request, reply): void => {
+            const name: string = request.body.name.copy();
+            reply.status(HttpStatus.Ok).send({ size: name.length as i32 });
+        },
+    });
+    try {
+        app.listen(0, { host: "127.0.0.1" });
+    } catch (error: HttpError) {
+        console.error(`${error.code}: ${error.message}`);
+    }
+};
+"#,
+    )
+    .unwrap();
+
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let ir = fs::read_to_string(root.join("target").join("http-inline-release.ll")).unwrap();
+    let _ = fs::remove_dir_all(&root);
+
+    // The handler's own local: the copy is released before the implicit return.
+    let handler = function_body(&ir, "@__tyrus_http_inline_handler_0")
+        .expect("the inline handler was not emitted");
+    assert!(
+        handler.contains("tyrus_string_release"),
+        "an inline handler emitted no release for its own local:\n{handler}"
+    );
+
+    // The request value the wrapper built for the handler. Asserted on the drop
+    // *reading that slot*, which is the only thing that proves the release
+    // happens: a bare `tyrus_string_release` in the wrapper proves nothing,
+    // because JSON decoding releases its own temporaries either way, and the
+    // slot alone proves nothing either, since it is allocated before the drop
+    // is emitted.
+    let wrapper = function_body(&ir, "@__tyrus_http_callback___tyrus_http_inline_handler_0")
+        .expect("the callback wrapper was not emitted");
+    assert!(
+        wrapper
+            .lines()
+            .any(|line| line.contains("async.payload.drop") && line.contains("%http.request.owned")),
+        "the route wrapper emitted no release for the request it built:\n{wrapper}"
+    );
+}
