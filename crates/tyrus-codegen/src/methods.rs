@@ -1380,6 +1380,46 @@ impl<'ctx> Codegen<'ctx> {
                         .build_load(array_type, output, "http.response.bytes.value")
                         .map_err(|error| error.to_string());
                 }
+                "json" => {
+                    let [Type::Named(type_name)] = type_args else {
+                        return Err(
+                            "internal: `json` reaches code generation with its interface named"
+                                .to_string(),
+                        );
+                    };
+                    // The body as text, then the same decoder a
+                    // `T.fromJson(text)` runs. One reader, so a response and a
+                    // string carrying the same document cannot disagree about
+                    // what it says, nor about which field is wrong when it is.
+                    let text = self.declare_libc_fn(
+                        "tyrus_http_client_response_text",
+                        &[pointer.into()],
+                        Some(self.string_abi_type()),
+                    );
+                    let body = self
+                        .builder
+                        .build_call(text, &[response.into()], "http.response.json.text")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: response text returned nothing")?
+                        .into_struct_value();
+                    let decoded = self.emit_automatic_json_decode_value(type_name, body)?;
+                    // The rendered text was built for this call and nothing
+                    // else holds it; what the program keeps is the decoded
+                    // value. Released as the `string` it is: freeing only the
+                    // buffer left the value's own bookkeeping behind, one
+                    // allocation per request.
+                    self.emit_string_release(body)?;
+                    self.record_owned_native_result(
+                        decoded,
+                        Type::Result {
+                            success: Box::new(Type::Named(type_name.clone())),
+                            error: Box::new(Type::Named("JsonError".to_string())),
+                        },
+                    );
+                    return Ok(decoded);
+                }
                 "close" if args.is_empty() => {
                     let free = self.declare_libc_fn(
                         "tyrus_http_client_response_free",

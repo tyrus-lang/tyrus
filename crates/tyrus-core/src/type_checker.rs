@@ -11537,6 +11537,13 @@ impl TypeChecker {
             // `text` and `bytes` are two views of one body that was already
             // read, so neither suspends and neither is a `Promise`. Making them
             // asynchronous would say a wait happens where none does.
+            // `json<T>()` reads the body through the same decoder a
+            // `T.fromJson(text)` uses, so a response and a string carrying the
+            // same document cannot disagree about what it says, and a failure
+            // arrives as the same `JsonError` naming the same field.
+            if method == "json" {
+                return self.check_http_client_response_json(type_args, method, args);
+            }
             let expected: Option<Vec<Type>> = match method {
                 "status" | "ok" | "text" | "bytes" | "close" => Some(Vec::new()),
                 "header" => Some(vec![Type::Str]),
@@ -14971,6 +14978,86 @@ impl TypeChecker {
         ValueType::Known(Type::Apply {
             name: "Promise".to_string(),
             args: vec![Type::Named("HttpClientResponse".to_string())],
+        })
+    }
+
+    /// `response.json<T>()`.
+    ///
+    /// The type argument is required and has to name a data interface: the
+    /// decoder builds a reader from that interface's fields, so there is
+    /// nothing to read a document against without one. The result is the same
+    /// `Result<T, JsonError>` a `T.fromJson(text)` produces, because it is the
+    /// same reader; a caller that already handles one handles the other.
+    fn check_http_client_response_json(
+        &mut self,
+        type_args: &[Type],
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        if !args.is_empty() {
+            self.error(
+                "E0061",
+                format!(
+                    "method `json` expects 0 argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+        }
+        let [type_arg] = type_args else {
+            self.error_with_help(
+                "E0107",
+                "`json` needs the type to read the body as".to_string(),
+                Some(method),
+                vec![
+                    "write `response.json<User>()`, naming an interface; the decoder reads a document against that interface's fields".to_string(),
+                ],
+            );
+            return ValueType::Error;
+        };
+        let Type::Named(name) = transparent_type(type_arg) else {
+            self.error_with_help(
+                "E0308",
+                format!("`json` reads a body as an interface, and `{type_arg}` is not one"),
+                Some(method),
+                vec!["name an interface, as in `response.json<User>()`".to_string()],
+            );
+            return ValueType::Error;
+        };
+        if !self.interfaces.contains_key(name) {
+            self.error_with_help(
+                "E0412",
+                format!("cannot find type `{name}` in this scope"),
+                Some(method),
+                vec![format!(
+                    "import or declare `{name}` here; the decoder is built from its fields"
+                )],
+            );
+            return ValueType::Error;
+        }
+        // The same question `T.fromJson(...)` asks, asked through the same
+        // function: one reader, one rule about what it can read.
+        if !crate::automatic_data_methods::supports_json(
+            &Type::Named(name.to_string()),
+            &self.interfaces,
+            &self.data_interfaces,
+        ) {
+            self.error_with_help(
+                "E0277",
+                format!("`{name}` cannot be read from JSON"),
+                Some(method),
+                vec![format!(
+                    "every field of `{name}` has to be a type JSON carries, which is the same rule `{name}.fromJson(...)` follows"
+                )],
+            );
+            return ValueType::Error;
+        }
+        ValueType::Known(Type::Result {
+            success: Box::new(Type::Named(name.to_string())),
+            error: Box::new(Type::Named("JsonError".to_string())),
         })
     }
 

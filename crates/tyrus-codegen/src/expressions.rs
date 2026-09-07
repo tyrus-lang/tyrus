@@ -3810,21 +3810,23 @@ impl<'ctx> Codegen<'ctx> {
                         let url = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let options = match args.get(1) {
-                            Some(options) => self.emit_fetch_options(Some(options), None)?,
-                            None => pointer.const_null(),
+                            Some(options) => Some(self.emit_fetch_options(Some(options), None)?),
+                            None => None,
                         };
                         let fetch = self.declare_libc_fn(
                             "tyrus_http_fetch",
                             &[self.string_abi_type(), pointer.into()],
                             Some(pointer.into()),
                         );
-                        return Ok(self
+                        let argument = options.unwrap_or_else(|| pointer.const_null());
+                        let promise = self
                             .builder
-                            .build_call(fetch, &[url.into(), options.into()], "http.fetch")
+                            .build_call(fetch, &[url.into(), argument.into()], "http.fetch")
                             .map_err(|error| error.to_string())?
                             .try_as_basic_value()
                             .basic()
-                            .ok_or("internal: `fetch` did not return a promise")?);
+                            .ok_or("internal: `fetch` did not return a promise")?;
+                        return Ok(promise);
                     }
                     "__tyrus_net_tcpConnect" => {
                         if !(args.len() == 1 || args.len() == 2) {
@@ -13297,7 +13299,13 @@ impl<'ctx> Codegen<'ctx> {
         // behind it is just a small integer, and the reader of a `string?`,
         // which took the box `header()` returns and read the pointer itself as
         // the string, printing whatever followed it in memory.
-        if let ExprKind::MethodCall { object, method, .. } = expr.kind() {
+        if let ExprKind::MethodCall {
+            object,
+            method,
+            type_args,
+            ..
+        } = expr.kind()
+        {
             if matches!(
                 self.declared_expr_type_hint(object),
                 Some(Type::Named(ref name)) if name == "HttpClientResponse"
@@ -13308,6 +13316,13 @@ impl<'ctx> Codegen<'ctx> {
                     "text" => Some(Type::Str),
                     "bytes" => Some(Type::Array(Box::new(Type::U8))),
                     "header" => Some(Type::Optional(Box::new(Type::Str))),
+                    "json" => match type_args.as_slice() {
+                        [Type::Named(name)] => Some(Type::Result {
+                            success: Box::new(Type::Named(name.clone())),
+                            error: Box::new(Type::Named("JsonError".to_string())),
+                        }),
+                        _ => None,
+                    },
                     _ => None,
                 };
             }

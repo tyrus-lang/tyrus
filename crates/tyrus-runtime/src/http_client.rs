@@ -159,35 +159,52 @@ fn transport_failure(error: &reqwest::Error) -> (&'static str, &'static str) {
     ("ERR_HTTP_FETCH", "the request failed")
 }
 
-unsafe fn read_optional_string(value: *const TyrusString) -> Option<String> {
-    value.as_ref().map(|value| value.as_str().to_owned())
+/// Reads a boxed optional string and frees the box with it.
+unsafe fn take_optional_string(value: *const TyrusString) -> Option<String> {
+    let boxed = value.as_ref()?;
+    let text = boxed.as_str().to_owned();
+    std::mem::replace(&mut *(value as *mut TyrusString), TyrusString::null()).release();
+    libc::free(value.cast_mut().cast());
+    Some(text)
 }
 
-unsafe fn read_headers(headers: *const TyrusArray) -> Vec<(String, String)> {
+/// Reads the headers and frees the array and the box holding it.
+unsafe fn take_headers(headers: *const TyrusArray) -> Vec<(String, String)> {
     let Some(array) = headers.as_ref() else {
         return Vec::new();
     };
-    if array.data.is_null() || array.length == 0 || array.length > array.capacity {
-        return Vec::new();
-    }
-    let entries = array.data.cast::<HttpHeader>();
-    (0..array.length)
-        .map(|index| {
-            let entry = &*entries.add(index);
-            (
+    let mut read = Vec::new();
+    if !array.data.is_null() && array.length > 0 && array.length <= array.capacity {
+        let entries = array.data.cast::<HttpHeader>();
+        for index in 0..array.length {
+            let entry = &mut *entries.add(index);
+            read.push((
                 entry.name.as_str().to_owned(),
                 entry.value.as_str().to_owned(),
-            )
-        })
-        .collect()
+            ));
+            std::mem::replace(&mut entry.name, TyrusString::null()).release();
+            std::mem::replace(&mut entry.value, TyrusString::null()).release();
+        }
+        libc::free(array.data.cast());
+    }
+    libc::free(headers.cast_mut().cast());
+    read
 }
 
 /// Performs one request and settles the promise with the response.
 ///
+/// Takes the options: every boxed field is an allocation generated code made
+/// for this call and nothing else reads, and this is the only place that knows
+/// the shape of all of them. Leaving them to the caller leaked one allocation
+/// per option per request, which a client called in a loop turns into a program
+/// that grows until it is killed; freeing them from generated code instead
+/// meant emitting a walk with branches into the middle of an async state
+/// machine, which is where the `await` on this very call suspends.
+///
 /// # Safety
 ///
 /// `url` must be readable, and `options` must be null or address a live
-/// [`FetchOptions`] for the duration of this call.
+/// [`FetchOptions`] whose boxed fields this call may free.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_fetch(
     url: TyrusString,
@@ -218,9 +235,9 @@ pub unsafe extern "C" fn tyrus_http_fetch(
             DEFAULT_REDIRECTS,
         ),
         Some(options) => (
-            read_optional_string(options.method),
-            read_headers(options.headers),
-            read_optional_string(options.body),
+            take_optional_string(options.method),
+            take_headers(options.headers),
+            take_optional_string(options.body),
             (options.timeout_millis >= 0)
                 .then(|| Duration::from_millis(options.timeout_millis as u64)),
             if options.max_body_bytes >= 0 {

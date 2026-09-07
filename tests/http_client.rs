@@ -870,3 +870,136 @@ print("ready", flush=True)
 sys.stdin.readline()
 print(f"connections={connections}", flush=True)
 "#;
+
+/// `json<T>()` reads the body through the decoder `T.fromJson(text)` uses.
+///
+/// One reader, so a response and a string carrying the same document cannot
+/// disagree about what it says, nor about which field is wrong when it is: the
+/// failure is the same `JsonError`, with the same code and the same path. The
+/// roadmap held this back until that shared decoder existed rather than writing
+/// a second one for the client, which is what would have made them able to
+/// disagree.
+#[test]
+fn json_reads_the_body_through_the_shared_decoder() {
+    let port = test_port();
+    let server_root = project_root("http-json-server");
+    build(
+        &server_root,
+        "server",
+        &SERVER.replace("PORT", &port.to_string()),
+    );
+    let client_root = project_root("http-json");
+    build(
+        &client_root,
+        "client",
+        &r#"
+import { fetch, FetchOptions, HttpClientResponse, HttpError, HttpHeader } from "tyrus:http";
+
+interface Echo {
+    readonly got: string;
+    readonly size: i32;
+}
+
+async function main(): Promise<void> {
+    try {
+        const answer: HttpClientResponse = await fetch.post("http://127.0.0.1:PORT/echo", {
+            headers: [{ name: "content-type", value: "text/plain" }],
+            body: "read as json",
+        });
+        const decoded = answer.json<Echo>();
+        if (decoded) {
+            const echo: Echo = decoded;
+            console.log(echo.got, echo.size);
+        } else {
+            const failure: JsonError = decoded;
+            console.log("failed", failure.code);
+        }
+        answer.close();
+
+        // A body that is not the document the type describes. The refusal is
+        // the decoder's own, with the code a `fromJson` would have given.
+        const text: HttpClientResponse = await fetch.get("http://127.0.0.1:PORT/hello");
+        const wrong = text.json<Echo>();
+        if (wrong) {
+            console.log("accepted the wrong body");
+        } else {
+            const failure: JsonError = wrong;
+            console.log(failure.code);
+        }
+        text.close();
+    } catch (error: HttpError) {
+        console.log("unexpected", error.code);
+    }
+}
+"#
+        .replace("PORT", &port.to_string()),
+    );
+
+    let server = ServerProcess(Some(
+        Command::new(server_root.join("target").join("http-json-server"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+    wait_until_serving(port);
+    let output = Command::new(client_root.join("target").join("http-json"))
+        .output()
+        .unwrap();
+    drop(server);
+    let _ = fs::remove_dir_all(&server_root);
+    let _ = fs::remove_dir_all(&client_root);
+
+    assert!(
+        output.status.success(),
+        "the client failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        concat!("read as json 12\n", "ERR_JSON_INVALID_SYNTAX\n")
+    );
+}
+
+/// `json` needs the type it reads the body as, and it has to be readable.
+#[test]
+fn json_without_a_readable_type_says_so() {
+    let root = project_root("http-json-untyped");
+    fs::write(
+        root.join("src").join("main.tyr"),
+        r#"
+import { fetch, HttpClientResponse, HttpError } from "tyrus:http";
+
+async function main(): Promise<void> {
+    try {
+        const answer: HttpClientResponse = await fetch.get("http://example.com");
+        const decoded = answer.json();
+        if (decoded) {
+            console.log("read");
+        }
+        answer.close();
+    } catch (error: HttpError) {
+        console.log(error.code);
+    }
+}
+"#,
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&build.stderr).into_owned();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(!build.status.success(), "the call should be refused");
+    assert!(
+        stderr.contains("`json` needs the type to read the body as"),
+        "unexpected diagnostic:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("response.json<User>()"),
+        "the refusal does not show what to write:\n{stderr}"
+    );
+}

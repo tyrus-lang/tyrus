@@ -15941,17 +15941,12 @@ impl<'ctx> Codegen<'ctx> {
                     {
                         AsyncLocalStorage::None
                     } else if ((!*mutable
-                        || matches!(
-                            transparent_codegen_type(&resolved),
-                            Type::Named(_) | Type::Object(_)
-                        ))
+                        || async_frame_ownable_shape(transparent_codegen_type(&resolved)))
                         && value.as_ref().is_some_and(|value| {
                             self.async_owned_local_expression(&resolved, value)
                         }))
-                        || (matches!(
-                            transparent_codegen_type(&resolved),
-                            Type::Named(_) | Type::Object(_)
-                        ) && self.async_owned_value_supported(&resolved))
+                        || (async_frame_ownable_shape(transparent_codegen_type(&resolved))
+                            && self.async_owned_value_supported(&resolved))
                     {
                         AsyncLocalStorage::OwnedValue
                     } else {
@@ -22340,6 +22335,21 @@ fn async_ref_counted_native_handle(ty: &Type) -> bool {
             if matches!(name.as_str(), "Sender" | "Receiver" | "Mutex" | "RwLock")
                 && args.len() == 1
     ) || matches!(transparent_codegen_type(ty), Type::Named(name) if name == "Semaphore")
+}
+
+/// Which shapes the frame will ask `async_owned_value_supported` about.
+///
+/// This used to be a two-name list, `Named | Object`, while the predicate it
+/// gates already answered for `Result`, `Union` and `Tuple` as well. So a
+/// `Type.fromJson(...)` read into a local could not cross an `await` at all:
+/// decoding a document and then waiting on anything did not compile, though
+/// every piece needed to store it existed. The clone and the drop walkers both
+/// dispatch these three explicitly; only the question was not being asked.
+fn async_frame_ownable_shape(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Named(_) | Type::Object(_) | Type::Result { .. } | Type::Union(_) | Type::Tuple(_)
+    )
 }
 
 fn async_copy_array(ty: &Type) -> bool {
