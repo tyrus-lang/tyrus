@@ -1941,11 +1941,26 @@ impl TypeChecker {
                 continue;
             }
             if let Some(span) = first_await_in_statement(statement) {
-                self.error_at(
+                // A loop inside a `try` gets a `help:` of its own, because the
+                // way around it is not obvious and it is not free: moving the
+                // `try` inside the loop compiles, and it also changes what the
+                // program does, since a failure then ends one iteration rather
+                // than the whole loop. Saying so is the difference between a
+                // suggestion and a trap.
+                let help = if statement_awaits_inside_a_loop(statement) {
+                    vec![
+                        "move the `try` inside the loop, around the `await` itself; note that this changes the behaviour, since a failure then ends one iteration instead of the loop".to_string(),
+                        "or move the loop into a function of its own and `try` around the call to it, which keeps a failure ending the whole loop".to_string(),
+                    ]
+                } else {
+                    Vec::new()
+                };
+                self.error_at_with_help(
                     "E3002",
                     "this `await` position requires continuation lowering that is not implemented yet"
                         .to_string(),
                     span,
+                    help,
                 );
             }
         }
@@ -2849,6 +2864,14 @@ impl TypeChecker {
             Type::Union(variants) => variants
                 .iter()
                 .all(|variant| variant.is_copy() || self.async_owned_value_supported(variant)),
+            // A tuple is its elements, the same way an array is: code
+            // generation has answered for one since it gained clone and drop
+            // glue, and this side had never been told. So a `[string, i32]`
+            // local was refused from a frame while every piece needed to store
+            // one existed.
+            Type::Tuple(elements) => elements
+                .iter()
+                .all(|element| element.is_copy() || self.async_owned_value_supported(element)),
             Type::Named(_) | Type::Object(_) => self.async_frame_object(&ty),
             _ => false,
         }
@@ -18270,6 +18293,50 @@ fn async_recursive_control_block_is_lowerable(body: &[Stmt]) -> bool {
             .all(|statement| async_recursive_control_statement_is_lowerable(statement))
 }
 
+/// Whether any `await` in this block sits inside a loop.
+///
+/// The one shape the recursive walk accepts and code generation cannot lower.
+/// Nested blocks are walked because the loop may be inside an `if` inside the
+/// `try`, which is the same shape one level down.
+fn block_awaits_inside_a_loop(body: &[Stmt]) -> bool {
+    body.iter().any(statement_awaits_inside_a_loop)
+}
+
+fn statement_awaits_inside_a_loop(statement: &Stmt) -> bool {
+    match statement.kind() {
+        StmtKind::While { body, .. }
+        | StmtKind::DoWhile { body, .. }
+        | StmtKind::For { body, .. }
+        | StmtKind::ForOf { body, .. } => first_await_in_block(body).is_some(),
+        StmtKind::Expr(expression) => match expression.kind() {
+            ExprKind::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                block_awaits_inside_a_loop(then_block)
+                    || else_block
+                        .as_deref()
+                        .is_some_and(block_awaits_inside_a_loop)
+            }
+            _ => false,
+        },
+        StmtKind::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            block_awaits_inside_a_loop(try_body)
+                || block_awaits_inside_a_loop(catch_body)
+                || finally_body
+                    .as_deref()
+                    .is_some_and(block_awaits_inside_a_loop)
+        }
+        _ => false,
+    }
+}
+
 fn async_recursive_control_statement_is_lowerable(statement: &Stmt) -> bool {
     if async_direct_void_await_block_is_lowerable(std::slice::from_ref(statement)) {
         return true;
@@ -18333,7 +18400,14 @@ fn async_recursive_control_statement_is_lowerable(statement: &Stmt) -> bool {
                     .as_deref()
                     .is_some_and(async_direct_void_await_block_is_lowerable);
             suspending_finally
-                || async_recursive_control_block_is_lowerable(try_body)
+                // A loop inside a `try` is excluded on purpose. The recursive
+                // walk below accepts one, and code generation has no lowering
+                // for it, so the shape reached codegen and failed there with an
+                // internal message carrying byte offsets and an LLVM block
+                // name. Refusing it here is not the feature, but it is the
+                // difference between a diagnostic and a dump.
+                || !block_awaits_inside_a_loop(try_body)
+                    && async_recursive_control_block_is_lowerable(try_body)
                     && (first_await_in_block(catch_body).is_none()
                         || async_direct_void_await_block_is_lowerable(catch_body))
                     && finally_body.as_deref().is_none_or(|body| {

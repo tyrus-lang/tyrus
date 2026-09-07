@@ -6114,3 +6114,93 @@ async function main(): Promise<void> {
         "b {\"label\": \"x\",\"size\": 1} 3 5\nalpha 1 BETA beta 7\n"
     );
 }
+
+/// A tuple local can cross a suspension.
+///
+/// The predicate that decides whether a frame can own a value is written twice,
+/// once for the type checker and once for code generation, and only the second
+/// had a `Tuple` arm. So a `[string, i32]` local was refused from a frame with
+/// a message saying the storage was not implemented, while every piece needed
+/// to store one existed and answered yes on the other side.
+#[test]
+fn a_tuple_local_can_cross_an_await() {
+    let project = AsyncProject::new(
+        r#"async function seven(): Promise<i32> {
+    return 7;
+}
+
+async function main(): Promise<void> {
+    const pair: [string, i32] = ["alpha", 2];
+    const nested: [string[], i32] = [["a", "b"], 3];
+    const value: i32 = await seven();
+    console.log(pair[0], pair[1] + value, nested[0][1], nested[1]);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "alpha 9 b 3\n");
+}
+
+/// A loop inside a `try` is refused by the checker, not by code generation.
+///
+/// It is refused either way: the lowering for that shape does not exist. What
+/// changed is which message a program gets. The checker accepted it and code
+/// generation then failed with byte offsets and an LLVM block name, which is a
+/// dump rather than a diagnostic. Two answers to one question, and the one that
+/// reached the reader was the wrong one.
+///
+/// The `help:` names both ways around it *and* the difference between them: a
+/// `try` moved inside the loop compiles and also changes what the program does,
+/// since a failure then ends one iteration instead of the loop. Saying only the
+/// first half would be a trap.
+#[test]
+fn a_loop_awaiting_inside_a_try_is_refused_with_a_diagnostic() {
+    let project = AsyncProject::new(
+        r#"async function work(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    try {
+        let round: i32 = 0;
+        while (round < 3) {
+            await work();
+            round = round + 1;
+        }
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(!build.status.success(), "the shape should be refused");
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stderr.contains("E3002"),
+        "the refusal should be a diagnostic, not a codegen dump:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("in block Some("),
+        "an LLVM block name reached the reader:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("move the `try` inside the loop"),
+        "the refusal does not say what to do instead:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("changes the behaviour"),
+        "the refusal suggests a fix without saying it means something different:\n{stderr}"
+    );
+}

@@ -613,7 +613,10 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             .unwrap_or_else(|| fallback_diagnostic_range(&diagnostic.message, &tokens));
         let mut message = diagnostic.message;
         let mut related = Vec::new();
-        let mut help = Vec::new();
+        // Seeded with what the checker already wrote: it knows which shape it
+        // refused and this layer does not, so starting empty discarded the
+        // specific line and left only the canned one below.
+        let mut help = diagnostic.help.clone();
         if matches!(
             diagnostic.code,
             "E3160" | "E3161" | "E3162" | "E3163" | "E3164"
@@ -819,10 +822,15 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                         .to_string(),
                 });
             }
-            help.push(
-                "move the suspension to a standalone statement, for example `const value = await promise;`"
-                    .to_string(),
-            );
+            // Only when the checker had nothing more specific to say. It knows
+            // which shape was refused and this layer does not, so a canned line
+            // added on top would bury the one that names the way out.
+            if help.is_empty() {
+                help.push(
+                    "move the suspension to a standalone statement, for example `const value = await promise;`"
+                        .to_string(),
+                );
+            }
         }
         if diagnostic.code == "E3010" {
             if let Some(await_range) =
