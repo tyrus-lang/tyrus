@@ -19703,6 +19703,28 @@ impl<'ctx> Codegen<'ctx> {
                 let free = self.declare_libc_fn("tyrus_http_server_free", &[pointer.into()], None);
                 self.builder.build_call(free, &[value.into()], "").unwrap();
             }
+            // Unlike the router below, a response is a handle the program
+            // *can* give up, with `close()`. The two cannot both free it, so
+            // `close()` gives its ownership up where it stands: it writes a
+            // null back into the slot and clears the initialization bit, which
+            // is what keeps this arm from running at all on that path, and
+            // `tyrus_http_client_response_free` ignores a null besides.
+            // Without this arm, every response a program read and did not
+            // explicitly close leaked, which is every response in the
+            // documentation, since `close()` appears nowhere in it.
+            Type::Named(name) if name == "HttpClientResponse" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.http_response")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free = self.declare_libc_fn(
+                    "tyrus_http_client_response_free",
+                    &[pointer.into()],
+                    None,
+                );
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
             Type::Named(name) if name == "HttpRouter" => {
                 let value = self
                     .builder

@@ -269,11 +269,10 @@ pub unsafe extern "C" fn tyrus_http_fetch(
     let promise = crate::tyrus_promise_pending();
     if url.is_null() {
         crate::tyrus_promise_retain(promise);
-        let address = promise as usize;
+        let held = PromiseReference(promise as usize);
         crate::executor::executor().spawn(async move {
-            let promise = address as *mut TyrusPromise;
+            let promise = held.0 as *mut TyrusPromise;
             reject(promise, "ERR_HTTP_FETCH_URL", "the request URL is empty");
-            crate::tyrus_promise_free(promise);
         });
         return promise;
     }
@@ -309,11 +308,16 @@ pub unsafe extern "C" fn tyrus_http_fetch(
         ),
     };
     crate::tyrus_promise_retain(promise);
-    let address = promise as usize;
+    // Held rather than released at the end of the body, because there may not
+    // be an end: cancelling the request aborts this task, which drops the
+    // future at whatever `await` it was sitting on, and nothing written after
+    // that point runs. A guard is reached by the drop either way.
+    let held = PromiseReference(promise as usize);
     let running = crate::executor::executor().spawn(async move {
         // The raw pointer is materialized after the await, not before: a raw
         // pointer held across a suspension makes the whole future non-`Send`,
-        // and the executor cannot spawn one.
+        // and the executor cannot spawn one. The guard keeps a `usize` for the
+        // same reason.
         let outcome = perform(
             url,
             method,
@@ -324,12 +328,11 @@ pub unsafe extern "C" fn tyrus_http_fetch(
             redirects,
         )
         .await;
-        let promise = address as *mut TyrusPromise;
+        let promise = held.0 as *mut TyrusPromise;
         match outcome {
             Ok(response) => fulfill(promise, response),
             Err((code, message)) => reject(promise, code, message),
         }
-        crate::tyrus_promise_free(promise);
     });
     // What stopping this request means.
     //
@@ -345,6 +348,26 @@ pub unsafe extern "C" fn tyrus_http_fetch(
         Some(drop_abort_handle),
     );
     promise
+}
+
+/// One reference to a pending Promise, released whenever the holder goes away.
+///
+/// A request that is cancelled is aborted, and an aborted task's future is
+/// dropped at the suspension point it was sitting on, so a release written
+/// after the `await` never runs. That left the Promise, its error and the
+/// waiter list allocated for the life of the process: 241 bytes for a single
+/// cancelled download, and one more set for every cancelled request after it.
+///
+/// The address is kept as a `usize` on purpose, matching the reason the request
+/// future materializes its pointer only after the await: a raw pointer held
+/// across a suspension makes the future non-`Send`, and the executor cannot
+/// spawn one.
+struct PromiseReference(usize);
+
+impl Drop for PromiseReference {
+    fn drop(&mut self) {
+        unsafe { crate::tyrus_promise_free(self.0 as *mut TyrusPromise) };
+    }
 }
 
 unsafe extern "C" fn abort_request(context: *mut c_void) {

@@ -1429,6 +1429,20 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_call(free, &[response.into()], "http.response.close")
                         .map_err(|error| error.to_string())?;
+                    // Closing gives the response up, so the frame must stop
+                    // owning it: the drop glue releases whatever the slot still
+                    // holds, and leaving the handle there frees it a second
+                    // time. Writing the null back also makes a second `close()`
+                    // harmless, which is what a program that closes on more
+                    // than one path ends up doing.
+                    if let ExprKind::Ident(name) = object.kind() {
+                        if let Some((slot, _)) = self.async_frame_slot(name) {
+                            self.builder
+                                .build_store(slot, pointer.const_null())
+                                .map_err(|error| error.to_string())?;
+                            self.mark_async_frame_value_initialized(name, false);
+                        }
+                    }
                     return Ok(self.context.i32_type().const_zero().into());
                 }
                 _ => {}

@@ -7,7 +7,7 @@ use crate::{
     TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING,
 };
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use tokio::runtime::{Builder, Runtime};
 use tyrus_string::TyrusString;
@@ -228,7 +228,19 @@ pub struct TyrusAsyncTask {
     drop_frame: TyrusAsyncDropFrame,
     frame: *mut c_void,
     result: *mut TyrusPromise,
-    dependency: AtomicPtr<TyrusPromise>,
+    /// The Promise this task is suspended on, and one reference to it.
+    ///
+    /// Owned rather than borrowed, and behind a lock rather than an
+    /// `AtomicPtr`, because three places read this pointer and use it: the
+    /// cancellation hook, the wake callback and `Drop`. Borrowing was sound
+    /// only while the frame that stored the Promise still held it, and
+    /// cancellation broke exactly that: the frame is resumed through the
+    /// failure path *without* the dependency settling, so it can release the
+    /// Promise and move on while this pointer still names it. The lock is what
+    /// lets a reader take its own reference without racing the release; the
+    /// reference is dropped before the Promise is used, so no two Promise locks
+    /// are ever held at once.
+    dependency: std::sync::Mutex<*mut TyrusPromise>,
     state: AtomicU8,
     /// Whether the cancellation has already interrupted a wait.
     ///
@@ -238,6 +250,57 @@ pub struct TyrusAsyncTask {
     /// those too would mean cleanup can never await at all, which leaves the
     /// contract promising a grace period that nothing could ever use.
     interrupted: AtomicBool,
+}
+
+impl TyrusAsyncTask {
+    /// Records what this task is now suspended on, taking a reference of its
+    /// own and releasing whatever it was suspended on before.
+    ///
+    /// There normally is nothing before: a dependency is given up when it
+    /// settles. A cancelled task is the exception, because it is resumed
+    /// without its dependency settling and goes on to await something else.
+    unsafe fn set_dependency(&self, dependency: *mut TyrusPromise) {
+        let replaced = {
+            let mut slot = match self.dependency.lock() {
+                Ok(slot) => slot,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if !dependency.is_null() {
+                tyrus_promise_retain(dependency);
+            }
+            std::mem::replace(&mut *slot, dependency)
+        };
+        if !replaced.is_null() {
+            tyrus_promise_free(replaced);
+        }
+    }
+
+    /// Takes the dependency out, handing its reference to the caller, which
+    /// must release it.
+    unsafe fn take_dependency(&self) -> *mut TyrusPromise {
+        let mut slot = match self.dependency.lock() {
+            Ok(slot) => slot,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        std::mem::replace(&mut *slot, std::ptr::null_mut())
+    }
+
+    /// A reference to what this task is suspended on, or null.
+    ///
+    /// The reference is taken under the lock, which is what makes it safe to
+    /// use after the lock is released: without it, a reader holding the bare
+    /// pointer races the release that `set_dependency` or `Drop` is about to
+    /// perform. The caller must release what it gets back.
+    unsafe fn dependency_reference(&self) -> *mut TyrusPromise {
+        let slot = match self.dependency.lock() {
+            Ok(slot) => slot,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if slot.is_null() {
+            return std::ptr::null_mut();
+        }
+        tyrus_promise_retain(*slot)
+    }
 }
 
 unsafe impl Send for TyrusAsyncTask {}
@@ -252,12 +315,13 @@ impl Drop for TyrusAsyncTask {
             LIVE_TASKS.fetch_sub(1, Ordering::AcqRel);
         }
         unsafe {
-            let dependency = self.dependency.swap(std::ptr::null_mut(), Ordering::AcqRel);
+            let dependency = self.take_dependency();
             if !dependency.is_null() {
                 tyrus_promise_cancel_pending(
                     dependency,
                     TyrusString::literal("async task was cancelled"),
                 );
+                tyrus_promise_free(dependency);
             }
             if let Some(drop_frame) = self.drop_frame {
                 drop_frame(self.frame);
@@ -365,7 +429,7 @@ pub unsafe extern "C" fn tyrus_async_task_new(
         drop_frame,
         frame,
         result,
-        dependency: AtomicPtr::new(std::ptr::null_mut()),
+        dependency: std::sync::Mutex::new(std::ptr::null_mut()),
         state: AtomicU8::new(TASK_IDLE),
         interrupted: AtomicBool::new(false),
     });
@@ -416,12 +480,15 @@ unsafe extern "C" fn tyrus_async_task_cancel_requested(context: *mut c_void) {
     let Some(task) = context.task.upgrade() else {
         return;
     };
-    let dependency = task.dependency.load(Ordering::Acquire);
-    if !dependency.is_null() && !task.interrupted.swap(true, Ordering::AcqRel) {
-        crate::tyrus_promise_request_cancel(
-            dependency,
-            TyrusString::literal("the awaiting task was cancelled"),
-        );
+    let dependency = task.dependency_reference();
+    if !dependency.is_null() {
+        if !task.interrupted.swap(true, Ordering::AcqRel) {
+            crate::tyrus_promise_request_cancel(
+                dependency,
+                TyrusString::literal("the awaiting task was cancelled"),
+            );
+        }
+        tyrus_promise_free(dependency);
     }
     schedule(Arc::as_ptr(&task).cast_mut());
 }
@@ -450,7 +517,7 @@ pub unsafe extern "C" fn tyrus_async_task_await(
     dependency: *mut TyrusPromise,
 ) {
     let task_ref = task_ref(task);
-    task_ref.dependency.store(dependency, Ordering::Release);
+    task_ref.set_dependency(dependency);
     // A cancellation asked for before this suspension has to reach the promise
     // being suspended on now: the request arrives once, but a task goes on
     // reaching new suspension points, and one that started waiting after the
@@ -493,8 +560,10 @@ pub unsafe extern "C" fn tyrus_async_task_wake(context: *mut c_void) {
     let Some(task) = context.task.upgrade() else {
         return;
     };
-    task.dependency
-        .store(std::ptr::null_mut(), Ordering::Release);
+    let dependency = task.take_dependency();
+    if !dependency.is_null() {
+        tyrus_promise_free(dependency);
+    }
     schedule(Arc::as_ptr(&task).cast_mut());
 }
 
