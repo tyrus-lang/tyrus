@@ -12,7 +12,7 @@
 //! program unable to tell "the server said no" from "there was no server".
 
 use crate::abi::TyrusArray;
-use crate::promise::TyrusPromise;
+use crate::promise::{PromiseReference, TyrusPromise};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -348,26 +348,6 @@ pub unsafe extern "C" fn tyrus_http_fetch(
         Some(drop_abort_handle),
     );
     promise
-}
-
-/// One reference to a pending Promise, released whenever the holder goes away.
-///
-/// A request that is cancelled is aborted, and an aborted task's future is
-/// dropped at the suspension point it was sitting on, so a release written
-/// after the `await` never runs. That left the Promise, its error and the
-/// waiter list allocated for the life of the process: 241 bytes for a single
-/// cancelled download, and one more set for every cancelled request after it.
-///
-/// The address is kept as a `usize` on purpose, matching the reason the request
-/// future materializes its pointer only after the await: a raw pointer held
-/// across a suspension makes the future non-`Send`, and the executor cannot
-/// spawn one.
-struct PromiseReference(usize);
-
-impl Drop for PromiseReference {
-    fn drop(&mut self) {
-        unsafe { crate::tyrus_promise_free(self.0 as *mut TyrusPromise) };
-    }
 }
 
 unsafe extern "C" fn abort_request(context: *mut c_void) {

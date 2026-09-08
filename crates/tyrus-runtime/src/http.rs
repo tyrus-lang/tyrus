@@ -1051,22 +1051,39 @@ async fn invoke(
     // without `.copy()`.
     unsafe { crate::http_multipart::release_parts(multipart_parts) };
     if promise_address != 0 {
-        // The waiting task holds its own reference to the slot. `spawn_blocking`
-        // is not cancelled when the future awaiting it is dropped, so this
-        // reference outlives a cancelled request and keeps the slot alive for
-        // exactly as long as the handler can still write to it.
+        // Released by the guard however this future ends, because it does not
+        // always end: a request that misses its clock is dropped at the await
+        // below, by the `timeout` wrapping this whole call, and a release
+        // written after that never runs. It used to be written after it, three
+        // times over, so every timed-out request leaked its handler's Promise.
+        let held = crate::promise::PromiseReference(promise_address);
+        // The waiting task holds its own reference to the slot *and* to the
+        // Promise. `spawn_blocking` is not cancelled when the future awaiting it
+        // is dropped, so both outlive a request that was timed out or cancelled,
+        // and both are read for exactly as long as the handler can still write.
+        //
+        // The Promise reference is the one that was missing. Nothing was
+        // releasing the caller's, so the allocation stayed alive by accident and
+        // `wait_until_settled` kept working on it; releasing it properly turned
+        // that accident into a use-after-free, with this thread locking a mutex
+        // inside a Promise the task's own drop had just freed.
         let writing = Arc::clone(&slot);
+        let waiting = unsafe {
+            crate::promise::PromiseReference(tyrus_promise_retain(
+                promise_address as *mut TyrusPromise,
+            ) as usize)
+        };
         let settled = tokio::task::spawn_blocking(move || {
-            let state = unsafe { wait_until_settled(promise_address as *mut TyrusPromise) };
+            let state = unsafe { wait_until_settled(waiting.0 as *mut TyrusPromise) };
             drop(writing);
+            drop(waiting);
             state
         })
         .await;
-        let promise = promise_address as *mut TyrusPromise;
+        let promise = held.0 as *mut TyrusPromise;
         let state = match settled {
             Ok(state) => state,
             Err(error) => {
-                unsafe { tyrus_promise_free(promise) };
                 return omit_body_for_head(
                     internal_server_error_response(&format!(
                         "async handler wait task failed: {error}"
@@ -1084,10 +1101,8 @@ async fn invoke(
                     message.as_str().to_owned()
                 }
             };
-            unsafe { tyrus_promise_free(promise) };
             return omit_body_for_head(internal_server_error_response(&reason), is_head);
         }
-        unsafe { tyrus_promise_free(promise) };
     }
     // SAFETY: a synchronous handler has returned, and an async one settled its
     // Promise above, so every write to the slot has happened.

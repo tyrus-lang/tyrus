@@ -74,6 +74,27 @@ struct PromiseData {
     cancel_hook: Option<(TyrusPromiseCancelHook, *mut c_void, TyrusPromiseDrop)>,
 }
 
+/// One reference to a pending Promise, released whenever the holder goes away.
+///
+/// For a future that does not always reach its own end. A cancelled request is
+/// aborted and a timed-out one is dropped, both at whatever `await` they were
+/// sitting on, so a release written after that point never runs. Both cases
+/// were leaking a whole Promise, its error and its waiter list: for the client,
+/// one set per cancelled download; for the server, one per request that missed
+/// its clock, which is a leak a busy service accumulates for as long as it runs.
+///
+/// The address is kept as a `usize` on purpose, matching the reason those
+/// futures materialize their pointer only after the await: a raw pointer held
+/// across a suspension makes the whole future non-`Send`, and the executor
+/// cannot spawn one.
+pub(crate) struct PromiseReference(pub(crate) usize);
+
+impl Drop for PromiseReference {
+    fn drop(&mut self) {
+        unsafe { crate::tyrus_promise_free(self.0 as *mut TyrusPromise) };
+    }
+}
+
 #[derive(Clone)]
 struct PromiseError {
     message: CString,
