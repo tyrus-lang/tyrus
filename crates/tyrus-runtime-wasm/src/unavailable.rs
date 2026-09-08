@@ -932,6 +932,50 @@ pub unsafe extern "C" fn tyrus_promise_state(promise: *const TyrusPromise) -> i3
 
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_cancel_requested(promise: *const TyrusPromise) -> i32 {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `cancel` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_request_cancel(
+    promise: *mut TyrusPromise,
+    reason: TyrusString,
+) -> i32 {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `cancel` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_on_cancel_request(
+    promise: *mut TyrusPromise,
+    hook: TyrusPromiseCancelHook,
+    context: *mut c_void,
+    drop_context: TyrusPromiseDrop,
+) -> i32 {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `cancel` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_take_value(promise: *mut TyrusPromise) -> *mut c_void {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -982,6 +1026,7 @@ pub unsafe extern "C" fn tyrus_style(
 pub unsafe extern "C" fn tyrus_task_cancel(
     _promise: *mut TyrusPromise,
     _reason: TyrusString,
+    _grace_millis: u64,
 ) -> i32 {
     // SAFETY: the message is a static C string literal.
     unsafe {

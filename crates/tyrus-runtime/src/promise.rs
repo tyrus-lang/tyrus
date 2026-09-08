@@ -1,7 +1,7 @@
 //! Native Promise handle ABI used by async lowering.
 
 use super::*;
-pub use crate::abi::TyrusPromiseDrop;
+pub use crate::abi::{TyrusPromiseCancelHook, TyrusPromiseDrop};
 use std::ffi::CString;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use tyrus_string::TyrusString;
@@ -47,6 +47,31 @@ struct PromiseData {
     /// otherwise carry that space for a value it never stores.
     error: Option<Box<PromiseError>>,
     waiters: Vec<(unsafe extern "C" fn(*mut c_void), *mut c_void)>,
+    /// The reason a cancellation was asked for, while the work is still
+    /// unwinding.
+    ///
+    /// Cancellation is a request before it is an outcome. Settling the promise
+    /// the moment someone asks would wake everyone waiting on it while the task
+    /// is still inside its `finally`, releasing nothing yet: the caller would
+    /// learn the work stopped and then race its cleanup for the file, the port
+    /// or the connection it is about to reuse. So the state stays `Pending` and
+    /// this holds the reason until the work finishes unwinding, at which point
+    /// whatever the task tries to settle with becomes this cancellation.
+    cancel_requested: Option<CString>,
+    /// What to run when cancellation is asked for.
+    ///
+    /// Registered by whoever is actually producing the value: an async task
+    /// registers the hook that cancels the promise it is currently suspended on
+    /// (which is what makes cancellation reach a transfer in flight), and a
+    /// native operation registers the hook that stops its own work. A promise
+    /// with no hook has nobody computing it, so a request settles it at once.
+    /// The hook, its context, and how to release that context.
+    ///
+    /// The release is part of the registration because the common case is that
+    /// cancellation never happens: a promise that settles normally still has to
+    /// let go of whatever the hook was holding, and a hook that freed its own
+    /// context would only do so on the path that is almost never taken.
+    cancel_hook: Option<(TyrusPromiseCancelHook, *mut c_void, TyrusPromiseDrop)>,
 }
 
 #[derive(Clone)]
@@ -60,6 +85,14 @@ impl PromiseError {
     fn single(message: impl Into<String>) -> Box<Self> {
         Box::new(Self {
             message: cstring_lossy(message),
+            code: None,
+            errors: Vec::new(),
+        })
+    }
+
+    fn from_cstring(message: CString) -> Box<Self> {
+        Box::new(Self {
+            message,
             code: None,
             errors: Vec::new(),
         })
@@ -85,6 +118,22 @@ impl PromiseError {
 // Payloads and waiter contexts cross threads only through the runtime ABI. The
 // compiler/runtime contract owns their lifetimes, while the mutex serializes all
 // state transitions and waiter-list access.
+impl PromiseData {
+    /// The cancellation this settle has to become, when one was asked for.
+    ///
+    /// A task that was told to stop ends cancelled whatever it managed to reach
+    /// on the way out: a value it computed is the product of work already asked
+    /// to stop, and an error it met while unwinding is the cancellation
+    /// arriving rather than a failure of its own. Every path that settles a
+    /// promise asks this first, because a rule spelled out at three of the four
+    /// settle sites is a rule the fourth one quietly breaks: that fourth site
+    /// was the one that turned `Aborted by caller` into the internal reason the
+    /// runtime had used to wake the task.
+    fn take_requested_cancellation(&mut self) -> Option<Box<PromiseError>> {
+        self.cancel_requested.take().map(PromiseError::from_cstring)
+    }
+}
+
 unsafe impl Send for PromiseData {}
 
 impl TyrusPromise {
@@ -96,6 +145,8 @@ impl TyrusPromise {
                 drop_value: None,
                 error: None,
                 waiters: Vec::new(),
+                cancel_requested: None,
+                cancel_hook: None,
             }),
             settled: Condvar::new(),
         }
@@ -109,6 +160,8 @@ impl TyrusPromise {
                 drop_value,
                 error: None,
                 waiters: Vec::new(),
+                cancel_requested: None,
+                cancel_hook: None,
             }),
             settled: Condvar::new(),
         }
@@ -122,6 +175,8 @@ impl TyrusPromise {
                 drop_value: None,
                 error: Some(PromiseError::single(message)),
                 waiters: Vec::new(),
+                cancel_requested: None,
+                cancel_hook: None,
             }),
             settled: Condvar::new(),
         }
@@ -135,6 +190,8 @@ impl TyrusPromise {
                 drop_value: None,
                 error: Some(PromiseError::single(message)),
                 waiters: Vec::new(),
+                cancel_requested: None,
+                cancel_hook: None,
             }),
             settled: Condvar::new(),
         }
@@ -144,6 +201,11 @@ impl TyrusPromise {
 impl Drop for PromiseData {
     fn drop(&mut self) {
         unsafe {
+            // The overwhelmingly common path: nobody ever asked to cancel, so
+            // the hook's context is still here and nothing else will free it.
+            if let Some((_, context, Some(drop_context))) = self.cancel_hook.take() {
+                drop_context(context);
+            }
             if !self.value.is_null() {
                 if let Some(drop_value) = self.drop_value {
                     drop_value(self.value);
@@ -273,11 +335,26 @@ pub unsafe extern "C" fn tyrus_promise_fulfill(
         if data.state != PromiseState::Pending {
             return 0;
         }
-        data.state = PromiseState::Fulfilled;
-        data.value = value;
-        data.drop_value = drop_value;
-        data.error = None;
-        std::mem::take(&mut data.waiters)
+        // The work finished, but a cancellation was asked for while it ran, so
+        // what it finished is the unwinding and not the job. Settling as
+        // fulfilled here would hand the caller a value produced by a task that
+        // was told to stop.
+        if let Some(cancellation) = data.take_requested_cancellation() {
+            data.state = PromiseState::Cancelled;
+            data.error = Some(cancellation);
+            if !value.is_null() {
+                if let Some(drop_value) = drop_value {
+                    drop_value(value);
+                }
+            }
+            std::mem::take(&mut data.waiters)
+        } else {
+            data.state = PromiseState::Fulfilled;
+            data.value = value;
+            data.drop_value = drop_value;
+            data.error = None;
+            std::mem::take(&mut data.waiters)
+        }
     };
     promise.settled.notify_all();
     wake_all(waiters);
@@ -315,11 +392,19 @@ pub unsafe extern "C" fn tyrus_promise_reject_pending(
         if data.state != PromiseState::Pending {
             return 0;
         }
-        data.state = PromiseState::Rejected;
-        data.error = Some(PromiseError::single(message_from_ptr(
-            message,
-            "tyrus promise rejected",
-        )));
+        match data.take_requested_cancellation() {
+            Some(cancellation) => {
+                data.state = PromiseState::Cancelled;
+                data.error = Some(cancellation);
+            }
+            None => {
+                data.state = PromiseState::Rejected;
+                data.error = Some(PromiseError::single(message_from_ptr(
+                    message,
+                    "tyrus promise rejected",
+                )));
+            }
+        }
         std::mem::take(&mut data.waiters)
     };
     promise.settled.notify_all();
@@ -340,11 +425,19 @@ pub unsafe extern "C" fn tyrus_promise_reject_pending_structured(
         if data.state != PromiseState::Pending {
             return 0;
         }
-        data.state = PromiseState::Rejected;
-        data.error = Some(PromiseError::structured(
-            message_from_ptr(code, "ERR_RUNTIME"),
-            message_from_ptr(message, "tyrus promise rejected"),
-        ));
+        match data.take_requested_cancellation() {
+            Some(cancellation) => {
+                data.state = PromiseState::Cancelled;
+                data.error = Some(cancellation);
+            }
+            None => {
+                data.state = PromiseState::Rejected;
+                data.error = Some(PromiseError::structured(
+                    message_from_ptr(code, "ERR_RUNTIME"),
+                    message_from_ptr(message, "tyrus promise rejected"),
+                ));
+            }
+        }
         std::mem::take(&mut data.waiters)
     };
     promise_ref.settled.notify_all();
@@ -378,6 +471,105 @@ pub unsafe extern "C" fn tyrus_promise_cancel_pending(
     promise.settled.notify_all();
     wake_all(waiters);
     1
+}
+
+/// Register what to run when someone asks to cancel this promise.
+///
+/// Whoever is producing the value registers this: an async task registers the
+/// hook that cancels what it is currently suspended on, and a native operation
+/// registers the hook that stops its own work. Without one, a request has
+/// nobody to ask and settles the promise on the spot.
+///
+/// # Safety
+///
+/// `promise` must be valid, and `context` must stay valid until the promise
+/// settles.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_on_cancel_request(
+    promise: *mut TyrusPromise,
+    hook: TyrusPromiseCancelHook,
+    context: *mut c_void,
+    drop_context: TyrusPromiseDrop,
+) -> i32 {
+    let promise = promise_ref(promise);
+    let mut data = promise_data(promise);
+    if data.state != PromiseState::Pending {
+        return 0;
+    }
+    data.cancel_hook = Some((hook, context, drop_context));
+    1
+}
+
+/// Ask for a promise to be cancelled.
+///
+/// Returns 1 for the call that starts the cancellation, and 0 for one that
+/// arrives after the promise already settled or was already asked to stop.
+///
+/// This is a request, not the outcome. With a hook registered the promise stays
+/// `Pending` while the work unwinds, so everyone waiting on it learns the work
+/// stopped only once its cleanup has actually run: waking them at the moment of
+/// the request would hand them a released resource that is not released yet.
+/// With no hook there is nothing to unwind, and the request settles the promise
+/// at once, which is what a plain pending promise nobody is computing needs.
+///
+/// # Safety
+///
+/// `promise` must be a valid Promise handle and `reason` a valid string.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_request_cancel(
+    promise: *mut TyrusPromise,
+    reason: TyrusString,
+) -> i32 {
+    let promise = promise_ref(promise);
+    // Read once: the reason is needed by whichever of the two paths runs, and
+    // reading it twice would read a string this call has already consumed.
+    let reason = message_from_ptr(reason, "tyrus promise cancelled");
+    let (hook, waiters) = {
+        let mut data = promise_data(promise);
+        if data.state != PromiseState::Pending || data.cancel_requested.is_some() {
+            return 0;
+        }
+        match data.cancel_hook.take() {
+            Some(hook) => {
+                data.cancel_requested = Some(cstring_lossy(reason));
+                (Some(hook), Vec::new())
+            }
+            // Nobody is producing this value, so there is nothing to unwind,
+            // and waiting for cleanup that cannot happen would hang the caller.
+            None => {
+                data.state = PromiseState::Cancelled;
+                data.error = Some(PromiseError::single(reason));
+                (None, std::mem::take(&mut data.waiters))
+            }
+        }
+    };
+    match hook {
+        Some((hook, context, drop_context)) => {
+            hook(context);
+            if let Some(drop_context) = drop_context {
+                drop_context(context);
+            }
+        }
+        None => {
+            promise.settled.notify_all();
+            wake_all(waiters);
+        }
+    }
+    1
+}
+
+/// Whether a cancellation has been asked for and not yet finished unwinding.
+///
+/// # Safety
+///
+/// `promise` must be a valid Promise handle.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_cancel_requested(promise: *const TyrusPromise) -> i32 {
+    i32::from(
+        promise_data(promise_ref(promise))
+            .cancel_requested
+            .is_some(),
+    )
 }
 
 /// Register a wake callback for a pending Promise.
@@ -568,8 +760,16 @@ pub unsafe extern "C" fn tyrus_promise_propagate_failure(
         if target.state != PromiseState::Pending {
             return 0;
         }
-        target.state = state;
-        target.error = error;
+        match target.take_requested_cancellation() {
+            Some(cancellation) => {
+                target.state = PromiseState::Cancelled;
+                target.error = Some(cancellation);
+            }
+            None => {
+                target.state = state;
+                target.error = error;
+            }
+        }
         std::mem::take(&mut target.waiters)
     };
     target_ref.settled.notify_all();

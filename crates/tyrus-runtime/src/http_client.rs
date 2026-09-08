@@ -310,7 +310,7 @@ pub unsafe extern "C" fn tyrus_http_fetch(
     };
     crate::tyrus_promise_retain(promise);
     let address = promise as usize;
-    crate::executor::executor().spawn(async move {
+    let running = crate::executor::executor().spawn(async move {
         // The raw pointer is materialized after the await, not before: a raw
         // pointer held across a suspension makes the whole future non-`Send`,
         // and the executor cannot spawn one.
@@ -331,7 +331,28 @@ pub unsafe extern "C" fn tyrus_http_fetch(
         }
         crate::tyrus_promise_free(promise);
     });
+    // What stopping this request means.
+    //
+    // Without this the request is unstoppable: cancelling the task awaiting it
+    // settles the promise and nothing else, so the transfer runs on, holding a
+    // connection and filling a buffer that nobody will ever read, until the
+    // process ends. Dropping the future is what closes the socket, and the
+    // server sees the client go away.
+    crate::tyrus_promise_on_cancel_request(
+        promise,
+        abort_request,
+        Box::into_raw(Box::new(running.abort_handle())).cast(),
+        Some(drop_abort_handle),
+    );
     promise
+}
+
+unsafe extern "C" fn abort_request(context: *mut c_void) {
+    (*context.cast::<tokio::task::AbortHandle>()).abort();
+}
+
+unsafe extern "C" fn drop_abort_handle(context: *mut c_void) {
+    drop(Box::from_raw(context.cast::<tokio::task::AbortHandle>()));
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -9,13 +9,14 @@ description: Suspende funções assíncronas tyrus sem bloquear threads do execu
 
 ## Imports
 
-<SignatureBlock>import { cancel, sleep, sleepAsync, spawn, channel, joinAll, race, timeout, Mutex, RwLock, Semaphore } from "tyrus:task";</SignatureBlock>
+<SignatureBlock>import { cancel, isCancelled, sleep, sleepAsync, spawn, channel, joinAll, race, timeout, Mutex, RwLock, Semaphore } from "tyrus:task";</SignatureBlock>
 
 ## Itens Exportados
 
 | Item | Assinatura | Finalidade |
 |------|------------|------------|
-| [`cancel`](./cancel.md) | `<T>(promise: Promise<T>, reason: string) => boolean` | Cancela cooperativamente uma `Promise` pendente. |
+| [`cancel`](./cancel.md) | `<T>(promise: Promise<T>, reason: string, graceMillis?: u64) => boolean` | Cancela cooperativamente uma `Promise` pendente. |
+| [`isCancelled`](./is-cancelled.md) | `() => boolean` | Responde, dentro de uma tarefa, se ela foi mandada parar. |
 | [`sleep`](./sleep.md) | `(ms: u64) => void` | Bloqueia a thread atual por um atraso. |
 | [`sleepAsync`](./sleep-async.md) | `(ms: u64) => Promise<void>` | Resolve após um atraso sem bloquear uma thread do executor. |
 | [`spawn`](./spawn.md) | `<T>(task: () => Promise<T>) => JoinHandle<T>` | Executa uma tarefa `async` em paralelo e devolve um handle para ela. |

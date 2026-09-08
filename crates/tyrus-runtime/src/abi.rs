@@ -107,6 +107,12 @@ pub struct CpuUsage {
 /// Destructor for a value a promise owns; null when the value needs none.
 pub type TyrusPromiseDrop = Option<unsafe extern "C" fn(*mut c_void)>;
 
+/// A hook asking whoever is producing a promise's value to stop.
+///
+/// Lives here rather than beside the promise because both runtimes have to
+/// spell it the same way, and this module is the one they share.
+pub type TyrusPromiseCancelHook = unsafe extern "C" fn(*mut c_void);
+
 /// Resumes one generated async frame.
 // Reached through the crate root so the alias resolves against whichever
 // definition the target provides: the real handles natively, the opaque

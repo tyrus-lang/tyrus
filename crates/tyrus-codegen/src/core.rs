@@ -7993,6 +7993,154 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Whether *this task* was told to stop.
+    ///
+    /// Deliberately not "was the promise I awaited cancelled". The two look
+    /// alike at the failure site and mean opposite things. A task that was told
+    /// to stop must not run its `catch`; a task that merely awaited something
+    /// someone else cancelled has not been told anything, and its `catch` is
+    /// the only place it can learn what happened.
+    ///
+    /// Conflating them makes `cancel(work, "stop"); await work;` impossible to
+    /// write, and that pattern is the whole point of a cancelled promise
+    /// settling only once its cleanup has run: the caller stops the work and
+    /// then waits to see it finish.
+    fn emit_async_cancelled_flag(
+        &mut self,
+        async_result: PointerValue<'ctx>,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let requested = self.declare_libc_fn(
+            "tyrus_promise_cancel_requested",
+            &[pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let state = self
+            .builder
+            .build_call(requested, &[async_result.into()], "async.cancel.requested")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: cancel request query did not return a value")?
+            .into_int_value();
+        let cancelled = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                state,
+                self.context.i32_type().const_int(1, false),
+                "async.cancel.is_cancelled",
+            )
+            .map_err(|error| error.to_string())?;
+        let slot = self.entry_alloca(self.context.bool_type(), "async.cancelled")?;
+        self.builder
+            .build_store(slot, cancelled)
+            .map_err(|error| error.to_string())?;
+        Ok(slot)
+    }
+
+    /// Open the block a catch body belongs in, which a cancellation skips.
+    ///
+    /// Cancellation unwinds rather than fails: it runs `finally` and leaves. A
+    /// `catch` is written for the failures the program expects from its own
+    /// work, and letting "you were told to stop" arrive as one of them means a
+    /// handler that logs and carries on, or retries, starts fresh work on a task
+    /// that is already ending. The `finally` after this join still runs, which
+    /// is what releases what the task held.
+    ///
+    /// Returns the block to continue in once the body is done.
+    fn emit_async_catch_body_entry(
+        &mut self,
+        poll: FunctionValue<'ctx>,
+        cancelled_flag: PointerValue<'ctx>,
+    ) -> Result<BasicBlock<'ctx>, String> {
+        let cancelled = self
+            .builder
+            .build_load(
+                self.context.bool_type(),
+                cancelled_flag,
+                "async.cancel.flag",
+            )
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let body = self.context.append_basic_block(poll, "async.catch.body");
+        let join = self.context.append_basic_block(poll, "async.catch.join");
+        self.builder
+            .build_conditional_branch(cancelled, join, body)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(body);
+        Ok(join)
+    }
+
+    /// Leave the function once a cancelled task has finished its cleanup.
+    ///
+    /// A cancellation unwinds: it runs `finally` and goes. Without this the
+    /// frame carries straight on into whatever follows the `try`, which is
+    /// ordinary work on a task that was already told to stop. The final outcome
+    /// would still be a cancellation, because settling honours the request that
+    /// is already recorded, but every statement after the block would have run
+    /// first, and one of them starting new work is exactly what cancelling was
+    /// meant to prevent.
+    fn emit_async_cancelled_exit(
+        &mut self,
+        poll: FunctionValue<'ctx>,
+        cancelled_flag: PointerValue<'ctx>,
+        async_result: PointerValue<'ctx>,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let cancelled = self
+            .builder
+            .build_load(
+                self.context.bool_type(),
+                cancelled_flag,
+                "async.cancel.exit",
+            )
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let leave = self.context.append_basic_block(poll, "async.cancel.leave");
+        let carry_on = self
+            .context
+            .append_basic_block(poll, "async.cancel.carry_on");
+        self.builder
+            .build_conditional_branch(cancelled, leave, carry_on)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(leave);
+        // Settling honours the cancellation already recorded on this promise,
+        // so this hands back the caller's own reason rather than a value.
+        let fulfill = self.declare_libc_fn(
+            "tyrus_promise_fulfill",
+            &[pointer.into(), pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        self.builder
+            .build_call(
+                fulfill,
+                &[
+                    async_result.into(),
+                    pointer.const_null().into(),
+                    pointer.const_null().into(),
+                ],
+                "async.cancel.settle",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_return(Some(&self.context.i32_type().const_int(1, false)))
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(carry_on);
+        Ok(())
+    }
+
+    /// Close the block opened by [`Self::emit_async_catch_body_entry`].
+    fn emit_async_catch_body_exit(&mut self, join: BasicBlock<'ctx>) -> Result<(), String> {
+        if !self.current_block_terminated() {
+            self.builder
+                .build_unconditional_branch(join)
+                .map_err(|error| error.to_string())?;
+        }
+        self.builder.position_at_end(join);
+        Ok(())
+    }
+
     fn emit_async_failure_recovery(
         &mut self,
         await_site: &AsyncAwaitSite,
@@ -8014,6 +8162,7 @@ impl<'ctx> Codegen<'ctx> {
         promise_free: FunctionValue<'ctx>,
     ) -> Result<Option<BasicBlock<'ctx>>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let cancelled_flag = self.emit_async_cancelled_flag(async_result)?;
         if let AsyncAwaitKind::SwitchCaseExpression {
             subject_storage,
             subject_type,
@@ -8149,6 +8298,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_store(dependency_pointer, pointer.const_null())
                     .unwrap();
+                let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
                 for statement in catch_body {
                     if matches!(
                         statement.kind(),
@@ -8161,6 +8311,7 @@ impl<'ctx> Codegen<'ctx> {
                         break;
                     }
                 }
+                self.emit_async_catch_body_exit(catch_join)?;
                 if !self.current_block_terminated() {
                     self.emit_async_error_cleanup(&error_cleanup);
                 }
@@ -8175,6 +8326,12 @@ impl<'ctx> Codegen<'ctx> {
                             break;
                         }
                     }
+                }
+                // Only where the `finally` has just run inline. When it has
+                // awaits of its own it runs as its own states, further down,
+                // and leaving here would leave before it.
+                if !self.current_block_terminated() && recursive_finally.is_none() {
+                    self.emit_async_cancelled_exit(poll, cancelled_flag, async_result)?;
                 }
                 if !self.current_block_terminated() {
                     let AsyncRecursiveControlBlocks::Try { join } = recursive_control_blocks
@@ -8310,12 +8467,14 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_store(dependency_pointer, pointer.const_null())
                         .unwrap();
+                    let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
                     for statement in catch_body {
                         if matches!(statement.kind(), StmtKind::Return(_)) {
                             self.emit_async_error_cleanup(&error_cleanup);
                         }
                         self.emit_stmt(statement, poll)?;
                     }
+                    self.emit_async_catch_body_exit(catch_join)?;
                     if !self.current_block_terminated() {
                         self.emit_async_error_cleanup(&error_cleanup);
                     }
@@ -8328,6 +8487,15 @@ impl<'ctx> Codegen<'ctx> {
                         for statement in finally_body {
                             self.emit_stmt(statement, poll)?;
                         }
+                    }
+                    // Same reasoning as above: an awaiting `finally` runs as
+                    // its own states just below.
+                    if !self.current_block_terminated()
+                        && !finally_await_groups
+                            .iter()
+                            .any(|group| group.outer_index == await_site.outer_index)
+                    {
+                        self.emit_async_cancelled_exit(poll, cancelled_flag, async_result)?;
                     }
                     if self.current_block_terminated() {
                         None
@@ -8470,12 +8638,14 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_store(dependency_pointer, pointer.const_null())
                         .unwrap();
+                    let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
                     for statement in catch_body {
                         if matches!(statement.kind(), StmtKind::Return(_)) {
                             self.emit_async_error_cleanup(&error_cleanup);
                         }
                         self.emit_stmt(statement, poll)?;
                     }
+                    self.emit_async_catch_body_exit(catch_join)?;
                     if !self.current_block_terminated() {
                         self.emit_async_error_cleanup(&error_cleanup);
                     }
@@ -8487,6 +8657,9 @@ impl<'ctx> Codegen<'ctx> {
                         for statement in finally_body {
                             self.emit_stmt(statement, poll)?;
                         }
+                    }
+                    if !self.current_block_terminated() {
+                        self.emit_async_cancelled_exit(poll, cancelled_flag, async_result)?;
                     }
                     if !self.current_block_terminated() {
                         let join = async_try_blocks

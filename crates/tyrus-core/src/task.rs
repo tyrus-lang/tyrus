@@ -13,6 +13,7 @@ pub const SEMAPHORE_TARGET: &str = "__tyrus_task_semaphore_new";
 pub const JOIN_ALL_TARGET: &str = "__tyrus_task_joinAll";
 pub const RACE_TARGET: &str = "__tyrus_task_race";
 pub const TIMEOUT_TARGET: &str = "__tyrus_task_timeout";
+pub const IS_CANCELLED_TARGET: &str = "__tyrus_task_isCancelled";
 
 pub fn cancel_type() -> Type {
     Type::GenericFunction {
@@ -26,7 +27,26 @@ pub fn cancel_type() -> Type {
                 args: vec![Type::Generic("T".to_string())],
             },
             Type::Str,
+            // How long the work may spend unwinding before it is cut, in
+            // milliseconds. Omitted means it is never cut: cleanup that is
+            // still making progress is not something to interrupt by default,
+            // and the caller who has somewhere to be says so.
+            Type::Optional(Box::new(Type::U64)),
         ],
+        ret: Box::new(Type::Bool),
+    }
+}
+
+/// `isCancelled(): boolean`, the answer a loop with no `await` in it has no
+/// other way to get.
+///
+/// Cancellation is cooperative: it arrives at a suspension point, so a task
+/// spending a long time computing never reaches one and cannot be stopped. That
+/// is a consequence of the design rather than a hole in it, and this is what
+/// lets such a loop check for itself and return.
+pub fn is_cancelled_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
         ret: Box::new(Type::Bool),
     }
 }

@@ -2486,6 +2486,18 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
         "tyrus:cli" => Some(cli_builtins()),
         "tyrus:task" => Some(HashMap::from([
             (
+                "isCancelled".to_string(),
+                ExportInfo {
+                    target: crate::task::IS_CANCELLED_TARGET.to_string(),
+                    ty: crate::task::is_cancelled_type(),
+                    interface_fields: None,
+                    behavior_info: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
+            (
                 "cancel".to_string(),
                 ExportInfo {
                     target: crate::task::CANCEL_TARGET.to_string(),

@@ -1648,13 +1648,22 @@ impl<'ctx> Codegen<'ctx> {
                 let reason = self
                     .const_string_abi("Aborted by caller", "join_handle.abort.reason")
                     .into_struct_value();
+                let i64_type = self.context.i64_type();
                 let cancel = self.declare_libc_fn(
                     "tyrus_task_cancel",
-                    &[pointer.into(), self.string_abi_type()],
+                    &[pointer.into(), self.string_abi_type(), i64_type.into()],
                     Some(self.context.i32_type().into()),
                 );
                 self.builder
-                    .build_call(cancel, &[source.into(), reason.into()], "join_handle.abort")
+                    .build_call(
+                        cancel,
+                        &[
+                            source.into(),
+                            reason.into(),
+                            i64_type.const_int(u64::MAX, false).into(),
+                        ],
+                        "join_handle.abort",
+                    )
                     .unwrap();
                 return Ok(self.context.i32_type().const_zero().into());
             }
@@ -3159,24 +3168,75 @@ impl<'ctx> Codegen<'ctx> {
                         let result = self.emit_fs_watch(args)?;
                         return Ok(result);
                     }
-                    "__tyrus_task_cancel" => {
-                        if args.len() != 2 {
+                    "__tyrus_task_isCancelled" => {
+                        if !args.is_empty() {
                             return Err(format!(
-                                "error: `cancel` expects 2 arguments, found {}",
+                                "error: `isCancelled` expects 0 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let Some(result) = self.async_results.last().copied() else {
+                            return Err(
+                                "error: `isCancelled` can only be used inside an async function"
+                                    .to_string(),
+                            );
+                        };
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let requested = self.declare_libc_fn(
+                            "tyrus_promise_cancel_requested",
+                            &[pointer.into()],
+                            Some(self.context.i32_type().into()),
+                        );
+                        let state = self
+                            .builder
+                            .build_call(requested, &[result.into()], "tasks.is_cancelled")
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or("internal: cancel request query returned no value")?
+                            .into_int_value();
+                        return Ok(self
+                            .builder
+                            .build_int_compare(
+                                inkwell::IntPredicate::NE,
+                                state,
+                                self.context.i32_type().const_zero(),
+                                "tasks.cancelled_now",
+                            )
+                            .map_err(|error| error.to_string())?
+                            .into());
+                    }
+                    "__tyrus_task_cancel" => {
+                        if args.len() < 2 || args.len() > 3 {
+                            return Err(format!(
+                                "error: `cancel` expects 2 to 3 arguments, found {}",
                                 args.len()
                             ));
                         }
                         let promise = self.emit_expr(&args[0])?.into_pointer_value();
                         let reason = self.emit_expr_as(&args[1], &Type::Str)?.into_struct_value();
+                        let i64_type = self.context.i64_type();
+                        // A negative deadline is "no deadline". The runtime has
+                        // no way to spell an absent `u64` across the ABI, and a
+                        // sentinel outside the range a caller can write is the
+                        // convention every other optional count here uses.
+                        let grace = match args.get(2) {
+                            Some(grace) => self.emit_expr_as(grace, &Type::U64)?.into_int_value(),
+                            None => i64_type.const_int(u64::MAX, false),
+                        };
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let cancel = self.declare_libc_fn(
                             "tyrus_task_cancel",
-                            &[pointer.into(), self.string_abi_type()],
+                            &[pointer.into(), self.string_abi_type(), i64_type.into()],
                             Some(self.context.i32_type().into()),
                         );
                         let cancelled = self
                             .builder
-                            .build_call(cancel, &[promise.into(), reason.into()], "tasks.cancel")
+                            .build_call(
+                                cancel,
+                                &[promise.into(), reason.into(), grace.into()],
+                                "tasks.cancel",
+                            )
                             .unwrap()
                             .try_as_basic_value()
                             .basic()
@@ -13706,6 +13766,7 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } => crate::cli::cli_prompt_return_type(callee)
                 .or_else(|| (callee == tyrus_core::task::CANCEL_TARGET).then_some(Type::Bool))
+                .or_else(|| (callee == tyrus_core::task::IS_CANCELLED_TARGET).then_some(Type::Bool))
                 .or_else(|| (callee == "__tyrus_net_supportsIcmp").then_some(Type::Bool))
                 .or_else(|| (callee == tyrus_core::task::SLEEP_TARGET).then_some(Type::Void))
                 .or_else(|| {
