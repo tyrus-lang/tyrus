@@ -1725,6 +1725,33 @@ impl<'ctx> Codegen<'ctx> {
     /// Whether `expression` is a fresh `Semaphore(...)` constructor call.
     /// Mirrors `owned_mutex_expression`, except `Semaphore` is `Type::Named`
     /// (no type parameter), not `Type::Apply`.
+    /// Releases a `string` built for a native call's argument, once the call
+    /// has read it.
+    ///
+    /// Every one of these runtime entry points copies the text on the calling
+    /// thread, because the work outlives the call: `address.as_str().to_owned()`
+    /// is the first thing each of them does. So the value built for the
+    /// argument has no reader left the moment the call returns, and nothing was
+    /// releasing it. A URL written inline, as `fetch.get(`${base}/note`)`,
+    /// leaked one string per request, while the same call with the URL in a
+    /// binding was clean, which is what made it read as a style question rather
+    /// than a leak.
+    ///
+    /// The distinction is the whole point of routing through the
+    /// expression-aware cleanup rather than freeing what was handed over: a
+    /// binding passed in stays the caller's, and only an allocation made for
+    /// this call is given up. Inside an async frame it also settles *where* the
+    /// release goes, which is why the inline form used to fail to compile at
+    /// all in a nested closure: with no registration consumed here, the pending
+    /// entry was swept later, from a block that did not dominate the value.
+    pub(super) fn emit_native_string_argument_release(
+        &mut self,
+        value: StructValue<'ctx>,
+        expression: &Expr,
+    ) -> Result<(), String> {
+        self.emit_async_cleanup_source_expression(value.into(), &Type::Str, expression)
+    }
+
     pub(super) fn owned_semaphore_expression(&self, expression: &Expr) -> bool {
         matches!(expression.kind(), ExprKind::FnCall { .. })
             && self.expr_type_hint(expression).is_some_and(|ty| {
@@ -3834,13 +3861,15 @@ impl<'ctx> Codegen<'ctx> {
                             &[self.string_abi_type(), pointer.into()],
                             Some(pointer.into()),
                         );
-                        return Ok(self
+                        let promise = self
                             .builder
                             .build_call(resolve, &[host.into(), timeout.into()], "net.resolve")
                             .unwrap()
                             .try_as_basic_value()
                             .basic()
-                            .unwrap());
+                            .unwrap();
+                        self.emit_native_string_argument_release(host, &args[0])?;
+                        return Ok(promise);
                     }
                     "__tyrus_net_reverseLookup" => {
                         if !(args.len() == 1 || args.len() == 2) {
@@ -3864,7 +3893,7 @@ impl<'ctx> Codegen<'ctx> {
                             &[self.string_abi_type(), pointer.into()],
                             Some(pointer.into()),
                         );
-                        return Ok(self
+                        let promise = self
                             .builder
                             .build_call(
                                 reverse,
@@ -3874,7 +3903,9 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap()
                             .try_as_basic_value()
                             .basic()
-                            .unwrap());
+                            .unwrap();
+                        self.emit_native_string_argument_release(address, &args[0])?;
+                        return Ok(promise);
                     }
                     "__tyrus_http_fetch" => {
                         if args.is_empty() || args.len() > 2 {
@@ -3902,6 +3933,7 @@ impl<'ctx> Codegen<'ctx> {
                             .try_as_basic_value()
                             .basic()
                             .ok_or("internal: `fetch` did not return a promise")?;
+                        self.emit_native_string_argument_release(url, &args[0])?;
                         return Ok(promise);
                     }
                     "__tyrus_net_tcpConnect" => {
@@ -3926,7 +3958,7 @@ impl<'ctx> Codegen<'ctx> {
                             &[self.string_abi_type(), pointer.into()],
                             Some(pointer.into()),
                         );
-                        return Ok(self
+                        let promise = self
                             .builder
                             .build_call(
                                 connect,
@@ -3936,7 +3968,9 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap()
                             .try_as_basic_value()
                             .basic()
-                            .unwrap());
+                            .unwrap();
+                        self.emit_native_string_argument_release(address, &args[0])?;
+                        return Ok(promise);
                     }
                     "__tyrus_net_tcpListen" => {
                         if !(args.len() == 1 || args.len() == 2) {
@@ -3960,13 +3994,15 @@ impl<'ctx> Codegen<'ctx> {
                             &[self.string_abi_type(), pointer.into()],
                             Some(pointer.into()),
                         );
-                        return Ok(self
+                        let promise = self
                             .builder
                             .build_call(listen, &[address.into(), timeout.into()], "net.tcpListen")
                             .unwrap()
                             .try_as_basic_value()
                             .basic()
-                            .unwrap());
+                            .unwrap();
+                        self.emit_native_string_argument_release(address, &args[0])?;
+                        return Ok(promise);
                     }
                     "__tyrus_net_udpBind" => {
                         if args.len() != 1 {
@@ -3982,13 +4018,15 @@ impl<'ctx> Codegen<'ctx> {
                             &[self.string_abi_type()],
                             Some(pointer.into()),
                         );
-                        return Ok(self
+                        let promise = self
                             .builder
                             .build_call(bind, &[address.into()], "net.udpBind")
                             .unwrap()
                             .try_as_basic_value()
                             .basic()
-                            .unwrap());
+                            .unwrap();
+                        self.emit_native_string_argument_release(address, &args[0])?;
+                        return Ok(promise);
                     }
                     "__tyrus_net_ping" | "__tyrus_net_traceroute" => {
                         if !(args.len() == 1 || args.len() == 2) {
@@ -4018,13 +4056,15 @@ impl<'ctx> Codegen<'ctx> {
                             &[self.string_abi_type(), pointer.into()],
                             Some(pointer.into()),
                         );
-                        return Ok(self
+                        let promise = self
                             .builder
                             .build_call(probe, &[address.into(), timeout.into()], "net.probe")
                             .unwrap()
                             .try_as_basic_value()
                             .basic()
-                            .unwrap());
+                            .unwrap();
+                        self.emit_native_string_argument_release(address, &args[0])?;
+                        return Ok(promise);
                     }
                     "__tyrus_net_supportsIcmp" => {
                         if !args.is_empty() {

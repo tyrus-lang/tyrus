@@ -1267,13 +1267,15 @@ impl<'ctx> Codegen<'ctx> {
                         &[self.string_abi_type(), pointer.into()],
                         Some(pointer.into()),
                     );
-                    return Ok(self
+                    let promise = self
                         .builder
                         .build_call(fetch, &[url.into(), options.into()], "http.fetch.verb")
                         .map_err(|error| error.to_string())?
                         .try_as_basic_value()
                         .basic()
-                        .ok_or("internal: `fetch` did not return a promise")?);
+                        .ok_or("internal: `fetch` did not return a promise")?;
+                    self.emit_native_string_argument_release(url, &args[0])?;
+                    return Ok(promise);
                 }
             }
         }
