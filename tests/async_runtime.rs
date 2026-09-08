@@ -5850,6 +5850,63 @@ async function main(): Promise<void> {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "closed\n");
 }
 
+/// A route with a JSON response schema can be registered from an async function.
+///
+/// The handler is a plain function even when the code registering the route is
+/// an async one, and it was being emitted while the enclosing frame's promise
+/// was still visible. A `return` in the handler then settled the *caller's*
+/// result: `tyrus_promise_fulfill` on an argument belonging to another
+/// function, which LLVM rejects, so the program did not compile at all.
+#[test]
+fn a_json_route_registered_from_an_async_function_compiles() {
+    let project = AsyncProject::new(
+        r#"import { createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions, TextBody } from "tyrus:http";
+import { sleepAsync } from "tyrus:task";
+
+interface Count {
+    readonly size: i32;
+}
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.get("/note", {
+        response: { 200: TextBody },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send("note");
+        },
+    });
+    app.get("/count", {
+        response: { 200: Count },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send({ size: 7 });
+        },
+    });
+    try {
+        const server: HttpServer = app.start(0, { host: "127.0.0.1" });
+        await sleepAsync(1);
+        await server.close();
+        console.log("served");
+    } catch (error: HttpError) {
+        console.log("start failed", error.code);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "served\n");
+}
+
 /// A router created in an async function is released when its frame is dropped.
 ///
 /// The frame stored the handle in an owned slot and its drop glue reached the

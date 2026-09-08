@@ -827,6 +827,21 @@ impl<'ctx> Codegen<'ctx> {
                 .build_extract_value(value.into_struct_value(), 0, "native.cleanup.data")
                 .unwrap()
                 .into_pointer_value(),
+            // The synchronous half of what the async frame's drop glue does for
+            // a router. It is the same missing release, and the synchronous
+            // form only looked healthy: a router built in `main` sits in a
+            // stack slot still live at `exit`, so the pointer stays reachable
+            // and no detector calls it a leak. Build one in a function that
+            // returns something else and the frame goes away with the only
+            // pointer to it, which is when the same missing release starts
+            // being reported.
+            Type::Named(name) if name == "HttpRouter" => {
+                let free = self.declare_libc_fn("tyrus_http_router_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "http.router.drop")
+                    .unwrap();
+                return;
+            }
             Type::Named(name) if name == "DigestStream" => {
                 let free = self.declare_libc_fn(
                     "tyrus_crypto_digest_stream_free",

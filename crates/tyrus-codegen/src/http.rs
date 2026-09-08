@@ -784,7 +784,24 @@ impl<'ctx> Codegen<'ctx> {
             // and nothing to validate: there are no fields to have rules.
             if schema == "TextBody" {
                 let text = self.emit_expr_as(value, &Type::Str)?.into_struct_value();
-                self.emit_http_reply_body(reply, text, "text/plain; charset=utf-8")?;
+                // The response outlives the handler and releases this body
+                // itself, so it needs a reference of its own. Without one, a
+                // body the handler owns is freed twice: once by the handler's
+                // own cleanup on the way out, and again by `finalize_response`,
+                // which read it in between. That read is a use-after-free, and
+                // AddressSanitizer stopped the process in the middle of
+                // answering the request, which is why the symptom was a route
+                // that never replied rather than a crash anyone could place.
+                //
+                // Cheap enough to do unconditionally: a `string` shares its
+                // buffer by counting, so this is an increment for an allocated
+                // body and nothing at all for one over `.rodata`. The JSON path
+                // below deliberately does not do this: the string it stores is
+                // built for the response and has no other owner.
+                let shared = self
+                    .emit_string_clone(text, "http.reply.text.body")?
+                    .into_struct_value();
+                self.emit_http_reply_body(reply, shared, "text/plain; charset=utf-8")?;
                 return Ok(self.context.i32_type().const_zero().into());
             }
             // Same for bytes: there is no schema to serialize against, and the
@@ -1062,13 +1079,24 @@ impl<'ctx> Codegen<'ctx> {
         }
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let function = self.declare_libc_fn("tyrus_http_router_new", &[], Some(pointer.into()));
-        Ok(self
+        let router = self
             .builder
             .build_call(function, &[], "http_router")
             .unwrap()
             .try_as_basic_value()
             .basic()
-            .unwrap())
+            .unwrap();
+        // Synchronous code only. An async frame owns its router through the
+        // frame's own drop glue, and a pending registration there would be
+        // swept at the end of the statement that made it, freeing a router the
+        // frame still holds. `record_owned_native_result` already declines
+        // inside an async function, but it declines by reading a counter that
+        // means something else; saying so here keeps the two answers from
+        // drifting apart.
+        if self.async_results.is_empty() {
+            self.record_owned_native_result(router, Type::Named("HttpRouter".to_string()));
+        }
+        Ok(router)
     }
 
     /// Lowers the `fetch` options into the struct the runtime reads.
@@ -1900,7 +1928,22 @@ impl<'ctx> Codegen<'ctx> {
             // handler instead, which is invalid IR that names values from a
             // different function.
             let previous_block = self.builder.get_insert_block();
+            // The ownership stacks are swapped for the same reason the block is
+            // restored, and the synchronous path below already does it: a value
+            // the *caller* owns lives in another LLVM function, so a release
+            // emitted from inside this body names a value from somewhere else.
+            // The synchronous path has had this since inline handlers existed;
+            // this one never got it, and the moment anything the caller owned
+            // was live across a route registration the handler came out with
+            // `Referring to an instruction in another function` in it.
+            let previous_owned_native =
+                std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
+            let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
+            let previous_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
             let emitted = self.emit_async_function(&symbol, &resolved_params, &response_ty, body);
+            self.owned_native_vars = previous_owned_native;
+            self.pending_owned_native_results = previous_native_results;
+            self.for_of_iterable_cleanups = previous_for_of_iterables;
             if let Some(block) = previous_block {
                 self.builder.position_at_end(block);
             }
@@ -1939,6 +1982,14 @@ impl<'ctx> Codegen<'ctx> {
         let previous_concrete =
             std::mem::replace(&mut self.var_concrete_types, vec![HashMap::new()]);
         let previous_non_zero = std::mem::replace(&mut self.non_zero_vars, vec![HashSet::new()]);
+        // This body is a plain function even when the code registering the
+        // route is an `async` one, so it must not see the enclosing frame's
+        // promise. Left visible, a `return` here settled the *caller's* result:
+        // `tyrus_promise_fulfill` on an argument belonging to another function,
+        // which LLVM rejects outright. The shape that hit it was a route with a
+        // JSON response schema registered from an `async` function, and it
+        // failed to compile at all.
+        let previous_async_results = std::mem::take(&mut self.async_results);
 
         let result = (|| -> Result<(), String> {
             let entry = self.context.append_basic_block(function, "entry");
@@ -1999,6 +2050,7 @@ impl<'ctx> Codegen<'ctx> {
         self.string_array_ownership = previous_string_array_ownership;
         self.var_concrete_types = previous_concrete;
         self.non_zero_vars = previous_non_zero;
+        self.async_results = previous_async_results;
         if let Some(block) = previous_block {
             self.builder.position_at_end(block);
         }
