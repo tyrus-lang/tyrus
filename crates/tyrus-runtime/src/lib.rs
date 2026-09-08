@@ -67,6 +67,7 @@ mod encoding;
 mod env;
 mod executor;
 mod fenwick_tree;
+mod fetch_policy;
 mod figlet;
 mod flow;
 mod fs;

@@ -224,6 +224,20 @@ Una lista `origin` vacía también se rechaza: no coincide con ningún origen, l
 
 Las mismas reglas se aplican de nuevo al arrancar, para valores que no son literales. Una configuración que el runtime rechaza termina el proceso en vez de lanzar, porque servir sin capa de CORS no es un estado que quien llama pueda elegir.
 
+## Peticiones salientes
+
+`app.fetchPolicy(options)` indica adónde puede ir `fetch`. Nada se rechaza hasta que el programa lo escribe: hablar con `10.0.0.5` o con `localhost` es habitual, y un runtime que lo rechazara por defecto enseñaría a su autor a desactivar la protección por completo.
+
+<!-- @include: ../../../.fragments/modules/http/fetch-policy.md -->
+
+`denyPrivate` rechaza destinos accesibles solo desde dentro: loopback, los rangos privados, link-local y el resto del espacio en el que ningún host de internet pública responde. `allow` es una lista de excepciones, no una lista de permitidos. Nombra hosts que pueden alcanzarse aunque su dirección fuera rechazada, así que añadir una entrada solo amplía lo que el programa alcanza, nunca lo restringe.
+
+La política existe para una forma concreta de programa: una ruta que entrega a `fetch` una URL elegida por el cliente. La petición sale desde dentro de la red y por eso alcanza aquello que la red protegía. `169.254.169.254` es el servicio de metadatos de la nube, que responde credenciales a quien logre alcanzarlo y trata la accesibilidad como autenticación; una caché o un panel de administración en una dirección privada está protegido igual.
+
+Un destino se juzga por la dirección a la que resuelve, no por cómo se escribe. Comprobar el nombre del host no sería comprobación alguna: nada impide que un nombre público resuelva a una dirección privada, y una política que confiara en la grafía aprobaría el servicio de metadatos en cuanto alguien apuntara un dominio hacia él. Por el mismo motivo, cada salto de una redirección se comprueba como el primero, porque una redirección nombra un destino que el programa nunca escribió.
+
+Un destino rechazado rechaza la promise con `ERR_HTTP_FETCH_BLOCKED`, que es un código propio y no el mismo de un nombre que no resuelve: a quien se le dice que su nombre de host está mal buscaría en el lugar equivocado algo que decidió su propia política.
+
 ## Cabeceras de seguridad
 
 Las cabeceras de seguridad se escriben como cualquier otra cabecera de respuesta, con `reply.header(name, value)`. No hay un conjunto predefinido que las añada: lo que el navegador recibe es lo que el handler escribió, y el editor ofrece las cuatro por nombre, con sus valores, dentro de `reply.header("`.

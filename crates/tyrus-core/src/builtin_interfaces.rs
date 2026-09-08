@@ -1018,6 +1018,24 @@ pub fn http_reply_options_fields() -> Vec<Field> {
     )]
 }
 
+/// The policy `fetch` enforces on where a request may go.
+///
+/// Both fields are required, as in `CorsOptions`: a security setting whose
+/// halves can be left out is one a reader has to remember the defaults of, and
+/// the point of writing it down is that the enforcement is visible.
+///
+/// `allow` is an exemption list, not an allowlist. It names hosts that may be
+/// reached even though `denyPrivate` refuses their address, so adding one can
+/// only widen what the program reaches, never narrow it: a policy that started
+/// restricting public hosts the moment someone named an internal one would be a
+/// trap for whoever writes the second entry.
+pub fn fetch_policy_options_fields() -> Vec<Field> {
+    vec![
+        field("allow", Type::Array(Box::new(Type::Str))),
+        field("denyPrivate", Type::Bool),
+    ]
+}
+
 pub fn cors_options_fields() -> Vec<Field> {
     vec![
         field("origin", Type::Array(Box::new(Type::Str))),
@@ -1316,6 +1334,10 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("HttpHeader".to_string(), http_header_fields());
     interfaces.insert("FetchOptions".to_string(), fetch_options_abi_fields());
     interfaces.insert("CorsOptions".to_string(), cors_options_abi_fields());
+    interfaces.insert(
+        "FetchPolicyOptions".to_string(),
+        fetch_policy_options_fields(),
+    );
     interfaces.insert("CookieOptions".to_string(), cookie_options_abi_fields());
     interfaces.insert("UserInfo".to_string(), user_info_fields());
     interfaces.insert("CpuInfo".to_string(), cpu_info_fields());

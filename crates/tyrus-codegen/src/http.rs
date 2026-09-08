@@ -1262,6 +1262,38 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_http_exit_if_negative(status, "http.cors")?;
             return Ok(status.into());
         }
+        if method == "fetchPolicy" {
+            let options_type = Type::Named("FetchPolicyOptions".to_string());
+            let options = self.emit_expr_as(&args[0], &options_type)?;
+            let options_slot = self
+                .builder
+                .build_alloca(self.llvm_type(&options_type), "fetch_policy_options")
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(options_slot, options)
+                .map_err(|error| error.to_string())?;
+            let function = self.declare_libc_fn(
+                "tyrus_http_router_fetch_policy",
+                &[pointer.into(), pointer.into()],
+                Some(i32_type.into()),
+            );
+            let status = self
+                .builder
+                .build_call(
+                    function,
+                    &[router.into(), options_slot.into()],
+                    "http_fetch_policy",
+                )
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or("internal: fetchPolicy did not return a status")?
+                .into_int_value();
+            // A rejected policy would leave every outgoing request unrestricted,
+            // which is the outcome the setting exists to prevent.
+            self.emit_http_exit_if_negative(status, "http.fetch_policy")?;
+            return Ok(status.into());
+        }
         if method == "rateLimit" {
             // Both halves are read at compile time, like a route's own limit
             // and like `bodyLimit`: the format is validated by the checker, so

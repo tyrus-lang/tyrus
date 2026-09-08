@@ -10,7 +10,7 @@ description: APIs HTTP nativas para services tyrus y proyectos API generados.
 ## Imports
 
 ```tyrus
-import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, HttpCacheOptions, HttpClientResponse, HttpError, HttpHeader, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions } from "tyrus:http";
+import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, FetchPolicyOptions, HttpCacheOptions, HttpClientResponse, HttpError, HttpHeader, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions } from "tyrus:http";
 ```
 
 ## Ítems exportados
@@ -33,6 +33,7 @@ import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, HttpCach
 | `fetch` | `(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError` | Envía una petición y lee la respuesta. |
 | `HttpClientResponse` | `type HttpClientResponse` | La respuesta que recibió un `fetch`, con `status()`, `ok()`, `header(name)`, `text()`, `bytes()`, `json<T>()` y `close()`. |
 | `FetchOptions` | `interface FetchOptions` | Método, cabeceras, cuerpo, timeout, límite de cuerpo y número de redirecciones de un `fetch`. |
+| `FetchPolicyOptions` | `interface FetchPolicyOptions` | Adónde puede ir `fetch`, pasado a `app.fetchPolicy(...)`. |
 | `HttpHeader` | `interface HttpHeader` | Una cabecera de petición, escrita como `{ name, value }`. |
 
 `fetch` es el cliente. Envía una petición y lee la respuesta, y un status no es un fallo: `404` y `500` llegan como una respuesta común con `ok` falso, porque la petición alcanzó un servidor y recibió una respuesta. Lo que rechaza es no recibir ninguna, como un `HttpError` cuyo `code` dice cuál: `ERR_HTTP_FETCH_DNS` cuando el nombre no resuelve, `ERR_HTTP_FETCH_CONNECT` cuando el host rechaza, `ERR_HTTP_FETCH_TLS` cuando falla el handshake, `ERR_HTTP_FETCH_TIMEOUT`, `ERR_HTTP_FETCH_REDIRECT`, `ERR_HTTP_FETCH_BODY_TOO_LARGE` y `ERR_HTTP_FETCH_URL`. Los tres primeros están separados porque piden cosas distintas: un nombre que no resuelve suele ser un error de escritura o una configuración vieja, una conexión rechazada a menudo es transitoria y vale reintentarla, y un handshake que falla no se arregla reintentando. Las conexiones se reutilizan entre peticiones al mismo host. El cuerpo se lee en memoria cuando la petición termina, acotado por `maxBodySize` (8 MB por defecto), así que `text()` y `bytes()` son dos vistas de un cuerpo y no dos copias de él; el streaming es un contrato aparte. `json<T>()` lee ese cuerpo con el decodificador que usa un `T.fromJson(text)`, así que una respuesta y una cadena que llevan el mismo documento no pueden discrepar sobre lo que dice, ni sobre qué campo está mal cuando lo está: el fallo es el mismo `Result<T, JsonError>`, con el mismo código y la misma ruta. Las opciones se escriben en la llamada, porque `timeout` y `maxBodySize` se leen en compilación, la misma regla que siguen las opciones del servidor.

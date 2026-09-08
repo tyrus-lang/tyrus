@@ -13294,6 +13294,19 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn declared_expr_type_hint(&self, expr: &Expr) -> Option<Type> {
+        // `fetch.get(url)` is the same call as `fetch(url)` with the method
+        // already chosen, so it answers with the same type, read from the same
+        // declaration rather than repeated here. The name matched is the import
+        // target: by the time an expression reaches code generation the module
+        // loader has rewritten `fetch`, so a program's own local of that name
+        // never becomes this.
+        if let ExprKind::MethodCall { object, method, .. } = expr.kind() {
+            if matches!(object.kind(), ExprKind::Ident(name) if name == "__tyrus_http_fetch")
+                && tyrus_core::http_body::fetch_verb_method(method).is_some()
+            {
+                return tyrus_core::module_loader::native_target_return_type("__tyrus_http_fetch");
+            }
+        }
         // What a response answers with. Every consumer asks here: the renderer,
         // which printed `ok()` as `1` without it because an `i1` with no type
         // behind it is just a small integer, and the reader of a `string?`,
@@ -13893,6 +13906,12 @@ impl<'ctx> Codegen<'ctx> {
                         args: vec![Type::Array(Box::new(Type::Str))],
                     })
                 })
+                // Every remaining `tyrus:*` export answers with the return
+                // type its module declares. The entries above predate this and
+                // are the same answer written a second time; what made the
+                // difference visible is that an export nobody remembered to
+                // add here could not be bound without an annotation.
+                .or_else(|| tyrus_core::module_loader::native_target_return_type(callee))
                 .or_else(|| self.fn_signatures.get(callee).map(|(_, ret)| ret.clone()))
                 .or_else(|| {
                     self.load_var(callee)

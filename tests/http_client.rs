@@ -1003,3 +1003,56 @@ async function main(): Promise<void> {
         "the refusal does not show what to write:\n{stderr}"
     );
 }
+
+/// A binding does not need an annotation to say what the call already declares.
+///
+/// Both shapes here used to fail with "cannot infer a type for binding
+/// `<expr>`", an error naming neither the binding nor the call, because code
+/// generation kept its own hand-written table of native return types and these
+/// were not in it. The types are declared once, in the module's exports; this
+/// checks that the answer comes from there. Two shapes rather than one, because
+/// a call and an awaited call reach the question by different paths.
+#[test]
+fn a_native_call_types_its_binding_without_an_annotation() {
+    let root = project_root("http-infer-binding");
+    fs::write(
+        root.join("src").join("main.tyr"),
+        r#"
+import { createRouter, fetch, HttpError } from "tyrus:http";
+
+const main = async (): Promise<void> => {
+    const app = createRouter();
+    app.rateLimit({ max: 2, timeWindow: "1 minute" });
+    console.log("router");
+
+    try {
+        const response = await fetch.get("http://127.0.0.1:9/x");
+        // Reached only if something answers on a port nothing listens on;
+        // what matters is that `response` typed at all.
+        console.log(response.status());
+    } catch (error: HttpError) {
+        console.log(error.code);
+    }
+};
+"#,
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "an unannotated binding was refused:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = Command::new(root.join("target").join("http-infer-binding"))
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&root);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "router\nERR_HTTP_FETCH_CONNECT\n"
+    );
+}

@@ -1060,6 +1060,18 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "FetchPolicyOptions".to_string(),
+            ExportInfo {
+                target: "FetchPolicyOptions".to_string(),
+                ty: Type::Named("FetchPolicyOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::fetch_policy_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "CookieOptions".to_string(),
             ExportInfo {
                 target: "CookieOptions".to_string(),
@@ -2668,6 +2680,33 @@ pub fn native_module_exporting(name: &str) -> Option<&'static str> {
         .iter()
         .copied()
         .find(|source| native_builtins(source).is_some_and(|builtins| builtins.contains_key(name)))
+}
+
+/// What a call to a native export answers with, looked up by the symbol the
+/// module loader rewrote the call to.
+///
+/// Code generation needs the return type of a native call to type a binding
+/// that was written without an annotation, and it used to answer from a list of
+/// its own, one hand-written line per export. A list like that is only ever as
+/// complete as the last person to remember it: every handle-returning export
+/// missing from it made `const app = createRouter();` fail to infer, with an
+/// error that named neither the binding nor the call. The types are declared
+/// once, here, so this reads them rather than restating them.
+pub fn native_target_return_type(target: &str) -> Option<Type> {
+    for source in NATIVE_MODULES {
+        let Some(builtins) = native_builtins(source) else {
+            continue;
+        };
+        for info in builtins.values() {
+            if info.target != target {
+                continue;
+            }
+            if let Type::Function { ret, .. } = &info.ty {
+                return Some((**ret).clone());
+            }
+        }
+    }
+    None
 }
 
 pub fn native_export_names(source: &str) -> Vec<String> {

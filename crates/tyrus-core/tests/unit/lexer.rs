@@ -119,6 +119,9 @@ fn tokenizes_full_numeric_type_set() {
     );
 }
 
+// `3.14` below is the source text this test feeds the lexer, not an
+// approximation of pi: the point is that `3.14f32` becomes one token.
+#[allow(clippy::approx_constant)]
 #[test]
 fn tokenizes_typed_numeric_literals_as_single_tokens() {
     assert_eq!(

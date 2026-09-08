@@ -2184,3 +2184,31 @@ fn switch_case_labels_are_renamed_like_any_other_expression() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Code generation types a binding written without an annotation from the
+/// return type declared here.
+///
+/// It used to keep a list of its own, one hand-written line per export, and a
+/// list like that is only as complete as the last person to remember it: every
+/// export missing from it made `const app = createRouter();` fail to infer,
+/// with an error that named neither the binding nor the call. Reading the
+/// declaration is what makes a new export answer without anyone remembering.
+#[test]
+fn a_native_export_answers_with_the_return_type_it_declares() {
+    use crate::ast::Type;
+    use crate::module_loader::native_target_return_type;
+
+    assert_eq!(
+        native_target_return_type("__tyrus_http_createRouter"),
+        Some(Type::Named("HttpRouter".to_string())),
+    );
+    assert_eq!(
+        native_target_return_type("__tyrus_http_fetch"),
+        Some(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Named("HttpClientResponse".to_string())],
+        }),
+    );
+    // A name no module exports answers nothing rather than guessing.
+    assert_eq!(native_target_return_type("__tyrus_not_an_export"), None);
+}

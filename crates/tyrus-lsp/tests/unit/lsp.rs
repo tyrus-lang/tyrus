@@ -2667,10 +2667,13 @@ fn completes_http_router_methods() {
         Some("app")
     );
     let items = http_router_completion_items();
-    assert_eq!(items.len(), 15);
-    // The three server policies are router methods, which is what makes the
-    // router the one place a reader consults for what the server enforces.
-    for policy in ["cors", "rateLimit", "trustedProxies"] {
+    assert_eq!(items.len(), 16);
+    // The server policies are router methods, which is what makes the router
+    // the one place a reader consults for what a server enforces. `fetchPolicy`
+    // is the odd one and is written here by choice: it governs requests going
+    // out rather than coming in, and its effect is the process's, not the
+    // router's.
+    for policy in ["cors", "fetchPolicy", "rateLimit", "trustedProxies"] {
         assert!(
             items.iter().any(|item| item.label == policy),
             "`{policy}` is a server policy and belongs on the router"
@@ -2695,6 +2698,14 @@ fn completes_http_router_methods() {
     assert_eq!(
         trusted.detail.as_deref(),
         Some("(proxies: string[]) => void")
+    );
+    let fetch_policy = items
+        .iter()
+        .find(|item| item.label == "fetchPolicy")
+        .expect("fetchPolicy is part of the router surface");
+    assert_eq!(
+        fetch_policy.detail.as_deref(),
+        Some("(options: FetchPolicyOptions) => void")
     );
     let get = items.iter().find(|item| item.label == "get").unwrap();
     assert_eq!(get.kind, Some(CompletionItemKind::METHOD));

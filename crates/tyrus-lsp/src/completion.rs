@@ -2485,6 +2485,11 @@ pub(super) fn http_router_completion_items() -> Vec<CompletionItem> {
             &["limit"][..],
         ),
         (
+            "fetchPolicy",
+            "(options: FetchPolicyOptions) => void",
+            &["options"][..],
+        ),
+        (
             "trustedProxies",
             "(proxies: string[]) => void",
             &["proxies"][..],

@@ -79,18 +79,55 @@ fn client_for(redirects: i64) -> reqwest::Client {
     clients
         .entry(redirects)
         .or_insert_with(|| {
+            // A redirect is a destination the program never wrote, which is
+            // what makes it the interesting way to reach an internal address:
+            // the caller asks for a public host and the answer points inward.
+            // So each hop is checked exactly as the first URL was, and the
+            // limit is enforced here rather than by `Policy::limited` because
+            // one policy has to do both.
             let policy = if redirects <= 0 {
+                // Not following is not the same as refusing: the caller asked
+                // to be handed the `302` itself, and there is no second
+                // destination to have an opinion about.
                 reqwest::redirect::Policy::none()
             } else {
-                reqwest::redirect::Policy::limited(redirects as usize)
+                let limit = redirects as usize;
+                reqwest::redirect::Policy::custom(move |attempt| {
+                    if !crate::fetch_policy::url_is_permitted(attempt.url()) {
+                        return attempt.error(crate::fetch_policy::BlockedDestination);
+                    }
+                    if attempt.previous().len() > limit {
+                        return attempt.error(TooManyRedirects);
+                    }
+                    attempt.follow()
+                })
             };
             reqwest::Client::builder()
                 .redirect(policy)
+                // Standing in front of the system resolver is what closes DNS
+                // rebinding: a name is checked by what it resolves to, at the
+                // moment the connection is about to use it.
+                .dns_resolver(std::sync::Arc::new(crate::fetch_policy::PolicyResolver))
                 .build()
                 .unwrap_or_default()
         })
         .clone()
 }
+
+/// Why a redirect chain ended, when it ended because it was too long.
+///
+/// `Policy::limited` would say this on its own, but the policy above has to
+/// answer for the destination too, and a custom policy owns both answers.
+#[derive(Debug)]
+struct TooManyRedirects;
+
+impl std::fmt::Display for TooManyRedirects {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("too many redirects")
+    }
+}
+
+impl std::error::Error for TooManyRedirects {}
 
 fn reject(promise: *mut TyrusPromise, code: &'static str, message: &'static str) {
     unsafe {
@@ -100,6 +137,22 @@ fn reject(promise: *mut TyrusPromise, code: &'static str, message: &'static str)
             TyrusString::literal(message),
         )
     };
+}
+
+/// The text of an error and of everything it wraps.
+///
+/// The transport reports a cause by wrapping it, so what a caller receives is
+/// never the value that was raised; reading the chain is how the original one
+/// is recognised again.
+fn error_chain(error: &reqwest::Error) -> String {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    let mut chain = String::new();
+    while let Some(level) = source {
+        chain.push_str(&level.to_string());
+        chain.push('\n');
+        source = level.source();
+    }
+    chain
 }
 
 /// Which refusal a transport failure is.
@@ -119,17 +172,20 @@ fn reject(promise: *mut TyrusPromise, code: &'static str, message: &'static str)
 /// `https` URL is the handshake, and a plain `http` URL has no handshake to
 /// fail, so it stays a connect failure whatever the wording says.
 fn transport_failure(error: &reqwest::Error) -> (&'static str, &'static str) {
+    let chain = error_chain(error);
+    // Asked first, and about every kind of failure rather than only about a
+    // connect one, because the refusal reaches here by two different routes: a
+    // name whose addresses were all filtered fails as a resolution, and a
+    // redirect into a refused destination fails as a redirect. Answering
+    // `ERR_HTTP_FETCH_DNS` to the first would tell the caller their host name
+    // is wrong when the truth is that their own policy refused it.
+    if chain.contains(crate::fetch_policy::BLOCKED_MARKER) {
+        return crate::fetch_policy::BLOCKED;
+    }
     if error.is_timeout() {
         return ("ERR_HTTP_FETCH_TIMEOUT", "the request took too long");
     }
     if error.is_connect() {
-        let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
-        let mut chain = String::new();
-        while let Some(level) = source {
-            chain.push_str(&level.to_string());
-            chain.push('\n');
-            source = level.source();
-        }
         if chain.contains("dns error") {
             return ("ERR_HTTP_FETCH_DNS", "the host name could not be resolved");
         }
@@ -310,6 +366,12 @@ async fn perform(
     let request = request
         .build()
         .map_err(|_| ("ERR_HTTP_FETCH_URL", "the request URL is not valid"))?;
+    // A URL that names an address outright never reaches a resolver, so the
+    // resolver's filter cannot see it. `http://169.254.169.254/` is exactly
+    // that shape, and it is the destination this whole policy exists for.
+    if !crate::fetch_policy::url_is_permitted(request.url()) {
+        return Err(crate::fetch_policy::BLOCKED);
+    }
     let response = client
         .execute(request)
         .await

@@ -11443,6 +11443,7 @@ impl TypeChecker {
             }
             let expected = match method {
                 "cors" => Some(vec![Type::Named("CorsOptions".to_string())]),
+                "fetchPolicy" => Some(vec![Type::Named("FetchPolicyOptions".to_string())]),
                 "trustedProxies" => Some(vec![Type::Array(Box::new(Type::Str))]),
                 _ => None,
             };
@@ -11488,7 +11489,9 @@ impl TypeChecker {
                 // parameter is a plain named type; the route methods below read
                 // the inferred shape of their handler and must keep it.
                 let actual = match expected.get(index) {
-                    Some(parameter) if matches!(method, "cors" | "trustedProxies") => {
+                    Some(parameter)
+                        if matches!(method, "cors" | "fetchPolicy" | "trustedProxies") =>
+                    {
                         self.check_expr_as(arg, parameter)
                     }
                     _ => self.check_expr(arg),

@@ -1761,6 +1761,13 @@ await fetch.post(url, { body: payload });
 await fetch.delete(url);
 ```
 
+`app.fetchPolicy(options)` says where `fetch` is allowed to go. Nothing is refused until a program writes it: talking to `10.0.0.5` or to `localhost` is ordinary, and a runtime that refused it by default would teach its author to switch the protection off entirely. `denyPrivate` refuses destinations only reachable from inside (loopback, the private ranges, link-local, and the rest of the space no host on the public internet answers on), and `allow` is an exemption list rather than an allowlist: it names hosts that may be reached even though their address would be refused, so adding an entry can only widen what a program reaches. The policy exists for one shape of program, a route that hands `fetch` a URL the client chose: the request then leaves from inside the network, so it reaches whatever the network was protecting, and `169.254.169.254` is the cloud metadata service, which answers credentials to anyone who can reach it. A destination is judged by the address it resolves to rather than by how it is spelled, because nothing stops a public name from resolving to a private address and a policy that trusted the spelling would approve the metadata service the moment someone pointed a domain at it; for the same reason every hop of a redirect is checked like the first, since a redirect names a destination the program never wrote. A refused destination rejects with `ERR_HTTP_FETCH_BLOCKED`, its own code rather than the one an unresolvable name produces.
+
+```typescript
+const app: HttpRouter = createRouter();
+app.fetchPolicy({ allow: ["internal.example.com"], denyPrivate: true });
+```
+
 The server-wide rate limit is not one of these options. It is a policy of the server rather than of the connection, so it is set on the router with `app.rateLimit({ max: 100, timeWindow: "1 minute" })`, beside `app.cors(...)` and `app.trustedProxies(...)`: a reader of the router sees everything the server enforces in one place, while `listen` keeps to the address and the connection. A limit that has to be repeated on every route is one some route will end up missing, so the router is where a limit belongs by default; a route that declares `config.rateLimit` still counts against its own.
 
 ```typescript

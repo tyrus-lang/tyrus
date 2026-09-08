@@ -225,6 +225,20 @@ An empty `origin` list is refused too: it matches no origin at all, which refuse
 
 The same rules are enforced again at startup for values that are not literals. A configuration the runtime refuses ends the process rather than throwing, because serving with no CORS layer is not a state the caller can choose.
 
+## Outgoing requests
+
+`app.fetchPolicy(options)` says where `fetch` is allowed to go. Nothing is refused until a program writes it: talking to `10.0.0.5` or to `localhost` is ordinary, and a runtime that refused it by default would teach its author to switch the protection off entirely.
+
+<!-- @include: ../../.fragments/modules/http/fetch-policy.md -->
+
+`denyPrivate` refuses destinations that are only reachable from inside: loopback, the private ranges, link-local, and the rest of the space no host on the public internet answers on. `allow` is an exemption list, not an allowlist. It names hosts that may be reached even though their address would be refused, so adding an entry can only widen what a program reaches, never narrow it.
+
+The policy exists for one shape of program: a route that hands `fetch` a URL the client chose. The request then leaves from inside the network, so it reaches whatever the network was protecting. `169.254.169.254` is the cloud metadata service, which answers credentials to anyone who can reach it and treats reachability as the authentication; a cache or an admin panel on a private address is protected the same way.
+
+A destination is judged by the address it resolves to, not by how it is spelled. Checking the host name would not be a check at all: nothing stops a public name from resolving to a private address, and a policy that trusted the spelling would approve the metadata service the moment someone pointed a domain at it. For the same reason, every hop of a redirect is checked like the first one, because a redirect names a destination the program never wrote.
+
+A refused destination rejects the promise with `ERR_HTTP_FETCH_BLOCKED`, which is its own code rather than the one an unresolvable name produces: a caller told their host name is wrong would go looking in the wrong place for something their own policy decided.
+
 ## Security headers
 
 Security headers are written the way every other response header is, with `reply.header(name, value)`. There is no preset that adds them, so what a browser receives is what the handler wrote, and the editor offers all four by name, with their values, inside `reply.header("`.
