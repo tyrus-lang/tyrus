@@ -18949,6 +18949,57 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
         let ty = self.resolve_type(ty);
+        // Widening a bare value into `T?` registers a plan describing the *box*
+        // that widening allocated, and the shortcut below releases the source
+        // under it: the box, and nothing reachable through it. That is right
+        // for a payload the clone moved into the destination and wrong for one
+        // the clone retained. `HttpServer` is the second case, because the
+        // frame slot takes a reference of its own, so the source box is left
+        // holding a reference nothing will ever drop. Ninety-six bytes per server
+        // started, hidden behind the box's own plan, which is why this runs
+        // ahead of it and why the non-optional form was already correct.
+        // Only the reference is released here; the box stays for the plan.
+        if self.owned_http_server_expression(expression)
+            && matches!(
+                transparent_codegen_type(&ty),
+                Type::Optional(inner)
+                    if matches!(
+                        transparent_codegen_type(inner),
+                        Type::Named(name) if name == "HttpServer"
+                    )
+            )
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let function = self
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+                .ok_or("internal: optional server cleanup outside function")?;
+            let box_pointer = value.into_pointer_value();
+            let release = self
+                .context
+                .append_basic_block(function, "async.source.http_server.release");
+            let next = self
+                .context
+                .append_basic_block(function, "async.source.http_server.next");
+            let present = self
+                .builder
+                .build_is_not_null(box_pointer, "async.source.http_server.present")
+                .unwrap();
+            self.builder
+                .build_conditional_branch(present, release, next)
+                .unwrap();
+            self.builder.position_at_end(release);
+            let server = self
+                .builder
+                .build_load(pointer, box_pointer, "async.source.http_server")
+                .map_err(|error| error.to_string())?
+                .into_pointer_value();
+            let free = self.declare_libc_fn("tyrus_http_server_free", &[pointer.into()], None);
+            self.builder.build_call(free, &[server.into()], "").unwrap();
+            self.builder.build_unconditional_branch(next).unwrap();
+            self.builder.position_at_end(next);
+        }
         // An exact pending entry is the authoritative ownership description of
         // this source. The clone now owns an independent copy, so release the
         // source under its recorded plan and stop: reconstructing the release
@@ -19131,6 +19182,21 @@ impl<'ctx> Codegen<'ctx> {
                 if name == "Semaphore" && self.owned_semaphore_expression(expression) =>
             {
                 let free = self.declare_libc_fn("tyrus_semaphore_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into_pointer_value().into()], "")
+                    .unwrap();
+            }
+            // `HttpServer` mirrors `Semaphore` above for the same reason. The
+            // frame retains the handle on its way into a slot, which is what a
+            // capture of an existing binding needs, and leaves a fresh
+            // `app.start(...)`'s own reference (this `value`) with nowhere
+            // left to go when the destination is a local instead. Freeing it
+            // here turns that case back into a plain move. Ninety-six bytes per
+            // server started, which is what `spawn_http_server`'s `Arc` costs.
+            Type::Named(name)
+                if name == "HttpServer" && self.owned_http_server_expression(expression) =>
+            {
+                let free = self.declare_libc_fn("tyrus_http_server_free", &[pointer.into()], None);
                 self.builder
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
@@ -19637,6 +19703,15 @@ impl<'ctx> Codegen<'ctx> {
                 let free = self.declare_libc_fn("tyrus_http_server_free", &[pointer.into()], None);
                 self.builder.build_call(free, &[value.into()], "").unwrap();
             }
+            Type::Named(name) if name == "HttpRouter" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.http_router")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free = self.declare_libc_fn("tyrus_http_router_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
             Type::Named(name) if name == "SemaphorePermit" => {
                 let value = self
                     .builder
@@ -19837,6 +19912,13 @@ impl<'ctx> Codegen<'ctx> {
             // to the runtime, and the program releases it explicitly, the way
             // `server.close()` does. This mirrors the frame that stores a bare
             // handle and releases none of it.
+            //
+            // Only for a handle the program can actually give up. The arms
+            // above are the handles with no such call, and `HttpRouter` is the
+            // one that taught the difference: it has no `close()`, so falling
+            // through to here left it with no owner at all, which cost a leak
+            // per router created in an `async` function. Reaching this arm is a
+            // claim that some other call releases the handle, not a default.
             Type::Named(ref name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {}
             Type::Named(_) | Type::Object(_) => {
                 let fields = self.async_object_fields(&ty).ok_or_else(|| {
@@ -22499,6 +22581,34 @@ fn async_http_reply_handle(ty: &Type) -> bool {
 
 fn async_optional_copy(ty: &Type) -> bool {
     matches!(transparent_codegen_type(ty), Type::Optional(inner) if inner.is_copy())
+}
+
+/// A handle whose bytes in a slot are the whole of it: there is no reference
+/// count to raise, so copying the pointer makes a second *owner* rather than a
+/// second reference.
+///
+/// `emit_async_clone_value_into` hands `HttpServer`, `Semaphore`, `Mutex<T>`
+/// and the other counted handles a reference of their own on the way into a
+/// frame slot, which is what lets the source keep its own release. These get no
+/// such reference: the destination name and the source name are two names for
+/// one allocation, and exactly one of them may release it.
+pub(super) fn async_move_only_native_handle(ty: &Type) -> bool {
+    match transparent_codegen_type(ty) {
+        // `HttpServer` and `Semaphore` are the two opaque handles with a retain
+        // arm in `emit_async_clone_value_into`; the rest reach its plain-store
+        // arm for opaque handles.
+        Type::Named(name) => {
+            tyrus_core::native_handles::is_opaque_handle_name(name)
+                && !matches!(name.as_str(), "HttpServer" | "Semaphore")
+        }
+        // The guards are unique, move-only resources, and their clone arms say
+        // so in as many words.
+        Type::Apply { name, args } => {
+            matches!(name.as_str(), "MutexGuard" | "RwReadGuard" | "RwWriteGuard")
+                && args.len() == 1
+        }
+        _ => false,
+    }
 }
 
 fn async_ref_counted_native_handle(ty: &Type) -> bool {

@@ -683,6 +683,22 @@ impl<'ctx> Codegen<'ctx> {
                             self.emit_async_cleanup_source_expression(val, &ty, value)?;
                         }
                         self.mark_async_frame_value_initialized(name, true);
+                        // A bare identifier initializer of a move-only handle
+                        // is a move, and the borrow checker has already refused
+                        // every later use of the source: naming `app` after
+                        // `const alias: HttpRouter = app;` does not compile.
+                        // A counted handle gets a reference of its own on the
+                        // way into the slot, which is what lets the source keep
+                        // a release of its own; this one gets none, so the two
+                        // slots name a single allocation. Leaving the source's
+                        // bit set had the frame drop release it through both
+                        // names, reported as a use-after-free the moment
+                        // `HttpRouter` gained drop glue at all.
+                        if let ExprKind::Ident(source) = value.kind() {
+                            if crate::core::async_move_only_native_handle(&ty) {
+                                self.mark_async_frame_value_initialized(source, false);
+                            }
+                        }
                     } else if nested_owned {
                         self.emit_async_clone_value_into(alloca, val, &ty)?;
                         self.emit_async_cleanup_source_expression(val, &ty, value)?;

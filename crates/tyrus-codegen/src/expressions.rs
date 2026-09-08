@@ -1735,6 +1735,22 @@ impl<'ctx> Codegen<'ctx> {
             })
     }
 
+    /// Whether `expression` is the call that produced a fresh `HttpServer`.
+    ///
+    /// `app.start(port)` is the only expression in the language that hands back
+    /// a server reference nobody else holds; naming an existing binding, or
+    /// reading one out of a field, does not. The distinction is what tells a
+    /// reference that still needs an owner from one that already has one.
+    pub(super) fn owned_http_server_expression(&self, expression: &Expr) -> bool {
+        matches!(expression.kind(), ExprKind::MethodCall { method, .. } if method == "start")
+            && self.expr_type_hint(expression).is_some_and(|ty| {
+                matches!(
+                    self.resolve_type(&ty),
+                    Type::Named(name) if name == "HttpServer"
+                )
+            })
+    }
+
     /// Whether `expression` constructs a fresh optional box around a unique
     /// synchronization guard. Async frame cloning allocates a replacement box
     /// and moves the unique handle into it, so the source box itself must be

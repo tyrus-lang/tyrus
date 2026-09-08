@@ -81,6 +81,43 @@ impl AsyncProject {
     }
 }
 
+/// The body of one generated function, so an assertion names where it expects
+/// something rather than searching the whole module for it.
+///
+/// A release emitted in the wrong function is a different defect from a release
+/// not emitted at all, and searching the module text cannot tell them apart.
+fn generated_function<'ir>(ir: &'ir str, name: &str) -> &'ir str {
+    // Matched on the definition line rather than on the name alone: every call
+    // site spells the name too, and a match on one of those would hand back
+    // whatever function happens to contain the call.
+    let signature = format!(" @{name}(");
+    let start = ir
+        .match_indices("\ndefine ")
+        .map(|(index, _)| index + 1)
+        .find(|&start| {
+            ir[start..]
+                .lines()
+                .next()
+                .is_some_and(|line| line.contains(&signature))
+        })
+        .unwrap_or_else(|| panic!("`{name}` is missing from the emitted module:\n{ir}"));
+    let body = &ir[start..];
+    let end = body
+        .find("\n}")
+        .unwrap_or_else(|| panic!("`{name}` is never closed in the emitted module:\n{ir}"));
+    &body[..end]
+}
+
+/// The drop glue an async function's frame runs when it is released.
+fn async_drop_function<'ir>(ir: &'ir str, function: &str) -> &'ir str {
+    generated_function(ir, &format!("__tyrus_async_drop_{function}"))
+}
+
+/// The state machine an async function's frame is resumed through.
+fn async_poll_function<'ir>(ir: &'ir str, function: &str) -> &'ir str {
+    generated_function(ir, &format!("__tyrus_async_poll_{function}"))
+}
+
 /// A worker-thread count this machine will certainly consider oversubscribed,
 /// while staying small enough to actually start.
 fn oversubscribed_worker_threads() -> usize {
@@ -5811,6 +5848,166 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&run.stdout), "closed\n");
+}
+
+/// A router created in an async function is released when its frame is dropped.
+///
+/// The frame stored the handle in an owned slot and its drop glue reached the
+/// arm that releases nothing, on the grounds that an opaque handle belongs to
+/// the runtime and the program gives it up explicitly. A router has no such
+/// call, so nothing freed it. Asserted on the emitted drop function because a
+/// leak is invisible to a program's output; `tests/leaks/clean` measures the
+/// bytes.
+#[test]
+fn a_router_created_in_an_async_function_is_released() {
+    let project = AsyncProject::new(
+        r#"import { createRouter, HttpReply, HttpRouter, HttpStatus, TextBody } from "tyrus:http";
+import { sleepAsync } from "tyrus:task";
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.get("/", {
+        response: { 200: TextBody },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send("ok");
+        },
+    });
+    await sleepAsync(1);
+    console.log("done");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "done\n");
+    let ir = project.emitted_ir();
+    let drop_function = async_drop_function(&ir, "main");
+    assert!(
+        drop_function.contains("tyrus_http_router_free"),
+        "the frame that owns a router must release it:\n{drop_function}"
+    );
+}
+
+/// Moving a router to another local leaves exactly one name releasing it.
+///
+/// A frame slot takes a counted handle by retaining it, which lets the source
+/// keep a release of its own; a move-only handle gets no such reference, so
+/// both slots name one allocation. With the ownership bit left set on both, the
+/// frame drop released the same router twice. The language already calls this a
+/// move -- naming `app` afterwards does not compile -- so the source gives its
+/// ownership up at the move.
+#[test]
+fn a_router_moved_to_another_local_is_released_once() {
+    let project = AsyncProject::new(
+        r#"import { createRouter, HttpReply, HttpRouter, HttpStatus, TextBody } from "tyrus:http";
+import { sleepAsync } from "tyrus:task";
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.get("/", {
+        response: { 200: TextBody },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send("ok");
+        },
+    });
+    const owner: HttpRouter = app;
+    await sleepAsync(1);
+    owner.get("/second", {
+        response: { 200: TextBody },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send("second");
+        },
+    });
+    console.log("done");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "done\n");
+    let ir = project.emitted_ir();
+    let poll = async_poll_function(&ir, "main");
+    assert!(
+        poll.contains("store i1 false, ptr %async.frame.local.app.initialized"),
+        "the source of a move must give its ownership up:\n{poll}"
+    );
+}
+
+/// Starting a server hands back a reference the program has to end up owning.
+///
+/// Widening it into `HttpServer?` allocated a box the frame then cloned by
+/// retaining the handle inside, and the source box was released under the plan
+/// the widening recorded -- the box, and nothing reachable through it -- so the
+/// reference the call produced was left with no owner.
+#[test]
+fn a_server_widened_into_an_optional_keeps_one_reference() {
+    let project = AsyncProject::new(
+        r#"import { createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions, TextBody } from "tyrus:http";
+import { sleepAsync } from "tyrus:task";
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.get("/", {
+        response: { 200: TextBody },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send("ok");
+        },
+    });
+    let server: HttpServer?;
+    try {
+        server = app.start(0, { host: "127.0.0.1" });
+    } catch (error: HttpError) {
+        console.log("start failed", error.code);
+    }
+    await sleepAsync(1);
+    if (server) {
+        await server.close();
+        console.log("closed");
+    } else {
+        console.log("no server");
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "closed\n");
+    let ir = project.emitted_ir();
+    let poll = async_poll_function(&ir, "main");
+    assert!(
+        poll.contains("async.source.http_server.release"),
+        "the reference `start` produced must be released once the frame has retained its own:\n{poll}"
+    );
 }
 
 /// An optional bound across a suspension narrows inside a branch that awaits.
