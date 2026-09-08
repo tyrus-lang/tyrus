@@ -18609,6 +18609,14 @@ impl<'ctx> Codegen<'ctx> {
                 // Unique, move-only resource, like `MutexGuard<T>` above.
                 self.builder.build_store(destination, value).unwrap();
             }
+            // The clone walker's half of what the drop walker now does for a
+            // literal type: stored as whatever the literal is, so a literal
+            // `string` has to be shared like any other rather than copied as
+            // bytes that two values would then both consider theirs.
+            Type::Lit(expr) => {
+                let underlying = self.lit_underlying_type(expr);
+                self.emit_async_clone_value_into(destination, value, &underlying)?;
+            }
             Type::Str => {
                 let cloned: BasicValueEnum<'ctx> = self
                     .emit_string_clone(value.into_struct_value(), "async.payload.string.clone")?;
@@ -19810,6 +19818,18 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_call(free, &[value.into()], "").unwrap();
                 self.builder.build_unconditional_branch(next).unwrap();
                 self.builder.position_at_end(next);
+            }
+            // A literal type is stored as whatever its literal is, which
+            // `llvm_type` and `type_layout` have always resolved through
+            // `lit_underlying_type` while the two walkers here did not. So a
+            // `kind: "failed"` field was laid out as a `string`, decoded into an
+            // allocated one, and then released by nobody: one string per
+            // discriminated union read back from JSON. `async_owned_value_
+            // supported` already answers `true` for `Type::Lit`, which is what
+            // made the omission a leak rather than a refusal.
+            Type::Lit(expr) => {
+                let underlying = self.lit_underlying_type(expr);
+                self.emit_async_drop_value_in_place(function, slot, &underlying)?;
             }
             Type::Str => {
                 // Loads the whole string and releases it through its ownership

@@ -2635,7 +2635,19 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
 
         self.builder.position_at_end(known);
-        let mut decoded = self.llvm_type(&value_type).into_struct_type().get_undef();
+        // Zeroed rather than undefined, because a failure part way through the
+        // fields now releases what the earlier ones decoded, and that release
+        // reads every field: an undefined one would be freed as whatever
+        // happened to be in the register. Zero is the value a `string` release
+        // treats as owning nothing, so the fields not reached cost nothing.
+        let mut decoded = self.llvm_type(&value_type).into_struct_type().const_zero();
+        // One slot for every failure exit below to release through. A field
+        // that fails leaves the fields before it decoded and owned by nobody,
+        // since the object is never returned and nothing downstream can release
+        // it: every malformed document leaked whatever it got through first,
+        // which is a leak an untrusted caller chooses the size of.
+        let partial_slot =
+            self.entry_alloca(self.llvm_type(&value_type), "automatic.json.partial")?;
         for (index, field) in declared {
             let field_type = field_storage_type(&field);
             if let Type::Optional(inner) = transparent_codegen_type(&field_type) {
@@ -2723,6 +2735,10 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .map_err(|error| error.to_string())?;
                 self.builder
+                    .build_store(partial_slot, decoded)
+                    .map_err(|error| error.to_string())?;
+                self.emit_async_drop_value_in_place(function, partial_slot, &value_type)?;
+                self.builder
                     .build_unconditional_branch(done)
                     .map_err(|error| error.to_string())?;
 
@@ -2805,6 +2821,10 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .map_err(|error| error.to_string())?;
             self.builder
+                .build_store(partial_slot, decoded)
+                .map_err(|error| error.to_string())?;
+            self.emit_async_drop_value_in_place(function, partial_slot, &value_type)?;
+            self.builder
                 .build_unconditional_branch(done)
                 .map_err(|error| error.to_string())?;
 
@@ -2848,6 +2868,10 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .map_err(|error| error.to_string())?;
             self.builder
+                .build_store(partial_slot, decoded)
+                .map_err(|error| error.to_string())?;
+            self.emit_async_drop_value_in_place(function, partial_slot, &value_type)?;
+            self.builder
                 .build_unconditional_branch(done)
                 .map_err(|error| error.to_string())?;
 
@@ -2888,6 +2912,10 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .map_err(|error| error.to_string())?;
             self.builder
+                .build_store(partial_slot, decoded)
+                .map_err(|error| error.to_string())?;
+            self.emit_async_drop_value_in_place(function, partial_slot, &value_type)?;
+            self.builder
                 .build_unconditional_branch(done)
                 .map_err(|error| error.to_string())?;
 
@@ -2907,6 +2935,10 @@ impl<'ctx> Codegen<'ctx> {
                     "automatic.json.document.free.error",
                 )
                 .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(partial_slot, decoded)
+                .map_err(|error| error.to_string())?;
+            self.emit_async_drop_value_in_place(function, partial_slot, &value_type)?;
             self.builder
                 .build_unconditional_branch(done)
                 .map_err(|error| error.to_string())?;
@@ -3189,6 +3221,17 @@ impl<'ctx> Codegen<'ctx> {
         let done = self
             .context
             .append_basic_block(function, "automatic.json.union.done");
+        // The tag is read on one path and released on the path everything
+        // converges to, and those are not the same block: `missing` reaches
+        // `done` without ever having a tag. Parked in a slot for that reason,
+        // and emptied here, before the branch, because this is the last point
+        // that dominates both. Releasing a value that owns nothing costs
+        // nothing, so the path with no tag pays for none of it.
+        let tag_slot =
+            self.entry_alloca(self.string_abi_type(), "automatic.json.union.tag.slot")?;
+        self.builder
+            .build_store(tag_slot, self.null_string())
+            .map_err(|error| error.to_string())?;
         let exists = self
             .builder
             .build_is_not_null(raw_data, "automatic.json.union.exists")
@@ -3225,6 +3268,13 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .ok_or("internal: JSON variant tag reader did not return text")?
             .into_struct_value();
+        // `tyrus_json_variant_tag` renders the discriminant into a fresh string
+        // and hands it over. Nothing released it, so every union decoded from
+        // JSON leaked its tag: a handful of bytes per document, and a service
+        // decoding one per request grows until it is killed.
+        self.builder
+            .build_store(tag_slot, tag_text)
+            .map_err(|error| error.to_string())?;
         // No discriminant to read means the field is not a variant object at
         // all: a number, an array, an object without the field. That is a type
         // mismatch, and keeping it apart from "the discriminant names nothing"
@@ -3352,6 +3402,16 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(done);
         self.emit_string_release(raw)?;
+        let tag = self
+            .builder
+            .build_load(
+                self.string_abi_type(),
+                tag_slot,
+                "automatic.json.union.tag.owned",
+            )
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        self.emit_string_release(tag)?;
         let status = self
             .builder
             .build_load(i32_type, status_slot, "automatic.json.union.status.value")
