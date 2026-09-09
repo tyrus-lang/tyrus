@@ -82,7 +82,7 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::encoding::UTF16_DECODE_LOSSY_TARGET => Type::U16,
                     _ => Type::U8,
                 };
-                let (data, length) = self.emit_encoding_array_ptr_len(&args[0])?;
+                let (data, length) = self.emit_encoding_array_ptr_len(&args[0], element_ty)?;
                 let function = self.declare_libc_fn(
                     match target {
                         tyrus_core::encoding::UTF8_DECODE_TARGET => "tyrus_encoding_utf8_decode",
@@ -129,7 +129,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.guard_encoding_runtime_error()?;
                 self.record_owned_native_result(result, Type::Str);
-                let _ = element_ty;
                 Ok(result)
             }
             tyrus_core::encoding::RADIX_FORMAT_TARGET => {
@@ -218,8 +217,11 @@ impl<'ctx> Codegen<'ctx> {
     fn emit_encoding_array_ptr_len(
         &mut self,
         arg: &Expr,
+        element: Type,
     ) -> Result<(PointerValue<'ctx>, IntValue<'ctx>), String> {
-        let array = self.emit_expr(arg)?.into_struct_value();
+        let array = self
+            .emit_expr_as(arg, &Type::Array(Box::new(element)))?
+            .into_struct_value();
         let data = self
             .builder
             .build_extract_value(array, 0, "encoding.array.data")

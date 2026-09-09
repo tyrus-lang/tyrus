@@ -8427,6 +8427,15 @@ impl<'ctx> Codegen<'ctx> {
             } => {
                 let source = self.expr_type_hint(value);
                 let resolved = self.resolve_type(ty);
+                // A literal must be allocated with the asserted element layout.
+                // Coercing the array header after emission cannot resize its buffer.
+                if matches!(
+                    value.kind(),
+                    ExprKind::ArrayLit(_) | ExprKind::ArrayRepeat { .. }
+                ) && matches!(transparent_codegen_type(&resolved), Type::Array(_))
+                {
+                    return self.emit_expr_as(value, &resolved);
+                }
                 if matches!(transparent_codegen_type(&resolved), Type::F128) {
                     if let ExprKind::FloatLit(literal) = value.kind() {
                         return Ok(const_float_literal(self.context.f128_type(), literal).into());

@@ -823,3 +823,71 @@ const main = (): void => {
     );
     assert_eq!(stdout, "10,11,12\n20,21,22\n6\n");
 }
+
+#[test]
+fn encoding_array_literals_use_the_native_element_width() {
+    let stdout = run_program(
+        "encoding-literal-width",
+        r#"import { hex, base64, base64Url, base32, utf8, utf16 } from "tyrus:encoding";
+const main = (): void => {
+    const bytes: u8[] = [0xde, 0xad, 0xbe, 0xef];
+    console.log(hex.encode(bytes));
+    console.log(hex.encode([0xde, 0xad, 0xbe, 0xef]));
+    console.log(hex.encode([0xde, 0xad, 0xbe, 0xef] as u8[]));
+    console.log(base64.encode([0xde, 0xad, 0xbe, 0xef]));
+    console.log(base64Url.encode([0xde, 0xad, 0xbe, 0xef]));
+    console.log(base32.encode([0xde, 0xad, 0xbe, 0xef]));
+    console.log(utf8.decode([65, 66, 67]));
+    console.log(utf16.decode([65, 0x20ac, 66]));
+    console.log(hex.encode([]));
+    console.log(hex.encode([0xde; 4]));
+    console.log(utf16.decode([0x20ac; 2]));
+};
+"#,
+    );
+    assert_eq!(
+        stdout,
+        "deadbeef\ndeadbeef\ndeadbeef\n3q2+7w==\n3q2-7w\n32W353Y=\nABC\nA€B\n\ndededede\n€€\n"
+    );
+}
+
+#[test]
+fn asserted_array_literals_preserve_values_and_element_widths() {
+    let stdout = run_program(
+        "asserted-array-width",
+        r#"const firstByte = (bytes: u8[]): u8 => bytes[1];
+const main = (): void => {
+    console.log([0xde, 0xad, 0xbe, 0xef] as u8[]);
+    console.log([256, 65535] as u16[]);
+    console.log([-127, 127] as i8[]);
+    console.log([1.5, 2.5] as f32[]);
+    console.log([[222, 173], [190, 239]] as u8[][]);
+    console.log([] as u8[]);
+    console.log(firstByte([222, 173]));
+    console.log(firstByte([222, 173] as u8[]));
+    console.log([222; 4] as u8[]);
+    console.log([65535; 2] as u16[]);
+};
+"#,
+    );
+    assert_eq!(stdout, "[222, 173, 190, 239]\n[256, 65535]\n[-127, 127]\n[1.5, 2.5]\n[[222, 173], [190, 239]]\n[]\n173\n173\n[222, 222, 222, 222]\n[65535, 65535]\n");
+}
+
+#[test]
+fn crypto_array_literals_match_typed_byte_inputs() {
+    let stdout = run_program(
+        "crypto-literal-width",
+        r#"import { digest, timingSafeEqual } from "tyrus:crypto";
+import { hex } from "tyrus:encoding";
+const main = (): void => {
+    const bytes: u8[] = [0xde, 0xad, 0xbe, 0xef];
+    console.log(timingSafeEqual(bytes, [0xde, 0xad, 0xbe, 0xef]));
+    console.log(timingSafeEqual(bytes, [0xde, 0xad, 0xbe, 0xef] as u8[]));
+    console.log(hex.encode(digest.sha256([0xde, 0xad, 0xbe, 0xef])) === hex.encode(digest.sha256(bytes)));
+    console.log(timingSafeEqual([222; 2], [222, 222]));
+    console.log(timingSafeEqual([], []));
+};
+"#,
+    );
+    assert_eq!(stdout, "true\ntrue\ntrue\ntrue\ntrue\n");
+}

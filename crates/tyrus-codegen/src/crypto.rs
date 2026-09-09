@@ -1566,7 +1566,9 @@ impl<'ctx> Codegen<'ctx> {
         ),
         String,
     > {
-        let arr = self.emit_expr(arg)?.into_struct_value();
+        let arr = self
+            .emit_expr_as(arg, &Type::Array(Box::new(Type::U8)))?
+            .into_struct_value();
         let data_ptr = self
             .builder
             .build_extract_value(arr, 0, "crypto.arr.ptr")
@@ -1584,6 +1586,13 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         arg: &Expr,
     ) -> Result<(PointerValue<'ctx>, IntValue<'ctx>), String> {
+        if matches!(
+            arg.kind(),
+            ExprKind::ArrayLit(_) | ExprKind::ArrayRepeat { .. }
+        ) {
+            let (pointer, length) = self.emit_u8_array_as_ptr_len(arg)?;
+            return Ok((pointer.into_pointer_value(), length.into_int_value()));
+        }
         let ty = self
             .expr_type_hint(arg)
             .or_else(|| match arg.kind() {
