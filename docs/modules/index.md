@@ -19,7 +19,7 @@ Native modules expose runtime functionality through stable `tyrus:*` import path
 | [`tyrus:utils`](./utils/) | Native text helpers such as ANSI styling and FIGlet banners. |
 | [`tyrus:algorithm`](./algorithm/) | Native data structures and algorithms for sorting, searching, graphs, trees, and collections. |
 | [`tyrus:crypto`](./crypto/) | Cryptographic primitives: digest, HMAC, AES-256-GCM, Argon2, JWT, and secure random. |
-| [`tyrus:encoding`](./encoding/) | Explicit UTF-8 and UTF-16 conversion. |
+| [`tyrus:encoding`](./encoding/) | Explicit UTF-8, UTF-16, hexadecimal, Base64, Base32, and radix conversion. |
 | [`tyrus:memory`](./memory/) | Explicit ownership, secure erasure, and compile-time layout queries. |
 | [`tyrus:task`](./task/) | Cooperative async task management: cancellation and timed suspension. |
 | [`tyrus:math`](./math/) | Mathematical constants and functions. |

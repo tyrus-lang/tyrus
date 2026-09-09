@@ -946,6 +946,21 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:encoding", "utf16") => Some(
             "namespace: UTF-16 code units and explicit little-endian or big-endian byte conversion",
         ),
+        ("tyrus:encoding", "hex") => Some(
+            "namespace: canonical lowercase hexadecimal encoding and strict decoding",
+        ),
+        ("tyrus:encoding", "base64") => Some(
+            "namespace: standard base64 encoding with RFC 4648 padding and strict decoding",
+        ),
+        ("tyrus:encoding", "base64Url") => Some(
+            "namespace: unpadded URL-safe base64 encoding (`-`/`_`) and strict decoding",
+        ),
+        ("tyrus:encoding", "base32") => Some(
+            "namespace: canonical uppercase base32 encoding with padding and strict decoding",
+        ),
+        ("tyrus:encoding", "radix") => Some(
+            "namespace: integer formatting and parsing in bases 2, 8, 10, and 16",
+        ),
         ("tyrus:encoding", "EncodingError") => Some("{ code: string, message: string }"),
         ("tyrus:math", "PI") => Some("f64 — ratio of circumference to diameter"),
         ("tyrus:math", "E") => Some("f64 — base of natural logarithms"),
@@ -1315,7 +1330,11 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:os", "hasCapability") => &["cap"][..],
         ("tyrus:crypto", "timingSafeEqual") => &["a", "b"][..],
         ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => &[][..],
-        ("tyrus:encoding", "utf8" | "utf16" | "EncodingError") => &[][..],
+        (
+            "tyrus:encoding",
+            "utf8" | "utf16" | "hex" | "base64" | "base64Url" | "base32" | "radix"
+            | "EncodingError",
+        ) => &[][..],
         (
             "tyrus:math",
             "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU" | "PHI",
@@ -1533,6 +1552,13 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:crypto", "jwt") => Some(format!("const token: string = {local}.sign(payload, \"0123456789abcdef0123456789abcdef\");")),
         ("tyrus:encoding", "utf8") => Some(format!("const bytes: u8[] = {local}.encode(\"hello\");")),
         ("tyrus:encoding", "utf16") => Some(format!("const units: u16[] = {local}.encode(\"hello\");")),
+        ("tyrus:encoding", "hex") => Some(format!("const text: string = {local}.encode(bytes);")),
+        ("tyrus:encoding", "base64") => Some(format!("const text: string = {local}.encode(bytes);")),
+        ("tyrus:encoding", "base64Url") => {
+            Some(format!("const text: string = {local}.encode(bytes);"))
+        }
+        ("tyrus:encoding", "base32") => Some(format!("const text: string = {local}.encode(bytes);")),
+        ("tyrus:encoding", "radix") => Some(format!("const text: string = {local}.format(255, 16);")),
         ("tyrus:cli", "select") => Some(format!(
             "const target: string = {local}({{ message: \"Target?\", choices: [\"script\", \"cli\"] }});"
         )),
@@ -1699,6 +1725,27 @@ pub(super) fn native_namespace_member_documentation(
         ),
         ("tyrus:encoding", "utf16", "decodeLossy" | "decodeLELossy" | "decodeBELossy") => Some(
             "Decodes UTF-16 input and replaces invalid surrogate sequences with the Unicode replacement character.",
+        ),
+        ("tyrus:encoding", "hex", "encode") => Some(
+            "Encodes the bytes as a lowercase hexadecimal string with no `0x` prefix.",
+        ),
+        ("tyrus:encoding", "hex", "decode") => Some(
+            "Decodes a pair of ASCII hexadecimal digits to one byte. Odd lengths, whitespace, prefixes, and invalid characters throw `EncodingError`.",
+        ),
+        ("tyrus:encoding", "base64", "encode" | "decode") => Some(
+            "Encodes to the standard base64 alphabet (`+/`) with mandatory `=` padding, or decodes it back. Padding must be canonical, folded case is rejected, and any stray character throws `EncodingError` with `ERR_ENCODING_INVALID_BASE64`.",
+        ),
+        ("tyrus:encoding", "base64Url", "encode" | "decode") => Some(
+            "Encodes to the URL-safe base64 alphabet (`-_`) without padding, or decodes it back. Padding and standard-alphabet characters are rejected, and malformed input throws `EncodingError` with `ERR_ENCODING_INVALID_BASE64`.",
+        ),
+        ("tyrus:encoding", "base32", "encode" | "decode") => Some(
+            "Encodes to the canonical uppercase base32 alphabet (`A`-`Z`, `2`-`7`) with mandatory `=` padding, or decodes it back. Lowercase letters, stray padding, and non-zero trailing bits throw `EncodingError` with `ERR_ENCODING_INVALID_BASE32`.",
+        ),
+        ("tyrus:encoding", "radix", "format") => Some(
+            "Formats the integer in the given base (2, 8, 10, or 16). Negative values keep a leading `-`; the signature is `format(value: i64, base: i32)`. Any other base throws `EncodingError` with `ERR_ENCODING_INVALID_RADIX`.",
+        ),
+        ("tyrus:encoding", "radix", "parseI64" | "parseU64") => Some(
+            "Parses a canonical integer in the given base (2, 8, 10, or 16). Only lowercase digits are accepted, `parseI64` allows one leading `-` and rejects `+`, and `parseU64` rejects any sign. Syntax errors throw `ERR_ENCODING_INVALID_RADIX` and overflow throws `ERR_ENCODING_INPUT_TOO_LARGE`.",
         ),
         ("tyrus:crypto", "digest", "md5") => Some(
             "Legacy compatibility only. MD5 is cryptographically broken and must not be used for signatures, password hashing, integrity, or security decisions.",
@@ -1990,6 +2037,11 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:crypto", "jwt"),
         ("tyrus:encoding", "utf8"),
         ("tyrus:encoding", "utf16"),
+        ("tyrus:encoding", "hex"),
+        ("tyrus:encoding", "base64"),
+        ("tyrus:encoding", "base64Url"),
+        ("tyrus:encoding", "base32"),
+        ("tyrus:encoding", "radix"),
         ("tyrus:encoding", "EncodingError"),
         ("tyrus:math", "PI"),
         ("tyrus:math", "E"),
@@ -2228,7 +2280,10 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias
             }
-            ("tyrus:encoding", "utf8" | "utf16") => SymbolKind::TypeAlias,
+            (
+                "tyrus:encoding",
+                "utf8" | "utf16" | "hex" | "base64" | "base64Url" | "base32" | "radix",
+            ) => SymbolKind::TypeAlias,
             ("tyrus:encoding", "EncodingError") => SymbolKind::Interface,
             (
                 "tyrus:math",

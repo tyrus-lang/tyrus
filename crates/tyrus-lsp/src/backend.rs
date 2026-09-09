@@ -1230,11 +1230,28 @@ pub(super) fn native_crypto_call_signature(
             .and_then(|(_, fields, _)| fields)
     }?;
     let names = if module == "tyrus:encoding" {
-        match method {
-            "encode" | "encodeLE" | "encodeBE" => vec!["text"],
-            "decode" | "decodeLossy" | "decodeLE" | "decodeLELossy" | "decodeBE"
-            | "decodeBELossy" => vec!["bytes"],
-            _ => return None,
+        match namespace {
+            "hex" => match method {
+                "encode" => vec!["bytes"],
+                "decode" => vec!["text"],
+                _ => return None,
+            },
+            "base64" | "base64Url" | "base32" => match method {
+                "encode" => vec!["bytes"],
+                "decode" => vec!["text"],
+                _ => return None,
+            },
+            "radix" => match method {
+                "format" => vec!["value", "base"],
+                "parseI64" | "parseU64" => vec!["text", "base"],
+                _ => return None,
+            },
+            _ => match method {
+                "encode" | "encodeLE" | "encodeBE" => vec!["text"],
+                "decode" | "decodeLossy" | "decodeLE" | "decodeLELossy" | "decodeBE"
+                | "decodeBELossy" => vec!["bytes"],
+                _ => return None,
+            },
         }
     } else {
         tyrus_core::crypto::crypto_method_parameter_names(namespace, method)?.to_vec()

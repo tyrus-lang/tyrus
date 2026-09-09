@@ -1626,6 +1626,80 @@ fn encoding_array_results_are_owned_by_their_bindings() {
 }
 
 #[test]
+fn encoding_hex_emits_runtime_symbols_and_owns_buffers() {
+    let source = r#"
+        import { hex } from "tyrus:encoding";
+        function main(): void {
+            const text: string = hex.encode([0xde, 0xad, 0xbe, 0xef]);
+            const bytes: u8[] = hex.decode(text);
+            console.log(text.length + bytes.length);
+        }
+    "#;
+    let ir = compile_to_ir(source, "hex-encoding");
+    assert!(ir.contains("tyrus_encoding_hex_encode"), "{ir}");
+    assert!(ir.contains("tyrus_encoding_hex_decode"), "{ir}");
+    assert!(
+        ir.matches("call void @free(").count() >= 2,
+        "hex encode string and decode bytes must release their runtime buffers:\n{ir}"
+    );
+}
+
+#[test]
+fn encoding_base_codecs_emit_runtime_symbols_and_own_buffers() {
+    let source = r#"
+        import { base64, base64Url, base32 } from "tyrus:encoding";
+        function main(): void {
+            const b: u8[] = [0xde, 0xad, 0xbe, 0xef];
+            const a: string = base64.encode(b);
+            const c: u8[] = base64Url.decode(a);
+            const d: string = base32.encode(c);
+            console.log(a.length + c.length + d.length);
+        }
+    "#;
+    let ir = compile_to_ir(source, "base-encoding");
+    assert!(ir.contains("tyrus_encoding_base64_encode"), "{ir}");
+    assert!(ir.contains("tyrus_encoding_base64url_decode"), "{ir}");
+    assert!(ir.contains("tyrus_encoding_base32_encode"), "{ir}");
+    assert!(
+        ir.matches("call void @free(").count() >= 1,
+        "decoded bytes must release their runtime buffer:\n{ir}"
+    );
+    assert!(
+        ir.matches("call void @tyrus_string_release_buffer(")
+            .count()
+            >= 2,
+        "encoded base strings must release their runtime buffers:\n{ir}"
+    );
+}
+
+#[test]
+fn encoding_radix_emits_runtime_symbols_and_guards_errors() {
+    let source = r#"
+        import { radix } from "tyrus:encoding";
+        function main(): void {
+            const hex: string = radix.format(255, 16);
+            const parsed: i64 = radix.parseI64(hex, 16);
+            const unsigned: u64 = radix.parseU64(hex, 16);
+            console.log(hex.length);
+            console.log(parsed);
+            console.log(unsigned);
+        }
+    "#;
+    let ir = compile_to_ir(source, "radix-encoding");
+    assert!(ir.contains("tyrus_encoding_radix_format"), "{ir}");
+    assert!(ir.contains("tyrus_encoding_radix_parse_i64"), "{ir}");
+    assert!(ir.contains("tyrus_encoding_radix_parse_u64"), "{ir}");
+    assert!(ir.contains("tyrus_encoding_clear_error"), "{ir}");
+    assert!(ir.contains("tyrus_encoding_take_error"), "{ir}");
+    assert!(
+        ir.matches("call void @tyrus_string_release_buffer(")
+            .count()
+            >= 1,
+        "the formatted radix string must release its runtime buffer:\n{ir}"
+    );
+}
+
+#[test]
 fn emits_memory_zeroize_for_owned_strings_and_u8_arrays() {
     let source = r#"
         function main(): void {

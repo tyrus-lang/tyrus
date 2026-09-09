@@ -19,7 +19,7 @@ Módulos nativos expõem funcionalidades de runtime por caminhos de import está
 | [`tyrus:utils`](./utils/) | Helpers nativos de texto como estilo ANSI e banners FIGlet. |
 | [`tyrus:algorithm`](./algorithm/) | Estruturas de dados e algoritmos nativos para ordenação, busca, grafos, árvores e coleções. |
 | [`tyrus:crypto`](./crypto/) | Primitivas criptográficas: digest, HMAC, AES-256-GCM, Argon2, JWT e aleatório seguro. |
-| [`tyrus:encoding`](./encoding/) | Conversão explícita de UTF-8 e UTF-16. |
+| [`tyrus:encoding`](./encoding/) | Conversão explícita de UTF-8, UTF-16, hexadecimal, Base64, Base32 e radix. |
 | [`tyrus:memory`](./memory/) | Ownership explícito, apagamento seguro e consultas de layout em tempo de compilação. |
 | [`tyrus:task`](./task/) | Gerenciamento cooperativo de async tasks: cancelamento e suspensão temporizada. |
 | [`tyrus:math`](./math/) | Constantes e funções matemáticas. |

@@ -3536,7 +3536,10 @@ impl<'ctx> Codegen<'ctx> {
         // Case 1: Direct namespace call — `digest.sha256(data)`
         // The object is an Ident whose type is a crypto namespace.
         if let ExprKind::Ident(namespace) = object.kind() {
-            if matches!(namespace.as_str(), "utf8" | "utf16") {
+            if matches!(
+                namespace.as_str(),
+                "utf8" | "utf16" | "hex" | "base64" | "base64Url" | "base32" | "radix"
+            ) {
                 if let Some(target) =
                     tyrus_core::encoding::encoding_method_target(namespace, method)
                 {
@@ -3558,11 +3561,24 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        if ty_name == "Utf8Namespace" || ty_name == "Utf16Namespace" {
-            let namespace = if ty_name == "Utf8Namespace" {
-                "utf8"
-            } else {
-                "utf16"
+        if matches!(
+            ty_name.as_str(),
+            "Utf8Namespace"
+                | "Utf16Namespace"
+                | "HexNamespace"
+                | "Base64Namespace"
+                | "Base64UrlNamespace"
+                | "Base32Namespace"
+                | "RadixNamespace"
+        ) {
+            let namespace = match ty_name.as_str() {
+                "Utf8Namespace" => "utf8",
+                "Utf16Namespace" => "utf16",
+                "HexNamespace" => "hex",
+                "Base64Namespace" => "base64",
+                "Base64UrlNamespace" => "base64Url",
+                "Base32Namespace" => "base32",
+                _ => "radix",
             };
             if let Some(target) = tyrus_core::encoding::encoding_method_target(namespace, method) {
                 return Some(self.emit_encoding_runtime_call(target, args));

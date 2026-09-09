@@ -394,7 +394,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Interactive prompts**, `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities**, `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography**, `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
-- **Encoding**, `tyrus:encoding` provides explicit UTF-8 and UTF-16 conversion without changing the native UTF-8 representation of `string`
+- **Encoding**, `tyrus:encoding` provides explicit UTF-8, UTF-16, canonical lowercase hexadecimal, Base64, URL-safe Base64, Base32, and radix-in-bases-2/8/10/16 conversion without changing the native UTF-8 representation of `string`
 - **Temporal values**, `tyrus:temporal` provides a checked-in IANA `TimeZone` enum, `Instant`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `PlainMonthDay`, `ZonedDateTime`, and `Duration` with native parsing, formatting, comparison, signed calendar arithmetic, field construction, immutable replacement, duration application and subtraction, fixed-length instant arithmetic, zoned conversion, configurable date/time differences, duration rounding with explicit calendar references, nanosecond clock arithmetic, calendar queries, fixed-unit totals, epoch conversion, and typed `TemporalError` failures
 - **String operations**, native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
@@ -1866,7 +1866,7 @@ OpenAPI, Swagger UI, Redis, and cache integrations are not part of this HTTP pha
 
 ### Encoding (`tyrus:encoding`)
 
-`string` remains UTF-8. Import `utf8` to encode or decode UTF-8 bytes, and `utf16` to convert Unicode text to UTF-16 code units or explicitly little-endian and big-endian byte sequences. Strict decoders throw `EncodingError`; lossy variants replace malformed input with U+FFFD.
+`string` remains UTF-8. Import `utf8` to encode or decode UTF-8 bytes, `utf16` to convert Unicode text to UTF-16 code units or explicitly little-endian and big-endian byte sequences, `hex` to encode byte arrays as canonical lowercase hexadecimal or decode complete hex digit pairs back to bytes, `base64` and `base64Url` for standard or URL-safe base64 byte encoding with canonical strict decoders, `base32` for canonical uppercase base32, and `radix` to format or parse integers in bases 2, 8, 10, and 16. Strict decoders throw `EncodingError`; lossy variants replace malformed input with U+FFFD.
 
 ### Memory (`tyrus:memory`)
 

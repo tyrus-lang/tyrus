@@ -827,6 +827,11 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.guideOverview, link: withLocale('/modules/encoding/') },
             { text: 'UTF-8', link: withLocale('/modules/encoding/utf8') },
             { text: 'UTF-16', link: withLocale('/modules/encoding/utf16') },
+            { text: 'Hexadecimal', link: withLocale('/modules/encoding/hex') },
+            { text: 'Base64', link: withLocale('/modules/encoding/base64') },
+            { text: 'Base64Url', link: withLocale('/modules/encoding/base64url') },
+            { text: 'Base32', link: withLocale('/modules/encoding/base32') },
+            { text: 'Radix', link: withLocale('/modules/encoding/radix') },
             { text: 'EncodingError', link: withLocale('/modules/encoding/errors') }
           ]
         },

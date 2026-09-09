@@ -987,6 +987,67 @@ fn collect_nested_arrow_return_types(body: &[Stmt], out: &mut Vec<Type>) {
     }
     assert!(native_export_info("tyrus:encoding", "utf8").is_some());
     assert!(native_export_info("tyrus:encoding", "utf16").is_some());
+    assert!(native_export_info("tyrus:encoding", "hex").is_some());
+    let (_, fields, _) = native_export_info("tyrus:encoding", "hex").unwrap();
+    let names: Vec<String> = fields
+        .unwrap()
+        .into_iter()
+        .map(|field| field.name)
+        .collect();
+    assert_eq!(names, vec!["encode", "decode"]);
+}
+
+#[test]
+fn encoding_base_namespaces_are_exported() {
+    for namespace in ["base64", "base64Url", "base32"] {
+        let (_, fields, _) = native_export_info("tyrus:encoding", namespace).unwrap();
+        let names: Vec<String> = fields
+            .unwrap()
+            .into_iter()
+            .map(|field| field.name)
+            .collect();
+        assert_eq!(names, vec!["encode", "decode"], "namespace `{namespace}`");
+        let encode = native_export_info("tyrus:encoding", namespace)
+            .unwrap()
+            .1
+            .unwrap()
+            .into_iter()
+            .find(|field| field.name == "encode")
+            .unwrap();
+        assert!(
+            matches!(encode.ty, Type::Function { params, .. } if params == vec![Type::Array(Box::new(Type::U8))]),
+            "`{namespace}.encode` must take a byte array"
+        );
+        let decode = native_export_info("tyrus:encoding", namespace)
+            .unwrap()
+            .1
+            .unwrap()
+            .into_iter()
+            .find(|field| field.name == "decode")
+            .unwrap();
+        assert!(
+            matches!(decode.ty, Type::Function { params, .. } if params == vec![Type::Str]),
+            "`{namespace}.decode` must take a string"
+        );
+    }
+    let (_, fields, _) = native_export_info("tyrus:encoding", "radix").unwrap();
+    let names: Vec<String> = fields
+        .unwrap()
+        .into_iter()
+        .map(|field| field.name)
+        .collect();
+    assert_eq!(names, vec!["format", "parseI64", "parseU64"]);
+    let format = native_export_info("tyrus:encoding", "radix")
+        .unwrap()
+        .1
+        .unwrap()
+        .into_iter()
+        .find(|field| field.name == "format")
+        .unwrap();
+    assert!(
+        matches!(format.ty, Type::Function { params, .. } if params == vec![Type::I64, Type::I32]),
+        "`radix.format` must take (i64, i32)"
+    );
 }
 
 /// Each module test needs its own directory: they run in parallel in the same

@@ -4542,6 +4542,27 @@ windowsText.
 }
 
 #[test]
+fn hex_namespace_hover_and_completion_document_members() {
+    let source = r#"import { hex } from "tyrus:encoding";
+const text: string = hex.decode("deadbeef");
+hex.
+"#;
+    let offset = source.find("decode").unwrap() + 3;
+    let (range, markdown) = native_namespace_member_hover_at(source, offset).unwrap();
+    let start = source.find("decode").unwrap();
+    assert_eq!(range, start..start + "decode".len());
+    assert!(markdown.contains("EncodingError"));
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+    let encode = items.iter().find(|item| item.label == "encode").unwrap();
+    assert!(encode.detail.as_deref().unwrap().contains("string"));
+    let Some(Documentation::String(documentation)) = &encode.documentation else {
+        panic!("expected hex encode completion documentation");
+    };
+    assert!(documentation.contains("lowercase hexadecimal"));
+}
+
+#[test]
 fn crypto_member_completion_documents_md5_as_legacy_only() {
     let source = "import { digest as hashes } from \"tyrus:crypto\";\nhashes.";
     let analysis = analyze(source);
@@ -4625,6 +4646,21 @@ const text: string = windowsText.decodeLE(bytes);
         crate::backend::native_crypto_call_signature(&analysis, "windowsText.decodeLE").unwrap();
     assert_eq!(decode.parameters, ["bytes"]);
     assert!(decode.detail.unwrap().contains("string"));
+}
+
+#[test]
+fn hex_signature_help_uses_byte_and_text_parameter_names() {
+    let source = r#"import { hex } from "tyrus:encoding";
+const text: string = hex.encode([0xde, 0xad]);
+const bytes: u8[] = hex.decode(text);
+"#;
+    let analysis = analyze(source);
+    let encode = crate::backend::native_crypto_call_signature(&analysis, "hex.encode").unwrap();
+    assert_eq!(encode.parameters, ["bytes"]);
+    assert!(encode.detail.unwrap().contains("string"));
+    let decode = crate::backend::native_crypto_call_signature(&analysis, "hex.decode").unwrap();
+    assert_eq!(decode.parameters, ["text"]);
+    assert!(decode.detail.unwrap().contains("u8[]"));
 }
 
 /// The diagnostic is built by hand rather than produced by `analyze`: a

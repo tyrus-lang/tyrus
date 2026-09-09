@@ -14,7 +14,11 @@ impl<'ctx> Codegen<'ctx> {
             tyrus_core::encoding::UTF8_ENCODE_TARGET
             | tyrus_core::encoding::UTF16_ENCODE_TARGET
             | tyrus_core::encoding::UTF16_ENCODE_LE_TARGET
-            | tyrus_core::encoding::UTF16_ENCODE_BE_TARGET => {
+            | tyrus_core::encoding::UTF16_ENCODE_BE_TARGET
+            | tyrus_core::encoding::HEX_DECODE_TARGET
+            | tyrus_core::encoding::BASE64_DECODE_TARGET
+            | tyrus_core::encoding::BASE64URL_DECODE_TARGET
+            | tyrus_core::encoding::BASE32_DECODE_TARGET => {
                 if args.len() != 1 {
                     return Err(format!("error: `{target}` expects 1 argument"));
                 }
@@ -35,6 +39,16 @@ impl<'ctx> Codegen<'ctx> {
                         tyrus_core::encoding::UTF16_ENCODE_BE_TARGET => {
                             "tyrus_encoding_utf16_encode_be"
                         }
+                        tyrus_core::encoding::HEX_DECODE_TARGET => "tyrus_encoding_hex_decode",
+                        tyrus_core::encoding::BASE64_DECODE_TARGET => {
+                            "tyrus_encoding_base64_decode"
+                        }
+                        tyrus_core::encoding::BASE64URL_DECODE_TARGET => {
+                            "tyrus_encoding_base64url_decode"
+                        }
+                        tyrus_core::encoding::BASE32_DECODE_TARGET => {
+                            "tyrus_encoding_base32_decode"
+                        }
                         _ => unreachable!(),
                     },
                     &[self.string_abi_type(), pointer.into()],
@@ -48,7 +62,18 @@ impl<'ctx> Codegen<'ctx> {
                 self.record_owned_native_result(result, output_ty);
                 Ok(result)
             }
-            _ => {
+            tyrus_core::encoding::UTF8_DECODE_TARGET
+            | tyrus_core::encoding::UTF8_DECODE_LOSSY_TARGET
+            | tyrus_core::encoding::UTF16_DECODE_TARGET
+            | tyrus_core::encoding::UTF16_DECODE_LOSSY_TARGET
+            | tyrus_core::encoding::UTF16_DECODE_LE_TARGET
+            | tyrus_core::encoding::UTF16_DECODE_LE_LOSSY_TARGET
+            | tyrus_core::encoding::UTF16_DECODE_BE_TARGET
+            | tyrus_core::encoding::UTF16_DECODE_BE_LOSSY_TARGET
+            | tyrus_core::encoding::HEX_ENCODE_TARGET
+            | tyrus_core::encoding::BASE64_ENCODE_TARGET
+            | tyrus_core::encoding::BASE64URL_ENCODE_TARGET
+            | tyrus_core::encoding::BASE32_ENCODE_TARGET => {
                 if args.len() != 1 {
                     return Err(format!("error: `{target}` expects 1 argument"));
                 }
@@ -80,6 +105,16 @@ impl<'ctx> Codegen<'ctx> {
                         tyrus_core::encoding::UTF16_DECODE_BE_LOSSY_TARGET => {
                             "tyrus_encoding_utf16_decode_be_lossy"
                         }
+                        tyrus_core::encoding::HEX_ENCODE_TARGET => "tyrus_encoding_hex_encode",
+                        tyrus_core::encoding::BASE64_ENCODE_TARGET => {
+                            "tyrus_encoding_base64_encode"
+                        }
+                        tyrus_core::encoding::BASE64URL_ENCODE_TARGET => {
+                            "tyrus_encoding_base64url_encode"
+                        }
+                        tyrus_core::encoding::BASE32_ENCODE_TARGET => {
+                            "tyrus_encoding_base32_encode"
+                        }
                         _ => return Err(format!("error: unsupported encoding target `{target}`")),
                     },
                     &[pointer.into(), self.usize_type().into()],
@@ -97,6 +132,67 @@ impl<'ctx> Codegen<'ctx> {
                 let _ = element_ty;
                 Ok(result)
             }
+            tyrus_core::encoding::RADIX_FORMAT_TARGET => {
+                if args.len() != 2 {
+                    return Err(format!("error: `{target}` expects 2 arguments"));
+                }
+                let value = self.emit_expr_as(&args[0], &Type::I64)?.into_int_value();
+                let base = self.emit_expr_as(&args[1], &Type::I32)?.into_int_value();
+                let function = self.declare_libc_fn(
+                    "tyrus_encoding_radix_format",
+                    &[
+                        self.context.i64_type().into(),
+                        self.context.i32_type().into(),
+                    ],
+                    Some(self.string_abi_type()),
+                );
+                let result = self
+                    .builder
+                    .build_call(
+                        function,
+                        &[value.into(), base.into()],
+                        "encoding.radix.format",
+                    )
+                    .map_err(|error| error.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.guard_encoding_runtime_error()?;
+                self.record_owned_native_result(result, Type::Str);
+                Ok(result)
+            }
+            tyrus_core::encoding::RADIX_PARSE_I64_TARGET
+            | tyrus_core::encoding::RADIX_PARSE_U64_TARGET => {
+                if args.len() != 2 {
+                    return Err(format!("error: `{target}` expects 2 arguments"));
+                }
+                let value = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                let base = self.emit_expr_as(&args[1], &Type::I32)?.into_int_value();
+                let function = self.declare_libc_fn(
+                    match target {
+                        tyrus_core::encoding::RADIX_PARSE_I64_TARGET => {
+                            "tyrus_encoding_radix_parse_i64"
+                        }
+                        _ => "tyrus_encoding_radix_parse_u64",
+                    },
+                    &[self.string_abi_type(), self.context.i32_type().into()],
+                    Some(self.context.i64_type().into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(
+                        function,
+                        &[value.into(), base.into()],
+                        "encoding.radix.parse",
+                    )
+                    .map_err(|error| error.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.guard_encoding_runtime_error()?;
+                Ok(result)
+            }
+            _ => Err(format!("error: unsupported encoding target `{target}`")),
         }
     }
 
