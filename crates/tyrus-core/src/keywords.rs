@@ -178,10 +178,11 @@ pub const RESERVED_FUTURE: &[&str] = &[
 /// order; `ambient_builtins_lex_to_idents` guards against one of these
 /// silently becoming a dedicated token without updating this list.
 ///
-/// `printCR` is listed even though its codegen does not exist yet (only
-/// `print`/`printRaw` do) — reserving the name now costs nothing and avoids
-/// a user declaring `printCR` today and having it collide with the builtin
-/// once its emission lands.
+/// The `print` family are ambient aliases for the `console` family sharing
+/// the same emission path: `print` is `console.log`, `printError` is
+/// `console.error`, `printWarn` is `console.warn` (both to stderr, colored
+/// in a terminal), `printRaw` is `print` without the trailing `\n`, and
+/// `printCR` is `printRaw` that first erases the current line.
 pub const AMBIENT_BUILTINS: &[&str] = &[
     "Map",
     "Set",
@@ -193,7 +194,9 @@ pub const AMBIENT_BUILTINS: &[&str] = &[
     "panic",
     "print",
     "printCR",
+    "printError",
     "printRaw",
+    "printWarn",
 ];
 
 /// Classifies `name` as a reserved word, if it is one. Returns `None` for names
@@ -325,6 +328,8 @@ mod tests {
         assert!(!is_reserved_future("const"));
         assert!(!is_reserved_future("and"));
         assert!(is_ambient_builtin("print"));
+        assert!(is_ambient_builtin("printError"));
+        assert!(is_ambient_builtin("printWarn"));
         assert!(is_ambient_builtin("printRaw"));
         assert!(is_ambient_builtin("printCR"));
         assert!(is_ambient_builtin("console"));

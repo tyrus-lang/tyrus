@@ -12044,15 +12044,19 @@ impl TypeChecker {
         }
     }
 
-    /// `print(...)`, `printRaw(...)` and `printCR(...)`: ambient global
-    /// aliases for the `console.log` family. `print` appends `\n`;
-    /// `printRaw` does not; `printCR` also does not, and additionally
-    /// erases the previous line first (in a terminal). Every argument must
-    /// be printable, using the same rule as `console.log`
-    /// (`is_console_value`). No arity limit, matching `console.log("...")`
-    /// taking any number of arguments.
+    /// `print(...)`, `printRaw(...)`, `printCR(...)`, `printError(...)` and
+    /// `printWarn(...)`: ambient global aliases for the `console` family.
+    /// `print` appends `\n`; `printRaw` does not; `printCR` also does not,
+    /// and additionally erases the previous line first (in a terminal);
+    /// `printError` and `printWarn` route to stderr like `console.error` and
+    /// `console.warn`. Every argument must be printable, using the same rule
+    /// as `console.log` (`is_console_value`). No arity limit, matching
+    /// `console.log("...")` taking any number of arguments.
     fn check_print_builtin(&mut self, callee: &str, args: &[Expr]) -> Option<ValueType> {
-        if !matches!(callee, "print" | "printRaw" | "printCR") {
+        if !matches!(
+            callee,
+            "print" | "printError" | "printWarn" | "printRaw" | "printCR"
+        ) {
             return None;
         }
         for arg in args {

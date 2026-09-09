@@ -3759,10 +3759,11 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(after_bb);
     }
 
-    /// `print(...)` and `printRaw(...)`: ambient global aliases sharing the
-    /// exact emission path as `console.log`/`warn`/`error`, just parameterized
-    /// on the output stream and whether a trailing `\n` is appended. Returns
-    /// `Ok(None)` for any other callee so normal call handling proceeds.
+    /// `print(...)`, `printRaw(...)`, `printCR(...)`, `printError(...)` and
+    /// `printWarn(...)`: ambient global aliases sharing the exact emission
+    /// path as `console.log`/`warn`/`error`, just parameterized on the output
+    /// stream and whether a trailing `\n` is appended. Returns `Ok(None)` for
+    /// any other callee so normal call handling proceeds.
     pub(super) fn emit_print_builtin(
         &mut self,
         callee: &str,
@@ -3771,6 +3772,12 @@ impl<'ctx> Codegen<'ctx> {
         match callee {
             "print" => {
                 self.emit_print_line(args, ConsoleOutput::Stdout, true)?;
+            }
+            "printError" => {
+                self.emit_colored_console_line(args, ConsoleOutput::Stderr, "red")?;
+            }
+            "printWarn" => {
+                self.emit_colored_console_line(args, ConsoleOutput::Stderr, "yellow")?;
             }
             "printRaw" => {
                 self.emit_print_line(args, ConsoleOutput::Stdout, false)?;

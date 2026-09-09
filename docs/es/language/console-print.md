@@ -1,11 +1,11 @@
 ---
 title: Console / Print
-description: Escribiendo en stdout y stderr con console.log, console.error, console.warn, print, printRaw y printCR.
+description: Escribiendo en stdout y stderr con console.log, console.error, console.warn, print, printError, printWarn, printRaw y printCR.
 ---
 
 # Console / Print
 
-Tyrus ofrece dos formas equivalentes de escribir en la terminal: el objeto `console`, familiar de TypeScript/JavaScript, y las funciones ambiente `print`/`printRaw`/`printCR`, disponibles sin ningún import.
+Tyrus ofrece dos formas equivalentes de escribir en la terminal: el objeto `console`, familiar de TypeScript/JavaScript, y las funciones ambiente `print`/`printError`/`printWarn`/`printRaw`/`printCR`, disponibles sin ningún import.
 
 ## console.log, console.error, console.warn
 
@@ -35,6 +35,16 @@ La decisión de colorear se toma una vez por proceso a partir de la detección d
 `print` y `console.log` compilan exactamente a la misma secuencia de escrituras. Ninguno es más rápido que el otro, elige el que se lea mejor en el punto de llamada.
 :::
 
+## printError y printWarn
+
+`printError` y `printWarn` son funciones globales ambiente que se comportan exactamente igual que `console.error` y `console.warn`: los mismos tipos de argumento aceptados, los mismos argumentos unidos por espacio, el mismo `\n` final y el mismo destino (stderr). En una terminal, `printError` colorea toda su línea de rojo y `printWarn` de amarillo, con la misma precedencia de color que usan `console.error`/`console.warn`.
+
+<!-- @include: ../../.fragments/language/console-print/print-error-warn.md -->
+
+::: tip printError y printWarn comparten los caminos de console.error y console.warn
+`printError` y `printWarn` compilan exactamente a la misma emisión que `console.error` y `console.warn`. Usa el que se lea mejor en el punto de llamada.
+:::
+
 ## printRaw
 
 `printRaw` es `print` sin el `\n` final. Llamadas consecutivas caen en la misma línea de la terminal, lo cual es útil para indicadores de progreso o para construir la salida poco a poco:
@@ -57,7 +67,7 @@ Borrar funciona escribiendo `\r` (vuelve a la columna 0) seguido del escape ANSI
 
 ## Nombres reservados
 
-`console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual` y `assertThrows` son reservados. Lexan como identificadores comunes, no como keywords del lenguaje, pero una declaración que reutilice uno de estos nombres, función, variable, tipo, parámetro, catch binding, alias de import o nombre desestructurado, es rechazada (`E0003`), exactamente igual que una keyword reservada de verdad, como `const` o `throw`. Esto garantiza que la misma llamada siempre signifique lo mismo, en todo archivo:
+`console`, `print`, `printError`, `printWarn`, `printRaw`, `printCR`, `assert`, `assertEqual` y `assertThrows` son reservados. Lexan como identificadores comunes, no como keywords del lenguaje, pero una declaración que reutilice uno de estos nombres, función, variable, tipo, parámetro, catch binding, alias de import o nombre desestructurado, es rechazada (`E0003`), exactamente igual que una keyword reservada de verdad, como `const` o `throw`. Esto garantiza que la misma llamada siempre signifique lo mismo, en todo archivo:
 
 ::: danger error
 <!-- @include: ../../.fragments/language/console-print/reserved-names.md -->

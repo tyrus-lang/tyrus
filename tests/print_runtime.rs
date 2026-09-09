@@ -426,6 +426,118 @@ function main(): void {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// `printError`/`printWarn` are ambient aliases for `console.error`/
+/// `console.warn`: writing to stderr, never stdout, keeping `print` alone on
+/// stdout exactly like the `console` family siblings do.
+#[test]
+fn print_error_and_print_warn_target_stderr() {
+    let root = project_root("print-error-warn-stderr");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"const main = (): void => {
+    print("out-line");
+    printWarn("warn-line");
+    printError("error-line");
+};
+"#,
+    )
+    .unwrap();
+
+    let output = build_and_run(&root, "print-error-warn-stderr");
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "out-line\n");
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "warn-line\nerror-line\n"
+    );
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `printError`/`printWarn` colorize exactly like `console.error`/
+/// `console.warn`: red and yellow ANSI codes on stderr under `FORCE_COLOR`,
+/// with `NO_COLOR` winning back off, and never on stdout.
+#[test]
+fn print_error_and_print_warn_respect_force_color_and_no_color() {
+    let root = project_root("print-error-warn-color-env");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"const main = (): void => {
+    print("plain");
+    printWarn("warn-line");
+    printError("error-line");
+};
+"#,
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(build.status.success());
+    let binary = root.join("target").join("print-error-warn-color-env");
+
+    let forced = Command::new(&binary)
+        .env("FORCE_COLOR", "1")
+        .env_remove("NO_COLOR")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(forced.stdout).unwrap(), "plain\n");
+    assert_eq!(
+        String::from_utf8(forced.stderr).unwrap(),
+        "\x1b[33mwarn-line\x1b[0m\n\x1b[31merror-line\x1b[0m\n"
+    );
+
+    let no_color = Command::new(&binary)
+        .env("FORCE_COLOR", "1")
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(no_color.stderr).unwrap(),
+        "warn-line\nerror-line\n",
+        "NO_COLOR must win over FORCE_COLOR for printWarn/printError too"
+    );
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `printError` and `printWarn` are reserved ambient builtins: redeclaring
+/// either must fail the real `tyrus build` CLI with the same E0003 message
+/// as `print`/`console`.
+#[test]
+fn redeclaring_print_error_or_print_warn_fails_the_build() {
+    let root = project_root("print-error-warn-redeclare-fails-build");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"function printWarn(label: string): void {
+    console.warn("shadowed:", label);
+}
+
+const main = (): void => { printWarn("hello"); };
+"#,
+    )
+    .unwrap();
+
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        !build.status.success(),
+        "redeclaring `printWarn` must fail the build"
+    );
+    assert!(
+        String::from_utf8_lossy(&build.stderr).contains("ambient builtin"),
+        "expected the E0003 ambient-builtin message on stderr, got:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    fs::remove_dir_all(root).unwrap();
+}
+
 /// A literal union is a value you can compare, branch on, hold in an array, and
 /// call string methods on — five separate refusals from the type checker until
 /// now, each of which made the type close to unusable.

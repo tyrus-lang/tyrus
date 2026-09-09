@@ -1,11 +1,11 @@
 ---
 title: Console / Print
-description: Writing to stdout and stderr with console.log, console.error, console.warn, print, printRaw, and printCR.
+description: Writing to stdout and stderr with console.log, console.error, console.warn, print, printError, printWarn, printRaw, and printCR.
 ---
 
 # Console / Print
 
-Tyrus offers two equivalent ways to write to the terminal: the `console` object, familiar from TypeScript/JavaScript, and the ambient `print`/`printRaw`/`printCR` functions, available without any import.
+Tyrus offers two equivalent ways to write to the terminal: the `console` object, familiar from TypeScript/JavaScript, and the ambient `print`/`printError`/`printWarn`/`printRaw`/`printCR` functions, available without any import.
 
 ## console.log, console.error, console.warn
 
@@ -35,6 +35,16 @@ Whether to colorize is decided once per process from `stderr`'s own terminal det
 `print` and `console.log` compile down to the exact same sequence of writes. Neither is faster than the other, pick whichever reads better at the call site.
 :::
 
+## printError and printWarn
+
+`printError` and `printWarn` are ambient global functions that behave exactly like `console.error` and `console.warn`: the same accepted argument types, the same space-joined arguments, the same trailing `\n`, and the same destination (stderr). In a terminal, `printError` colors its whole line red and `printWarn` yellow, with the same color precedence `console.error`/`console.warn` use.
+
+<!-- @include: ../.fragments/language/console-print/print-error-warn.md -->
+
+::: tip printError and printWarn share console.error and console.warn code paths
+`printError` and `printWarn` compile down to the exact same emission as `console.error` and `console.warn`. Reach for whichever reads better at the call site.
+:::
+
 ## printRaw
 
 `printRaw` is `print` without the trailing `\n`. Consecutive calls land on the same terminal line, which is useful for progress indicators or building output incrementally:
@@ -57,7 +67,7 @@ Erasing works by writing `\r` (return to column 0) followed by the ANSI "clear t
 
 ## Reserved names
 
-`console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, and `assertThrows` are reserved. They lex as ordinary identifiers, not language keywords, but a declaration reusing one of these names, a function, variable, type, parameter, catch binding, import alias, or destructured name,  is rejected (`E0003`), exactly like a real reserved keyword such as `const` or `throw`. This guarantees the same call always means the same thing, in every file:
+`console`, `print`, `printError`, `printWarn`, `printRaw`, `printCR`, `assert`, `assertEqual`, and `assertThrows` are reserved. They lex as ordinary identifiers, not language keywords, but a declaration reusing one of these names, a function, variable, type, parameter, catch binding, import alias, or destructured name,  is rejected (`E0003`), exactly like a real reserved keyword such as `const` or `throw`. This guarantees the same call always means the same thing, in every file:
 
 ::: danger error
 <!-- @include: ../.fragments/language/console-print/reserved-names.md -->

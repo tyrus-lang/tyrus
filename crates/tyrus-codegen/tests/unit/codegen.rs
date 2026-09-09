@@ -5652,6 +5652,67 @@ fn console_log_print_and_print_raw_never_check_color() {
 }
 
 #[test]
+fn print_error_and_print_warn_write_to_stderr_like_console_error_and_warn() {
+    // `printError`/`printWarn` are ambient aliases for `console.error`/
+    // `console.warn`: same stderr destination, same whole-line ANSI color
+    // (yellow for warn, red for error), same single-lock-per-line wake.
+    let source = r#"
+        const main = (): void => {
+            printError("boom", 1);
+            printWarn("careful", true);
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-print-error-warn-{}", std::process::id()));
+    compile(
+        &program,
+        "print_error_warn",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("declare i32 @dprintf(i32, ptr, ...)"),
+        "printError/printWarn must target stderr through dprintf like console.error/warn"
+    );
+    assert!(
+        ir.contains("call i32 (i32, ptr, ...) @dprintf(i32 2"),
+        "printError/printWarn must call dprintf on fd 2 (stderr)"
+    );
+    assert_eq!(
+        ir.matches("tyrus_console_stderr_color_enabled").count(),
+        // One `declare` plus one `call` per colored line (printError + printWarn).
+        3,
+        "expected exactly one color-enabled check per printError/printWarn call"
+    );
+    assert_eq!(
+        ir.matches("tyrus_stderr_lock_begin").count(),
+        3,
+        "expected exactly one stderr lock acquired per printError/printWarn call, not per argument"
+    );
+    assert_eq!(
+        ir.matches("tyrus_stderr_lock_end").count(),
+        3,
+        "expected exactly one stderr lock released per printError/printWarn call, not per argument"
+    );
+    // 31m = red (printError), 33m = yellow (printWarn).
+    assert!(
+        ir.contains("\\1B[31m"),
+        "expected printError to use red like console.error"
+    );
+    assert!(
+        ir.contains("\\1B[33m"),
+        "expected printWarn to use yellow like console.warn"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn print_and_console_log_emit_the_same_shape_of_ir() {
     // `print` is an ambient global alias sharing `console.log`'s emission
     // path (`Codegen::emit_print_line`), so both should reach stdout through
