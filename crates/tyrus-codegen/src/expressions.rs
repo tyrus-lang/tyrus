@@ -9469,6 +9469,19 @@ impl<'ctx> Codegen<'ctx> {
                 },
                 expected,
             ) if is_integer_type(expected) || is_float_type(expected) => {
+                // Narrow the signed value, not its positive magnitude: 128
+                // does not fit in i8, but the literal -128 does. Leave floating
+                // negation on its own path so negative zero keeps its sign.
+                if is_integer_type(expected) {
+                    if let ExprKind::IntLit(magnitude) = inner.kind() {
+                        if let Some(value) = magnitude.checked_neg() {
+                            return self.emit_expr_as(
+                                &Expr::new(ExprKind::IntLit(value), expr.span),
+                                expected,
+                            );
+                        }
+                    }
+                }
                 let value = self.emit_expr_as(inner, expected)?;
                 if value.is_int_value() {
                     Ok(self

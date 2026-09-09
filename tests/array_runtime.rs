@@ -891,3 +891,65 @@ const main = (): void => {
     );
     assert_eq!(stdout, "true\ntrue\ntrue\ntrue\ntrue\n");
 }
+
+#[test]
+fn signed_minimum_literals_are_negated_before_array_element_narrowing() {
+    let stdout = run_program(
+        "signed-minimum-array",
+        r#"type SignedByte = i8;
+const acceptByte = (value: i8): i8 => value;
+const returnByte = (): i8 => -128;
+const main = (): void => {
+    const bytes: i8[] = [-128, -127, 0, 127];
+    const words: i16[] = [-32768, -32767, 32767];
+    const integers: i32[] = [-2147483648, 2147483647];
+    const longs: i64[] = [-9223372036854775808, 9223372036854775807];
+    const huge: i128[] = [-170141183460469231731687303715884105728, 170141183460469231731687303715884105727];
+    const alias: SignedByte[] = [-128, 127];
+    const scalar: i8 = -128;
+    console.log(bytes);
+    console.log(words);
+    console.log(integers);
+    console.log(longs);
+    console.log(huge);
+    console.log(alias);
+    console.log([-128, 127] as i8[]);
+    console.log([-32768, 32767] as i16[]);
+    console.log([-128; 3] as i8[]);
+    console.log(scalar);
+    console.log(acceptByte(-128));
+    console.log(returnByte());
+};
+"#,
+    );
+    assert_eq!(stdout, "[-128, -127, 0, 127]\n[-32768, -32767, 32767]\n[-2147483648, 2147483647]\n[-9223372036854775808, 9223372036854775807]\n[-170141183460469231731687303715884105728, 170141183460469231731687303715884105727]\n[-128, 127]\n[-128, 127]\n[-32768, 32767]\n[-128, -128, -128]\n-128\n-128\n-128\n");
+}
+
+#[test]
+fn signed_array_element_narrowing_still_rejects_out_of_range_values() {
+    for (name, value) in [
+        ("signed-array-below-min", -129),
+        ("signed-array-above-max", 128),
+    ] {
+        let root = project_root(name);
+        fs::write(
+            root.join("src/main.tyr"),
+            format!(
+                "const main = (): void => {{\n    const input: i32 = {value};\n    const bytes: i8[] = [input as i8];\n    console.log(bytes);\n}};\n"
+            ),
+        )
+        .unwrap();
+        let output = build_and_run(&root, name);
+        assert!(
+            !output.status.success(),
+            "out-of-range value {value} was accepted"
+        );
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("value out of range for `i8`"),
+            "unexpected stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+}
