@@ -2745,7 +2745,7 @@ impl<'ctx> Codegen<'ctx> {
     /// Mirrors the type checker's rule of the same name; the checker is what
     /// refuses an unsupported enum with a diagnostic, and this is what lowers
     /// the ones it accepted.
-    fn http_schema_enum_repr(&self, name: &str) -> Option<Type> {
+    pub(super) fn http_schema_enum_repr(&self, name: &str) -> Option<Type> {
         let info = self.enums.get(name)?;
         if info.is_algebraic {
             return None;
@@ -3225,51 +3225,11 @@ impl<'ctx> Codegen<'ctx> {
         name: &str,
         value: StructValue<'ctx>,
     ) -> Result<StructValue<'ctx>, String> {
-        // Declared order, so the body is written in the order the schema was
-        // written, whatever order the struct stores its fields in.
-        let fields = self
-            .declared_fields_with_index(&Type::Named(name.to_string()))
-            .ok_or_else(|| format!("error: unknown HTTP response schema `{name}`"))?;
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let i32_type = self.context.i32_type();
-        let builder_new = self.declare_libc_fn("tyrus_json_builder_new", &[], Some(pointer.into()));
-        let builder = self
-            .builder
-            .build_call(builder_new, &[], "http.json.builder")
-            .map_err(|error| error.to_string())?
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_pointer_value();
-        for (index, field) in &fields {
-            let storage_type = field_storage_type(field);
-            let field_value = self
-                .builder
-                .build_extract_value(value, *index, &field.name)
-                .map_err(|error| error.to_string())?;
-            if let Type::Optional(inner) = transparent_codegen_type(&storage_type) {
-                self.emit_http_optional_json_builder_add(builder, &field.name, field_value, inner)?;
-            } else {
-                self.emit_http_json_builder_add(builder, &field.name, field_value, &storage_type)?;
-            }
-        }
-        let finish = self.declare_libc_fn(
-            "tyrus_json_builder_finish",
-            &[pointer.into()],
-            Some(self.string_abi_type()),
-        );
-        let body = self
-            .builder
-            .build_call(finish, &[builder.into()], "http.json.body")
-            .map_err(|error| error.to_string())?
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_struct_value();
-        let free = self.declare_libc_fn("tyrus_json_builder_free", &[pointer.into()], None);
-        self.builder
-            .build_call(free, &[builder.into()], "http.json.builder.free")
-            .map_err(|error| error.to_string())?;
+        // HTTP responses and `toJson()` must answer the same serialization
+        // question. Keeping the object walk here used to duplicate optional
+        // handling, field ordering, nested values, arrays, enums and unions.
+        // The automatic encoder is now the single writer for both surfaces.
+        let body = self.emit_automatic_json_encode(value, &Type::Named(name.to_string()), false)?;
         // A serialization failure comes back as the null string, so the check
         // reads the value's own pointer.
         let valid_body = self
@@ -3287,56 +3247,7 @@ impl<'ctx> Codegen<'ctx> {
             500,
             "the response body could not be serialized as JSON",
         );
-        let _ = i32_type;
         Ok(body)
-    }
-
-    fn emit_http_optional_json_builder_add(
-        &mut self,
-        builder: PointerValue<'ctx>,
-        field: &str,
-        value: BasicValueEnum<'ctx>,
-        inner: &Type,
-    ) -> Result<(), String> {
-        let current_function = self
-            .builder
-            .get_insert_block()
-            .and_then(|block| block.get_parent())
-            .ok_or("internal: HTTP optional response field emitted outside function")?;
-        let present = self
-            .context
-            .append_basic_block(current_function, "http.json.optional.present");
-        let absent = self
-            .context
-            .append_basic_block(current_function, "http.json.optional.absent");
-        let next = self
-            .context
-            .append_basic_block(current_function, "http.json.optional.next");
-        let pointer = value.into_pointer_value();
-        let is_present = self
-            .builder
-            .build_is_not_null(pointer, "http.json.optional.is_present")
-            .map_err(|error| error.to_string())?;
-        self.builder
-            .build_conditional_branch(is_present, present, absent)
-            .map_err(|error| error.to_string())?;
-
-        self.builder.position_at_end(present);
-        let present_value = self
-            .builder
-            .build_load(self.llvm_type(inner), pointer, "http.json.optional.value")
-            .map_err(|error| error.to_string())?;
-        self.emit_http_json_builder_add(builder, field, present_value, inner)?;
-        self.builder
-            .build_unconditional_branch(next)
-            .map_err(|error| error.to_string())?;
-
-        self.builder.position_at_end(absent);
-        self.builder
-            .build_unconditional_branch(next)
-            .map_err(|error| error.to_string())?;
-        self.builder.position_at_end(next);
-        Ok(())
     }
 
     pub(super) fn emit_http_json_builder_add(

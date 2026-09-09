@@ -1984,6 +1984,14 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         ty: &Type,
     ) -> Result<(), String> {
+        // Enums are nominal but travel as their declared scalar value. Handle
+        // them before the general named-object arm, or an enum field is
+        // mistaken for an interface with fields.
+        if let Type::Named(name) = transparent_codegen_type(ty) {
+            if let Some(repr) = self.http_schema_enum_repr(name) {
+                return self.emit_automatic_json_builder_add(builder, field, value, &repr);
+            }
+        }
         match transparent_codegen_type(ty) {
             Type::Array(element) => {
                 let text =

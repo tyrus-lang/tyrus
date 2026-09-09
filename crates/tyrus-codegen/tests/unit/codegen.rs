@@ -8162,7 +8162,7 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
     assert!(ir.contains("@tyrus_json_array_free"));
     assert!(ir.contains("@tyrus_json_array_builder_new"));
     assert!(ir.contains("@tyrus_json_builder_add_raw"));
-    assert!(ir.contains("http.json.add.array"));
+    assert!(ir.contains("automatic.json.add_array"));
     assert!(ir.contains("@tyrus_json_document_has_only_fields"));
     assert!(ir.contains("@tyrus_json_document_free"));
     assert!(ir.contains("http.json.known_fields.valid"));
@@ -8170,8 +8170,13 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
     assert!(ir.contains("@tyrus_validate_UserResponse_ok"));
     assert!(ir.contains("@tyrus_json_builder_add_string"));
     assert!(ir.contains("@tyrus_json_builder_add_decimal"));
-    assert!(ir.contains("http.json.optional.is_present"));
-    assert!(ir.contains("http.json.optional.absent"));
+    assert!(ir.contains("automatic.json.optional.has_value"));
+    assert!(ir.contains("automatic.json.optional.skip"));
+    assert!(ir.contains("automatic.json.finish"));
+    assert!(
+        !ir.contains("http.json.builder"),
+        "HTTP responses must use the same object writer as `toJson()`:\n{ir}"
+    );
     assert!(ir.contains("@tyrus_http_set_validation_error"));
     // The body needs no ownership hand-off any more: a `string` carries its own
     // ownership bit, so `finalize_response` releases whatever it finds — a
