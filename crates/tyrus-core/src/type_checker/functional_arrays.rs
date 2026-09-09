@@ -652,6 +652,65 @@ impl TypeChecker {
         }
         Some(field_type)
     }
+
+    pub(super) fn check_array_toggle(
+        &mut self,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let array = Type::Array(Box::new(element.clone()));
+        match method {
+            "toggle" => {
+                self.require_method_arity(method, args, 1, 2);
+                if let Some(item) = args.first() {
+                    let actual = self.check_expr(item);
+                    self.require_assignable(element, &actual, method, "E0308");
+                }
+                if let Some(key_arg) = args.get(1) {
+                    let key = match key_arg.kind() {
+                        ExprKind::StrLit(key) => key.clone(),
+                        _ => {
+                            self.check_expr(key_arg);
+                            self.error(
+                                "E0308",
+                                "`toggle` key must be a string literal field name".to_string(),
+                                Some(method),
+                            );
+                            String::new()
+                        }
+                    };
+                    if !key.is_empty() {
+                        let fields = match transparent_type(element) {
+                            Type::Named(name) => self.interfaces.get(name).cloned(),
+                            Type::Object(fields) => Some(fields.clone()),
+                            _ => None,
+                        };
+                        let field = fields
+                            .as_ref()
+                            .and_then(|fields| fields.iter().find(|f| f.name == key));
+                        if field.is_none() {
+                            self.error(
+                                "E0609",
+                                format!("`toggle` key `{key}` is not a field of `{element}`"),
+                                Some(method),
+                            );
+                        }
+                    }
+                }
+                ValueType::Known(array)
+            }
+            "toggleAll" => {
+                self.require_method_arity(method, args, 1, 1);
+                if let Some(items) = args.first() {
+                    let actual = self.check_expr(items);
+                    self.require_assignable(&array, &actual, method, "E0308");
+                }
+                ValueType::Known(array)
+            }
+            _ => unreachable!(),
+        }
+    }
 }
 
 fn callback_parameter_subject(method: &str, callback: &Expr, index: usize) -> String {

@@ -10651,6 +10651,10 @@ impl TypeChecker {
                 let result = self.check_array_keyed_aggregate(element, method, args);
                 return optional_value_type(result, optional_receiver);
             }
+            if matches!(method, "toggle" | "toggleAll") {
+                let result = self.check_array_toggle(element, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
             let (minimum, maximum, return_type, mutates) = match method {
                 "push" | "unshift" => (0, usize::MAX, Type::Usize, true),
                 "pop" | "shift" => (0, 0, Type::Optional(Box::new(element.clone())), true),

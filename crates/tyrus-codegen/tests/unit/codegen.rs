@@ -14234,3 +14234,135 @@ fn emits_array_repeat_nested_with_deep_clone() {
         "array repeat of arrays should use deep clone:\n{ir}"
     );
 }
+
+#[test]
+fn emits_toggle_native_call() {
+    let ir = compile_to_ir(
+        r#"
+            function main(): void {
+                let values: i32[] = [1, 2, 3];
+                const result: i32[] = values.toggle(4);
+                console.log(result.length);
+            }
+        "#,
+        "toggle_basic",
+    );
+    assert!(
+        ir.contains("tyrus_array_toggle"),
+        "toggle must call tyrus_array_toggle:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_toggle_with_key_native_call() {
+    let ir = compile_to_ir(
+        r#"
+            interface Item {
+                id: i32;
+                name: string;
+            }
+            function main(): void {
+                let items: Item[] = [];
+                const result: Item[] = items.toggle({ id: 1, name: "a" }, "id");
+                console.log(result.length);
+            }
+        "#,
+        "toggle_key",
+    );
+    assert!(
+        ir.contains("tyrus_array_toggle"),
+        "toggle with key must call tyrus_array_toggle:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_toggle_all_native_call() {
+    let ir = compile_to_ir(
+        r#"
+            function main(): void {
+                let values: i32[] = [1, 2, 3];
+                const result: i32[] = values.toggleAll([2, 4]);
+                console.log(result.length);
+            }
+        "#,
+        "toggle_all",
+    );
+    assert!(
+        ir.contains("tyrus_array_toggle_all"),
+        "toggleAll must call tyrus_array_toggle_all:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_toggle_on_string_array() {
+    let ir = compile_to_ir(
+        r#"
+            function main(): void {
+                let names: string[] = ["alice", "bob"];
+                const result: string[] = names.toggle("charlie");
+                console.log(result.length);
+            }
+        "#,
+        "toggle_string",
+    );
+    assert!(
+        ir.contains("tyrus_array_toggle"),
+        "toggle on string array must call tyrus_array_toggle:\n{ir}"
+    );
+}
+
+#[test]
+fn toggle_does_not_mutate_receiver() {
+    let ir = compile_to_ir(
+        r#"
+            function main(): void {
+                let values: i32[] = [1, 2, 3];
+                const result: i32[] = values.toggle(2);
+                console.log(values.length);
+                console.log(result.length);
+            }
+        "#,
+        "toggle_no_mutate",
+    );
+    assert!(
+        ir.contains("tyrus_array_toggle"),
+        "toggle must call tyrus_array_toggle:\n{ir}"
+    );
+    assert!(
+        !ir.contains("tyrus_array_push"),
+        "toggle must not use push (non-mutating):\n{ir}"
+    );
+    assert!(
+        !ir.contains("tyrus_array_pop"),
+        "toggle must not use pop (non-mutating):\n{ir}"
+    );
+}
+
+#[test]
+fn emits_toggle_on_object_array() {
+    let ir = compile_to_ir(
+        r#"
+            interface Item {
+                id: i32;
+                name: string;
+            }
+            function main(): void {
+                let items: Item[] = [
+                    { id: 1, name: "a" },
+                    { id: 2, name: "b" },
+                ];
+                const result: Item[] = items.toggle({ id: 3, name: "c" });
+                console.log(result.length);
+            }
+        "#,
+        "toggle_object",
+    );
+    assert!(
+        ir.contains("tyrus_array_toggle"),
+        "toggle on object array must call tyrus_array_toggle:\n{ir}"
+    );
+    assert!(
+        ir.contains("tyrus_array_toggle(ptr"),
+        "object toggle must be emitted with the 7-argument signature:\n{ir}"
+    );
+}

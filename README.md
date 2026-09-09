@@ -2961,7 +2961,7 @@ The check for `PRIMES[2]` is dropped, and an index past the end is a compile err
 
 Indexing with a `Range` is sugar for `.slice()`: `statuses[0..2]` is `statuses.slice(0, 2)`, `statuses[0..=1]` is inclusive of index `1`, and every open-ended form works too, `statuses[1..]`, `statuses[..1]`, `statuses[..=1]`, and the full-range `statuses[..]`. Like `.slice()` itself, this always copies into a new array, tyrus arrays have no zero-copy borrowed-slice representation yet.
 
-The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `first`, `last`, `random`, `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `rotate`, `shuffle`, `sample`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `splitAt`, `count`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `partition`, `windows`, `scan`, `cartesianProduct`, `transpose`, `unique`, `uniqueBy`, `groupBy`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sum`, `product`, `avg`, `sort`, `toSorted`, `sortBy`, `sortedBy`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
+The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `first`, `last`, `random`, `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `rotate`, `shuffle`, `sample`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `splitAt`, `count`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `partition`, `windows`, `scan`, `cartesianProduct`, `transpose`, `unique`, `uniqueBy`, `groupBy`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sum`, `product`, `avg`, `sort`, `toSorted`, `sortBy`, `sortedBy`, `flat`, `flatMap`, `toggle`, and `toggleAll`. Mutating methods require a `let` receiver. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
 
 #### Array utility benchmarks
 
@@ -3026,6 +3026,7 @@ console.log(sum); // 10 -- 0..5 excludes 5
 | Mutation | `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `fill`, `copyWithin`, `sort` (require `let`) | not planned |
 | Copying | `slice`, `splitAt`, `concat`, `toReversed`, `toSorted`, `with`, `Array.of`, `Array.from` | `splitAt` returns `[T[], T[]]`, never a fixed-size `[T; N]` pair |
 | Search | `includes`, `indexOf`, `lastIndexOf`, `find`, `findLast`, `findIndex`, `findLastIndex`, `count` | not planned |
+| Toggle | `toggle`, `toggleAll` | non-mutating; `toggle(item, "key")` compares by a named field |
 | Iteration | `keys`, `values`, `entries`, `forEach`, `map`, `filter`, `some`, `every`, `reduce`, `reduceRight`, `flat`, `flatMap` | `flat` depth is a literal (static result type) |
 | Joining | `join` (string arrays) | not planned |
 

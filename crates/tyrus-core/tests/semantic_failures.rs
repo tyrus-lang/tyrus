@@ -1944,3 +1944,92 @@ fn rejects_binding_on_unit_variant() {
         "must report E0063 for binding on unit variant"
     );
 }
+
+#[test]
+fn rejects_toggle_with_wrong_type() {
+    assert!(
+        error_codes(
+            r#"
+                const main = (): void => {
+                    let values: i32[] = [1, 2, 3];
+                    values.toggle("wrong");
+                };
+            "#
+        )
+        .contains(&"E0308"),
+        "must report E0308 for type mismatch in toggle"
+    );
+}
+
+#[test]
+fn rejects_toggle_with_too_many_arguments() {
+    assert!(
+        error_codes(
+            r#"
+                const main = (): void => {
+                    let values: i32[] = [1, 2, 3];
+                    values.toggle(1, "id", "extra");
+                };
+            "#
+        )
+        .contains(&"E0061"),
+        "must report E0061 for too many arguments in toggle"
+    );
+}
+
+#[test]
+fn rejects_toggle_all_with_wrong_type() {
+    assert!(
+        error_codes(
+            r#"
+                const main = (): void => {
+                    let values: i32[] = [1, 2, 3];
+                    values.toggleAll(["wrong"]);
+                };
+            "#
+        )
+        .contains(&"E0308"),
+        "must report E0308 for type mismatch in toggleAll"
+    );
+}
+
+#[test]
+fn rejects_toggle_with_nonexistent_key() {
+    assert!(
+        error_codes(
+            r#"
+                interface Item {
+                    id: i32;
+                    name: string;
+                }
+                const main = (): void => {
+                    let items: Item[] = [];
+                    items.toggle({ id: 1, name: "a" }, "nonexistent");
+                };
+            "#
+        )
+        .contains(&"E0609"),
+        "must report E0609 for nonexistent key in toggle"
+    );
+}
+
+#[test]
+fn rejects_toggle_key_not_string_literal() {
+    assert!(
+        error_codes(
+            r#"
+                interface Item {
+                    id: i32;
+                    name: string;
+                }
+                const main = (): void => {
+                    let items: Item[] = [];
+                    const key: string = "id";
+                    items.toggle({ id: 1, name: "a" }, key);
+                };
+            "#
+        )
+        .contains(&"E0308"),
+        "must report E0308 for non-literal key in toggle"
+    );
+}

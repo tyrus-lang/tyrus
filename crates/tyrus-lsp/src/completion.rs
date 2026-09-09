@@ -2446,6 +2446,8 @@ pub(super) fn array_completion_items() -> Vec<CompletionItem> {
         ("toSorted", "(compareFn?: (left: T, right: T) => i32) => T[]", &["compareFn"][..]),
         ("flat", "(depth?: i64) => FlatArray<T>[]", &["depth"][..]),
         ("flatMap", "<U>(callback: (value: T, index: i64, array: T[]) => U[]) => U[]", &["callback"][..]),
+        ("toggle", "(item: T, key?: string) => T[]", &["item", "key"][..]),
+        ("toggleAll", "(items: T[]) => T[]", &["items"][..]),
     ]
     .into_iter()
     .map(|(name, detail, parameters)| {

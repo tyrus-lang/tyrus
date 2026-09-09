@@ -3095,3 +3095,69 @@ fn rejects_algebraic_enum_with_explicit_repr() {
         "E0706",
     );
 }
+
+#[test]
+fn accepts_toggle_on_number_array() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                let values: i32[] = [1, 2, 3];
+                const result: i32[] = values.toggle(4);
+                const removed: i32[] = values.toggle(2);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_toggle_on_string_array() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                let names: string[] = ["alice", "bob"];
+                const added: string[] = names.toggle("charlie");
+                const removed: string[] = names.toggle("alice");
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_toggle_with_key() {
+    assert_well_typed(
+        r#"
+            interface Item {
+                id: i32;
+                name: string;
+            }
+            const main = (): void => {
+                let items: Item[] = [{ id: 1, name: "a" }];
+                const result: Item[] = items.toggle({ id: 2, name: "b" }, "id");
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_toggle_all() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                let values: i32[] = [1, 2, 3];
+                const result: i32[] = values.toggleAll([2, 4]);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_toggle_on_boolean_array() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                let flags: boolean[] = [true, false];
+                const result: boolean[] = flags.toggle(true);
+            };
+        "#,
+    );
+}

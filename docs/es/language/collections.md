@@ -59,6 +59,7 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 | Iteración & Transformación | [`map()`](#map), [`filter()`](#filter), [`partition()`](#partition), [`reduce()`](#reduce), [`reduceRight()`](#reduceright), [`forEach()`](#foreach) |
 | Ventanas y Matrices | [`windows()`](#windows), [`scan()`](#scan), [`cartesianProduct()`](#cartesianproduct), [`transpose()`](#transpose) |
 | Deduplicación y Agrupación | [`unique()`](#unique), [`uniqueBy()`](#uniqueby), [`groupBy()`](#groupby) |
+| Toggle | [`toggle()`](#toggle), [`toggleAll()`](#toggleall) |
 | Búsqueda & Test | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
 | Flatten & Reordenación | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`sortBy()`](#sortby), [`sortedBy()`](#sortedby), [`reverse()`](#reverse), [`rotate()`](#rotate), [`toReversed()`](#toreversed), [`random()`](#random), [`shuffle()`](#shuffle), [`sample()`](#sample) |
 | Corte | [`slice()`](#slice), [`splitAt()`](#splitat) |
@@ -763,6 +764,50 @@ Devuelve un nuevo array con un único elemento reemplazado en un índice dado.
 <SignatureBlock>with(index: i64, value: T): T[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-with.md -->
+
+### Toggle
+
+#### `toggle()`
+
+Agrega un elemento al array si no está presente y lo elimina si está presente, devolviendo un array nuevo y sin mutar nunca el receptor.
+
+<SignatureBlock>toggle(item: T): T[]</SignatureBlock>
+
+<SignatureBlock>toggle(item: T, key: string): T[]</SignatureBlock>
+
+```tyrus
+const values: i32[] = [1, 2, 3];
+console.log(values.toggle(4)); // [1, 2, 3, 4]
+console.log(values.toggle(2)); // [1, 3]
+console.log(values); // [1, 2, 3]
+```
+
+Cuando se proporciona un nombre de campo `key`, la comparación se hace por ese campo en lugar de por el elemento completo. El campo debe existir en el tipo del elemento.
+
+```tyrus
+interface Pet {
+    name: string;
+    age: i32;
+}
+
+const pets: Pet[] = [
+    { name: "rex", age: 2 },
+    { name: "mia", age: 5 },
+];
+const adopted: Pet[] = pets.toggle({ name: "rex", age: 99 }, "name");
+console.log(adopted.length); // 1
+```
+
+#### `toggleAll()`
+
+Aplica el mismo comportamiento de agregar o eliminar a cada elemento del array argumento, preservando el orden. No muta nada.
+
+<SignatureBlock>toggleAll(items: T[]): T[]</SignatureBlock>
+
+```tyrus
+const values: i32[] = [1, 2, 3];
+console.log(values.toggleAll([2, 4])); // [1, 3, 4]
+```
 
 ### Encadenamiento
 

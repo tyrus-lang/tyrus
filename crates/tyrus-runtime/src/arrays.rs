@@ -1540,6 +1540,163 @@ pub unsafe extern "C" fn tyrus_array_join(
     crate::strings::alloc_string(&joined)
 }
 
+/// `array.toggle(item)` / `array.toggle(item, "key")`: adds `item` if not
+/// present, removes it if present. Returns a new array (never mutates the
+/// receiver). When `key_offset` and `key_size` are both non-zero, comparison
+/// uses only the bytes at that offset within each element (computed by the
+/// codegen from the struct layout). Preserves original order.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_toggle(
+    array: *const TyrusArray,
+    item: *const u8,
+    element_size: u64,
+    kind: i32,
+    key_offset: u64,
+    key_size: u64,
+    output: *mut TyrusArray,
+) -> i32 {
+    let element_size = element_size as usize;
+    let (Some(array_ref), Some(output)) = (array.as_ref(), output.as_mut()) else {
+        return -1;
+    };
+    if item.is_null() || validate_array(array_ref, element_size).is_err() {
+        return -1;
+    }
+    let length = array_ref.length;
+    let has_key = key_size > 0;
+    let key_offset = key_offset as usize;
+    let key_size = key_size as usize;
+    let mut found_index: Option<usize> = None;
+    if has_key {
+        for index in 0..length {
+            let elem = array_ref.data.add(index * element_size);
+            let left = elem.add(key_offset);
+            let right = item.add(key_offset);
+            if std::slice::from_raw_parts(left, key_size)
+                == std::slice::from_raw_parts(right, key_size)
+            {
+                found_index = Some(index);
+                break;
+            }
+        }
+    } else {
+        for index in 0..length {
+            if array_values_equal(
+                array_ref.data.add(index * element_size),
+                item,
+                element_size,
+                kind,
+            ) {
+                found_index = Some(index);
+                break;
+            }
+        }
+    }
+    let new_length = if found_index.is_some() {
+        length - 1
+    } else {
+        length + 1
+    };
+    let data = if new_length == 0 {
+        std::ptr::null_mut()
+    } else {
+        realloc(std::ptr::null_mut(), new_length * element_size).cast::<u8>()
+    };
+    if new_length > 0 && data.is_null() {
+        return -1;
+    }
+    if let Some(found) = found_index {
+        if found > 0 {
+            std::ptr::copy_nonoverlapping(array_ref.data, data, found * element_size);
+        }
+        if found < length - 1 {
+            std::ptr::copy_nonoverlapping(
+                array_ref.data.add((found + 1) * element_size),
+                data.add(found * element_size),
+                (length - found - 1) * element_size,
+            );
+        }
+    } else {
+        if length > 0 {
+            std::ptr::copy_nonoverlapping(array_ref.data, data, length * element_size);
+        }
+        std::ptr::copy_nonoverlapping(item, data.add(length * element_size), element_size);
+    }
+    *output = TyrusArray {
+        data,
+        length: new_length,
+        capacity: new_length,
+    };
+    0
+}
+
+/// `array.toggleAll(items)`: for each element in `items`, toggles it in the
+/// receiver (adds if absent, removes if present). Returns a new array.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_toggle_all(
+    array: *const TyrusArray,
+    items: *const TyrusArray,
+    element_size: u64,
+    kind: i32,
+    output: *mut TyrusArray,
+) -> i32 {
+    let element_size = element_size as usize;
+    let (Some(array_ref), Some(items_ref), Some(output)) =
+        (array.as_ref(), items.as_ref(), output.as_mut())
+    else {
+        return -1;
+    };
+    if validate_array(array_ref, element_size).is_err()
+        || validate_array(items_ref, element_size).is_err()
+    {
+        return -1;
+    }
+    let array_len = array_ref.length;
+    let items_len = items_ref.length;
+    let total = array_len + items_len;
+    let data = if total == 0 {
+        std::ptr::null_mut()
+    } else {
+        realloc(std::ptr::null_mut(), total * element_size).cast::<u8>()
+    };
+    if total > 0 && data.is_null() {
+        return -1;
+    }
+    if array_len > 0 {
+        std::ptr::copy_nonoverlapping(array_ref.data, data, array_len * element_size);
+    }
+    let mut current_len = array_len;
+    for item_index in 0..items_len {
+        let item = items_ref.data.add(item_index * element_size);
+        let mut found_index: Option<usize> = None;
+        for index in 0..current_len {
+            if array_values_equal(data.add(index * element_size), item, element_size, kind) {
+                found_index = Some(index);
+                break;
+            }
+        }
+        if let Some(found) = found_index {
+            if found < current_len - 1 {
+                std::ptr::copy(
+                    data.add((found + 1) * element_size),
+                    data.add(found * element_size),
+                    (current_len - found - 1) * element_size,
+                );
+            }
+            current_len -= 1;
+        } else {
+            std::ptr::copy_nonoverlapping(item, data.add(current_len * element_size), element_size);
+            current_len += 1;
+        }
+    }
+    *output = TyrusArray {
+        data,
+        length: current_len,
+        capacity: current_len,
+    };
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2218,6 +2375,249 @@ mod tests {
                 2,
                 "`0.0` and `-0.0` are the same number"
             );
+        }
+    }
+
+    #[test]
+    fn toggle_adds_element_not_present() {
+        unsafe {
+            let values: [i32; 3] = [1, 2, 3];
+            let mut array = TyrusArray {
+                data: values.as_ptr().cast_mut().cast(),
+                length: 3,
+                capacity: 3,
+            };
+            let new_value: i32 = 4;
+            let mut output = TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            let element_size = std::mem::size_of::<i32>() as u64;
+            assert_eq!(
+                tyrus_array_toggle(
+                    &mut array,
+                    (&new_value as *const i32).cast(),
+                    element_size,
+                    0,
+                    0,
+                    0,
+                    &mut output,
+                ),
+                0
+            );
+            assert_eq!(output.length, 4);
+            let result = std::slice::from_raw_parts(output.data.cast::<i32>(), output.length);
+            assert_eq!(result, &[1, 2, 3, 4]);
+            free(output.data.cast());
+        }
+    }
+
+    #[test]
+    fn toggle_removes_element_present() {
+        unsafe {
+            let values: [i32; 3] = [1, 2, 3];
+            let mut array = TyrusArray {
+                data: values.as_ptr().cast_mut().cast(),
+                length: 3,
+                capacity: 3,
+            };
+            let target: i32 = 2;
+            let mut output = TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            let element_size = std::mem::size_of::<i32>() as u64;
+            assert_eq!(
+                tyrus_array_toggle(
+                    &mut array,
+                    (&target as *const i32).cast(),
+                    element_size,
+                    0,
+                    0,
+                    0,
+                    &mut output,
+                ),
+                0
+            );
+            assert_eq!(output.length, 2);
+            let result = std::slice::from_raw_parts(output.data.cast::<i32>(), output.length);
+            assert_eq!(result, &[1, 3]);
+            free(output.data.cast());
+        }
+    }
+
+    #[test]
+    fn toggle_preserves_order() {
+        unsafe {
+            let values: [i32; 4] = [10, 20, 30, 40];
+            let mut array = TyrusArray {
+                data: values.as_ptr().cast_mut().cast(),
+                length: 4,
+                capacity: 4,
+            };
+            let target: i32 = 30;
+            let mut output = TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            let element_size = std::mem::size_of::<i32>() as u64;
+            assert_eq!(
+                tyrus_array_toggle(
+                    &mut array,
+                    (&target as *const i32).cast(),
+                    element_size,
+                    0,
+                    0,
+                    0,
+                    &mut output,
+                ),
+                0
+            );
+            assert_eq!(output.length, 3);
+            let result = std::slice::from_raw_parts(output.data.cast::<i32>(), output.length);
+            assert_eq!(result, &[10, 20, 40]);
+            free(output.data.cast());
+        }
+    }
+
+    #[test]
+    fn toggle_empty_array_adds() {
+        unsafe {
+            let mut array = TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            let value: i32 = 42;
+            let mut output = TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            let element_size = std::mem::size_of::<i32>() as u64;
+            assert_eq!(
+                tyrus_array_toggle(
+                    &mut array,
+                    (&value as *const i32).cast(),
+                    element_size,
+                    0,
+                    0,
+                    0,
+                    &mut output,
+                ),
+                0
+            );
+            assert_eq!(output.length, 1);
+            let result = std::slice::from_raw_parts(output.data.cast::<i32>(), output.length);
+            assert_eq!(result, &[42]);
+            free(output.data.cast());
+        }
+    }
+
+    #[test]
+    fn toggle_with_key_removes_element_present() {
+        #[repr(C)]
+        struct Item {
+            id: i32,
+            name: [u8; 4],
+        }
+        unsafe {
+            let items = [
+                Item {
+                    id: 1,
+                    name: *b"aaaa",
+                },
+                Item {
+                    id: 2,
+                    name: *b"bbbb",
+                },
+                Item {
+                    id: 3,
+                    name: *b"cccc",
+                },
+            ];
+            let mut array = TyrusArray {
+                data: items.as_ptr().cast_mut().cast(),
+                length: 3,
+                capacity: 3,
+            };
+            let target = Item {
+                id: 2,
+                name: *b"XX__",
+            };
+            let mut output = TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            let element_size = std::mem::size_of::<Item>() as u64;
+            assert_eq!(
+                tyrus_array_toggle(
+                    &mut array,
+                    (&target as *const Item).cast(),
+                    element_size,
+                    0,
+                    0,
+                    std::mem::size_of::<i32>() as u64,
+                    &mut output,
+                ),
+                0
+            );
+            assert_eq!(output.length, 2);
+            let result = std::slice::from_raw_parts(output.data.cast::<Item>(), output.length);
+            assert_eq!(result[0].id, 1);
+            assert_eq!(result[1].id, 3);
+            free(output.data.cast());
+        }
+    }
+
+    #[test]
+    fn toggle_with_key_adds_element_not_present() {
+        #[repr(C)]
+        struct Item {
+            id: i32,
+            name: [u8; 4],
+        }
+        unsafe {
+            let items = [Item {
+                id: 1,
+                name: *b"aaaa",
+            }];
+            let mut array = TyrusArray {
+                data: items.as_ptr().cast_mut().cast(),
+                length: 1,
+                capacity: 1,
+            };
+            let target = Item {
+                id: 9,
+                name: *b"zzzz",
+            };
+            let mut output = TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            let element_size = std::mem::size_of::<Item>() as u64;
+            assert_eq!(
+                tyrus_array_toggle(
+                    &mut array,
+                    (&target as *const Item).cast(),
+                    element_size,
+                    0,
+                    0,
+                    std::mem::size_of::<i32>() as u64,
+                    &mut output,
+                ),
+                0
+            );
+            assert_eq!(output.length, 2);
+            let result = std::slice::from_raw_parts(output.data.cast::<Item>(), output.length);
+            assert_eq!(result[0].id, 1);
+            assert_eq!(result[1].id, 9);
+            free(output.data.cast());
         }
     }
 }

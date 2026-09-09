@@ -14735,6 +14735,7 @@ impl<'ctx> Codegen<'ctx> {
                     "indexOf" | "lastIndexOf" => Some(Type::I64),
                     "includes" => Some(Type::Bool),
                     "count" => Some(Type::Usize),
+                    "toggle" | "toggleAll" => Some(Type::Array(element)),
                     "reverse" | "slice" | "concat" | "fill" | "copyWithin" | "toReversed"
                     | "shuffle" | "sample" | "with" | "values" => Some(Type::Array(element)),
                     "splitAt" => Some(Type::Tuple(vec![

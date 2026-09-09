@@ -2987,3 +2987,72 @@ fn parses_onfail_expression_as_a_variable_declaration_handler() {
         })
     ));
 }
+
+#[test]
+fn parses_toggle_with_single_argument() {
+    let program = parse(
+        "const main = (): void => { let values: i32[] = [1, 2, 3]; const result: i32[] = values.toggle(4); };",
+    );
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    let StmtKind::VarDecl {
+        value:
+            Some(Expr {
+                kind: ExprKind::MethodCall { method, args, .. },
+                ..
+            }),
+        ..
+    } = body[1].kind()
+    else {
+        panic!("expected method call");
+    };
+    assert_eq!(method, "toggle");
+    assert_eq!(args.len(), 1);
+}
+
+#[test]
+fn parses_toggle_with_key_argument() {
+    let program = parse(
+        r#"interface Item { id: i32; name: string; } const main = (): void => { let items: Item[] = []; const result: Item[] = items.toggle({ id: 1, name: "a" }, "id"); };"#,
+    );
+    let Item::FnDecl { body, .. } = &program.items[1] else {
+        panic!("expected function declaration");
+    };
+    let StmtKind::VarDecl {
+        value:
+            Some(Expr {
+                kind: ExprKind::MethodCall { method, args, .. },
+                ..
+            }),
+        ..
+    } = body[1].kind()
+    else {
+        panic!("expected method call");
+    };
+    assert_eq!(method, "toggle");
+    assert_eq!(args.len(), 2);
+}
+
+#[test]
+fn parses_toggle_all() {
+    let program = parse(
+        "const main = (): void => { let values: i32[] = [1, 2, 3]; const result: i32[] = values.toggleAll([2, 4]); };",
+    );
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    let StmtKind::VarDecl {
+        value:
+            Some(Expr {
+                kind: ExprKind::MethodCall { method, args, .. },
+                ..
+            }),
+        ..
+    } = body[1].kind()
+    else {
+        panic!("expected method call");
+    };
+    assert_eq!(method, "toggleAll");
+    assert_eq!(args.len(), 1);
+}

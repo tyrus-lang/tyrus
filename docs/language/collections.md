@@ -59,6 +59,7 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 | Iteration & Transformation | [`map()`](#map), [`filter()`](#filter), [`partition()`](#partition), [`reduce()`](#reduce), [`reduceRight()`](#reduceright), [`forEach()`](#foreach) |
 | Windowing & Matrices | [`windows()`](#windows), [`scan()`](#scan), [`cartesianProduct()`](#cartesianproduct), [`transpose()`](#transpose) |
 | Deduplication & Grouping | [`unique()`](#unique), [`uniqueBy()`](#uniqueby), [`groupBy()`](#groupby) |
+| Toggle | [`toggle()`](#toggle), [`toggleAll()`](#toggleall) |
 | Search & Test | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
 | Flatten & Reorder | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`sortby()`](#sortby), [`sortedby()`](#sortedby), [`reverse()`](#reverse), [`rotate()`](#rotate), [`toReversed()`](#toreversed), [`random()`](#random), [`shuffle()`](#shuffle), [`sample()`](#sample) |
 | Slicing | [`slice()`](#slice), [`splitAt()`](#splitat) |
@@ -763,6 +764,50 @@ Returns a new array with a single element replaced at a given index.
 <SignatureBlock>with(index: i64, value: T): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-with.md -->
+
+### Toggle
+
+#### `toggle()`
+
+Adds an element to the array if it is not present, and removes it if it is present, returning a new array and never mutating the receiver.
+
+<SignatureBlock>toggle(item: T): T[]</SignatureBlock>
+
+<SignatureBlock>toggle(item: T, key: string): T[]</SignatureBlock>
+
+```tyrus
+const values: i32[] = [1, 2, 3];
+console.log(values.toggle(4)); // [1, 2, 3, 4]
+console.log(values.toggle(2)); // [1, 3]
+console.log(values); // [1, 2, 3]
+```
+
+When a `key` field name is given, matching is done by that field instead of by the element as a whole. The field must exist on the element type.
+
+```tyrus
+interface Pet {
+    name: string;
+    age: i32;
+}
+
+const pets: Pet[] = [
+    { name: "rex", age: 2 },
+    { name: "mia", age: 5 },
+];
+const adopted: Pet[] = pets.toggle({ name: "rex", age: 99 }, "name");
+console.log(adopted.length); // 1
+```
+
+#### `toggleAll()`
+
+Applies the same add-or-remove behavior to every element of the argument array, preserving order. Mutates nothing.
+
+<SignatureBlock>toggleAll(items: T[]): T[]</SignatureBlock>
+
+```tyrus
+const values: i32[] = [1, 2, 3];
+console.log(values.toggleAll([2, 4])); // [1, 3, 4]
+```
 
 ### Chaining
 
