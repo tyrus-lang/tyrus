@@ -988,6 +988,18 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "StreamBody".to_string(),
+            ExportInfo {
+                target: "StreamBody".to_string(),
+                ty: Type::Named("StreamBody".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::stream_body_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "fetch".to_string(),
             ExportInfo {
                 target: "__tyrus_http_fetch".to_string(),

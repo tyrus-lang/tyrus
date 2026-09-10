@@ -991,6 +991,11 @@ pub fn fs_watcher_event_fields() -> Vec<Field> {
     ]
 }
 
+/// A marker for an HTTP body carried by `ReadableStream<u8[]>`.
+pub fn stream_body_fields() -> Vec<Field> {
+    vec![]
+}
+
 pub fn http_request_fields() -> Vec<Field> {
     vec![
         field("method", Type::Str),
@@ -1371,6 +1376,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("TlsOptions".to_string(), tls_options_fields());
     interfaces.insert("TextBody".to_string(), text_body_fields());
     interfaces.insert("BytesBody".to_string(), bytes_body_fields());
+    interfaces.insert("StreamBody".to_string(), stream_body_fields());
     interfaces.insert("MultipartBody".to_string(), multipart_body_fields());
     interfaces.insert("MultipartPart".to_string(), multipart_part_fields());
     interfaces.insert("HttpHeader".to_string(), http_header_fields());

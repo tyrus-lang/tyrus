@@ -107,6 +107,27 @@ impl HttpBody {
         Some((data, length))
     }
 
+    /// A retained readable stream the response owns until it reaches the
+    /// socket. Unlike bytes, this is never copied into a response buffer.
+    pub fn from_stream(stream: *const crate::stream::TyrusReadableStream) -> Self {
+        let mut body = Self::empty_text();
+        body.tag = 2;
+        body.payload[0] = stream as u64;
+        body
+    }
+
+    /// Transfers the stream handle out of the response without releasing it.
+    /// The HTTP body adapter becomes responsible for releasing that handle
+    /// once Axum has finished polling it.
+    pub unsafe fn take_stream(&mut self) -> Option<*const crate::stream::TyrusReadableStream> {
+        if self.tag != 2 {
+            return None;
+        }
+        let stream = self.payload[0] as *const crate::stream::TyrusReadableStream;
+        *self = Self::empty_text();
+        Some(stream)
+    }
+
     pub unsafe fn release(&mut self) {
         match self.tag {
             0 => {
@@ -119,6 +140,9 @@ impl HttpBody {
                     libc::free(data);
                 }
             }
+            2 => crate::stream::tyrus_readable_stream_free(
+                self.payload[0] as *const crate::stream::TyrusReadableStream,
+            ),
             _ => {}
         }
         *self = Self::empty_text();

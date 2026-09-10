@@ -590,6 +590,31 @@ pub(crate) async unsafe fn read_byte_stream(
     }))
 }
 
+/// Takes one owned ABI reference and turns it into the Rust handle the HTTP
+/// response adapter keeps while Axum polls its body.
+pub(crate) unsafe fn take_owned_readable_stream(
+    stream: *const TyrusReadableStream,
+) -> Arc<TyrusReadableStream> {
+    unsafe { Arc::from_raw(stream) }
+}
+
+/// Reads a byte chunk from an already-owned stream handle without crossing the
+/// C ABI again. Keeping the `Arc` in the response body makes its lifetime and
+/// `Send` contract explicit to Axum.
+pub(crate) async fn read_owned_byte_stream(
+    stream: &Arc<TyrusReadableStream>,
+) -> Result<Option<Vec<u8>>, StreamError> {
+    let Some(payload) = stream.inner.read().await? else {
+        return Ok(None);
+    };
+    let array = unsafe { &*payload.value.cast::<TyrusArray>() };
+    Ok(Some(if array.length == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(array.data, array.length) }.to_vec()
+    }))
+}
+
 pub(crate) async unsafe fn write_byte_stream(
     stream: *const TyrusWritableStream,
     bytes: Vec<u8>,

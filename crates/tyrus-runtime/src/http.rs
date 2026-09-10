@@ -1120,7 +1120,7 @@ async fn invoke(
 
 /// Serializes a handler/preHandler-filled [`HttpResponse`] into the outgoing HTTP
 /// response, validating the status and applying reply metadata.
-fn finalize_response(
+pub(crate) fn finalize_response(
     mut response: HttpResponse,
     header_key: *const HttpResponse,
     is_head: bool,
@@ -1129,10 +1129,11 @@ fn finalize_response(
     if_modified_since: Option<&str>,
     accept_encoding: Option<&str>,
 ) -> Response<Body> {
+    let streaming_body = response.body.tag == 2;
     // Both fields are read into owned values *before* either is released:
     // `text` hands back a borrow into the value's own buffer, which must not
     // outlive it.
-    let binary_body = response.body.tag == 1;
+    let binary_body = response.body.tag == 1 || streaming_body;
     let body = unsafe {
         match response.body.tag {
             0 => response
@@ -1149,6 +1150,9 @@ fn finalize_response(
                     std::slice::from_raw_parts(data, length).to_vec()
                 }
             }),
+            // The stream itself moves out below. Keep a harmless placeholder
+            // here so the shared buffered-body validation path can continue.
+            2 => Ok(Vec::new()),
             _ => Err(()),
         }
     };
@@ -1166,6 +1170,20 @@ fn finalize_response(
         .collect();
     let mut headers = take_reply_headers(header_key);
 
+    // A stream handle belongs to the response until this point. Move it out
+    // before releasing the other response fields, then hand its sole retained
+    // reference to the Axum body adapter below.
+    let stream = if streaming_body {
+        unsafe {
+            response
+                .body
+                .take_stream()
+                .map(|stream| crate::stream::take_owned_readable_stream(stream))
+        }
+    } else {
+        None
+    };
+
     // Which field was safe to reclaim used to be an open question: `.body` can
     // hold text the handler allocated or text that lives in `.rodata`, and
     // nothing in a bare pointer told the two apart — so freeing it
@@ -1177,6 +1195,9 @@ fn finalize_response(
     unsafe { response.release() };
 
     let Ok(body) = body else {
+        if let Some(stream) = stream {
+            drop(stream);
+        }
         return omit_body_for_head(
             internal_server_error_response("handler returned an invalid body"),
             is_head,
@@ -1188,13 +1209,17 @@ fn finalize_response(
     {
         Some(status) => status,
         None => {
+            if let Some(stream) = stream {
+                drop(stream);
+            }
             return omit_body_for_head(
                 internal_server_error_response("handler returned an invalid status"),
                 is_head,
             );
         }
     };
-    if conditional_get
+    if !streaming_body
+        && conditional_get
         && status.is_success()
         && conditional_request_matches(if_none_match, if_modified_since, &headers)
     {
@@ -1205,7 +1230,7 @@ fn finalize_response(
     // HEAD asks what a GET would answer, so the body is still built and still
     // negotiated: it is only left unsent. Skipping the work would change the
     // headers that describe it, starting with the length.
-    let body = if bodyless {
+    let body = if bodyless || streaming_body {
         body
     } else {
         maybe_compress_response(body, accept_encoding, content_type.as_deref(), &mut headers)
@@ -1218,14 +1243,30 @@ fn finalize_response(
     {
         builder = builder.header("content-type", content_type.unwrap_or_default());
     }
-    if is_head && !bodyless {
+    if is_head && !bodyless && !streaming_body {
         builder = builder.header(axum::http::header::CONTENT_LENGTH, body.len());
     }
     let mut response = builder
-        .body(if bodyless || is_head {
-            Body::empty()
-        } else {
-            Body::from(body)
+        .body(match stream {
+            Some(stream) if !bodyless && !is_head => Body::from_stream(
+                futures_util::stream::unfold(Some(stream), |stream| async move {
+                    let stream = stream?;
+                    match crate::stream::read_owned_byte_stream(&stream).await {
+                        Ok(Some(bytes)) => Some((
+                            Ok::<Bytes, std::io::Error>(Bytes::from(bytes)),
+                            Some(stream),
+                        )),
+                        Ok(None) => None,
+                        Err(error) => Some((Err(std::io::Error::other(error.message)), None)),
+                    }
+                }),
+            ),
+            Some(stream) => {
+                drop(stream);
+                Body::empty()
+            }
+            None if bodyless || is_head => Body::empty(),
+            None => Body::from(body),
         })
         .unwrap();
     for cookie in cookies {
@@ -2922,6 +2963,25 @@ pub unsafe extern "C" fn tyrus_http_reply_bytes(
     }
     std::ptr::copy_nonoverlapping(data, copy, length);
     response.body = HttpBody::from_owned_bytes(copy, length);
+    0
+}
+
+/// Stores a readable byte stream as the response body without buffering it.
+/// The response retains its own stream reference because the handler may drop
+/// its local handle immediately after `reply.send` returns.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_reply_stream(
+    response: *mut HttpResponse,
+    stream: *const crate::stream::TyrusReadableStream,
+) -> i32 {
+    let Some(response) = response.as_mut() else {
+        return reject_reply(format_args!("a reply body has no response to store it in"));
+    };
+    if stream.is_null() {
+        return reject_reply(format_args!("a reply stream has no readable source"));
+    }
+    response.body.release();
+    response.body = HttpBody::from_stream(crate::stream::tyrus_readable_stream_retain(stream));
     0
 }
 

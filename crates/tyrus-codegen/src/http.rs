@@ -813,6 +813,19 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_http_reply_bytes_body(reply, bytes)?;
                 return Ok(self.context.i32_type().const_zero().into());
             }
+            if schema == "StreamBody" {
+                let stream = self
+                    .emit_expr_as(
+                        value,
+                        &Type::Apply {
+                            name: "ReadableStream".to_string(),
+                            args: vec![Type::Array(Box::new(Type::U8))],
+                        },
+                    )?
+                    .into_pointer_value();
+                self.emit_http_reply_stream_body(reply, stream)?;
+                return Ok(self.context.i32_type().const_zero().into());
+            }
             let response = self
                 .emit_expr_as(value, &Type::Named(schema.clone()))?
                 .into_struct_value();
@@ -921,6 +934,30 @@ impl<'ctx> Codegen<'ctx> {
                 function,
                 &[reply.into(), data.into(), length.into()],
                 "http.reply.bytes.store",
+            )
+            .map_err(|error| error.to_string())?;
+        self.emit_http_reply_content_type(reply, "application/octet-stream")
+    }
+
+    /// Transfers a retained readable stream to the HTTP runtime. The runtime
+    /// drains it while the socket accepts bytes, so stream backpressure reaches
+    /// the producer instead of accumulating the entire response in memory.
+    fn emit_http_reply_stream_body(
+        &mut self,
+        reply: PointerValue<'ctx>,
+        stream: PointerValue<'ctx>,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.declare_libc_fn(
+            "tyrus_http_reply_stream",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        self.builder
+            .build_call(
+                function,
+                &[reply.into(), stream.into()],
+                "http.reply.stream.store",
             )
             .map_err(|error| error.to_string())?;
         self.emit_http_reply_content_type(reply, "application/octet-stream")

@@ -16443,15 +16443,14 @@ impl TypeChecker {
                     return Some(ValueType::Known(Type::Void));
                 }
                 if let Some(arg) = args.first() {
-                    // `TextBody` names a body that is the text itself, and
-                    // `BytesBody` one that is the bytes themselves, so what
-                    // `send` takes is a `string` or a `u8[]`. The route still
-                    // declares the response, which is what a reader consults;
-                    // only the value stops being an object.
+                    // Shapeless bodies name the value itself instead of an
+                    // object. The route still declares the response, which is
+                    // what a reader consults; only the value stops being an
+                    // object.
                     let expected = match &schema {
-                        Type::Named(name) if name == "TextBody" => Type::Str,
-                        Type::Named(name) if name == "BytesBody" => Type::Array(Box::new(Type::U8)),
-                        other => other.clone(),
+                        Type::Named(name) => crate::http_body::shapeless_body_type(name)
+                            .unwrap_or_else(|| schema.clone()),
+                        _ => schema.clone(),
                     };
                     let actual = self.check_expr_as(arg, &expected);
                     if !self.is_assignable(&expected, &actual) {

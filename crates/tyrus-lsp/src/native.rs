@@ -39,6 +39,7 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         ("tyrus:http", "TlsOptions") => Some(Type::Named("TlsOptions".to_string())),
         ("tyrus:http", "TextBody") => Some(Type::Named("TextBody".to_string())),
         ("tyrus:http", "BytesBody") => Some(Type::Named("BytesBody".to_string())),
+        ("tyrus:http", "StreamBody") => Some(Type::Named("StreamBody".to_string())),
         ("tyrus:http", "MultipartBody") => Some(Type::Named("MultipartBody".to_string())),
         ("tyrus:http", "MultipartPart") => Some(Type::Named("MultipartPart".to_string())),
         ("tyrus:http", "HttpClientResponse") => Some(Type::Named("HttpClientResponse".to_string())),
@@ -650,6 +651,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "TlsOptions") => Some("interface TlsOptions"),
         ("tyrus:http", "TextBody") => Some("type TextBody"),
         ("tyrus:http", "BytesBody") => Some("type BytesBody"),
+        ("tyrus:http", "StreamBody") => Some("type StreamBody"),
         ("tyrus:http", "MultipartBody") => Some("type MultipartBody"),
         ("tyrus:http", "fetch") => Some(
             "(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError; verbs: fetch.get, fetch.post, fetch.put, fetch.patch, fetch.delete, fetch.head, fetch.options, fetch.connect, fetch.query, fetch.trace",
@@ -1299,8 +1301,9 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "tyrus:http",
             "HttpRequest" | "HttpResponse" | "CorsOptions" | "CookieOptions" | "HttpCacheOptions"
             | "HttpReplyOptions" | "ServerOptions" | "RateLimit" | "TlsOptions" | "TextBody"
-            | "BytesBody" | "MultipartBody" | "MultipartPart" | "HttpError" | "HttpServer"
-            | "HttpClientResponse" | "FetchOptions" | "FetchPolicyOptions" | "HttpHeader",
+            | "BytesBody" | "StreamBody" | "MultipartBody" | "MultipartPart" | "HttpError"
+            | "HttpServer" | "HttpClientResponse" | "FetchOptions" | "FetchPolicyOptions"
+            | "HttpHeader",
         ) => &[][..],
         ("tyrus:http", "fetch") => &["url", "options"][..],
         (
@@ -1551,6 +1554,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:http", "BytesBody") => Some(format!(
             "app.get(\"/favicon.ico\", {{ response: {{ 200: {local} }}, handler: icon }});"
+        )),
+        ("tyrus:http", "StreamBody") => Some(format!(
+            "app.get(\"/download\", {{ response: {{ 200: {local} }}, handler: download }});"
         )),
         ("tyrus:http", "MultipartBody") => Some(format!(
             "app.post(\"/uploads\", {{ body: {local}, response: {{ 200: Uploaded }}, handler: receive }});"
@@ -2073,6 +2079,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:http", "TlsOptions"),
         ("tyrus:http", "TextBody"),
         ("tyrus:http", "BytesBody"),
+        ("tyrus:http", "StreamBody"),
         ("tyrus:http", "MultipartBody"),
         ("tyrus:http", "MultipartPart"),
         ("tyrus:http", "fetch"),

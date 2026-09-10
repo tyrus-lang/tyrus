@@ -2237,3 +2237,33 @@ async fn serves_a_binary_body_unchanged() {
 
     unsafe { tyrus_http_router_free(router) };
 }
+
+/// A stream response is consumed only while the HTTP body is polled. This
+/// proves that the response owns the stream handle after the handler returns,
+/// preserves byte chunks, and keeps the binary default content type without a
+/// whole-body copy.
+#[tokio::test]
+async fn serves_a_readable_stream_body_incrementally() {
+    let (stream, producer) = crate::stream::byte_readable_stream(64);
+    producer.write(vec![0, 255, 10]).await.unwrap();
+    producer.write(vec![0, 66]).await.unwrap();
+    producer.close();
+
+    let mut source = HttpResponse::empty();
+    source.status = 200;
+    source.body = HttpBody::from_stream(stream);
+    let response =
+        crate::http::finalize_response(source, ptr::null(), false, false, None, None, None);
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok()),
+        Some("application/octet-stream")
+    );
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+        &[0u8, 255, 10, 0, 66]
+    );
+}

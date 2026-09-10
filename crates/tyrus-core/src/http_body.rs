@@ -20,6 +20,9 @@ pub const TEXT_BODY: &str = "TextBody";
 /// A body that is the bytes themselves.
 pub const BYTES_BODY: &str = "BytesBody";
 
+/// A body produced incrementally by a byte stream.
+pub const STREAM_BODY: &str = "StreamBody";
+
 /// A body read as `multipart/form-data` parts.
 pub const MULTIPART_BODY: &str = "MultipartBody";
 
@@ -28,6 +31,10 @@ pub fn shapeless_body_type(schema: &str) -> Option<Type> {
     match schema {
         TEXT_BODY => Some(Type::Str),
         BYTES_BODY => Some(Type::Array(Box::new(Type::U8))),
+        STREAM_BODY => Some(Type::Apply {
+            name: "ReadableStream".to_string(),
+            args: vec![Type::Array(Box::new(Type::U8))],
+        }),
         MULTIPART_BODY => Some(Type::Array(Box::new(Type::Named(
             "MultipartPart".to_string(),
         )))),
