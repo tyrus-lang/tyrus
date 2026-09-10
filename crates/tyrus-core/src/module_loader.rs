@@ -2064,6 +2064,7 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
         "tyrus:http" => Some(http_builtins()),
         "tyrus:utils" => Some(utils_builtins()),
         "tyrus:cli" => Some(cli_builtins()),
+        "tyrus:test" => Some(crate::test::test_builtins()),
         "tyrus:task" => Some(HashMap::from([
             (
                 "cancel".to_string(),

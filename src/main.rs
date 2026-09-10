@@ -1208,13 +1208,19 @@ fn cmd_build(
         });
 
     // In test mode, replace the entry point with a harness that runs every
-    // `@test` function, isolating failures with try/catch.
+    // `@test` function, isolating failures with try/catch. Programs that only
+    // use the `tyrus:test` framework (no `@test` functions) keep their own
+    // entry point: registration happens at startup and the runtime runner
+    // reports at exit, so injecting a second runner would double-report.
     if test_mode {
         if program.tests.is_empty() {
-            eprintln!("error: no `@test` functions found");
-            process::exit(1);
+            if !tyrus_core::test::program_uses_test_framework(&program) {
+                eprintln!("error: no tests found (`@test` functions or `tyrus:test` suites)");
+                process::exit(1);
+            }
+        } else {
+            inject_test_harness(&mut program);
         }
-        inject_test_harness(&mut program);
     }
 
     // 4. Prepare build artifacts.

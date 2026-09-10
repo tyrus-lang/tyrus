@@ -3049,6 +3049,16 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } => {
                 match callee.as_str() {
+                    // `tyrus:test` registration and `expect`: handled by the
+                    // test module. The guard never fires for other callees.
+                    callee_str if tyrus_core::test::is_test_target(callee_str) => {
+                        if let Some(result) = self.emit_test_fn_call(callee_str, args)? {
+                            return Ok(result);
+                        }
+                        return Err(format!(
+                            "internal: `{callee_str}` is a test target but generated nothing"
+                        ));
+                    }
                     tyrus_core::memory::ZEROIZE_TARGET => return self.emit_memory_zeroize(args),
                     tyrus_core::memory::DROP_TARGET => return self.emit_memory_drop(args),
                     tyrus_core::memory::SWAP_TARGET => return self.emit_memory_swap(args),
@@ -8326,6 +8336,12 @@ impl<'ctx> Codegen<'ctx> {
                             );
                         }
                     }
+                }
+                // `expect(actual).toBe(...)` and its `.not` chains: handled by
+                // the test module. Returns `None` when the receiver is not an
+                // expectation, so the normal method paths below still run.
+                if let Some(result) = self.emit_test_method_call(object, method, args)? {
+                    return Ok(result);
                 }
                 if let Some(result) = self.emit_array_static_method(object, method, args) {
                     return result;

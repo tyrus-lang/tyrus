@@ -10231,6 +10231,18 @@ impl TypeChecker {
         }
 
         let object_ty = self.check_expr(object);
+        // `expect(...)` returns a compiler-controlled assertion value whose
+        // methods are the `tyrus:test` matchers. Validate them against the
+        // catalog instead of resolving the type as an interface, which has no
+        // source (and no interface table entry) behind it.
+        if !optional
+            && matches!(
+                &object_ty,
+                ValueType::Known(Type::Named(name)) if name == crate::test::ASSERTION_TYPE
+            )
+        {
+            return self.check_test_assertion_method(method, args);
+        }
         // Every variant of `"active" | "inactive" | "pending"` is a `string`,
         // so the union has every method a `string` has. Without this the
         // receiver stayed the union and every method on it was `E0599`, which
@@ -11627,6 +11639,154 @@ impl TypeChecker {
             Some(method),
         );
         ValueType::Error
+    }
+
+    /// Validate a `tyrus:test` matcher chain step. `expect` returns the
+    /// compiler-controlled `TyrusTestAssertion`; each method on it is a
+    /// matcher from the catalog, or `not` (which keeps returning the assertion
+    /// so `expect(x).not.toBe(y)` chains). Matchers other than `not` end the
+    /// chain with a `void` value.
+    fn check_test_assertion_method(&mut self, method: &str, args: &[Expr]) -> ValueType {
+        use crate::test::matcher_def;
+        if method == "not" {
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`.not` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+            }
+            return ValueType::Known(Type::Named(crate::test::ASSERTION_TYPE.to_string()));
+        }
+        let Some(def) = matcher_def(method) else {
+            let unimplemented = crate::test::UNIMPLEMENTED_MATCHERS.contains(&method);
+            let message = if unimplemented {
+                format!("test matcher `{method}` is not implemented yet")
+            } else {
+                format!("no test matcher named `{method}` on the value returned by `expect`")
+            };
+            self.error("E0599", message, Some(method));
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        };
+        match def.arg {
+            crate::test::MatcherArg::None => {
+                if !args.is_empty() {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`.{method}()` expects 0 arguments, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                }
+            }
+            crate::test::MatcherArg::Any => {
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`.{method}()` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                for arg in args {
+                    self.check_expr(arg);
+                }
+            }
+            crate::test::MatcherArg::Numeric => {
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`.{method}()` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                for arg in args {
+                    let actual = self.check_expr(arg);
+                    if !is_numeric(&actual) {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "`.{method}()` expects a numeric argument, found `{}`",
+                                actual.display()
+                            ),
+                            expression_subject(arg),
+                        );
+                    }
+                }
+            }
+            crate::test::MatcherArg::Length => {
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`.{method}()` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                for arg in args {
+                    let actual = self.check_expr(arg);
+                    if !is_integer_value(&actual) {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "`.{method}()` expects an integer length, found `{}`",
+                                actual.display()
+                            ),
+                            expression_subject(arg),
+                        );
+                    }
+                }
+            }
+            crate::test::MatcherArg::Text => {
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`.{method}()` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                for arg in args {
+                    let actual = self.check_expr(arg);
+                    let is_text = matches!(&actual, ValueType::Known(Type::Str))
+                        || matches!(actual, ValueType::Unknown | ValueType::Error);
+                    if !is_text {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "`.{method}()` expects a string argument, found `{}`",
+                                actual.display()
+                            ),
+                            expression_subject(arg),
+                        );
+                    }
+                }
+            }
+        }
+        ValueType::Known(Type::Void)
     }
 
     fn check_jwt_claim_type(&mut self, claim_type: &Type, method: &str) {
@@ -13837,6 +13997,18 @@ impl TypeChecker {
                 Some(field),
             );
             return ValueType::Error;
+        }
+        // `expect(x).not` — the modifier that inverts the next matcher. The
+        // grammar spells it without parentheses, so the parser produces a field
+        // access; resolve it as a pass-through that keeps returning the
+        // assertion so `expect(x).not.toBe(y)` chains.
+        if field == "not"
+            && matches!(
+                &object_ty,
+                ValueType::Known(Type::Named(name)) if name == crate::test::ASSERTION_TYPE
+            )
+        {
+            return ValueType::Known(Type::Named(crate::test::ASSERTION_TYPE.to_string()));
         }
         let named = match &object_ty {
             ValueType::Known(Type::Named(name)) => Some(name.clone()),

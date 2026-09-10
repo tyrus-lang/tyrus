@@ -65,6 +65,7 @@ mod statements;
 use statements::ThrownValue;
 mod string_repr;
 mod strings;
+mod test;
 mod validators;
 
 use helpers::{

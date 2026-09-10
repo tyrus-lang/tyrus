@@ -57,6 +57,7 @@ pub mod span;
 pub mod style_text;
 pub mod task;
 pub mod temporal;
+pub mod test;
 pub mod type_checker;
 pub mod type_resolve;
 pub mod validators;
