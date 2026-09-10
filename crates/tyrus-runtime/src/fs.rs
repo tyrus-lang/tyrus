@@ -1670,6 +1670,40 @@ mod stream_tests {
         assert_eq!(fs::read(piped_path).unwrap(), input);
         fs::remove_dir_all(root).unwrap();
     }
+
+    #[tokio::test]
+    async fn dropping_a_file_writable_stream_closes_and_flushes_it() {
+        let root =
+            std::env::temp_dir().join(format!("tyrus-fs-stream-drop-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let destination_path = root.join("dropped.bin");
+        let expected = vec![0, 255, 17, 42, 0, 99];
+        let destination_text = destination_path.to_string_lossy();
+        let destination = unsafe {
+            tyrus_fs_write_file_stream(
+                TyrusString::lend(&destination_text).expect("valid destination path"),
+            )
+        };
+        assert!(!destination.is_null());
+        unsafe {
+            crate::stream::write_byte_stream(destination, expected.clone())
+                .await
+                .unwrap();
+            crate::stream::tyrus_writable_stream_free(destination);
+        }
+
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            loop {
+                if fs::read(&destination_path).ok().as_deref() == Some(expected.as_slice()) {
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("dropping the writable stream must flush its accepted bytes");
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 fn crypto_malloc(size: usize) -> *mut u8 {
