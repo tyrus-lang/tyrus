@@ -8,12 +8,22 @@ description: Transporta secuencias limitadas de valores entre APIs nativas de Ty
 `tyrus:stream` define streams separados por capacidad para transportar valores progresivamente. Una capacidad de lectura no puede escribir, una capacidad de escritura no puede leer, y los streams dúplex y de transformación exponen sus dos lados explícitamente.
 
 ::: warning Estado de la integración
-La capa compartida de streams está completa: sus tipos, métodos, ABI nativa, cola limitada con backpressure, ciclo de vida y soporte del editor están disponibles. Los adaptadores de filesystem son públicos mediante `readFileStream` y `writeFileStream`; HTTP, TCP, WebSocket y procesos todavía no devuelven estos handles públicamente.
+La capa compartida de streams está completa: sus tipos, métodos, ABI nativa, cola limitada con backpressure, ciclo de vida y soporte del editor están disponibles. Los adaptadores de filesystem son públicos mediante `readFileStream` y `writeFileStream`, y los adaptadores de proceso son públicos mediante `ChildProcess`; HTTP, TCP y WebSocket todavía no devuelven estos handles públicamente.
 :::
 
-## Imports y API
+## Importaciones
 
 <!-- @include: ../../../.fragments/modules/stream/api.md -->
+
+## Elementos exportados
+
+| Elemento | Firma | Finalidad |
+| --- | --- | --- |
+| [`ReadableStream`](./readable-stream.md) | `<T>` | Recibe valores progresivamente. |
+| [`WritableStream`](./writable-stream.md) | `<T>` | Envía valores progresivamente. |
+| [`DuplexStream`](./duplex-stream.md) | `<TRead, TWrite>` | Combina lados independientes de lectura y escritura. |
+| [`TransformStream`](./transform-stream.md) | `<TInput, TOutput>` | Conecta un lado de entrada a una salida con tipo separado. |
+| [`StreamError`](./errors.md) | `code: string, message: string` | Describe un fallo recuperable de stream. |
 
 ## Backpressure
 

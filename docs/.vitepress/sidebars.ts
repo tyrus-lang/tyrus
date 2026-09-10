@@ -909,16 +909,24 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
         },
         {
           text: 'tyrus:stream',
-          collapsed: false,
+          collapsed: true,
           items: [
-            { text: t.guideOverview, link: withLocale('/modules/stream/') }
+            { text: t.guideOverview, link: withLocale('/modules/stream/') },
+            { text: 'ReadableStream', link: withLocale('/modules/stream/readable-stream') },
+            { text: 'WritableStream', link: withLocale('/modules/stream/writable-stream') },
+            { text: 'DuplexStream', link: withLocale('/modules/stream/duplex-stream') },
+            { text: 'TransformStream', link: withLocale('/modules/stream/transform-stream') },
+            { text: 'StreamError', link: withLocale('/modules/stream/errors') }
           ]
         },
         {
           text: 'tyrus:process',
-          collapsed: false,
+          collapsed: true,
           items: [
-            { text: t.guideOverview, link: withLocale('/modules/process/') }
+            { text: t.guideOverview, link: withLocale('/modules/process/') },
+            { text: 'exec', link: withLocale('/modules/process/exec') },
+            { text: 'ChildProcess', link: withLocale('/modules/process/child-process') },
+            { text: 'ProcessError', link: withLocale('/modules/process/errors') }
           ]
         },
         {

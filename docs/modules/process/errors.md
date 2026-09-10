@@ -1,0 +1,23 @@
+---
+title: ProcessError
+description: Inspect recoverable failures from process operations.
+---
+
+# ProcessError
+
+`ProcessError` is the structured error type for recoverable process failures.
+
+<SignatureBlock>interface ProcessError { readonly code: string; readonly message: string }</SignatureBlock>
+
+## Fields
+
+| Field | Type | Purpose |
+| --- | --- | --- |
+| `code` | `string` | Stable `ERR_PROCESS_*` identifier. |
+| `message` | `string` | Human-readable explanation. |
+
+## Usage and errors
+
+<!-- @include: ../../.fragments/modules/process/errors.md -->
+
+Start-time failures include invalid arguments, unavailable pipes, and an executable that cannot start. A non-zero exit code and bytes on `stderr` are normal process results, not `ProcessError` values.

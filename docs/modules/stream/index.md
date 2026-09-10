@@ -8,12 +8,22 @@ description: Move bounded sequences of values between native Tyrus APIs with bac
 `tyrus:stream` defines capability-separated streams for moving values progressively. A readable capability cannot write, a writable capability cannot read, and duplex and transform streams expose their two sides explicitly.
 
 ::: warning Integration status
-The shared stream layer is complete: its types, methods, native ABI, bounded backpressure queue, lifecycle, and editor support are available. Filesystem adapters are public through `readFileStream` and `writeFileStream`; HTTP, TCP, WebSocket, and process adapters do not return these handles publicly yet.
+The shared stream layer is complete: its types, methods, native ABI, bounded backpressure queue, lifecycle, and editor support are available. Filesystem adapters are public through `readFileStream` and `writeFileStream`, and process adapters are public through `ChildProcess`; HTTP, TCP, and WebSocket adapters do not return these handles publicly yet.
 :::
 
-## Imports and API
+## Imports
 
 <!-- @include: ../../.fragments/modules/stream/api.md -->
+
+## Exported items
+
+| Item | Signature | Purpose |
+| --- | --- | --- |
+| [`ReadableStream`](./readable-stream.md) | `<T>` | Receives values progressively. |
+| [`WritableStream`](./writable-stream.md) | `<T>` | Sends values progressively. |
+| [`DuplexStream`](./duplex-stream.md) | `<TRead, TWrite>` | Combines independent readable and writable sides. |
+| [`TransformStream`](./transform-stream.md) | `<TInput, TOutput>` | Connects an input side to a separately typed output side. |
+| [`StreamError`](./errors.md) | `code: string, message: string` | Describes a recoverable stream failure. |
 
 ## Backpressure
 

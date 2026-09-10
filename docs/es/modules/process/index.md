@@ -7,11 +7,19 @@ description: Inicia programas externos y transporta sus streams estándar progre
 
 `tyrus:process` inicia un programa externo sin shell y expone sus descriptores estándar de entrada, salida y error como streams de bytes limitados.
 
-## Importaciones y API
+## Importaciones
 
 <!-- @include: ../../../.fragments/modules/process/api.md -->
 
 `exec(command, args?)` no interpreta comillas, pipes, redirecciones ni otra sintaxis de shell. Pasa cada argumento como un elemento `string`.
+
+## Elementos exportados
+
+| Elemento | Firma | Finalidad |
+| --- | --- | --- |
+| [`exec`](./exec.md) | `(command: string, args?: string[]) => ChildProcess throws ProcessError` | Inicia un programa sin shell. |
+| [`ChildProcess`](./child-process.md) | `pid`, `stdin`, `stdout`, `stderr`, `wait()`, `kill()` | Controla un hijo y sus streams estándar. |
+| [`ProcessError`](./errors.md) | `code: string, message: string` | Describe un fallo recuperable de proceso. |
 
 ## Ciclo de vida del hijo
 

@@ -603,6 +603,25 @@ fn platform_cpu_usage_micros() -> (u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static CANCELLED_STDIN_WRITE_DROPS: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn drop_cancelled_stdin_payload(value: *mut std::ffi::c_void) {
+        CANCELLED_STDIN_WRITE_DROPS.fetch_add(1, Ordering::Relaxed);
+        unsafe { crate::async_payload::tyrus_drop_async_copy_array(value) };
+    }
+
+    fn owned_byte_payload(length: usize) -> *mut std::ffi::c_void {
+        let data = unsafe { libc::calloc(length, 1) }.cast::<u8>();
+        assert!(!data.is_null(), "test byte allocation must succeed");
+        Box::into_raw(Box::new(TyrusArray {
+            data,
+            length,
+            capacity: length,
+        }))
+        .cast()
+    }
 
     #[test]
     fn pid_is_this_process_own_id() {
@@ -867,6 +886,124 @@ mod tests {
         }
         assert_eq!(output.len(), PROCESS_STREAM_CAPACITY_BYTES * 2);
         assert!(output.iter().all(|byte| *byte == 0));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelling_a_blocked_stdout_read_keeps_the_child_lifecycle_usable() {
+        let command = unsafe { TyrusString::lend("sleep") }.expect("static command is valid");
+        let arguments = [unsafe { TyrusString::lend("30") }.expect("static argument is valid")];
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                TyrusStringArray {
+                    data: arguments.as_ptr(),
+                    length: arguments.len(),
+                    capacity: arguments.len(),
+                },
+            )
+        };
+        assert!(!child.is_null());
+        let stdout = unsafe { tyrus_child_process_stdout(child) };
+        let read = unsafe { crate::stream::tyrus_readable_stream_read(stdout) };
+        assert_eq!(
+            unsafe {
+                crate::tyrus_promise_request_cancel(
+                    read,
+                    TyrusString::literal("cancel process stdout read"),
+                )
+            },
+            1
+        );
+        unsafe {
+            crate::promise::wait_until_settled(read);
+            assert_eq!(
+                crate::tyrus_promise_state(read),
+                crate::TYRUS_PROMISE_CANCELLED
+            );
+            crate::tyrus_promise_free(read);
+        }
+
+        let kill = unsafe { tyrus_child_process_kill(child) };
+        unsafe {
+            assert_eq!(crate::promise::wait_until_settled(kill), 1);
+            crate::tyrus_promise_free(kill);
+        }
+        let wait = unsafe { tyrus_child_process_wait(child) };
+        unsafe {
+            assert_eq!(crate::promise::wait_until_settled(wait), 1);
+            crate::tyrus_promise_free(wait);
+            crate::stream::tyrus_readable_stream_free(stdout);
+            tyrus_child_process_free(child);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancelling_a_blocked_stdin_write_releases_its_unaccepted_chunk() {
+        CANCELLED_STDIN_WRITE_DROPS.store(0, Ordering::Relaxed);
+        let command = unsafe { TyrusString::lend("sleep") }.expect("static command is valid");
+        let arguments = [unsafe { TyrusString::lend("30") }.expect("static argument is valid")];
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                TyrusStringArray {
+                    data: arguments.as_ptr(),
+                    length: arguments.len(),
+                    capacity: arguments.len(),
+                },
+            )
+        };
+        assert!(!child.is_null());
+        let stdin = unsafe { tyrus_child_process_stdin(child) };
+        let full_chunk = vec![0; PROCESS_STREAM_CAPACITY_BYTES];
+        tokio::time::timeout(std::time::Duration::from_secs(1), unsafe {
+            crate::stream::write_byte_stream(stdin, full_chunk.clone())
+        })
+        .await
+        .expect("the first stdin chunk must enter the stream")
+        .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(1), unsafe {
+            crate::stream::write_byte_stream(stdin, full_chunk)
+        })
+        .await
+        .expect("the adapter must dequeue the first stdin chunk")
+        .unwrap();
+
+        let blocked = unsafe {
+            crate::stream::tyrus_writable_stream_write(
+                stdin,
+                owned_byte_payload(PROCESS_STREAM_CAPACITY_BYTES),
+                PROCESS_STREAM_CAPACITY_BYTES,
+                Some(drop_cancelled_stdin_payload),
+            )
+        };
+        assert_eq!(
+            unsafe {
+                crate::tyrus_promise_request_cancel(
+                    blocked,
+                    TyrusString::literal("cancel process stdin write"),
+                )
+            },
+            1
+        );
+        unsafe {
+            crate::promise::wait_until_settled(blocked);
+            assert_eq!(
+                crate::tyrus_promise_state(blocked),
+                crate::TYRUS_PROMISE_CANCELLED
+            );
+            crate::tyrus_promise_free(blocked);
+        }
+        assert_eq!(CANCELLED_STDIN_WRITE_DROPS.load(Ordering::Relaxed), 1);
+
+        let kill = unsafe { tyrus_child_process_kill(child) };
+        unsafe {
+            assert_eq!(crate::promise::wait_until_settled(kill), 1);
+            crate::tyrus_promise_free(kill);
+            crate::stream::tyrus_writable_stream_free(stdin);
+            tyrus_child_process_free(child);
+        }
     }
 
     #[cfg(unix)]
