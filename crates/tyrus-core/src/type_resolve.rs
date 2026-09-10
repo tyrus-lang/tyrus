@@ -108,6 +108,39 @@ impl GenericDefs {
         self.interfaces.contains_key(name) || self.aliases.contains_key(name)
     }
 
+    /// Registers an imported alias for one of the native stream capability
+    /// constructors. Import aliases live outside the parsed item list, so
+    /// `collect` cannot discover them on its own.
+    pub fn register_stream_alias(&mut self, alias: &str, canonical: &str) {
+        let parameters = match canonical {
+            "ReadableStream" | "WritableStream" => vec!["T"],
+            "DuplexStream" => vec!["TRead", "TWrite"],
+            "TransformStream" => vec!["TInput", "TOutput"],
+            _ => return,
+        };
+        let type_params = parameters
+            .iter()
+            .map(|name| TypeParam {
+                name: (*name).to_string(),
+                constraint: None,
+            })
+            .collect::<Vec<_>>();
+        let args = parameters
+            .iter()
+            .map(|name| Type::Generic((*name).to_string()))
+            .collect();
+        self.aliases.insert(
+            alias.to_string(),
+            AliasDef {
+                type_params,
+                body: Type::Apply {
+                    name: canonical.to_string(),
+                    args,
+                },
+            },
+        );
+    }
+
     /// The number of type parameters a defined type expects, if known.
     fn arity(&self, name: &str) -> Option<usize> {
         self.interfaces
@@ -1689,7 +1722,22 @@ fn contains_optional(ty: &Type) -> bool {
 /// diagnostics collected. Interface inheritance is merged separately, at
 /// registration, because it changes field lookup by name rather than a type.
 pub fn normalize_program(program: &mut Program) -> Vec<ResolveDiag> {
-    let defs = GenericDefs::collect(program);
+    normalize_program_with_imports(program, &HashMap::new())
+}
+
+/// Resolves a program while preserving aliases introduced by native imports.
+/// Imported declarations are not AST items, so generic aliases need to be
+/// registered explicitly before the normalization pass.
+pub fn normalize_program_with_imports(
+    program: &mut Program,
+    imported_aliases: &HashMap<String, Type>,
+) -> Vec<ResolveDiag> {
+    let mut defs = GenericDefs::collect(program);
+    for (alias, ty) in imported_aliases {
+        if let Type::Named(canonical) = ty {
+            defs.register_stream_alias(alias, canonical);
+        }
+    }
     let mut diags = Vec::new();
     for item in &mut program.items {
         normalize_item(item, &defs, &mut diags);

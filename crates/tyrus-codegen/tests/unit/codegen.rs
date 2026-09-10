@@ -27,6 +27,21 @@ fn compile_to_ir(source: &str, label: &str) -> String {
     ir
 }
 
+fn compile_module_to_ir(source: &str, label: &str) -> String {
+    let root = std::env::temp_dir().join(format!("tyrus-{label}-source-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-{label}-{}", std::process::id()));
+    compile(&program, label, output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(&output);
+    let _ = std::fs::remove_dir_all(root);
+    ir
+}
+
 #[test]
 fn emits_length_guard_before_array_match_element_accesses() {
     let ir = compile_to_ir(
@@ -14415,4 +14430,57 @@ fn emits_stream_capability_methods_through_the_native_abi() {
         ir.contains("stream.write.bytes"),
         "byte-array writes must account capacity from the array length:\n{ir}"
     );
+}
+
+#[test]
+fn emits_stream_adapters_and_methods_through_import_aliases() {
+    let ir = compile_module_to_ir(
+        r#"
+        import { FsError, readFileStream as openInput, writeFileStream as openOutput } from "tyrus:fs";
+        import { ReadableStream as InputStream, WritableStream as OutputStream } from "tyrus:stream";
+
+        async function copy(sourcePath: string, destinationPath: string): Promise<void> throws FsError {
+            const source: InputStream<u8[]> = openInput(sourcePath);
+            const destination: OutputStream<u8[]> = openOutput(destinationPath);
+            await source.pipeTo(destination);
+        }
+
+        function main(): void {}
+        "#,
+        "stream_import_aliases",
+    );
+    for symbol in [
+        "tyrus_fs_read_file_stream",
+        "tyrus_fs_write_file_stream",
+        "tyrus_readable_stream_pipe_to",
+    ] {
+        assert!(ir.contains(symbol), "missing `{symbol}` dispatch:\n{ir}");
+    }
+}
+
+#[test]
+fn emits_stream_adapters_through_a_native_module_namespace() {
+    let ir = compile_module_to_ir(
+        r#"
+        import { FsError } from "tyrus:fs";
+        import * as fs from "tyrus:fs";
+        import { ReadableStream, WritableStream } from "tyrus:stream";
+
+        async function copy(sourcePath: string, destinationPath: string): Promise<void> throws FsError {
+            const source: ReadableStream<u8[]> = fs.readFileStream(sourcePath);
+            const destination: WritableStream<u8[]> = fs.writeFileStream(destinationPath);
+            await source.pipeTo(destination);
+        }
+
+        function main(): void {}
+        "#,
+        "stream_module_namespace",
+    );
+    for symbol in [
+        "tyrus_fs_read_file_stream",
+        "tyrus_fs_write_file_stream",
+        "tyrus_readable_stream_pipe_to",
+    ] {
+        assert!(ir.contains(symbol), "missing `{symbol}` dispatch:\n{ir}");
+    }
 }

@@ -336,7 +336,8 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     // module loader registered in `import_types`. The loader applies the same
     // rewrite to the AST it hands to codegen.
     crate::module_loader::desugar_namespace_imports(&mut program);
-    let resolve_diagnostics = crate::type_resolve::normalize_program(&mut program);
+    let resolve_diagnostics =
+        crate::type_resolve::normalize_program_with_imports(&mut program, import_type_aliases);
 
     let mut prototypes: HashMap<String, VecDeque<SymbolPrototype>> = HashMap::new();
     let (node_spans, call_sites) = NodeSpanCollector::new(&tokens, source.len()).collect(&program);

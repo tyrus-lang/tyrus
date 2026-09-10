@@ -3055,6 +3055,12 @@ impl ModuleLoader<'_> {
             .map_err(|_| format!("error[lex] in `{}`: invalid token", path.display()))?
             .parse_program()
             .map_err(|error| render_parse_error(path, &source, &error))?;
+        // Analysis reparses and desugars namespace imports independently. The
+        // AST retained by the loader must receive the same normalization for
+        // code generation: otherwise `fs.readFileStream()` remains a method
+        // call on an unknown `fs` value even though semantic analysis accepted
+        // and typed it as the native export.
+        desugar_namespace_imports(&mut program);
 
         let module_id = self.next_module_id;
         self.next_module_id += 1;
