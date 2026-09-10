@@ -19,6 +19,8 @@ description: Start external programs and transport their standard streams progre
 
 `stdin.close()` sends EOF only to standard input. `stdout` and `stderr` are independent `ReadableStream<u8[]>` values and preserve every byte, including zero bytes.
 
+Releasing the final `ChildProcess` handle terminates and reaps a child that is still running, so an abandoned handle does not leave an orphan process or zombie behind.
+
 ## Backpressure
 
 Each descriptor uses a 256 KiB bounded buffer and produces chunks of at most 64 KiB. A slow consumer pauses reading that descriptor instead of accumulating the process output in memory. Use `pipeTo()` to forward bytes to a file or another native destination.

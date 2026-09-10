@@ -34,6 +34,24 @@ pub struct TyrusChildProcess {
     exit_code: Mutex<Option<i32>>,
 }
 
+impl Drop for TyrusChildProcess {
+    fn drop(&mut self) {
+        let Ok(mut slot) = self.child.lock() else {
+            return;
+        };
+        let Some(mut child) = slot.take() else {
+            return;
+        };
+        let _ = child.kill();
+        if let Ok(status) = child.wait() {
+            *self
+                .exit_code
+                .lock()
+                .expect("process exit code mutex poisoned") = Some(status.code().unwrap_or(-1));
+        }
+    }
+}
+
 thread_local! {
     static LAST_PROCESS_ERROR: std::cell::Cell<Option<(&'static CStr, &'static CStr)>> =
         const { std::cell::Cell::new(None) };
@@ -702,5 +720,182 @@ mod tests {
             crate::tyrus_promise_free(wait);
             tyrus_child_process_free(child);
         }
+    }
+
+    #[test]
+    fn exec_reports_a_recoverable_error_for_an_unknown_command() {
+        let command = unsafe { TyrusString::lend("tyrus-command-that-does-not-exist") }
+            .expect("static command is valid");
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                TyrusStringArray {
+                    data: std::ptr::null(),
+                    length: 0,
+                    capacity: 0,
+                },
+            )
+        };
+        assert!(child.is_null());
+
+        let mut error = ProcessErrorTaken {
+            code: TyrusString::null(),
+            message: TyrusString::null(),
+        };
+        unsafe { tyrus_process_take_error(&mut error) };
+        assert_eq!(unsafe { error.code.as_str() }, "ERR_PROCESS_SPAWN_FAILED");
+        assert_eq!(unsafe { error.message.as_str() }, "failed to start process");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn closing_stdin_delivers_eof_to_the_child() {
+        let command = unsafe { TyrusString::lend("sh") }.expect("static command is valid");
+        let arguments = [
+            unsafe { TyrusString::lend("-c") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("IFS= read -r line; printf 'received:%s' \"$line\"") }
+                .expect("static argument is valid"),
+        ];
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                TyrusStringArray {
+                    data: arguments.as_ptr(),
+                    length: arguments.len(),
+                    capacity: arguments.len(),
+                },
+            )
+        };
+        assert!(!child.is_null());
+        let stdin = unsafe { tyrus_child_process_stdin(child) };
+        let stdout = unsafe { tyrus_child_process_stdout(child) };
+        unsafe {
+            crate::stream::write_byte_stream(stdin, b"payload\n".to_vec())
+                .await
+                .unwrap();
+            crate::stream::close_byte_writable_stream(stdin)
+                .await
+                .unwrap();
+        }
+        let mut output = Vec::new();
+        while let Some(chunk) = unsafe { crate::stream::read_byte_stream(stdout).await.unwrap() } {
+            output.extend_from_slice(&chunk);
+        }
+        let wait = unsafe { tyrus_child_process_wait(child) };
+        unsafe {
+            assert_eq!(crate::promise::wait_until_settled(wait), 1);
+            assert_eq!(*crate::tyrus_promise_await(wait).cast::<i32>(), 0);
+            crate::tyrus_promise_free(wait);
+            crate::stream::tyrus_writable_stream_free(stdin);
+            crate::stream::tyrus_readable_stream_free(stdout);
+            tyrus_child_process_free(child);
+        }
+        assert_eq!(output, b"received:payload");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stdout_and_stderr_remain_independent_streams() {
+        let command = unsafe { TyrusString::lend("sh") }.expect("static command is valid");
+        let arguments = [
+            unsafe { TyrusString::lend("-c") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("printf output; printf diagnostic >&2") }
+                .expect("static argument is valid"),
+        ];
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                TyrusStringArray {
+                    data: arguments.as_ptr(),
+                    length: arguments.len(),
+                    capacity: arguments.len(),
+                },
+            )
+        };
+        assert!(!child.is_null());
+        let stdout = unsafe { tyrus_child_process_stdout(child) };
+        let stderr = unsafe { tyrus_child_process_stderr(child) };
+        let mut output = Vec::new();
+        while let Some(chunk) = unsafe { crate::stream::read_byte_stream(stdout).await.unwrap() } {
+            output.extend_from_slice(&chunk);
+        }
+        let mut diagnostics = Vec::new();
+        while let Some(chunk) = unsafe { crate::stream::read_byte_stream(stderr).await.unwrap() } {
+            diagnostics.extend_from_slice(&chunk);
+        }
+        unsafe {
+            crate::stream::tyrus_readable_stream_free(stdout);
+            crate::stream::tyrus_readable_stream_free(stderr);
+            tyrus_child_process_free(child);
+        }
+        assert_eq!(output, b"output");
+        assert_eq!(diagnostics, b"diagnostic");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stdout_backpressure_preserves_output_larger_than_the_stream_capacity() {
+        let command = unsafe { TyrusString::lend("dd") }.expect("static command is valid");
+        let arguments = [
+            unsafe { TyrusString::lend("if=/dev/zero") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("bs=1024") }.expect("static argument is valid"),
+            unsafe { TyrusString::lend("count=512") }.expect("static argument is valid"),
+        ];
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                TyrusStringArray {
+                    data: arguments.as_ptr(),
+                    length: arguments.len(),
+                    capacity: arguments.len(),
+                },
+            )
+        };
+        assert!(!child.is_null());
+        let stdout = unsafe { tyrus_child_process_stdout(child) };
+        let mut output = Vec::new();
+        while let Some(chunk) = unsafe { crate::stream::read_byte_stream(stdout).await.unwrap() } {
+            output.extend_from_slice(&chunk);
+        }
+        let wait = unsafe { tyrus_child_process_wait(child) };
+        unsafe {
+            assert_eq!(crate::promise::wait_until_settled(wait), 1);
+            assert_eq!(*crate::tyrus_promise_await(wait).cast::<i32>(), 0);
+            crate::tyrus_promise_free(wait);
+            crate::stream::tyrus_readable_stream_free(stdout);
+            tyrus_child_process_free(child);
+        }
+        assert_eq!(output.len(), PROCESS_STREAM_CAPACITY_BYTES * 2);
+        assert!(output.iter().all(|byte| *byte == 0));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dropping_the_last_handle_terminates_and_reaps_the_child() {
+        let command = unsafe { TyrusString::lend("sleep") }.expect("static command is valid");
+        let arguments = [unsafe { TyrusString::lend("30") }.expect("static argument is valid")];
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                TyrusStringArray {
+                    data: arguments.as_ptr(),
+                    length: arguments.len(),
+                    capacity: arguments.len(),
+                },
+            )
+        };
+        assert!(!child.is_null());
+        let pid = unsafe { tyrus_child_process_pid(child) };
+        unsafe { tyrus_child_process_free(child) };
+
+        let status = Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .expect("kill utility must be available on Unix");
+        assert!(
+            !status.success(),
+            "dropped child must not remain running or zombie"
+        );
     }
 }

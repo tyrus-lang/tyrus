@@ -2,11 +2,13 @@
 import { ChildProcess, ProcessError, exec } from "tyrus:process";
 import { ReadableStream, WritableStream } from "tyrus:stream";
 
-const child: ChildProcess = exec("tool", ["--input"]);
-const input: WritableStream<u8[]> = child.stdin;
-const output: ReadableStream<u8[]> = child.stdout;
-const diagnostics: ReadableStream<u8[]> = child.stderr;
+async function run(command: string, args?: string[]): Promise<i32> throws ProcessError {
+    const child: ChildProcess = exec(command, args);
+    const input: WritableStream<u8[]> = child.stdin;
+    const output: ReadableStream<u8[]> = child.stdout;
+    const diagnostics: ReadableStream<u8[]> = child.stderr;
 
-await input.close();
-const exitCode: i32 = await child.wait();
+    await input.close();
+    return await child.wait();
+}
 ```

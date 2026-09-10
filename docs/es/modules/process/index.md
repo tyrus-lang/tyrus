@@ -19,6 +19,8 @@ description: Inicia programas externos y transporta sus streams estándar progre
 
 `stdin.close()` envía EOF solo a la entrada estándar. `stdout` y `stderr` son valores independientes de `ReadableStream<u8[]>` y preservan todos los bytes, incluidos los bytes cero.
 
+Liberar el último handle de `ChildProcess` termina y recolecta un hijo que sigue ejecutándose, por lo que un handle abandonado no deja un proceso huérfano ni zombi.
+
 ## Backpressure
 
 Cada descriptor usa un buffer limitado de 256 KiB y produce chunks de como máximo 64 KiB. Un consumidor lento pausa la lectura de ese descriptor en vez de acumular la salida del proceso en memoria. Usa `pipeTo()` para reenviar bytes a un archivo u otro destino nativo.

@@ -14492,6 +14492,37 @@ fn emits_child_process_streams_and_lifecycle_through_the_native_abi() {
 }
 
 #[test]
+fn emits_an_empty_argument_array_for_an_absent_process_argument_list() {
+    let ir = compile_module_to_ir(
+        r#"
+        import { ChildProcess, exec, ProcessError } from "tyrus:process";
+
+        async function run(args?: string[]): Promise<i32> throws ProcessError {
+            const child: ChildProcess = exec("tool", args);
+            return await child.wait();
+        }
+
+        function main(): void {}
+        "#,
+        "process_exec_optional_args",
+    );
+    for block in [
+        "process.args.absent",
+        "process.args.present",
+        "process.args.merge",
+    ] {
+        assert!(
+            ir.contains(block),
+            "missing `{block}` optional-argument branch:\n{ir}"
+        );
+    }
+    assert!(
+        ir.contains("tyrus_process_exec"),
+        "missing process ABI dispatch:\n{ir}"
+    );
+}
+
+#[test]
 fn emits_stream_adapters_through_a_native_module_namespace() {
     let ir = compile_module_to_ir(
         r#"

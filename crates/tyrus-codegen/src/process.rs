@@ -141,6 +141,63 @@ impl<'ctx> Codegen<'ctx> {
         let command = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
         let argument_type = Type::Array(Box::new(Type::Str));
         let arguments = match args.get(1) {
+            Some(value)
+                if matches!(
+                    self.expr_type_hint(value).map(|ty| self.resolve_type(&ty)),
+                    Some(Type::Optional(inner)) if *inner == argument_type
+                ) =>
+            {
+                let optional = self.emit_expr(value)?.into_pointer_value();
+                let function = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent())
+                    .ok_or("internal: process exec outside function")?;
+                let absent = self
+                    .context
+                    .append_basic_block(function, "process.args.absent");
+                let present = self
+                    .context
+                    .append_basic_block(function, "process.args.present");
+                let merge = self
+                    .context
+                    .append_basic_block(function, "process.args.merge");
+                let is_absent = self
+                    .builder
+                    .build_is_null(optional, "process.args.is_absent")
+                    .map_err(|error| error.to_string())?;
+                self.builder
+                    .build_conditional_branch(is_absent, absent, present)
+                    .map_err(|error| error.to_string())?;
+
+                self.builder.position_at_end(absent);
+                self.builder
+                    .build_unconditional_branch(merge)
+                    .map_err(|error| error.to_string())?;
+
+                self.builder.position_at_end(present);
+                let payload = self
+                    .builder
+                    .build_load(
+                        self.llvm_type(&argument_type),
+                        optional,
+                        "process.args.payload",
+                    )
+                    .map_err(|error| error.to_string())?;
+                let present_end = self.builder.get_insert_block().unwrap();
+                self.builder
+                    .build_unconditional_branch(merge)
+                    .map_err(|error| error.to_string())?;
+
+                self.builder.position_at_end(merge);
+                let arguments = self
+                    .builder
+                    .build_phi(self.llvm_type(&argument_type), "process.args")
+                    .map_err(|error| error.to_string())?;
+                let empty = self.llvm_type(&argument_type).const_zero();
+                arguments.add_incoming(&[(&empty, absent), (&payload, present_end)]);
+                arguments.as_basic_value()
+            }
             Some(value) => self.emit_expr_as(value, &argument_type)?,
             None => self.llvm_type(&argument_type).const_zero(),
         };
