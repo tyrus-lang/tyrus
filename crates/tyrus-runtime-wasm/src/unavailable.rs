@@ -413,6 +413,22 @@ pub unsafe extern "C" fn tyrus_fs_take_error(out: *mut FsErrorTaken) {
 
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_fs_read_file_stream(
+    _path: TyrusString,
+) -> *const TyrusReadableStream {
+    unsafe { stream_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_fs_write_file_stream(
+    _path: TyrusString,
+) -> *const TyrusWritableStream {
+    unsafe { stream_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_http_own_response_body(body: *const c_char) {
     // SAFETY: the message is a static C string literal.
     unsafe {

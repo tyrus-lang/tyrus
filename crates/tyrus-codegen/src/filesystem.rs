@@ -176,6 +176,60 @@ impl<'ctx> Codegen<'ctx> {
         Ok(promise.into())
     }
 
+    pub(super) fn emit_fs_file_stream(
+        &mut self,
+        args: &[Expr],
+        readable: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let function = if readable {
+            "readFileStream"
+        } else {
+            "writeFileStream"
+        };
+        if args.len() != 1 {
+            return Err(format!(
+                "error: `fs.{function}` expects 1 argument (path), found {}",
+                args.len()
+            ));
+        }
+        let path_value = self.emit_expr(&args[0])?;
+        if !path_value.is_struct_value() {
+            return Err(format!("error: `fs.{function}` path must be a string"));
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let symbol = if readable {
+            "tyrus_fs_read_file_stream"
+        } else {
+            "tyrus_fs_write_file_stream"
+        };
+        let constructor =
+            self.declare_libc_fn(symbol, &[self.string_abi_type()], Some(pointer.into()));
+        let stream = self
+            .builder
+            .build_call(
+                constructor,
+                &[path_value.into_struct_value().into()],
+                "fs.file_stream",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap();
+        self.guard_fs_runtime_error()?;
+        self.record_owned_native_result(
+            stream,
+            Type::Apply {
+                name: if readable {
+                    "ReadableStream".to_string()
+                } else {
+                    "WritableStream".to_string()
+                },
+                args: vec![Type::Array(Box::new(Type::U8))],
+            },
+        );
+        Ok(stream)
+    }
+
     pub(super) fn emit_fs_append_file(
         &mut self,
         args: &[Expr],

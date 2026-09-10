@@ -73,6 +73,24 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "readFileStream".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_readFileStream".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Apply {
+                        name: "ReadableStream".to_string(),
+                        args: vec![Type::Array(Box::new(Type::U8))],
+                    }),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
             "writeFile".to_string(),
             ExportInfo {
                 target: "__tyrus_fs_writeFile".to_string(),
@@ -97,6 +115,24 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 ty: Type::Function {
                     params: vec![Type::Str, Type::Str],
                     ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "writeFileStream".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_writeFileStream".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Apply {
+                        name: "WritableStream".to_string(),
+                        args: vec![Type::Array(Box::new(Type::U8))],
+                    }),
                 },
                 interface_fields: None,
                 behavior_info: None,

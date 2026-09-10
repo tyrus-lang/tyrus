@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::Notify;
 
+use crate::abi::TyrusArray;
 use crate::abi::TyrusPromiseDrop;
 use crate::executor::executor;
 use crate::promise::{tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_retain};
@@ -40,6 +41,18 @@ impl StreamError {
     const CONCURRENT_OPERATION: Self = Self {
         code: "ERR_STREAM_CONCURRENT_OPERATION",
         message: "another operation is already pending on this stream side",
+    };
+    pub(crate) const SOURCE_FAILED: Self = Self {
+        code: "ERR_STREAM_SOURCE_FAILED",
+        message: "stream source failed",
+    };
+    pub(crate) const DESTINATION_FAILED: Self = Self {
+        code: "ERR_STREAM_DESTINATION_FAILED",
+        message: "stream destination failed",
+    };
+    const ALLOCATION_FAILED: Self = Self {
+        code: "ERR_STREAM_ALLOCATION_FAILED",
+        message: "failed to allocate stream chunk",
     };
 }
 
@@ -73,6 +86,7 @@ struct StreamState<T> {
     writer_closed: bool,
     reader_closed: bool,
     failure: Option<StreamError>,
+    adapter_pending: bool,
 }
 
 struct SharedStream<T> {
@@ -118,6 +132,27 @@ impl<T> SharedStream<T> {
             drop(state);
             self.readable.notify_waiters();
             self.writable.notify_waiters();
+        }
+    }
+
+    async fn wait_for_adapter(&self) -> Result<(), StreamError> {
+        loop {
+            let notified = self.writable.notified();
+            if let Some(result) = self.adapter_result() {
+                return result;
+            }
+            notified.await;
+        }
+    }
+
+    fn adapter_result(&self) -> Option<Result<(), StreamError>> {
+        let state = self.lock();
+        if let Some(error) = state.failure {
+            Some(Err(error))
+        } else if !state.adapter_pending {
+            Some(Ok(()))
+        } else {
+            None
         }
     }
 }
@@ -308,6 +343,7 @@ pub(crate) fn bounded_stream<T>(
             writer_closed: false,
             reader_closed: false,
             failure: None,
+            adapter_pending: false,
         }),
         readable: Notify::new(),
         writable: Notify::new(),
@@ -417,6 +453,158 @@ impl<T> StreamController<T> {
     pub(crate) fn fail(&self, error: StreamError) {
         self.shared.fail(error);
     }
+
+    fn require_completion(&self) {
+        self.shared.lock().adapter_pending = true;
+    }
+
+    fn complete(&self) {
+        self.shared.lock().adapter_pending = false;
+        self.shared.writable.notify_waiters();
+    }
+}
+
+pub(crate) struct ByteStreamProducer {
+    writable: WritableStreamHandle<StreamPayload>,
+    controller: StreamController<StreamPayload>,
+}
+
+pub(crate) struct ByteStreamConsumer {
+    readable: ReadableStreamHandle<StreamPayload>,
+    controller: StreamController<StreamPayload>,
+}
+
+unsafe extern "C" fn drop_byte_array_payload(value: *mut c_void) {
+    unsafe { crate::async_payload::tyrus_drop_async_copy_array(value) };
+}
+
+fn byte_payload(bytes: Vec<u8>) -> Result<StreamPayload, StreamError> {
+    let length = bytes.len();
+    let data = if bytes.is_empty() {
+        std::ptr::null_mut()
+    } else {
+        let allocation = unsafe { libc::malloc(length) }.cast::<u8>();
+        if allocation.is_null() {
+            return Err(StreamError::ALLOCATION_FAILED);
+        }
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), allocation, length) };
+        allocation
+    };
+    Ok(StreamPayload {
+        value: Box::into_raw(Box::new(TyrusArray {
+            data,
+            length,
+            capacity: length,
+        }))
+        .cast(),
+        drop_value: Some(drop_byte_array_payload),
+        bytes: length,
+    })
+}
+
+pub(crate) fn byte_readable_stream(
+    capacity_bytes: usize,
+) -> (*const TyrusReadableStream, ByteStreamProducer) {
+    let (readable, writable, controller) = bounded_stream(capacity_bytes);
+    let readable = Arc::into_raw(Arc::new(TyrusReadableStream {
+        inner: readable,
+        operation_pending: Arc::new(AtomicBool::new(false)),
+    }));
+    (
+        readable,
+        ByteStreamProducer {
+            writable,
+            controller,
+        },
+    )
+}
+
+pub(crate) fn byte_writable_stream(
+    capacity_bytes: usize,
+) -> (*const TyrusWritableStream, ByteStreamConsumer) {
+    let (readable, writable, controller) = bounded_stream(capacity_bytes);
+    controller.require_completion();
+    let writable = Arc::into_raw(Arc::new(TyrusWritableStream {
+        inner: writable,
+        operation_pending: Arc::new(AtomicBool::new(false)),
+    }));
+    (
+        writable,
+        ByteStreamConsumer {
+            readable,
+            controller,
+        },
+    )
+}
+
+impl ByteStreamProducer {
+    pub(crate) async fn write(&self, bytes: Vec<u8>) -> Result<(), StreamError> {
+        let length = bytes.len();
+        self.writable.write(byte_payload(bytes)?, length).await
+    }
+
+    pub(crate) fn close(&self) {
+        self.writable.close();
+    }
+
+    pub(crate) fn fail(&self) {
+        self.controller.fail(StreamError::SOURCE_FAILED);
+    }
+}
+
+impl ByteStreamConsumer {
+    pub(crate) async fn read(&self) -> Result<Option<Vec<u8>>, StreamError> {
+        let Some(payload) = self.readable.read().await? else {
+            return Ok(None);
+        };
+        let array = unsafe { &*payload.value.cast::<TyrusArray>() };
+        let bytes = if array.length == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(array.data, array.length) }.to_vec()
+        };
+        Ok(Some(bytes))
+    }
+
+    pub(crate) fn close(&self) {
+        self.controller.complete();
+    }
+
+    pub(crate) fn fail(&self) {
+        self.controller.fail(StreamError::DESTINATION_FAILED);
+    }
+}
+
+pub(crate) async unsafe fn read_byte_stream(
+    stream: *const TyrusReadableStream,
+) -> Result<Option<Vec<u8>>, StreamError> {
+    let stream = unsafe { retained_readable(stream) };
+    let Some(payload) = stream.inner.read().await? else {
+        return Ok(None);
+    };
+    let array = unsafe { &*payload.value.cast::<TyrusArray>() };
+    Ok(Some(if array.length == 0 {
+        Vec::new()
+    } else {
+        unsafe { std::slice::from_raw_parts(array.data, array.length) }.to_vec()
+    }))
+}
+
+pub(crate) async unsafe fn write_byte_stream(
+    stream: *const TyrusWritableStream,
+    bytes: Vec<u8>,
+) -> Result<(), StreamError> {
+    let stream = unsafe { retained_writable(stream) };
+    let length = bytes.len();
+    stream.inner.write(byte_payload(bytes)?, length).await
+}
+
+pub(crate) async unsafe fn close_byte_writable_stream(
+    stream: *const TyrusWritableStream,
+) -> Result<(), StreamError> {
+    let stream = unsafe { retained_writable(stream) };
+    stream.inner.close();
+    stream.inner.shared.wait_for_adapter().await
 }
 
 fn can_reserve(buffered: usize, requested: usize, capacity: usize) -> bool {
@@ -520,9 +708,7 @@ pub unsafe extern "C" fn tyrus_duplex_stream_close(
     stream: *const TyrusDuplexStream,
 ) -> *mut TyrusPromise {
     let stream = unsafe { &*stream };
-    stream.readable.inner.close();
-    stream.writable.inner.close();
-    crate::tyrus_promise_resolve_void()
+    close_composite_stream(Arc::clone(&stream.readable), Arc::clone(&stream.writable))
 }
 
 #[no_mangle]
@@ -570,9 +756,34 @@ pub unsafe extern "C" fn tyrus_transform_stream_close(
     stream: *const TyrusTransformStream,
 ) -> *mut TyrusPromise {
     let stream = unsafe { &*stream };
-    stream.readable.inner.close();
-    stream.writable.inner.close();
-    crate::tyrus_promise_resolve_void()
+    close_composite_stream(Arc::clone(&stream.readable), Arc::clone(&stream.writable))
+}
+
+fn close_composite_stream(
+    readable: Arc<TyrusReadableStream>,
+    writable: Arc<TyrusWritableStream>,
+) -> *mut TyrusPromise {
+    readable.inner.close();
+    writable.inner.close();
+    let (promise, cancellation) = cancellable_promise();
+    let promise_address = promise as usize;
+    executor().spawn(async move {
+        let outcome = tokio::select! {
+            result = writable.inner.shared.wait_for_adapter() => Some(result),
+            () = cancellation.cancelled() => None,
+        };
+        let promise = promise_address as *mut TyrusPromise;
+        unsafe {
+            match outcome {
+                Some(Ok(())) | None => {
+                    tyrus_promise_fulfill(promise, std::ptr::null_mut(), None);
+                }
+                Some(Err(error)) => reject(promise, error),
+            }
+            crate::tyrus_promise_free(promise);
+        }
+    });
+    promise
 }
 
 #[no_mangle]
@@ -662,8 +873,27 @@ pub unsafe extern "C" fn tyrus_readable_stream_close(
 pub unsafe extern "C" fn tyrus_writable_stream_close(
     stream: *const TyrusWritableStream,
 ) -> *mut TyrusPromise {
-    unsafe { &*stream }.inner.close();
-    crate::tyrus_promise_resolve_void()
+    let stream = unsafe { retained_writable(stream) };
+    stream.inner.close();
+    let (promise, cancellation) = cancellable_promise();
+    let promise_address = promise as usize;
+    executor().spawn(async move {
+        let outcome = tokio::select! {
+            result = stream.inner.shared.wait_for_adapter() => Some(result),
+            () = cancellation.cancelled() => None,
+        };
+        let promise = promise_address as *mut TyrusPromise;
+        unsafe {
+            match outcome {
+                Some(Ok(())) | None => {
+                    tyrus_promise_fulfill(promise, std::ptr::null_mut(), None);
+                }
+                Some(Err(error)) => reject(promise, error),
+            }
+            crate::tyrus_promise_free(promise);
+        }
+    });
+    promise
 }
 
 #[no_mangle]
@@ -689,7 +919,7 @@ pub unsafe extern "C" fn tyrus_readable_stream_pipe_to(
                             }
                             None => {
                                 destination.inner.close();
-                                return Ok(());
+                                return destination.inner.shared.wait_for_adapter().await;
                             }
                         }
                     }

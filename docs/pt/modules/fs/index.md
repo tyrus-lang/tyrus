@@ -16,8 +16,10 @@ description: APIs nativas de filesystem com suporte a async, respaldadas pelo ru
 | Função | Assinatura | Finalidade |
 |--------|------------|------------|
 | [`readFile`](./read-file.md) | `(path: string) => Promise<string>` | Lê um arquivo UTF-8 de forma assíncrona. |
+| [`readFileStream`](./read-file-stream.md) | `(path: string) => ReadableStream<u8[]>` | Lê chunks binários limitados progressivamente. |
 | [`readFileSync`](./read-file-sync.md) | `(path: string) => string` | Lê um arquivo UTF-8 de forma síncrona. |
 | [`writeFile`](./write-file.md) | `(path: string, data: string) => Promise<void>` | Escreve uma string em um arquivo de forma assíncrona. |
+| [`writeFileStream`](./write-file-stream.md) | `(path: string) => WritableStream<u8[]>` | Escreve chunks binários limitados progressivamente. |
 | [`writeFileSync`](./write-file-sync.md) | `(path: string, data: string) => void` | Escreve uma string em um arquivo de forma síncrona. |
 | [`exists`](./exists.md) | `(path: string) => boolean` | Verifica se um caminho existe. |
 | [`appendFile`](./append-file.md) | `(path: string, data: string) => Promise<void>` | Acrescenta dados a um arquivo de forma assíncrona. |
@@ -46,7 +48,7 @@ description: APIs nativas de filesystem com suporte a async, respaldadas pelo ru
 | [`watch`](./watch.md) | `(path: string) => FSWatcher` | Começa a observar um arquivo ou diretório. |
 
 ::: warning Erros recuperáveis
-`readFile`, `readFileSync`, `writeFile`, `writeFileSync`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `metadata`, `diskUsage`, `chmod`, `chown`, `canonicalize`, `search`, `diff`, `atomicWrite`, `tempFile` e `watch` lançam um `FsError` em caso de falha. O erro possui um campo `code` estável (ex: `ERR_FS_NOT_FOUND`) e uma `message` legível. Trate-os com `try`/`catch` ou declare `throws FsError` na função envolvente.
+`readFile`, `readFileStream`, `readFileSync`, `writeFile`, `writeFileStream`, `writeFileSync`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `metadata`, `diskUsage`, `chmod`, `chown`, `canonicalize`, `search`, `diff`, `atomicWrite`, `tempFile` e `watch` lançam um `FsError` em caso de falha. O erro possui um campo `code` estável (ex: `ERR_FS_NOT_FOUND`) e uma `message` legível. Trate-os com `try`/`catch` ou declare `throws FsError` na função envolvente.
 :::
 
 ## Caminhos multiplataforma

@@ -3326,9 +3326,15 @@ impl<'ctx> Codegen<'ctx> {
                         let result = self.emit_fs_read_file(args)?;
                         return Ok(result);
                     }
+                    "__tyrus_fs_readFileStream" => {
+                        return self.emit_fs_file_stream(args, true);
+                    }
                     "__tyrus_fs_writeFile" => {
                         let result = self.emit_fs_write_file(args)?;
                         return Ok(result);
+                    }
+                    "__tyrus_fs_writeFileStream" => {
+                        return self.emit_fs_file_stream(args, false);
                     }
                     "__tyrus_fs_exists" => return self.emit_fs_exists(args),
                     "__tyrus_fs_appendFile" => {

@@ -560,8 +560,10 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           items: [
             { text: t.guideOverview, link: withLocale('/modules/fs/') },
             { text: 'readFile', link: withLocale('/modules/fs/read-file') },
+            { text: 'readFileStream', link: withLocale('/modules/fs/read-file-stream') },
             { text: 'readFileSync', link: withLocale('/modules/fs/read-file-sync') },
             { text: 'writeFile', link: withLocale('/modules/fs/write-file') },
+            { text: 'writeFileStream', link: withLocale('/modules/fs/write-file-stream') },
             { text: 'writeFileSync', link: withLocale('/modules/fs/write-file-sync') },
             { text: 'exists', link: withLocale('/modules/fs/exists') },
             { text: 'appendFile', link: withLocale('/modules/fs/append-file') },

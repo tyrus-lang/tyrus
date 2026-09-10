@@ -16,8 +16,10 @@ description: Native filesystem APIs backed by the tyrus runtime.
 | Function | Signature | Purpose |
 |----------|-----------|---------|
 | [`readFile`](./read-file.md) | `(path: string) => Promise<string>` | Reads a UTF-8 file asynchronously. |
+| [`readFileStream`](./read-file-stream.md) | `(path: string) => ReadableStream<u8[]>` | Reads bounded binary chunks progressively. |
 | [`readFileSync`](./read-file-sync.md) | `(path: string) => string` | Reads a UTF-8 file synchronously. |
 | [`writeFile`](./write-file.md) | `(path: string, data: string) => Promise<void>` | Writes a string to a file asynchronously. |
+| [`writeFileStream`](./write-file-stream.md) | `(path: string) => WritableStream<u8[]>` | Writes bounded binary chunks progressively. |
 | [`writeFileSync`](./write-file-sync.md) | `(path: string, data: string) => void` | Writes a string to a file synchronously. |
 | [`exists`](./exists.md) | `(path: string) => boolean` | Checks whether a path exists. |
 | [`appendFile`](./append-file.md) | `(path: string, data: string) => Promise<void>` | Appends data to a file asynchronously. |
@@ -46,7 +48,7 @@ description: Native filesystem APIs backed by the tyrus runtime.
 | [`watch`](./watch.md) | `(path: string) => FSWatcher` | Starts watching a file or directory. |
 
 ::: warning Recoverable errors
-`readFile`, `readFileSync`, `writeFile`, `writeFileSync`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `metadata`, `diskUsage`, `chmod`, `chown`, `canonicalize`, `search`, `diff`, `atomicWrite`, `tempFile`, and `watch` throw an `FsError` on failure. The error has a stable `code` field (e.g. `ERR_FS_NOT_FOUND`) and a human-readable `message`. Catch them with `try`/`catch` or declare `throws FsError` on the enclosing function.
+`readFile`, `readFileStream`, `readFileSync`, `writeFile`, `writeFileStream`, `writeFileSync`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `metadata`, `diskUsage`, `chmod`, `chown`, `canonicalize`, `search`, `diff`, `atomicWrite`, `tempFile`, and `watch` throw an `FsError` on failure. The error has a stable `code` field (e.g. `ERR_FS_NOT_FOUND`) and a human-readable `message`. Catch them with `try`/`catch` or declare `throws FsError` on the enclosing function.
 :::
 
 ## Cross-platform paths

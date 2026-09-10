@@ -14391,6 +14391,7 @@ fn emits_stream_capability_methods_through_the_native_abi() {
             return stream.close();
         }
 
+
         function main(): void {}
         "#,
         "stream_capability_methods",
