@@ -11,7 +11,7 @@ Coleções em Tyrus mantêm sintaxe familiar do TypeScript enquanto usam layouts
 
 <!-- @include: ../../.fragments/language/collections/arrays-overview.md -->
 
-Both `T[]` and `Array<T>` are accepted. Indexed reads and writes perform runtime bounds checks. Mutating methods require a `let` receiver. `length` follows the TypeScript API, while `capacity` is a read-only tyrus extension exposing reserved native storage.
+Ambas as formas `T[]` e `Array<T>` são aceitas. Leituras e escritas indexadas realizam checagens de limite em tempo de execução. Métodos mutantes exigem um receiver `let`. `length` segue a API do TypeScript, enquanto `capacity` é uma extensão do tyrus somente leitura que expõe o armazenamento nativo reservado.
 
 ### Checagens de limite que um laço já provou
 
@@ -760,15 +760,15 @@ Métodos funcionais se encadeiam em pipelines de dados legíveis:
 
 <!-- @include: ../../.fragments/language/collections/functional-chaining.md -->
 
-## Tuples
+## Tuplas
 
 <!-- @include: ../../.fragments/language/collections/tuples.md -->
 
-Tuples lower to native structs, not JavaScript arrays. Tuple indexes must be integer literals, so out-of-range access is a compile error.
+Tuplas viram structs nativas, não arrays JavaScript. Índices de tupla precisam ser literais inteiros, então acesso fora do intervalo é erro de compilação.
 
 Um wildcard `_` numa posição de desestruturação descarta aquele elemento: ele ainda é extraído e liberado como qualquer outro local, mas não declara nenhum nome que o resto do escopo possa ler de volta, então um `_` posterior no mesmo padrão nunca colide com um anterior. Ler `_` depois disso é um erro comum de identificador não declarado, igual a qualquer outro nome nunca declarado.
 
-## Record, Set, and Map
+## Record, Set e Map
 
 ### Record
 
