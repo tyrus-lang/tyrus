@@ -18,6 +18,7 @@ const OPAQUE_HANDLE_NAMES: &[&str] = &[
     "HttpClientResponse",
     "HttpRouter",
     "HttpServer",
+    "ChildProcess",
     "Semaphore",
     "SemaphorePermit",
     "TcpListener",

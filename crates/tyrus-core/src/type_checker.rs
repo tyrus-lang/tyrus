@@ -11508,6 +11508,43 @@ impl TypeChecker {
             }
             return ValueType::Known(return_type);
         }
+        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "ChildProcess") {
+            let return_type = match method {
+                "wait" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::I32],
+                },
+                "kill" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Void],
+                },
+                _ => {
+                    self.error(
+                        "E0599",
+                        format!("no method named `{method}` for type `ChildProcess`"),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return ValueType::Error;
+                }
+            };
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`{method}` expects 0 argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Known(return_type);
+        }
         if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpRouter") {
             let is_route = matches!(
                 method,
@@ -14576,6 +14613,29 @@ impl TypeChecker {
         }
         if matches!(transparent_value_type(&object_ty), Some(Type::Str)) && field == "length" {
             return ValueType::Known(Type::Usize);
+        }
+        if matches!(transparent_value_type(&object_ty), Some(Type::Named(name)) if name == "ChildProcess")
+        {
+            let field_ty = match field {
+                "pid" => Type::U32,
+                "stdin" => Type::Apply {
+                    name: "WritableStream".to_string(),
+                    args: vec![Type::Array(Box::new(Type::U8))],
+                },
+                "stdout" | "stderr" => Type::Apply {
+                    name: "ReadableStream".to_string(),
+                    args: vec![Type::Array(Box::new(Type::U8))],
+                },
+                _ => {
+                    self.error(
+                        "E0609",
+                        format!("no field `{field}` on type `ChildProcess`"),
+                        Some(field),
+                    );
+                    return ValueType::Error;
+                }
+            };
+            return ValueType::Known(field_ty);
         }
         if matches!(transparent_value_type(&object_ty), Some(Type::Regex)) {
             let property_type = match field {

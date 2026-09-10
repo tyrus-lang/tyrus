@@ -31,6 +31,87 @@ unsafe fn stream_unavailable() -> ! {
     }
 }
 
+unsafe fn process_unavailable() -> ! {
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `tyrus:process` is not available in the playground sandbox"
+                .as_ptr(),
+        )
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_process_exec(
+    _command: TyrusString,
+    _args: TyrusStringArray,
+) -> *const TyrusChildProcess {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_process_take_error(out: *mut ProcessErrorTaken) {
+    if !out.is_null() {
+        unsafe {
+            *out = ProcessErrorTaken {
+                code: TyrusString::null(),
+                message: TyrusString::null(),
+            }
+        };
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_retain(
+    child: *const TyrusChildProcess,
+) -> *const TyrusChildProcess {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_free(child: *const TyrusChildProcess) {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_pid(child: *const TyrusChildProcess) -> u32 {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_stdin(
+    child: *const TyrusChildProcess,
+) -> *const TyrusWritableStream {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_stdout(
+    child: *const TyrusChildProcess,
+) -> *const TyrusReadableStream {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_stderr(
+    child: *const TyrusChildProcess,
+) -> *const TyrusReadableStream {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_wait(
+    child: *const TyrusChildProcess,
+) -> *mut TyrusPromise {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_kill(
+    child: *const TyrusChildProcess,
+) -> *mut TyrusPromise {
+    unsafe { process_unavailable() }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_stream_new(capacity_bytes: usize, out: *mut TyrusStreamPair) {
     unsafe { stream_unavailable() }

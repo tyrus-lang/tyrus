@@ -14459,6 +14459,39 @@ fn emits_stream_adapters_and_methods_through_import_aliases() {
 }
 
 #[test]
+fn emits_child_process_streams_and_lifecycle_through_the_native_abi() {
+    let ir = compile_module_to_ir(
+        r#"
+        import { ChildProcess, exec, ProcessError } from "tyrus:process";
+        import { ReadableStream, WritableStream } from "tyrus:stream";
+
+        async function run(): Promise<i32> throws ProcessError {
+            const child: ChildProcess = exec("tool", ["--version"]);
+            const input: WritableStream<u8[]> = child.stdin;
+            const output: ReadableStream<u8[]> = child.stdout;
+            const errors: ReadableStream<u8[]> = child.stderr;
+            await input.close();
+            const code: i32 = await child.wait();
+            return code;
+        }
+
+        function main(): void {}
+        "#,
+        "process_exec_streams",
+    );
+    for symbol in [
+        "tyrus_process_exec",
+        "tyrus_process_take_error",
+        "tyrus_child_process_stdin",
+        "tyrus_child_process_stdout",
+        "tyrus_child_process_stderr",
+        "tyrus_child_process_wait",
+    ] {
+        assert!(ir.contains(symbol), "missing `{symbol}` dispatch:\n{ir}");
+    }
+}
+
+#[test]
 fn emits_stream_adapters_through_a_native_module_namespace() {
     let ir = compile_module_to_ir(
         r#"

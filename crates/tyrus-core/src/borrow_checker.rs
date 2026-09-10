@@ -2142,6 +2142,19 @@ impl BorrowChecker {
         if declared.is_copy() || matches!(declared, Type::Infer) {
             return;
         }
+        // Child-process descriptors are computed capability getters. Each read
+        // retains the stream handle in the runtime, so it does not move a field
+        // out of the process handle and the returned stream may outlive this
+        // expression independently.
+        if matches!(field.as_str(), "stdin" | "stdout" | "stderr")
+            && matches!(
+                object.kind(),
+                ExprKind::Ident(name)
+                    if matches!(self.lookup(name).map(|binding| &binding.ty), Some(Type::Named(ty)) if ty == "ChildProcess")
+            )
+        {
+            return;
+        }
         // `Status.Created` is an enum member, not a field of a value: the name
         // on the left is a namespace, declared as a binding only so the member
         // resolves. There is nothing to take ownership of, and no binding that

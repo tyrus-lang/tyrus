@@ -915,6 +915,13 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
+          text: 'tyrus:process',
+          collapsed: false,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/process/') }
+          ]
+        },
+        {
           text: 'tyrus:temporal',
           collapsed: true,
           items: [

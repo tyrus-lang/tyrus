@@ -35,7 +35,7 @@ El playground ejecuta tu programa en el navegador, así que todo lo que necesite
 
 Disponible: cadenas y expresiones regulares, arreglos y sus métodos funcionales, `Map` y `Set`, `decimal`, JSON, matemáticas, validadores y `tyrus:temporal`, incluida la conversión de zona horaria.
 
-::: warning `tyrus:cli`, `tyrus:crypto`, `tyrus:fs`, `tyrus:http`, `tyrus:net`, `tyrus:os`, `tyrus:stream` y `tyrus:task` no corren en el playground
+::: warning `tyrus:cli`, `tyrus:crypto`, `tyrus:fs`, `tyrus:http`, `tyrus:net`, `tyrus:os`, `tyrus:process`, `tyrus:stream` y `tyrus:task` no corren en el playground
 Cada uno de estos necesita acceso real al sistema operativo que el sandbox del navegador no tiene, un pool de threads para el paralelismo de `tyrus:task`, el sistema de archivos para `tyrus:fs`, sockets para `tyrus:net`/`tyrus:http`, y así sucesivamente. Importar cualquiera de estos se rechaza al compilar el programa, nombrando el módulo (`module `tyrus:task` is not available in a sandboxed build`, por ejemplo). El namespace ambiental `process` no tiene import que rechazar, así que se declara no disponible cuando el programa lo usa. Ejecuta ejemplos que usen cualquiera de estos localmente con `tyrus run`.
 :::
 

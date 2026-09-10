@@ -677,6 +677,33 @@ fn resolves_public_stream_capability_imports() {
 }
 
 #[test]
+fn resolves_public_process_imports_and_child_streams() {
+    let root =
+        std::env::temp_dir().join(format!("tyrus-process-module-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { ChildProcess, exec, ProcessError } from "tyrus:process";
+            import { ReadableStream, WritableStream } from "tyrus:stream";
+            async function run(): Promise<i32> throws ProcessError {
+                const child: ChildProcess = exec("tool", ["--version"]);
+                const stdin: WritableStream<u8[]> = child.stdin;
+                const stdout: ReadableStream<u8[]> = child.stdout;
+                const stderr: ReadableStream<u8[]> = child.stderr;
+                await stdin.close();
+                return await child.wait();
+            }
+        "#,
+    )
+    .unwrap();
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    assert!(!program.items.is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn requires_native_http_router_import_for_type_annotations() {
     let root = std::env::temp_dir().join(format!(
         "tyrus-http-router-import-required-{}",

@@ -1122,6 +1122,28 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_http_server_method(object, method);
         }
 
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "ChildProcess")
+        {
+            if !args.is_empty() {
+                return Err(format!("error: ChildProcess.{method} expects 0 arguments"));
+            }
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let child = self.emit_expr(object)?.into_pointer_value();
+            let symbol = match method {
+                "wait" => "tyrus_child_process_wait",
+                "kill" => "tyrus_child_process_kill",
+                _ => return Err(format!("error: unsupported ChildProcess method `{method}`")),
+            };
+            let function = self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
+            return self
+                .builder
+                .build_call(function, &[child.into()], &format!("process.{method}"))
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| format!("internal: ChildProcess.{method} did not return a value"));
+        }
+
         if matches!(&self.expr_type_hint(object), Some(Type::Named(name)) if name == "FSWatcher")
             && method == "close"
             && args.is_empty()

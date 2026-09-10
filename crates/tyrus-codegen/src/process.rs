@@ -131,4 +131,122 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap())
     }
+
+    /// Emits `exec(command, args?)` without involving a shell. An omitted
+    /// argument list crosses the ABI as an empty array, not an optional box.
+    pub(super) fn emit_process_exec(
+        &mut self,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let command = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+        let argument_type = Type::Array(Box::new(Type::Str));
+        let arguments = match args.get(1) {
+            Some(value) => self.emit_expr_as(value, &argument_type)?,
+            None => self.llvm_type(&argument_type).const_zero(),
+        };
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let exec = self.declare_libc_fn(
+            "tyrus_process_exec",
+            &[
+                self.string_abi_type().into(),
+                self.llvm_type(&argument_type).into(),
+            ],
+            Some(pointer.into()),
+        );
+        let child = self
+            .builder
+            .build_call(exec, &[command.into(), arguments.into()], "process.exec")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| "internal: process exec did not return a child handle".to_string())?;
+        self.guard_process_runtime_error()?;
+        let child_type = Type::Named("ChildProcess".to_string());
+        self.record_owned_native_result(child, child_type);
+        Ok(child)
+    }
+
+    fn guard_process_runtime_error(&mut self) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let taken_ty = self
+            .context
+            .struct_type(&[self.string_abi_type(), self.string_abi_type()], false);
+        let taken_slot = self
+            .builder
+            .build_alloca(taken_ty, "process.error.taken")
+            .unwrap();
+        self.builder
+            .build_store(taken_slot, taken_ty.const_zero())
+            .unwrap();
+        let take = self.declare_libc_fn("tyrus_process_take_error", &[pointer.into()], None);
+        self.builder
+            .build_call(take, &[taken_slot.into()], "")
+            .unwrap();
+        let code_field = self
+            .builder
+            .build_struct_gep(taken_ty, taken_slot, 0, "process.error.code_field")
+            .unwrap();
+        let code = self
+            .builder
+            .build_load(self.string_abi_type(), code_field, "process.error.code")
+            .unwrap()
+            .into_struct_value();
+        let failed = self
+            .builder
+            .build_not(self.string_is_null(code)?, "process.error.present")
+            .map_err(|error| error.to_string())?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "error: process call is not inside a function".to_string())?;
+        let failure = self.context.append_basic_block(function, "process.error");
+        let success = self.context.append_basic_block(function, "process.ok");
+        self.builder
+            .build_conditional_branch(failed, failure, success)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(failure);
+        let message_field = self
+            .builder
+            .build_struct_gep(taken_ty, taken_slot, 1, "process.error.message_field")
+            .unwrap();
+        let message = self
+            .builder
+            .build_load(
+                self.string_abi_type(),
+                message_field,
+                "process.error.message",
+            )
+            .unwrap();
+        let error_type = Type::Named("ProcessError".to_string());
+        let error = self
+            .builder
+            .build_insert_value(
+                self.llvm_type(&error_type).into_struct_type().const_zero(),
+                code,
+                0,
+                "process.error.value.code",
+            )
+            .map_err(|error| error.to_string())?;
+        let error = self
+            .builder
+            .build_insert_value(error, message, 1, "process.error.value.message")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let async_throw = self
+            .async_results
+            .last()
+            .copied()
+            .map(|promise| (promise, message));
+        self.emit_recoverable_runtime_error_cleanups()?;
+        self.emit_throw_value_in_async(
+            error.into(),
+            crate::ThrownValue::Other,
+            function,
+            async_throw,
+            self.context.bool_type().const_zero(),
+        )?;
+        self.builder.position_at_end(success);
+        Ok(())
+    }
 }

@@ -70,6 +70,13 @@ pub struct FsErrorTaken {
     pub message: TyrusString,
 }
 
+/// A pending `tyrus:process` error, moved out by `tyrus_process_take_error`.
+#[repr(C)]
+pub struct ProcessErrorTaken {
+    pub code: TyrusString,
+    pub message: TyrusString,
+}
+
 /// Optional fields of `notify`.
 ///
 /// Every field here is a *box*, not text: an optional value is a pointer to a

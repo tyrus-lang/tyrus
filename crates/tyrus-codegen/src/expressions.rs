@@ -2797,6 +2797,60 @@ impl<'ctx> Codegen<'ctx> {
                 if matches!(transparent_codegen_type(&object_type), Type::Regex) {
                     return self.emit_regex_field_access(object, field);
                 }
+                if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "ChildProcess")
+                {
+                    let child = self.emit_expr(object)?.into_pointer_value();
+                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                    let (symbol, result_type, stream_type) = match field.as_str() {
+                        "pid" => (
+                            "tyrus_child_process_pid",
+                            self.context.i32_type().into(),
+                            None,
+                        ),
+                        "stdin" => (
+                            "tyrus_child_process_stdin",
+                            pointer.into(),
+                            Some(Type::Apply {
+                                name: "WritableStream".to_string(),
+                                args: vec![Type::Array(Box::new(Type::U8))],
+                            }),
+                        ),
+                        "stdout" => (
+                            "tyrus_child_process_stdout",
+                            pointer.into(),
+                            Some(Type::Apply {
+                                name: "ReadableStream".to_string(),
+                                args: vec![Type::Array(Box::new(Type::U8))],
+                            }),
+                        ),
+                        "stderr" => (
+                            "tyrus_child_process_stderr",
+                            pointer.into(),
+                            Some(Type::Apply {
+                                name: "ReadableStream".to_string(),
+                                args: vec![Type::Array(Box::new(Type::U8))],
+                            }),
+                        ),
+                        _ => {
+                            return Err(format!("error: unsupported ChildProcess field `{field}`"))
+                        }
+                    };
+                    let accessor =
+                        self.declare_libc_fn(symbol, &[pointer.into()], Some(result_type));
+                    let value = self
+                        .builder
+                        .build_call(accessor, &[child.into()], "process.field")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or_else(|| {
+                            format!("internal: ChildProcess field `{field}` did not return a value")
+                        })?;
+                    if let Some(stream_type) = stream_type {
+                        self.record_owned_native_result(value, stream_type);
+                    }
+                    return Ok(value);
+                }
                 if let Type::Apply { name, args } = transparent_codegen_type(&object_type) {
                     if matches!(name.as_str(), "DuplexStream" | "TransformStream")
                         && args.len() == 2
@@ -3316,6 +3370,7 @@ impl<'ctx> Codegen<'ctx> {
                     tyrus_core::memory::ALIGN_OF_TARGET => {
                         return self.emit_memory_layout_query(type_args, args, true);
                     }
+                    "__tyrus_process_exec" => return self.emit_process_exec(args),
                     "__tyrus_fs_readFileSync" => {
                         let result = self.emit_read_file_sync(args)?;
                         self.record_owned_native_result(result, Type::Str);
@@ -14283,6 +14338,7 @@ impl<'ctx> Codegen<'ctx> {
                         "parseInt" => Some(Type::Optional(Box::new(Type::I64))),
                         "parseDecimal" => Some(Type::Optional(Box::new(Type::Decimal))),
                         "parseFloat" | "Number" => Some(Type::Optional(Box::new(Type::F64))),
+                        "__tyrus_process_exec" => Some(Type::Named("ChildProcess".to_string())),
                         "__tyrus_fs_readFileSync" => Some(Type::Str),
                         "__tyrus_fs_readdir" => {
                             Some(Type::Array(Box::new(Type::Named("DirEntry".to_string()))))
@@ -15142,6 +15198,20 @@ impl<'ctx> Codegen<'ctx> {
                             args: vec![Type::Void],
                         }),
                         "port" => Some(Type::I32),
+                        _ => None,
+                    };
+                }
+                if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "ChildProcess")
+                {
+                    return match method.as_str() {
+                        "wait" => Some(Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![Type::I32],
+                        }),
+                        "kill" => Some(Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![Type::Void],
+                        }),
                         _ => None,
                     };
                 }

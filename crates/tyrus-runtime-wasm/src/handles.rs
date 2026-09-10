@@ -51,6 +51,11 @@ pub struct TyrusTransformStream {
     _opaque: [u8; 0],
 }
 
+/// Opaque subprocess handle. Subprocesses are unavailable in the sandbox.
+pub struct TyrusChildProcess {
+    _opaque: [u8; 0],
+}
+
 #[repr(C)]
 pub struct TyrusStreamPair {
     pub readable: *const TyrusReadableStream,

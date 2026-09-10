@@ -139,6 +139,41 @@ pub fn stream_error_fields() -> Vec<Field> {
     ]
 }
 
+pub fn process_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
+pub fn child_process_fields() -> Vec<Field> {
+    let bytes = Type::Array(Box::new(Type::U8));
+    vec![
+        readonly_field("pid", Type::U32),
+        readonly_field(
+            "stdin",
+            Type::Apply {
+                name: "WritableStream".to_string(),
+                args: vec![bytes.clone()],
+            },
+        ),
+        readonly_field(
+            "stdout",
+            Type::Apply {
+                name: "ReadableStream".to_string(),
+                args: vec![bytes.clone()],
+            },
+        ),
+        readonly_field(
+            "stderr",
+            Type::Apply {
+                name: "ReadableStream".to_string(),
+                args: vec![bytes],
+            },
+        ),
+    ]
+}
+
 pub fn encoding_error_fields() -> Vec<Field> {
     vec![
         readonly_field("code", Type::Str),
@@ -1347,6 +1382,8 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     );
     interfaces.insert("CookieOptions".to_string(), cookie_options_abi_fields());
     interfaces.insert("UserInfo".to_string(), user_info_fields());
+    interfaces.insert("ProcessError".to_string(), process_error_fields());
+    interfaces.insert("ChildProcess".to_string(), child_process_fields());
     interfaces.insert("CpuInfo".to_string(), cpu_info_fields());
     interfaces.insert("BatteryInfo".to_string(), battery_info_fields());
     interfaces.insert("NetworkInterface".to_string(), network_interface_fields());

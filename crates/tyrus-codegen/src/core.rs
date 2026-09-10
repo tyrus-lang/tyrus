@@ -853,6 +853,14 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::Named(name) if name == "ChildProcess" => {
+                let free =
+                    self.declare_libc_fn("tyrus_child_process_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "process.child.drop")
+                    .unwrap();
+                return;
+            }
             // A `Map` and a `Set` each own a native hash table behind a handle,
             // so the runtime releases them rather than `free` on the handle.
             Type::Map(_, _) => {
@@ -18668,6 +18676,25 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.builder.build_store(destination, retained).unwrap();
             }
+            Type::Named(name) if name == "ChildProcess" => {
+                let retain = self.declare_libc_fn(
+                    "tyrus_child_process_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.child_process.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
             Type::Named(name) if name == "SemaphorePermit" => {
                 // Unique, move-only resource, like `MutexGuard<T>` above.
                 self.builder.build_store(destination, value).unwrap();
@@ -19219,6 +19246,9 @@ impl<'ctx> Codegen<'ctx> {
                             }
                         }
                         Type::Named(name) if name == "Semaphore" => Some("tyrus_semaphore_retain"),
+                        Type::Named(name) if name == "ChildProcess" => {
+                            Some("tyrus_child_process_retain")
+                        }
                         _ => None,
                     };
                     if let Some(retain) = retain {
@@ -19834,6 +19864,16 @@ impl<'ctx> Codegen<'ctx> {
                 // reference, and a program that wanted the server stopped says
                 // so with `close()`.
                 let free = self.declare_libc_fn("tyrus_http_server_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Named(name) if name == "ChildProcess" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.child_process")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free =
+                    self.declare_libc_fn("tyrus_child_process_free", &[pointer.into()], None);
                 self.builder.build_call(free, &[value.into()], "").unwrap();
             }
             // Unlike the router below, a response is a handle the program
@@ -22784,7 +22824,7 @@ fn async_ref_counted_native_handle(ty: &Type) -> bool {
         Type::Apply { name, args }
             if matches!(name.as_str(), "Sender" | "Receiver" | "Mutex" | "RwLock")
                 && args.len() == 1
-    ) || matches!(transparent_codegen_type(ty), Type::Named(name) if name == "Semaphore")
+    ) || matches!(transparent_codegen_type(ty), Type::Named(name) if matches!(name.as_str(), "Semaphore" | "ChildProcess"))
 }
 
 /// Which shapes the frame will ask `async_owned_value_supported` about.

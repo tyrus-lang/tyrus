@@ -1164,6 +1164,53 @@ fn stream_builtins() -> HashMap<String, ExportInfo> {
     exports
 }
 
+fn process_builtins() -> HashMap<String, ExportInfo> {
+    HashMap::from([
+        (
+            "exec".to_string(),
+            ExportInfo {
+                target: "__tyrus_process_exec".to_string(),
+                ty: Type::Function {
+                    params: vec![
+                        Type::Str,
+                        Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),
+                    ],
+                    ret: Box::new(Type::Named("ChildProcess".to_string())),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("ProcessError".to_string())],
+            },
+        ),
+        (
+            "ChildProcess".to_string(),
+            ExportInfo {
+                target: "ChildProcess".to_string(),
+                ty: Type::Named("ChildProcess".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::child_process_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "ProcessError".to_string(),
+            ExportInfo {
+                target: "ProcessError".to_string(),
+                ty: Type::Named("ProcessError".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::process_error_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+    ])
+}
+
 pub fn http_status_enum() -> ResolvedEnum {
     ResolvedEnum {
         repr: Type::I32,
@@ -2552,6 +2599,7 @@ pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
     "tyrus:http",
     "tyrus:net",
     "tyrus:os",
+    "tyrus:process",
     "tyrus:stream",
     "tyrus:task",
 ];
@@ -2562,6 +2610,7 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
         "tyrus:fs" => Some(fs_builtins()),
         "tyrus:http" => Some(http_builtins()),
         "tyrus:stream" => Some(stream_builtins()),
+        "tyrus:process" => Some(process_builtins()),
         "tyrus:utils" => Some(utils_builtins()),
         "tyrus:cli" => Some(cli_builtins()),
         "tyrus:task" => Some(HashMap::from([
@@ -2756,6 +2805,7 @@ pub const NATIVE_MODULES: &[&str] = &[
     "tyrus:memory",
     "tyrus:net",
     "tyrus:os",
+    "tyrus:process",
     "tyrus:stream",
     "tyrus:task",
     "tyrus:temporal",

@@ -1,0 +1,32 @@
+---
+title: Processos
+description: Inicie programas externos e transporte seus streams padrão progressivamente.
+---
+
+# Processos
+
+`tyrus:process` inicia um programa externo sem shell e expõe seus descritores padrão de entrada, saída e erro como streams de bytes limitados.
+
+## Imports e API
+
+<!-- @include: ../../../.fragments/modules/process/api.md -->
+
+`exec(command, args?)` não interpreta aspas, pipes, redirecionamentos ou outra sintaxe de shell. Passe cada argumento como um elemento `string`.
+
+## Ciclo de vida do filho
+
+`child.wait()` resolve com o código de saída do programa. Um código diferente de zero é um resultado normal, não um `ProcessError`. `child.kill()` retorna `Promise<void>` após solicitar o encerramento; os streams de saída continuam legíveis para drenar bytes já aceitos.
+
+`stdin.close()` envia EOF somente para a entrada padrão. `stdout` e `stderr` são valores independentes de `ReadableStream<u8[]>` e preservam todos os bytes, inclusive bytes zero.
+
+## Backpressure
+
+Cada descritor usa um buffer limitado de 256 KiB e produz chunks de no máximo 64 KiB. Um consumidor lento pausa a leitura daquele descritor em vez de acumular a saída do processo na memória. Use `pipeTo()` para encaminhar bytes a um arquivo ou a outro destino nativo.
+
+## Erros
+
+`ProcessError` possui os campos estáveis `code` e `message` legível. Ele informa falhas recuperáveis ao iniciar, como comando inválido, pipe indisponível ou falha ao criar o processo. Saída em `stderr`, saída parcial e código diferente de zero não são valores `ProcessError`.
+
+::: warning Disponibilidade no playground
+`tyrus:process` exige acesso a processos do sistema operacional e não está disponível em builds sandboxed.
+:::

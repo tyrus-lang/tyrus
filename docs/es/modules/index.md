@@ -23,6 +23,7 @@ Los módulos nativos exponen funcionalidades de runtime mediante rutas de import
 | [`tyrus:memory`](./memory/) | Ownership explícito, borrado seguro y consultas de layout en tiempo de compilación. |
 | [`tyrus:task`](./task/) | Gestión cooperativa de tareas async: cancelación y suspensión temporizada. |
 | [`tyrus:stream`](./stream/) | Transporte progresivo limitado con capacidades separadas de lectura y escritura. |
+| [`tyrus:process`](./process/) | Subprocesos sin shell con streams estándar de bytes limitados. |
 | [`tyrus:math`](./math/) | Constantes y funciones matemáticas. |
 | [`tyrus:temporal`](./temporal/) | Instantes nativos, valores de calendario, duraciones y zonas horarias IANA. |
 

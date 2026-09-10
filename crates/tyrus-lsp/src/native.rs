@@ -672,6 +672,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:stream", "StreamError") => {
             Some("interface StreamError { readonly code: string, readonly message: string }")
         }
+        ("tyrus:process", "exec") => Some("(command: string, args?: string[]) => ChildProcess throws ProcessError"),
+        ("tyrus:process", "ChildProcess") => Some("type ChildProcess"),
+        ("tyrus:process", "ProcessError") => Some("interface ProcessError { readonly code: string, readonly message: string }"),
         ("tyrus:net", "udpBind") => Some("(address: string) => Promise<UdpSocket> throws NetError"),
         ("tyrus:net", "UdpSocket") => Some("type UdpSocket"),
         ("tyrus:net", "UdpPacket") => Some("type UdpPacket { data: u8[], address: string }"),
@@ -1305,6 +1308,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "ReadableStream" | "WritableStream" | "DuplexStream" | "TransformStream",
         ) => &[][..],
         ("tyrus:stream", "StreamError") => &[][..],
+        ("tyrus:process", "exec") => &["command", "args"][..],
+        ("tyrus:process", "ChildProcess" | "ProcessError") => &[][..],
         ("tyrus:net", "udpBind") => &["address"][..],
         ("tyrus:net", "ping" | "traceroute") => &["address", "timeoutMs"][..],
         ("tyrus:net", "supportsIcmp") => &[][..],
@@ -1513,6 +1518,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:stream", "StreamError") => Some(format!(
             "catch (error: {local}) {{ console.error(error.code); }}"
         )),
+        ("tyrus:process", "exec") => Some(format!("const child: ChildProcess = {local}(\"tool\", [\"--version\"]);")),
+        ("tyrus:process", "ChildProcess") => Some(format!("const child: {local} = exec(\"tool\");")),
+        ("tyrus:process", "ProcessError") => Some(format!("catch (error: {local}) {{ console.error(error.code); }}")),
         ("tyrus:http", "HttpReply") => Some(format!("reply: {local}<UserResponse>")),
         ("tyrus:http", "HttpRouter") => Some(format!("const app: {local} = createRouter();")),
         ("tyrus:http", "HttpRequest") => Some(format!("const request: {local} = request;")),
@@ -2081,6 +2089,9 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:stream", "DuplexStream"),
         ("tyrus:stream", "TransformStream"),
         ("tyrus:stream", "StreamError"),
+        ("tyrus:process", "exec"),
+        ("tyrus:process", "ChildProcess"),
+        ("tyrus:process", "ProcessError"),
         ("tyrus:utils", "styleText"),
         ("tyrus:utils", "figlet"),
         ("tyrus:cli", "input"),
@@ -2307,6 +2318,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 "ReadableStream" | "WritableStream" | "DuplexStream" | "TransformStream",
             ) => SymbolKind::TypeAlias,
             ("tyrus:stream", "StreamError") => SymbolKind::Interface,
+            ("tyrus:process", "ChildProcess") => SymbolKind::TypeAlias,
+            ("tyrus:process", "ProcessError") => SymbolKind::Interface,
             (
                 "tyrus:http",
                 "HttpRequest" | "HttpResponse" | "CorsOptions" | "FetchPolicyOptions"
