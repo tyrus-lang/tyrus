@@ -2688,6 +2688,42 @@ fn accepts_chained_relational_and_equality_comparisons() {
 }
 
 #[test]
+fn accepts_zip_under_a_catch_and_under_throws() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const names: string[] = ["a", "b"];
+                const scores: i32[] = [1, 2];
+                try {
+                    const pairs: [string, i32][] = names.zip(scores);
+                    console.log(pairs.length);
+                    console.log(pairs[0][0]);
+                    console.log(pairs[0][1]);
+                } catch (error: ZipError) {
+                    console.log(error.code);
+                    console.log(error.message);
+                }
+            };
+        "#,
+    );
+    assert_well_typed(
+        r#"
+            const zipOrEmpty = (left: i32[], right: i32[]): [i32, i32][] throws ZipError => {
+                return left.zip(right);
+            };
+            const main = (): void => {
+                try {
+                    const pairs: [i32, i32][] = zipOrEmpty([1], [2]);
+                    console.log(pairs.length);
+                } catch (error: ZipError) {
+                    console.log(error.code);
+                }
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_membership_checks_over_array_range_map_set_and_object() {
     assert_well_typed(
         r#"

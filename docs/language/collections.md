@@ -57,7 +57,7 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 | Category | Methods |
 | --- | --- |
 | Iteration & Transformation | [`map()`](#map), [`filter()`](#filter), [`partition()`](#partition), [`reduce()`](#reduce), [`reduceRight()`](#reduceright), [`forEach()`](#foreach) |
-| Windowing & Matrices | [`windows()`](#windows), [`scan()`](#scan), [`cartesianProduct()`](#cartesianproduct), [`transpose()`](#transpose) |
+| Windowing & Matrices | [`windows()`](#windows), [`scan()`](#scan), [`cartesianProduct()`](#cartesianproduct), [`zip()`](#zip), [`transpose()`](#transpose) |
 | Deduplication & Grouping | [`unique()`](#unique), [`uniqueBy()`](#uniqueby), [`groupBy()`](#groupby) |
 | Toggle | [`toggle()`](#toggle), [`toggleAll()`](#toggleall) |
 | Search & Test | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
@@ -259,6 +259,34 @@ const left: i32[] = [1, 2];
 const right: i32[] = [10, 20];
 const pairs: [i32, i32][] = left.cartesianProduct(right); // [[1, 10], [1, 20], [2, 10], [2, 20]]
 console.log(pairs);
+```
+
+#### `zip()`
+
+`zip(other)` interleaves the receiver and the argument into an array of pairs, `(T, U)[]`, where `T` is the receiver element type and `U` is the argument element type. The result length equals both inputs, which must match; the source arrays are left unchanged.
+
+```tyrus
+const names: string[] = ["ana", "bia"];
+const scores: i32[] = [30, 25];
+try {
+    const pairs: [string, i32][] = names.zip(scores); // [["ana", 30], ["bia", 25]]
+    console.log(pairs);
+} catch (error: ZipError) {
+    console.log(error.code);
+}
+```
+
+A length mismatch throws a recoverable `ZipError` (code `ERR_ARRAY_ZIP_MISMATCH`) instead of aborting, so the call must be covered by a `catch` or by a `throws ZipError` clause on the enclosing function:
+
+```tyrus
+const names: string[] = ["ana", "bia"];
+const scores: i32[] = [30];
+try {
+    const pairs: [string, i32][] = names.zip(scores);
+    console.log(pairs.length);
+} catch (error: ZipError) {
+    console.log(error.code); // ERR_ARRAY_ZIP_MISMATCH
+}
 ```
 
 #### `transpose()`

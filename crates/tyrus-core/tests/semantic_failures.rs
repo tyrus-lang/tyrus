@@ -2043,3 +2043,42 @@ fn rejects_toggle_key_not_string_literal() {
         "must report E0308 for non-literal key in toggle"
     );
 }
+
+#[test]
+fn flags_uncaught_zip_as_unhandled_throw() {
+    assert!(
+        error_codes(
+            r#"
+                const main = (): void => {
+                    const names: string[] = ["a", "b"];
+                    const scores: i32[] = [1, 2];
+                    const pairs: [string, i32][] = names.zip(scores);
+                    console.log(pairs.length);
+                };
+            "#
+        )
+        .contains(&"unhandled-throw"),
+        "must report unhandled-throw for a zip without catch or throws"
+    );
+}
+
+#[test]
+fn flags_zip_without_array_argument() {
+    assert!(
+        error_codes(
+            r#"
+                const main = (): void => {
+                    const values: i32[] = [1, 2];
+                    try {
+                        const pairs = values.zip(3);
+                        console.log(pairs);
+                    } catch (error: ZipError) {
+                        console.log(error.code);
+                    }
+                };
+            "#
+        )
+        .contains(&"E0277"),
+        "must report E0277 for a non-array zip argument"
+    );
+}

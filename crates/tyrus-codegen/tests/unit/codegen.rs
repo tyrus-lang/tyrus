@@ -8539,6 +8539,39 @@ fn emits_contextual_synchronous_functional_array_methods() {
 }
 
 #[test]
+fn emits_zip_as_a_length_guarded_loop_with_a_recoverable_throw() {
+    let ir = compile_to_ir(
+        r#"
+            const main = (): void => {
+                const names: string[] = ["a", "b"];
+                const scores: i32[] = [1, 2];
+                try {
+                    const pairs: [string, i32][] = names.zip(scores);
+                    console.log(pairs.length);
+                    console.log(pairs[0][0]);
+                    console.log(pairs[0][1]);
+                } catch (error: ZipError) {
+                    console.log(error.code);
+                    console.log(error.message);
+                }
+            };
+        "#,
+        "zip_length_guard",
+    );
+
+    for marker in [
+        "zip.same_length",
+        "zip.mismatch",
+        "zip.proceed",
+        "array.zip.condition",
+        "zip.error.code",
+        "zip.error.message",
+    ] {
+        assert!(ir.contains(marker), "missing LLVM marker `{marker}`");
+    }
+}
+
+#[test]
 fn releases_each_owned_map_callback_result_after_cloning_it_into_the_output() {
     let ir = compile_to_ir(
         r#"

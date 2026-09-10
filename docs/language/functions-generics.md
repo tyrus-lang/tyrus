@@ -5,7 +5,7 @@ description: Arrow functions, function values, closures, generic functions, cons
 
 # Functions, Closures, and Generics
 
-tyrus uses TypeScript-style arrow functions and native function values.
+Tyrus uses TypeScript-style arrow functions and native function values.
 
 ## Functions
 

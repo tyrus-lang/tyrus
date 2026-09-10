@@ -5498,6 +5498,7 @@ pub(super) fn array_method_allocates(method: &str) -> bool {
             | "uniqueBy"
             | "groupBy"
             | "cartesianProduct"
+            | "zip"
             | "transpose"
             | "slice"
             | "concat"

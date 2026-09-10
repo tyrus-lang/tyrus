@@ -102,6 +102,13 @@ pub fn os_error_fields() -> Vec<Field> {
     ]
 }
 
+pub fn zip_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
 pub fn encoding_error_fields() -> Vec<Field> {
     vec![
         readonly_field("code", Type::Str),
@@ -1008,6 +1015,7 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
             "MemoryInfo".to_string(),
             vec![readonly_field("rss", Type::U64)],
         ),
+        ("ZipError".to_string(), zip_error_fields()),
         (
             "CpuUsage".to_string(),
             vec![

@@ -57,7 +57,7 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 | Categoría | Métodos |
 | --- | --- |
 | Iteración & Transformación | [`map()`](#map), [`filter()`](#filter), [`partition()`](#partition), [`reduce()`](#reduce), [`reduceRight()`](#reduceright), [`forEach()`](#foreach) |
-| Ventanas y Matrices | [`windows()`](#windows), [`scan()`](#scan), [`cartesianProduct()`](#cartesianproduct), [`transpose()`](#transpose) |
+| Ventanas y Matrices | [`windows()`](#windows), [`scan()`](#scan), [`cartesianProduct()`](#cartesianproduct), [`zip()`](#zip), [`transpose()`](#transpose) |
 | Deduplicación y Agrupación | [`unique()`](#unique), [`uniqueBy()`](#uniqueby), [`groupBy()`](#groupby) |
 | Toggle | [`toggle()`](#toggle), [`toggleAll()`](#toggleall) |
 | Búsqueda & Test | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
@@ -259,6 +259,34 @@ const left: i32[] = [1, 2];
 const right: i32[] = [10, 20];
 const pairs: [i32, i32][] = left.cartesianProduct(right); // [[1, 10], [1, 20], [2, 10], [2, 20]]
 console.log(pairs);
+```
+
+#### `zip()`
+
+`zip(other)` intercala el receiver y el argumento en un array de pares `(T, U)[]`, donde `T` es el tipo de elemento del receiver y `U` es el tipo de elemento del argumento. La longitud del resultado es igual a la de ambas entradas, que deben coincidir; los arrays de origen no cambian.
+
+```tyrus
+const names: string[] = ["ana", "bia"];
+const scores: i32[] = [30, 25];
+try {
+    const pairs: [string, i32][] = names.zip(scores); // [["ana", 30], ["bia", 25]]
+    console.log(pairs);
+} catch (error: ZipError) {
+    console.log(error.code);
+}
+```
+
+Una diferencia de longitud lanza un `ZipError` recuperable (code `ERR_ARRAY_ZIP_MISMATCH`) en lugar de abortar, por lo que la llamada debe cubrirse con un `catch` o con una cláusula `throws ZipError` en la función que la contiene:
+
+```tyrus
+const names: string[] = ["ana", "bia"];
+const scores: i32[] = [30];
+try {
+    const pairs: [string, i32][] = names.zip(scores);
+    console.log(pairs.length);
+} catch (error: ZipError) {
+    console.log(error.code); // ERR_ARRAY_ZIP_MISMATCH
+}
 ```
 
 #### `transpose()`

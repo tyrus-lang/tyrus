@@ -342,6 +342,32 @@ impl TypeChecker {
                     *other_element,
                 ]))))
             }
+            "zip" => {
+                self.require_method_arity(method, args, 1, 1);
+                let other = args
+                    .first()
+                    .map(|argument| self.check_expr(argument))
+                    .and_then(|value| concrete_value_type(&value));
+                let Some(Type::Array(other_element)) = other else {
+                    self.error(
+                        "E0277",
+                        "`zip` expects an array argument".to_string(),
+                        Some(method),
+                    );
+                    return ValueType::Error;
+                };
+                // Two dynamic arrays can differ in length at runtime, so `zip`
+                // may throw a recoverable `ZipError` instead of aborting.
+                self.check_unhandled_effect(
+                    &Type::Named("ZipError".to_string()),
+                    "call to `zip`",
+                    object.span,
+                );
+                ValueType::Known(Type::Array(Box::new(Type::Tuple(vec![
+                    element.clone(),
+                    *other_element,
+                ]))))
+            }
             "transpose" => {
                 self.require_method_arity(method, args, 0, 0);
                 let Type::Array(inner) = transparent_type(element) else {
@@ -757,6 +783,7 @@ pub fn is_functional_array_method(method: &str) -> bool {
             | "uniqueBy"
             | "groupBy"
             | "cartesianProduct"
+            | "zip"
             | "transpose"
             | "some"
             | "every"

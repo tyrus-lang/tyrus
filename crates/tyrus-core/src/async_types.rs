@@ -73,6 +73,7 @@ pub fn owned_copy_array_frame_method(method: &str) -> bool {
         "of" | "from"
             | "map"
             | "filter"
+            | "zip"
             | "toSorted"
             | "slice"
             | "concat"

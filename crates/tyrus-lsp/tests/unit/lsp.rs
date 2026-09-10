@@ -2563,10 +2563,13 @@ fn completes_console_methods_as_statement_snippets() {
 #[test]
 fn completes_array_methods() {
     let items = array_completion_items();
-    assert_eq!(items.len(), 44);
+    assert_eq!(items.len(), 45);
     let push = items.iter().find(|item| item.label == "push").unwrap();
     assert_eq!(push.kind, Some(CompletionItemKind::METHOD));
     assert_eq!(push.insert_text.as_deref(), Some("push(${1:item})"));
+    let zip = items.iter().find(|item| item.label == "zip").unwrap();
+    assert_eq!(zip.detail.as_deref(), Some("<U>(other: U[]) => [T, U][]"));
+    assert_eq!(zip.insert_text.as_deref(), Some("zip(${1:other})"));
     for removal in ["pop", "shift"] {
         let item = items.iter().find(|item| item.label == removal).unwrap();
         assert_eq!(item.detail.as_deref(), Some("() => T?"));

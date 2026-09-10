@@ -14733,6 +14733,13 @@ impl<'ctx> Codegen<'ctx> {
                             _ => None,
                         }
                     }
+                    "zip" => match transparent_codegen_type(&self.expr_type_hint(args.first()?)?) {
+                        Type::Array(other) => Some(Type::Array(Box::new(Type::Tuple(vec![
+                            (*element).clone(),
+                            (**other).clone(),
+                        ])))),
+                        _ => None,
+                    },
                     "transpose" => match transparent_codegen_type(element.as_ref()) {
                         Type::Array(inner) => {
                             Some(Type::Array(Box::new(Type::Array(inner.clone()))))

@@ -953,3 +953,53 @@ fn signed_array_element_narrowing_still_rejects_out_of_range_values() {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[test]
+fn zip_pairs_equal_length_arrays_into_a_tuple_array() {
+    let stdout = run_program(
+        "array-zip-ear",
+        r#"const main = (): void => {
+    const names: string[] = ["ada", "bob"];
+    const scores: i32[] = [10, 20];
+    try {
+        const pairs: [string, i32][] = names.zip(scores);
+        console.log(pairs.length);
+        console.log(pairs[0][0]);
+        console.log(pairs[0][1]);
+        console.log(pairs[1][0]);
+        console.log(pairs[1][1]);
+        console.log("after");
+    } catch (error: ZipError) {
+        console.log(error.code);
+    }
+};
+"#,
+    );
+    assert_eq!(stdout, "2\nada\n10\nbob\n20\nafter\n");
+}
+
+#[test]
+fn zip_of_mismatched_lengths_throws_a_recoverable_zip_error() {
+    let stdout = run_program(
+        "array-zip-mismatch",
+        r#"const main = (): void => {
+    const names: string[] = ["ada", "bob", "carl"];
+    const scores: i32[] = [10, 20];
+    try {
+        const pairs: [string, i32][] = names.zip(scores);
+        console.log(pairs.length);
+    } catch (error: ZipError) {
+        console.log(error.code);
+        console.log(error.message);
+        console.log(names.length);
+        console.log(scores.length);
+    }
+    console.log("done");
+};
+"#,
+    );
+    assert_eq!(
+        stdout,
+        "ERR_ARRAY_ZIP_MISMATCH\nzip: arrays passed to zip must have the same length\n3\n2\ndone\n"
+    );
+}

@@ -57,6 +57,7 @@ impl<'ctx> Codegen<'ctx> {
             "uniqueBy" => self.emit_unique_by(&view, args),
             "groupBy" => self.emit_group_by(&view, args),
             "cartesianProduct" => self.emit_cartesian_product(&view, args),
+            "zip" => self.emit_zip(&view, args),
             "transpose" => self.emit_transpose(&view),
             "some" => self.emit_predicate_terminal(&view, args, false, true, "some"),
             "every" => self.emit_predicate_terminal(&view, args, true, false, "every"),
@@ -1439,6 +1440,106 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_load(output_type, output, "cartesian_result")
             .map_err(|error| error.to_string())
+    }
+
+    fn emit_zip(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let other = self.functional_array_view(&args[0])?;
+        let tuple_element =
+            Type::Tuple(vec![view.element_type.clone(), other.element_type.clone()]);
+        let (output, output_type) = self.empty_array_slot(&tuple_element, "zip_output");
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: zip outside function")?;
+        // The two collections must have the same length. A mismatch is a
+        // recoverable `ZipError` — never a panic — so the caller can catch it.
+        let same_length = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                view.length,
+                other.length,
+                "zip.same_length",
+            )
+            .map_err(|error| error.to_string())?;
+        let mismatch = self.context.append_basic_block(function, "zip.mismatch");
+        let proceed = self.context.append_basic_block(function, "zip.proceed");
+        self.builder
+            .build_conditional_branch(same_length, proceed, mismatch)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(mismatch);
+        self.emit_zip_mismatch_error(function)?;
+
+        self.builder.position_at_end(proceed);
+        self.reserve_array(output, view.length, &tuple_element)?;
+        self.emit_forward_loop(view.length, "array.zip", |this, index| {
+            let left = this.load_array_element(view, index);
+            let right = this.load_array_element(&other, index);
+            let tuple_type = this.llvm_type(&tuple_element).into_struct_type();
+            let tuple = tuple_type.get_undef();
+            let tuple = this
+                .builder
+                .build_insert_value(tuple, left, 0, "zip_left")
+                .map_err(|error| error.to_string())?;
+            let tuple = this
+                .builder
+                .build_insert_value(tuple, right, 1, "zip_right")
+                .map_err(|error| error.to_string())?;
+            this.push_array_value(output, &tuple_element, tuple.into_struct_value().into())
+        })?;
+        self.builder
+            .build_load(output_type, output, "zip_result")
+            .map_err(|error| error.to_string())
+    }
+
+    /// Builds and throws the recoverable `ZipError` for a length mismatch,
+    /// mirroring the failure path of `guard_os_runtime_error`. The static
+    /// `code`/`message` literals live over `.rodata`, so nothing here allocates
+    /// and the ownership bit keeps the release path a no-op.
+    fn emit_zip_mismatch_error(
+        &mut self,
+        function: inkwell::values::FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let code = self.const_string_abi("ERR_ARRAY_ZIP_MISMATCH", "zip.error.code");
+        let message = self.const_string_abi(
+            "zip: arrays passed to zip must have the same length",
+            "zip.error.message",
+        );
+        let error_type = Type::Named("ZipError".to_string());
+        let error = self
+            .builder
+            .build_insert_value(
+                self.llvm_type(&error_type).into_struct_type().const_zero(),
+                code,
+                0,
+                "zip.error.value.code",
+            )
+            .map_err(|error| error.to_string())?;
+        let error = self
+            .builder
+            .build_insert_value(error, message, 1, "zip.error.value.message")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let async_throw = self
+            .async_results
+            .last()
+            .copied()
+            .map(|promise| (promise, message.into()));
+        self.emit_recoverable_runtime_error_cleanups()?;
+        self.emit_throw_value_in_async(
+            error.into(),
+            super::statements::ThrownValue::Other,
+            function,
+            async_throw,
+            self.context.bool_type().const_zero(),
+        )?;
+        Ok(())
     }
 
     fn emit_transpose(&mut self, view: &ArrayView<'ctx>) -> Result<BasicValueEnum<'ctx>, String> {

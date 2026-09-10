@@ -2385,6 +2385,7 @@ pub(super) fn array_completion_items() -> Vec<CompletionItem> {
             &["start", "end"][..],
         ),
         ("concat", "(other: T[]) => T[]", &["other"][..]),
+        ("zip", "<U>(other: U[]) => [T, U][]", &["other"][..]),
         (
             "fill",
             "(value: T, start?: i64, end?: i64) => T[]",
