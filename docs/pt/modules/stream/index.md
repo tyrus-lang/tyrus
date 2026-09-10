@@ -1,0 +1,40 @@
+---
+title: Streams
+description: Transporte sequências limitadas de valores entre APIs nativas do Tyrus com backpressure.
+---
+
+# Streams
+
+`tyrus:stream` define streams separados por capacidade para transportar valores progressivamente. Uma capacidade de leitura não pode escrever, uma capacidade de escrita não pode ler, e streams duplex e de transformação expõem seus dois lados explicitamente.
+
+::: warning Estado da integração
+O sistema de tipos de stream, os métodos, a ABI nativa, a fila com backpressure, o ciclo de vida e o suporte do editor estão sendo concluídos antes que módulos nativos comecem a retornar esses handles. Os adaptadores de filesystem, HTTP, TCP, WebSocket e processos ainda não são públicos.
+:::
+
+## Imports e API
+
+<!-- @include: ../../../.fragments/modules/stream/api.md -->
+
+## Backpressure
+
+Todo buffer de stream tem capacidade finita. Quando o destino não tem espaço, `write()` permanece pendente até que o consumidor leia dados suficientes. Isso impede que o uso de memória cresça com o tamanho total de um arquivo ou transferência.
+
+Em streams binários, chunks usam `u8[]` e a capacidade é medida em bytes. Um chunk maior que a capacidade completa do buffer é rejeitado imediatamente, em vez de esperar por um espaço que nunca poderá ficar disponível.
+
+## Leitura e fechamento
+
+`read()` resolve com o próximo chunk. Depois que o escritor fecha, chunks já aceitos continuam disponíveis para leitura; somente após drenar a fila `read()` resolve com um `T?` vazio. Fechar o lado de leitura abandona chunks não lidos e acorda escritores bloqueados com um erro.
+
+O fechamento é idempotente. `pipeTo()` lê da origem, espera cada escrita no destino, fecha o destino após o fim normal do stream e propaga falhas sem substituir o erro estruturado original.
+
+## Ownership e concorrência
+
+Um chunk aceito pertence ao stream até que `read()` o transfira ao consumidor. Uma escrita cancelada antes de ser aceita mantém a fila inalterada e libera seu payload pendente. No contrato inicial, somente uma operação mutável pode estar pendente em cada lado do stream; operações concorrentes inválidas rejeitam com `StreamError`.
+
+## Erros
+
+Falhas recuperáveis do stream usam `StreamError`. Seu `code` estável é adequado para comparação programática e sua `message` é destinada a pessoas. Erros originados em outro módulo nativo preservam o erro estruturado desse módulo ao atravessar `pipeTo()`.
+
+## Transporte binário
+
+Vídeo codificado, áudio codificado, arquivos compactados, documentos e arquivos arbitrários trafegam como chunks opacos `u8[]`. Streams preservam os bytes e não aplicam codec, framing ou interpretação de mídia.

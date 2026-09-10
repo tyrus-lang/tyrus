@@ -3727,6 +3727,93 @@ fn exposes_native_module_signatures() {
         .any(|export| export.name == "ErrorResponse"));
 }
 
+#[test]
+fn exposes_stream_capability_types() {
+    for (name, detail, example) in [
+        (
+            "ReadableStream",
+            "type ReadableStream<T>",
+            "type Input = ReadableStream<u8[]>;",
+        ),
+        (
+            "WritableStream",
+            "type WritableStream<T>",
+            "type Output = WritableStream<u8[]>;",
+        ),
+        (
+            "DuplexStream",
+            "type DuplexStream<TRead, TWrite>",
+            "type Connection = DuplexStream<u8[], u8[]>;",
+        ),
+        (
+            "TransformStream",
+            "type TransformStream<TInput, TOutput>",
+            "type Codec = TransformStream<string, u8[]>;",
+        ),
+    ] {
+        assert_eq!(
+            native_import_type("tyrus:stream", name)
+                .unwrap()
+                .to_string(),
+            name
+        );
+        assert_eq!(native_import_detail("tyrus:stream", name), Some(detail));
+        assert_eq!(
+            native_parameter_names("tyrus:stream", name),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            native_import_example("tyrus:stream", name, name).as_deref(),
+            Some(example)
+        );
+        assert!(native_exports()
+            .iter()
+            .any(|export| export.uri.as_str() == "tyrus:stream"
+                && export.name == name
+                && export.kind == SymbolKind::TypeAlias));
+    }
+    assert_eq!(
+        native_import_detail("tyrus:stream", "StreamError"),
+        Some("interface StreamError { readonly code: string, readonly message: string }")
+    );
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.uri.as_str() == "tyrus:stream"
+            && export.name == "StreamError"
+            && export.kind == SymbolKind::Interface));
+}
+
+#[test]
+fn completes_stream_capability_members_with_substituted_types() {
+    let readable = member_completion_items_for_type(&Type::Apply {
+        name: "ReadableStream".to_string(),
+        args: vec![Type::Array(Box::new(Type::U8))],
+    })
+    .unwrap();
+    assert!(
+        readable
+            .iter()
+            .any(|item| item.label == "read"
+                && item.detail.as_deref() == Some("() => Promise<u8[]?>"))
+    );
+    assert!(readable.iter().any(|item| item.label == "pipeTo"
+        && item.detail.as_deref() == Some("(destination: WritableStream<u8[]>) => Promise<void>")));
+
+    let transform = member_completion_items_for_type(&Type::Apply {
+        name: "TransformStream".to_string(),
+        args: vec![Type::Str, Type::Array(Box::new(Type::U8))],
+    })
+    .unwrap();
+    assert!(transform
+        .iter()
+        .any(|item| item.label == "writable"
+            && item.detail.as_deref() == Some("WritableStream<string>")));
+    assert!(transform
+        .iter()
+        .any(|item| item.label == "readable"
+            && item.detail.as_deref() == Some("ReadableStream<u8[]>")));
+}
+
 // `add_import_diagnostics` treats a `tyrus:` import's object type as a usable
 // type name only when the type checker also receives its interface fields —
 // giving it just `import_types` (a bare `Type::Named("Duration")`) leaves

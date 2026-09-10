@@ -22,6 +22,7 @@ Módulos nativos expõem funcionalidades de runtime por caminhos de import está
 | [`tyrus:encoding`](./encoding/) | Conversão explícita de UTF-8 e UTF-16. |
 | [`tyrus:memory`](./memory/) | Ownership explícito, apagamento seguro e consultas de layout em tempo de compilação. |
 | [`tyrus:task`](./task/) | Gerenciamento cooperativo de async tasks: cancelamento e suspensão temporizada. |
+| [`tyrus:stream`](./stream/) | Transporte progressivo limitado com capacidades separadas de leitura e escrita. |
 | [`tyrus:math`](./math/) | Constantes e funções matemáticas. |
 | [`tyrus:temporal`](./temporal/) | Instantes nativos, valores de calendário, durações e fusos horários IANA. |
 

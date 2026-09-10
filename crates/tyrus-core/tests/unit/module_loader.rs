@@ -623,6 +623,60 @@ fn resolves_native_http_router_import() {
 }
 
 #[test]
+fn resolves_public_stream_capability_imports() {
+    let root =
+        std::env::temp_dir().join(format!("tyrus-stream-module-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { DuplexStream, ReadableStream, StreamError, TransformStream, WritableStream } from "tyrus:stream";
+            type Input = ReadableStream<u8[]>;
+            type Output = WritableStream<u8[]>;
+            type Socket = DuplexStream<u8[], u8[]>;
+            type Compression = TransformStream<u8[], u8[]>;
+            function inspect(input: ReadableStream<u8[]>, output: WritableStream<u8[]>): void {
+                const read: Promise<u8[]?> = input.read();
+                const write: Promise<void> = output.write([1, 2, 3]);
+                const pipe: Promise<void> = input.pipeTo(output);
+                const closeInput: Promise<void> = input.close();
+                const closeOutput: Promise<void> = output.close();
+            }
+            function inspectSocket(socket: DuplexStream<u8[], u8[]>): void {
+                const closeReadable: Promise<void> = socket.readable.close();
+                const closeWritable: Promise<void> = socket.writable.close();
+                const closeSocket: Promise<void> = socket.close();
+            }
+            function inspectTransform(transform: TransformStream<string, u8[]>): void {
+                const write: Promise<void> = transform.writable.write("payload");
+                const read: Promise<u8[]?> = transform.readable.read();
+                const close: Promise<void> = transform.close();
+            }
+            function report(error: StreamError): void {
+                console.error(error.code, error.message);
+            }
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    let aliases = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::TypeAlias { name, ty, .. } => Some((name.as_str(), ty)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(aliases.len(), 4);
+    assert!(aliases
+        .iter()
+        .all(|(_, ty)| matches!(ty, Type::Apply { .. })));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn requires_native_http_router_import_for_type_annotations() {
     let root = std::env::temp_dir().join(format!(
         "tyrus-http-router-import-required-{}",

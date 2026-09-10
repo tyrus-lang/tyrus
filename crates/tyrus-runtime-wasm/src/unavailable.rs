@@ -22,6 +22,83 @@ use crate::sandbox::{unavailable, FS_ERROR, OS_ERROR};
 use crate::stubs::BoxedPayload;
 use std::ffi::{c_char, c_void};
 
+unsafe fn stream_unavailable() -> ! {
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `tyrus:stream` is not available in the playground sandbox"
+                .as_ptr(),
+        )
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_stream_new(capacity_bytes: usize, out: *mut TyrusStreamPair) {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_readable_stream_retain(
+    stream: *const TyrusReadableStream,
+) -> *const TyrusReadableStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_readable_stream_free(stream: *const TyrusReadableStream) {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_writable_stream_retain(
+    stream: *const TyrusWritableStream,
+) -> *const TyrusWritableStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_writable_stream_free(stream: *const TyrusWritableStream) {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_readable_stream_read(
+    stream: *const TyrusReadableStream,
+) -> *mut TyrusPromise {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_writable_stream_write(
+    stream: *const TyrusWritableStream,
+    value: *mut c_void,
+    bytes: usize,
+    drop_value: TyrusPromiseDrop,
+) -> *mut TyrusPromise {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_readable_stream_close(
+    stream: *const TyrusReadableStream,
+) -> *mut TyrusPromise {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_writable_stream_close(
+    stream: *const TyrusWritableStream,
+) -> *mut TyrusPromise {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_readable_stream_pipe_to(
+    source: *const TyrusReadableStream,
+    destination: *const TyrusWritableStream,
+) -> *mut TyrusPromise {
+    unsafe { stream_unavailable() }
+}
+
 /// Unavailable in the sandbox; see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32 {

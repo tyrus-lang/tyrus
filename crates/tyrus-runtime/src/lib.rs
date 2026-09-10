@@ -114,6 +114,7 @@ mod sorted_set;
 mod sorting;
 mod sparse_table;
 mod splay_tree;
+mod stream;
 mod string_search;
 mod strings;
 mod strings_core;

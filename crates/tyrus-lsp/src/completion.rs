@@ -975,6 +975,17 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::Apply { name, args } if name == "Receiver" && args.len() == 1 => {
             Some(receiver_completion_items(&args[0]))
         }
+        Type::Apply { name, args } if name == "ReadableStream" && args.len() == 1 => {
+            Some(readable_stream_completion_items(&args[0]))
+        }
+        Type::Apply { name, args } if name == "WritableStream" && args.len() == 1 => {
+            Some(writable_stream_completion_items(&args[0]))
+        }
+        Type::Apply { name, args }
+            if matches!(name.as_str(), "DuplexStream" | "TransformStream") && args.len() == 2 =>
+        {
+            Some(composite_stream_completion_items(name, &args[0], &args[1]))
+        }
         Type::Apply { name, args } if name == "Mutex" && args.len() == 1 => {
             Some(mutex_completion_items(&args[0]))
         }
@@ -1283,6 +1294,76 @@ pub(super) fn receiver_completion_items(payload: &Type) -> Vec<CompletionItem> {
         ..CompletionItem::default()
     })
     .collect()
+}
+
+pub(super) fn readable_stream_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    stream_completion_items(&[
+        ("read", format!("() => Promise<{payload}?>"), "read()"),
+        (
+            "pipeTo",
+            format!("(destination: WritableStream<{payload}>) => Promise<void>"),
+            "pipeTo(${1:destination})",
+        ),
+        ("close", "() => Promise<void>".to_string(), "close()"),
+    ])
+}
+
+pub(super) fn writable_stream_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    stream_completion_items(&[
+        (
+            "write",
+            format!("(chunk: {payload}) => Promise<void>"),
+            "write(${1:chunk})",
+        ),
+        ("close", "() => Promise<void>".to_string(), "close()"),
+    ])
+}
+
+pub(super) fn composite_stream_completion_items(
+    name: &str,
+    first: &Type,
+    second: &Type,
+) -> Vec<CompletionItem> {
+    let (readable, writable) = if name == "DuplexStream" {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let mut items =
+        stream_completion_items(&[("close", "() => Promise<void>".to_string(), "close()")]);
+    items.push(CompletionItem {
+        label: "readable".to_string(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some(format!("ReadableStream<{readable}>")),
+        sort_text: Some("0_stream_field_readable".to_string()),
+        ..CompletionItem::default()
+    });
+    items.push(CompletionItem {
+        label: "writable".to_string(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some(format!("WritableStream<{writable}>")),
+        sort_text: Some("0_stream_field_writable".to_string()),
+        ..CompletionItem::default()
+    });
+    items
+}
+
+fn stream_completion_items(entries: &[(&str, String, &str)]) -> Vec<CompletionItem> {
+    entries
+        .iter()
+        .map(|(label, detail, insert_text)| CompletionItem {
+            label: (*label).to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(detail.clone()),
+            documentation: Some(Documentation::String(
+                "Uses the bounded native stream lifecycle and propagates backpressure, closure, cancellation, and structured errors.".to_string(),
+            )),
+            insert_text: Some((*insert_text).to_string()),
+            insert_text_format: Some(InsertTextFormat::SNIPPET),
+            sort_text: Some(format!("0_stream_instance_{label}")),
+            ..CompletionItem::default()
+        })
+        .collect()
 }
 
 pub(super) fn mutex_completion_items(payload: &Type) -> Vec<CompletionItem> {

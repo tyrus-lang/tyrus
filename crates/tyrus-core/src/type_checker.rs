@@ -2849,6 +2849,8 @@ impl TypeChecker {
                         | "RwLock"
                         | "RwReadGuard"
                         | "RwWriteGuard"
+                        | "ReadableStream"
+                        | "WritableStream"
                 ) && args.len() == 1 =>
             {
                 true
@@ -10007,6 +10009,129 @@ impl TypeChecker {
         }
     }
 
+    fn check_readable_stream_instance_method(
+        &mut self,
+        payload: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        match method {
+            "read" | "close" if args.is_empty() => ValueType::Known(if method == "read" {
+                promise_of(Type::Optional(Box::new(payload.clone())))
+            } else {
+                promise_of(Type::Void)
+            }),
+            "pipeTo" if args.len() == 1 => {
+                self.check_expr_as(
+                    &args[0],
+                    &Type::Apply {
+                        name: "WritableStream".to_string(),
+                        args: vec![payload.clone()],
+                    },
+                );
+                ValueType::Known(promise_of(Type::Void))
+            }
+            "read" | "close" | "pipeTo" => {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`ReadableStream.{method}` expects {} argument(s), but {} were provided",
+                        usize::from(method == "pipeTo"),
+                        args.len()
+                    ),
+                    Some(method),
+                );
+                for argument in args {
+                    self.check_expr(argument);
+                }
+                ValueType::Error
+            }
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `ReadableStream<{payload}>`"),
+                    Some(method),
+                );
+                for argument in args {
+                    self.check_expr(argument);
+                }
+                ValueType::Error
+            }
+        }
+    }
+
+    fn check_writable_stream_instance_method(
+        &mut self,
+        payload: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        match method {
+            "write" if args.len() == 1 => {
+                self.check_expr_as(&args[0], payload);
+                ValueType::Known(promise_of(Type::Void))
+            }
+            "close" if args.is_empty() => ValueType::Known(promise_of(Type::Void)),
+            "write" | "close" => {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`WritableStream.{method}` expects {} argument(s), but {} were provided",
+                        usize::from(method == "write"),
+                        args.len()
+                    ),
+                    Some(method),
+                );
+                for argument in args {
+                    self.check_expr(argument);
+                }
+                ValueType::Error
+            }
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `WritableStream<{payload}>`"),
+                    Some(method),
+                );
+                for argument in args {
+                    self.check_expr(argument);
+                }
+                ValueType::Error
+            }
+        }
+    }
+
+    fn check_composite_stream_instance_method(
+        &mut self,
+        stream_name: &str,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        if method == "close" && args.is_empty() {
+            return ValueType::Known(promise_of(Type::Void));
+        }
+        if method == "close" {
+            self.error(
+                "E0061",
+                format!(
+                    "`{stream_name}.close` expects 0 arguments, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        } else {
+            self.error(
+                "E0599",
+                format!("no method named `{method}` for `{stream_name}`"),
+                Some(method),
+            );
+        }
+        for argument in args {
+            self.check_expr(argument);
+        }
+        ValueType::Error
+    }
+
     fn check_mutex_instance_method(
         &mut self,
         payload: &Type,
@@ -10654,6 +10779,26 @@ impl TypeChecker {
             if let Some(payload) = sender_payload(ty) {
                 let result = self.check_sender_instance_method(payload, method, args);
                 return optional_value_type(result, optional_receiver);
+            }
+            if let Some(payload) = readable_stream_payload(ty) {
+                let result = self.check_readable_stream_instance_method(payload, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+            if let Some(payload) = writable_stream_payload(ty) {
+                let result = self.check_writable_stream_instance_method(payload, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+            if let Type::Apply {
+                name,
+                args: type_args,
+            } = transparent_type(ty)
+            {
+                if matches!(name.as_str(), "DuplexStream" | "TransformStream")
+                    && type_args.len() == 2
+                {
+                    let result = self.check_composite_stream_instance_method(name, method, args);
+                    return optional_value_type(result, optional_receiver);
+                }
             }
             if let Some(payload) = receiver_payload(ty) {
                 let result = self.check_receiver_instance_method(payload, method, args);
@@ -14318,6 +14463,30 @@ impl TypeChecker {
         // `interfaces`/`Object` entry for it (there is none) and both simply
         // fall through to whatever this lookup answers.
         if let Some(Type::Apply { name, args }) = transparent_value_type(&object_ty) {
+            if matches!(name.as_str(), "DuplexStream" | "TransformStream") && args.len() == 2 {
+                let field_ty = match (name.as_str(), field) {
+                    ("DuplexStream", "readable") => Some(Type::Apply {
+                        name: "ReadableStream".to_string(),
+                        args: vec![args[0].clone()],
+                    }),
+                    ("DuplexStream", "writable") => Some(Type::Apply {
+                        name: "WritableStream".to_string(),
+                        args: vec![args[1].clone()],
+                    }),
+                    ("TransformStream", "writable") => Some(Type::Apply {
+                        name: "WritableStream".to_string(),
+                        args: vec![args[0].clone()],
+                    }),
+                    ("TransformStream", "readable") => Some(Type::Apply {
+                        name: "ReadableStream".to_string(),
+                        args: vec![args[1].clone()],
+                    }),
+                    _ => None,
+                };
+                if let Some(field_ty) = field_ty {
+                    return ValueType::Known(field_ty);
+                }
+            }
             if matches!(name.as_str(), "MutexGuard" | "RwReadGuard" | "RwWriteGuard")
                 && args.len() == 1
                 && field == "value"
@@ -19337,6 +19506,20 @@ fn sender_payload(ty: &Type) -> Option<&Type> {
 fn receiver_payload(ty: &Type) -> Option<&Type> {
     match transparent_type(ty) {
         Type::Apply { name, args } if name == "Receiver" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn readable_stream_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "ReadableStream" && args.len() == 1 => args.first(),
+        _ => None,
+    }
+}
+
+fn writable_stream_payload(ty: &Type) -> Option<&Type> {
+    match transparent_type(ty) {
+        Type::Apply { name, args } if name == "WritableStream" && args.len() == 1 => args.first(),
         _ => None,
     }
 }

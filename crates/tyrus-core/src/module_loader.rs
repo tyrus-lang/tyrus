@@ -1086,6 +1086,48 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
     ])
 }
 
+fn stream_builtins() -> HashMap<String, ExportInfo> {
+    let mut exports = [
+        "ReadableStream",
+        "WritableStream",
+        "DuplexStream",
+        "TransformStream",
+    ]
+    .into_iter()
+    .map(|name| {
+        (
+            name.to_string(),
+            ExportInfo {
+                target: name.to_string(),
+                ty: Type::Named(name.to_string()),
+                // Methods are added with the runtime-backed slice. Registering
+                // the nominal exports first makes generic arity and explicit
+                // import behavior available without pretending a method can
+                // execute before its ownership contract exists in codegen.
+                interface_fields: Some(Vec::new()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        )
+    })
+    .collect::<HashMap<_, _>>();
+    exports.insert(
+        "StreamError".to_string(),
+        ExportInfo {
+            target: "StreamError".to_string(),
+            ty: Type::Named("StreamError".to_string()),
+            interface_fields: Some(crate::builtin_interfaces::stream_error_fields()),
+            behavior_info: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: Vec::new(),
+        },
+    );
+    exports
+}
+
 pub fn http_status_enum() -> ResolvedEnum {
     ResolvedEnum {
         repr: Type::I32,
@@ -2474,6 +2516,7 @@ pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
     "tyrus:http",
     "tyrus:net",
     "tyrus:os",
+    "tyrus:stream",
     "tyrus:task",
 ];
 
@@ -2482,6 +2525,7 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
         "tyrus:algorithm" => Some(crate::algorithm::algorithm_builtins()),
         "tyrus:fs" => Some(fs_builtins()),
         "tyrus:http" => Some(http_builtins()),
+        "tyrus:stream" => Some(stream_builtins()),
         "tyrus:utils" => Some(utils_builtins()),
         "tyrus:cli" => Some(cli_builtins()),
         "tyrus:task" => Some(HashMap::from([
@@ -2676,6 +2720,7 @@ pub const NATIVE_MODULES: &[&str] = &[
     "tyrus:memory",
     "tyrus:net",
     "tyrus:os",
+    "tyrus:stream",
     "tyrus:task",
     "tyrus:temporal",
     "tyrus:utils",

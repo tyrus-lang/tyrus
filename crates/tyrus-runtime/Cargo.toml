@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 description = "Native runtime services for Tyrus programs."
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
 [lib]
 crate-type = ["rlib", "staticlib"]
 

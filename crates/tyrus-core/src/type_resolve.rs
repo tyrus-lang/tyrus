@@ -325,6 +325,40 @@ impl GenericDefs {
                 });
                 return Type::Unknown;
             }
+            "ReadableStream" | "WritableStream" if args.len() == 1 => {
+                return Type::Apply {
+                    name: name.to_string(),
+                    args,
+                };
+            }
+            "ReadableStream" | "WritableStream" => {
+                diags.push(ResolveDiag {
+                    code: "E3200",
+                    message: format!(
+                        "type `{name}` expects 1 type argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    subject: Some(name.to_string()),
+                });
+                return Type::Unknown;
+            }
+            "DuplexStream" | "TransformStream" if args.len() == 2 => {
+                return Type::Apply {
+                    name: name.to_string(),
+                    args,
+                };
+            }
+            "DuplexStream" | "TransformStream" => {
+                diags.push(ResolveDiag {
+                    code: "E3200",
+                    message: format!(
+                        "type `{name}` expects 2 type argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    subject: Some(name.to_string()),
+                });
+                return Type::Unknown;
+            }
             "Mutex" | "MutexGuard" if args.len() == 1 => {
                 return Type::Apply {
                     name: name.to_string(),

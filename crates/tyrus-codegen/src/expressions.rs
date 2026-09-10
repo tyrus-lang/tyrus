@@ -1988,6 +1988,151 @@ impl<'ctx> Codegen<'ctx> {
         })())
     }
 
+    pub(super) fn emit_stream_instance_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Apply {
+            name,
+            args: stream_args,
+        } = object_type
+        else {
+            return None;
+        };
+        if !matches!(name.as_str(), "ReadableStream" | "WritableStream") || stream_args.len() != 1 {
+            return None;
+        }
+        let payload_ty = stream_args[0].clone();
+        Some((|| {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let stream = self.emit_expr(object)?.into_pointer_value();
+            match (name.as_str(), method) {
+                ("ReadableStream", "read") if args.is_empty() => {
+                    let read = self.declare_libc_fn(
+                        "tyrus_readable_stream_read",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(read, &[stream.into()], "stream.read")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                ("ReadableStream", "pipeTo") if args.len() == 1 => {
+                    let destination = self.emit_expr(&args[0])?.into_pointer_value();
+                    let pipe = self.declare_libc_fn(
+                        "tyrus_readable_stream_pipe_to",
+                        &[pointer.into(), pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(pipe, &[stream.into(), destination.into()], "stream.pipe_to")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                ("WritableStream", "write") if args.len() == 1 => {
+                    let value = self.emit_expr_as(&args[0], &payload_ty)?;
+                    let value = if matches!(transparent_codegen_type(&payload_ty), Type::Str) {
+                        self.emit_string_clone(
+                            value.into_struct_value(),
+                            "stream.write.string.clone",
+                        )?
+                    } else {
+                        value
+                    };
+                    let boxed =
+                        self.heap_alloc(self.llvm_type(&payload_ty), "stream.write.payload")?;
+                    self.builder
+                        .build_store(boxed, value)
+                        .map_err(|error| error.to_string())?;
+                    let drop_symbol = match transparent_codegen_type(&payload_ty) {
+                        Type::Str => "tyrus_drop_async_string",
+                        Type::Array(element) if element.is_copy() => "tyrus_drop_async_copy_array",
+                        _ if payload_ty.is_copy() => "tyrus_drop_async_box",
+                        _ => {
+                            return Err(format!(
+                                "error: stream payload `{payload_ty}` is not supported by native code generation"
+                            ));
+                        }
+                    };
+                    let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                    let bytes = match transparent_codegen_type(&payload_ty) {
+                        Type::Array(element)
+                            if matches!(transparent_codegen_type(element), Type::U8) =>
+                        {
+                            self.builder
+                                .build_extract_value(
+                                    value.into_struct_value(),
+                                    1,
+                                    "stream.write.bytes",
+                                )
+                                .unwrap()
+                                .into_int_value()
+                        }
+                        _ => self
+                            .llvm_type(&payload_ty)
+                            .size_of()
+                            .unwrap_or_else(|| self.usize_type().const_int(1, false)),
+                    };
+                    let write = self.declare_libc_fn(
+                        "tyrus_writable_stream_write",
+                        &[
+                            pointer.into(),
+                            pointer.into(),
+                            self.usize_type().into(),
+                            pointer.into(),
+                        ],
+                        Some(pointer.into()),
+                    );
+                    Ok(self
+                        .builder
+                        .build_call(
+                            write,
+                            &[
+                                stream.into(),
+                                boxed.into(),
+                                bytes.into(),
+                                drop_payload.as_global_value().as_pointer_value().into(),
+                            ],
+                            "stream.write",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                ("ReadableStream", "close") | ("WritableStream", "close") if args.is_empty() => {
+                    let symbol = if name == "ReadableStream" {
+                        "tyrus_readable_stream_close"
+                    } else {
+                        "tyrus_writable_stream_close"
+                    };
+                    let close =
+                        self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
+                    Ok(self
+                        .builder
+                        .build_call(close, &[stream.into()], "stream.close")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                _ => Err(format!("error: unknown {name} method `{method}`")),
+            }
+        })())
+    }
+
     pub(super) fn emit_mutex_instance_method(
         &mut self,
         object: &Expr,

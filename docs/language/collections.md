@@ -5,7 +5,7 @@ description: Arrays, tuples, Record, Set, Map, functional methods, sorting, flat
 
 # Collections
 
-tyrus collections keep TypeScript-like syntax while using native memory layouts and static types.
+Tyrus collections keep TypeScript-like syntax while using native memory layouts and static types.
 
 ## Arrays
 

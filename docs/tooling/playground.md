@@ -35,7 +35,7 @@ The playground runs your program in the browser, so anything that needs an opera
 
 Available: strings and regular expressions, arrays and their functional methods, `Map` and `Set`, `decimal`, JSON, math, validators, and `tyrus:temporal` including timezone conversion.
 
-::: warning `tyrus:cli`, `tyrus:crypto`, `tyrus:fs`, `tyrus:http`, `tyrus:net`, `tyrus:os`, and `tyrus:task` do not run in the playground
+::: warning `tyrus:cli`, `tyrus:crypto`, `tyrus:fs`, `tyrus:http`, `tyrus:net`, `tyrus:os`, `tyrus:stream`, and `tyrus:task` do not run in the playground
 Every one of these needs real operating-system access the browser sandbox does not have, a thread pool for `tyrus:task`'s parallelism, the filesystem for `tyrus:fs`, sockets for `tyrus:net`/`tyrus:http`, and so on. Importing any of them is rejected when the program is compiled, naming the module (`module `tyrus:task` is not available in a sandboxed build`, for example). The ambient `process` namespace has no import to reject, so it reports itself unavailable when a program reaches for it. Run examples using any of these locally with `tyrus run` instead.
 :::
 

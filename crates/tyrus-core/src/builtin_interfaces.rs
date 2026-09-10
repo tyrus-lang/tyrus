@@ -132,6 +132,13 @@ pub fn http_error_fields() -> Vec<Field> {
     ]
 }
 
+pub fn stream_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
 pub fn encoding_error_fields() -> Vec<Field> {
     vec![
         readonly_field("code", Type::Str),
@@ -1344,6 +1351,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("BatteryInfo".to_string(), battery_info_fields());
     interfaces.insert("NetworkInterface".to_string(), network_interface_fields());
     interfaces.insert("HttpError".to_string(), http_error_fields());
+    interfaces.insert("StreamError".to_string(), stream_error_fields());
     interfaces.insert("OsError".to_string(), os_error_fields());
     interfaces.insert("EncodingError".to_string(), encoding_error_fields());
     interfaces.insert("MemoryError".to_string(), memory_error_fields());

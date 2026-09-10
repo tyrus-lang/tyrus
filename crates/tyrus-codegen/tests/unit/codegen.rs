@@ -14352,3 +14352,48 @@ fn emits_array_repeat_nested_with_deep_clone() {
         "array repeat of arrays should use deep clone:\n{ir}"
     );
 }
+
+#[test]
+fn emits_stream_capability_methods_through_the_native_abi() {
+    let ir = compile_to_ir(
+        r#"
+        import { ReadableStream, WritableStream } from "tyrus:stream";
+
+        function read(source: ReadableStream<u8[]>): Promise<u8[]?> {
+            return source.read();
+        }
+
+        function write(destination: WritableStream<u8[]>, chunk: u8[]): Promise<void> {
+            return destination.write(chunk);
+        }
+
+        function pipe(source: ReadableStream<u8[]>, destination: WritableStream<u8[]>): Promise<void> {
+            return source.pipeTo(destination);
+        }
+
+        function closeRead(source: ReadableStream<u8[]>): Promise<void> {
+            return source.close();
+        }
+
+        function closeWrite(destination: WritableStream<u8[]>): Promise<void> {
+            return destination.close();
+        }
+
+        function main(): void {}
+        "#,
+        "stream_capability_methods",
+    );
+    for symbol in [
+        "tyrus_readable_stream_read",
+        "tyrus_writable_stream_write",
+        "tyrus_readable_stream_pipe_to",
+        "tyrus_readable_stream_close",
+        "tyrus_writable_stream_close",
+    ] {
+        assert!(ir.contains(symbol), "missing `{symbol}` dispatch:\n{ir}");
+    }
+    assert!(
+        ir.contains("stream.write.bytes"),
+        "byte-array writes must account capacity from the array length:\n{ir}"
+    );
+}

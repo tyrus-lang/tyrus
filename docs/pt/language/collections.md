@@ -5,7 +5,7 @@ description: Arrays, tuplas, Record, Set, Map, métodos funcionais, ordenação,
 
 # Coleções
 
-Coleções em tyrus mantêm sintaxe familiar do TypeScript enquanto usam layouts de memória nativos e tipos estáticos.
+Coleções em Tyrus mantêm sintaxe familiar do TypeScript enquanto usam layouts de memória nativos e tipos estáticos.
 
 ## Arrays
 

@@ -665,6 +665,13 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "CorsOptions") => Some("interface CorsOptions"),
         ("tyrus:http", "FetchPolicyOptions") => Some("interface FetchPolicyOptions"),
         ("tyrus:http", "CookieOptions") => Some("interface CookieOptions"),
+        ("tyrus:stream", "ReadableStream") => Some("type ReadableStream<T>"),
+        ("tyrus:stream", "WritableStream") => Some("type WritableStream<T>"),
+        ("tyrus:stream", "DuplexStream") => Some("type DuplexStream<TRead, TWrite>"),
+        ("tyrus:stream", "TransformStream") => Some("type TransformStream<TInput, TOutput>"),
+        ("tyrus:stream", "StreamError") => {
+            Some("interface StreamError { readonly code: string, readonly message: string }")
+        }
         ("tyrus:net", "udpBind") => Some("(address: string) => Promise<UdpSocket> throws NetError"),
         ("tyrus:net", "UdpSocket") => Some("type UdpSocket"),
         ("tyrus:net", "UdpPacket") => Some("type UdpPacket { data: u8[], address: string }"),
@@ -1293,6 +1300,11 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             | "HttpClientResponse" | "FetchOptions" | "FetchPolicyOptions" | "HttpHeader",
         ) => &[][..],
         ("tyrus:http", "fetch") => &["url", "options"][..],
+        (
+            "tyrus:stream",
+            "ReadableStream" | "WritableStream" | "DuplexStream" | "TransformStream",
+        ) => &[][..],
+        ("tyrus:stream", "StreamError") => &[][..],
         ("tyrus:net", "udpBind") => &["address"][..],
         ("tyrus:net", "ping" | "traceroute") => &["address", "timeoutMs"][..],
         ("tyrus:net", "supportsIcmp") => &[][..],
@@ -1490,6 +1502,17 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:http", "HttpStatus") => {
             Some(format!("const status: {local} = {local}.Ok;"))
         }
+        ("tyrus:stream", "ReadableStream") => Some(format!("type Input = {local}<u8[]>;")),
+        ("tyrus:stream", "WritableStream") => Some(format!("type Output = {local}<u8[]>;")),
+        ("tyrus:stream", "DuplexStream") => {
+            Some(format!("type Connection = {local}<u8[], u8[]>;"))
+        }
+        ("tyrus:stream", "TransformStream") => {
+            Some(format!("type Codec = {local}<string, u8[]>;"))
+        }
+        ("tyrus:stream", "StreamError") => Some(format!(
+            "catch (error: {local}) {{ console.error(error.code); }}"
+        )),
         ("tyrus:http", "HttpReply") => Some(format!("reply: {local}<UserResponse>")),
         ("tyrus:http", "HttpRouter") => Some(format!("const app: {local} = createRouter();")),
         ("tyrus:http", "HttpRequest") => Some(format!("const request: {local} = request;")),
@@ -2053,6 +2076,11 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:http", "CorsOptions"),
         ("tyrus:http", "FetchPolicyOptions"),
         ("tyrus:http", "CookieOptions"),
+        ("tyrus:stream", "ReadableStream"),
+        ("tyrus:stream", "WritableStream"),
+        ("tyrus:stream", "DuplexStream"),
+        ("tyrus:stream", "TransformStream"),
+        ("tyrus:stream", "StreamError"),
         ("tyrus:utils", "styleText"),
         ("tyrus:utils", "figlet"),
         ("tyrus:cli", "input"),
@@ -2274,6 +2302,11 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             ("tyrus:os", "EOL") => SymbolKind::Variable,
             ("tyrus:http", "HttpReply") => SymbolKind::TypeAlias,
             ("tyrus:http", "HttpRouter") => SymbolKind::TypeAlias,
+            (
+                "tyrus:stream",
+                "ReadableStream" | "WritableStream" | "DuplexStream" | "TransformStream",
+            ) => SymbolKind::TypeAlias,
+            ("tyrus:stream", "StreamError") => SymbolKind::Interface,
             (
                 "tyrus:http",
                 "HttpRequest" | "HttpResponse" | "CorsOptions" | "FetchPolicyOptions"

@@ -856,6 +856,10 @@ impl<'ctx> Codegen<'ctx> {
             return result;
         }
 
+        if let Some(result) = self.emit_stream_instance_method(object, method, args) {
+            return result;
+        }
+
         if let Some(result) = self.emit_mutex_instance_method(object, method, args) {
             return result;
         }

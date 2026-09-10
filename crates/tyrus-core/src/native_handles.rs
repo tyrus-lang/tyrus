@@ -34,7 +34,11 @@ const GENERIC_HANDLE_NAMES: &[&str] = &[
     "RwReadGuard",
     "RwWriteGuard",
     "Sender",
+    "ReadableStream",
+    "WritableStream",
 ];
+
+const TWO_ARGUMENT_GENERIC_HANDLE_NAMES: &[&str] = &["DuplexStream", "TransformStream"];
 
 /// Whether a bare name is one of the opaque handles.
 pub fn is_opaque_handle_name(name: &str) -> bool {
@@ -54,7 +58,8 @@ pub fn is_handle_type(ty: &Type) -> bool {
         Type::Readonly(inner) | Type::Ref(inner) | Type::MutRef(inner) => is_handle_type(inner),
         Type::Named(name) => is_opaque_handle_name(name),
         Type::Apply { name, args } => {
-            GENERIC_HANDLE_NAMES.contains(&name.as_str()) && args.len() == 1
+            (GENERIC_HANDLE_NAMES.contains(&name.as_str()) && args.len() == 1)
+                || (TWO_ARGUMENT_GENERIC_HANDLE_NAMES.contains(&name.as_str()) && args.len() == 2)
         }
         _ => false,
     }

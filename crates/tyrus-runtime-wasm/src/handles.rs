@@ -35,6 +35,20 @@ pub struct TyrusAsyncAggregateError {
     _opaque: [u8; 0],
 }
 
+pub struct TyrusReadableStream {
+    _opaque: [u8; 0],
+}
+
+pub struct TyrusWritableStream {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+pub struct TyrusStreamPair {
+    pub readable: *const TyrusReadableStream,
+    pub writable: *const TyrusWritableStream,
+}
+
 /// Opaque router handle. See `types::HttpRouter` for the real one.
 pub struct HttpRouter {
     _opaque: [u8; 0],

@@ -906,6 +906,13 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
+          text: 'tyrus:stream',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/stream/') }
+          ]
+        },
+        {
           text: 'tyrus:temporal',
           collapsed: true,
           items: [
