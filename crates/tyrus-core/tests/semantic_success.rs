@@ -1398,20 +1398,23 @@ fn accepts_pipeline_to_console_log() {
 }
 
 fn cli_imports() -> std::collections::HashMap<String, tyrus_core::ast::Type> {
-    tyrus_core::cli::prompt_builtins()
-        .iter()
-        .map(|builtin| {
-            (
-                builtin.name.to_string(),
-                tyrus_core::cli::prompt_type(builtin),
-            )
-        })
-        .collect()
+    let mut imports: std::collections::HashMap<String, tyrus_core::ast::Type> =
+        tyrus_core::cli::prompt_builtins()
+            .iter()
+            .map(|builtin| {
+                (
+                    builtin.name.to_string(),
+                    tyrus_core::cli::prompt_type(builtin),
+                )
+            })
+            .collect();
+    imports.insert("isTTY".to_string(), tyrus_core::cli::is_tty_type());
+    imports
 }
 
 fn assert_well_typed_with_cli(body: &str) {
     let source = format!(
-        "import {{ input, password, confirm, select, multiselect, number, integer }} from \"tyrus:cli\";\n{body}"
+        "import {{ input, password, confirm, select, multiselect, number, integer, isTTY }} from \"tyrus:cli\";\n{body}"
     );
     let tokens = tyrus_core::lexer::lex(&source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
@@ -1479,6 +1482,19 @@ fn accepts_cli_prompts_with_only_required_fields() {
             const target: string = select({ message: "Target?", choices: ["a", "b"] });
             console.log(name);
             console.log(target);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_is_tty_as_a_zero_argument_boolean_query() {
+    assert_well_typed_with_cli(
+        r#"
+            const interactive: boolean = isTTY();
+            const repeated: boolean = isTTY();
+            console.log(interactive);
+            console.log(repeated);
+            console.log("assert:", false);
         "#,
     );
 }

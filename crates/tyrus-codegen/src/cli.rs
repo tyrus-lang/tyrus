@@ -1,14 +1,17 @@
-//! Code generation for the `tyrus:cli` interactive prompts. Each prompt call
-//! materializes its options object into the matching interface struct, passes it
-//! by pointer to the runtime `__tyrus_cli_*` function and lowers the result.
+//! Code generation for the `tyrus:cli` interactive prompts and the `isTTY`
+//! terminal query. Each prompt call materializes its options object into the
+//! matching interface struct, passes it by pointer to the runtime `__tyrus_cli_*`
+//! function and lowers the result; `isTTY()` lowers to a plain zero-argument
+//! libc call returning a boolean.
 
 use super::*;
 
-/// The tyrus return type of a `tyrus:cli` prompt target, for type inference.
+/// The tyrus return type of a `tyrus:cli` prompt or query target, for type
+/// inference.
 pub(super) fn cli_prompt_return_type(callee: &str) -> Option<Type> {
     Some(match callee {
         "__tyrus_cli_input" | "__tyrus_cli_password" | "__tyrus_cli_select" => Type::Str,
-        "__tyrus_cli_confirm" => Type::Bool,
+        "__tyrus_cli_confirm" | tyrus_core::cli::IS_TTY_TARGET => Type::Bool,
         "__tyrus_cli_number" => Type::F64,
         "__tyrus_cli_integer" => Type::I64,
         "__tyrus_cli_multiselect" => Type::Array(Box::new(Type::Str)),
@@ -31,12 +34,16 @@ enum PromptReturn {
 }
 
 impl<'ctx> Codegen<'ctx> {
-    /// Emits a `tyrus:cli` prompt call if `callee` is one of its runtime targets.
+    /// Emits a `tyrus:cli` prompt or `isTTY` call if `callee` is one of its
+    /// runtime targets.
     pub(super) fn emit_cli_prompt(
         &mut self,
         callee: &str,
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        if callee == tyrus_core::cli::IS_TTY_TARGET {
+            return Some(self.emit_cli_is_tty(args));
+        }
         let (options_interface, ret) = match callee {
             "__tyrus_cli_input" => ("InputOptions", PromptReturn::Str),
             "__tyrus_cli_password" => ("PasswordOptions", PromptReturn::Str),
@@ -48,6 +55,28 @@ impl<'ctx> Codegen<'ctx> {
             _ => return None,
         };
         Some(self.emit_cli_prompt_inner(callee, options_interface, ret, args))
+    }
+
+    /// Emits `isTTY()`: a zero-argument libc call returning a boolean. Any
+    /// argument is a caller bug the front end must have rejected, so this is a
+    /// codegen-level guard, mirroring the `os` boolean queries.
+    fn emit_cli_is_tty(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
+        if !args.is_empty() {
+            return Err(format!(
+                "error: `isTTY` takes no arguments, got {}",
+                args.len()
+            ));
+        }
+        let bool_type = self.context.bool_type();
+        let function =
+            self.declare_libc_fn(tyrus_core::cli::IS_TTY_TARGET, &[], Some(bool_type.into()));
+        Ok(self
+            .builder
+            .build_call(function, &[], "cli_is_tty")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap())
     }
 
     fn emit_cli_prompt_inner(

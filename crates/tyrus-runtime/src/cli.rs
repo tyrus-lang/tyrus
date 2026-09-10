@@ -1,10 +1,14 @@
-//! Interactive terminal prompts exposed to generated tyrus programs through a C
-//! ABI, backed by the `inquire` crate. Imported in tyrus as `tyrus:cli`.
+//! Interactive terminal prompts and the `isTTY` terminal query exposed to
+//! generated tyrus programs through a C ABI, backed by the `inquire` crate for
+//! prompts. Imported in tyrus as `tyrus:cli`.
 //!
 //! The prompt UI renders on stderr (inquire's default), keeping stdout reserved
 //! for the program's own `console.log` output. When there is no interactive
 //! terminal, or the user cancels, the process aborts via `tyrus_panic` (stderr,
 //! non-zero exit), per the runtime error convention.
+//!
+//! `isTTY()` never aborts: it reports whether stdout is attached to a terminal,
+//! which is exactly the fact a program needs before deciding whether to prompt.
 //!
 //! Each `*Opts` struct mirrors, field by field, the LLVM layout the code
 //! generator materializes for the matching `tyrus:cli` option interface (see
@@ -441,6 +445,16 @@ pub unsafe extern "C" fn __tyrus_cli_integer(options: *const IntegerOpts) -> i64
         });
     }
     finish(prompt.prompt(), "integer")
+}
+
+/// Reports whether stdout is attached to an interactive terminal. This is the
+/// fact a generated program needs before deciding whether a prompt will work or
+/// whether it should fall back to non-interactive defaults: with stdout piped,
+/// redirected, or absent (CI, `$(program)`, tests), it returns `false`. It never
+/// aborts.
+#[no_mangle]
+pub extern "C" fn __tyrus_cli_is_tty() -> bool {
+    std::io::stdout().is_terminal()
 }
 
 #[cfg(test)]

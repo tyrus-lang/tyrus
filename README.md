@@ -1708,7 +1708,7 @@ console.log(banner);
 The native `tyrus:cli` module offers `inquirer`-style interactive terminal prompts. Each prompt takes a single **options object** typed by a native interface:
 
 ```typescript
-import { input, password, confirm, select, multiselect, number, integer } from "tyrus:cli";
+import { input, password, confirm, select, multiselect, number, integer, isTTY } from "tyrus:cli";
 
 const name: string = input({ message: "Project name?", default: "my-app", minLength: 1, pattern: /^[a-z][a-z0-9-]*$/, patternMessage: "lowercase, start with a letter" });
 const token: string = password({ message: "Access token?", confirm: true, confirmMessage: "Confirm token" });
@@ -1723,7 +1723,7 @@ The prompts and their return types are: `input`/`password`/`select` → `string`
 
 `confirm` renders as an arrow-navigable Yes/No selection (relabel with `yes`/`no`, e.g. `yes: "Sim", no: "Não"`); `default: true` starts the cursor on the affirmative option. `password` masks input with `*`, and `confirm: true` asks a second time to verify (customizable with `confirmMessage`).
 
-The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keeping **stdout** clean for the program's own `console.log` output, so `answer=$(program)` captures only real output, never the question text. `tyrus:cli` is importable from any target, but a prompt needs an interactive terminal: with no TTY (a pipe, a redirect, or CI) the prompt aborts with a clear message on stderr and a non-zero exit, and cancelling a prompt (Ctrl-C) does the same.
+The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keeping **stdout** clean for the program's own `console.log` output, so `answer=$(program)` captures only real output, never the question text. `tyrus:cli` is importable from any target, but a prompt needs an interactive terminal: with no TTY (a pipe, a redirect, or CI) the prompt aborts with a clear message on stderr and a non-zero exit, and cancelling a prompt (Ctrl-C) does the same. `isTTY()` reports whether stdout is attached to an interactive terminal, so a program can detect that situation and branch to a non-interactive fallback before calling any prompt.
 
 ### HTTP server
 

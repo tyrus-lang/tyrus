@@ -1,4 +1,5 @@
-//! Shared definitions for the `tyrus:cli` interactive-prompt builtins.
+//! Shared definitions for the `tyrus:cli` interactive-prompt builtins and the
+//! `isTTY` terminal query.
 //!
 //! This is the single source of truth for the prompt option interfaces and the
 //! prompt function signatures, consumed by the type checker (semantic seeding),
@@ -184,5 +185,17 @@ pub fn prompt_type(builtin: &PromptBuiltin) -> Type {
     Type::Function {
         params: vec![Type::Named(builtin.options.to_string())],
         ret: Box::new(builtin.ret.clone()),
+    }
+}
+
+/// The runtime symbol `isTTY()` lowers to: a direct libc declaration calling
+/// `std::io::IsTerminal` on stdout, so it never sees a prompt options struct.
+pub const IS_TTY_TARGET: &str = "__tyrus_cli_is_tty";
+
+/// The function type of `isTTY`: `() => boolean`.
+pub fn is_tty_type() -> Type {
+    Type::Function {
+        params: Vec::new(),
+        ret: Box::new(Type::Bool),
     }
 }

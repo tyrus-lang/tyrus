@@ -38,6 +38,7 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         ("tyrus:utils", "figlet") => {
             Some(Type::Named(tyrus_core::figlet::FIGLET_MARKER.to_string()))
         }
+        ("tyrus:cli", "isTTY") => Some(tyrus_core::cli::is_tty_type()),
         ("tyrus:cli", name) => tyrus_core::cli::prompt_builtins()
             .iter()
             .find(|builtin| builtin.name == name)
@@ -664,6 +665,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:cli", "multiselect") => Some("(options: MultiSelectOptions) => string[]"),
         ("tyrus:cli", "number") => Some("(options: NumberOptions) => f64"),
         ("tyrus:cli", "integer") => Some("(options: IntegerOptions) => i64"),
+        ("tyrus:cli", "isTTY") => Some("() => boolean - true when stdout is an interactive terminal"),
         ("tyrus:task", "cancel") => Some("<T>(promise: Promise<T>, reason: string) => boolean"),
         ("tyrus:task", "sleep") => Some("(ms: u64) => void"),
         ("tyrus:task", "sleepAsync") => Some("(ms: u64) => Promise<void>"),
@@ -1275,6 +1277,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "tyrus:cli",
             "input" | "password" | "confirm" | "select" | "multiselect" | "number" | "integer",
         ) => &["options"][..],
+        ("tyrus:cli", "isTTY") => &[][..],
         ("tyrus:task", "cancel") => &["promise", "reason"][..],
         ("tyrus:task", "sleep") => &["ms"][..],
         ("tyrus:task", "sleepAsync") => &["ms"][..],
@@ -1472,6 +1475,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:cli", "confirm") => Some(format!(
             "const ok: boolean = {local}({{ message: \"Continue?\", default: true, yes: \"Yes\", no: \"No\" }});"
         )),
+        ("tyrus:cli", "isTTY") => {
+            Some(format!("const interactive: boolean = {local}();"))
+        }
         ("tyrus:task", "cancel") => Some(format!("const cancelled: boolean = {local}(operation, \"Cancelled by caller\");")),
         ("tyrus:task", "sleep") => Some(format!("{local}(500);")),
         ("tyrus:task", "sleepAsync") => Some(format!("await {local}(500);")),
@@ -2024,6 +2030,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:cli", "multiselect"),
         ("tyrus:cli", "number"),
         ("tyrus:cli", "integer"),
+        ("tyrus:cli", "isTTY"),
         ("tyrus:task", "cancel"),
         ("tyrus:task", "sleep"),
         ("tyrus:task", "sleepAsync"),

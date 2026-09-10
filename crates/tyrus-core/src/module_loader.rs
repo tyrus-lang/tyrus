@@ -925,7 +925,7 @@ fn utils_builtins() -> HashMap<String, ExportInfo> {
 }
 
 fn cli_builtins() -> HashMap<String, ExportInfo> {
-    crate::cli::prompt_builtins()
+    let mut builtins: HashMap<String, ExportInfo> = crate::cli::prompt_builtins()
         .iter()
         .map(|builtin| {
             (
@@ -941,7 +941,20 @@ fn cli_builtins() -> HashMap<String, ExportInfo> {
                 },
             )
         })
-        .collect()
+        .collect();
+    builtins.insert(
+        "isTTY".to_string(),
+        ExportInfo {
+            target: crate::cli::IS_TTY_TARGET.to_string(),
+            ty: crate::cli::is_tty_type(),
+            interface_fields: None,
+            behavior_info: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: Vec::new(),
+        },
+    );
+    builtins
 }
 
 fn math_builtins() -> HashMap<String, ExportInfo> {

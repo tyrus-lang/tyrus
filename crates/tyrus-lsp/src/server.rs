@@ -659,6 +659,13 @@ impl LanguageServer for Backend {
                     item.kind = Some(CompletionItemKind::FUNCTION);
                     item.insert_text = Some("figlet(${1:text}, ${2:\"standard\"})".to_string());
                     item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+                } else if symbol.import_source.as_deref() == Some("tyrus:cli")
+                    && symbol.name == "isTTY"
+                {
+                    // Zero-argument query: complete as a plain call.
+                    item.kind = Some(CompletionItemKind::FUNCTION);
+                    item.insert_text = Some("isTTY()".to_string());
+                    item.insert_text_format = Some(InsertTextFormat::SNIPPET);
                 } else if symbol.import_source.as_deref() == Some("tyrus:cli") {
                     // Prompts take an options object; land the cursor inside it.
                     item.kind = Some(CompletionItemKind::FUNCTION);

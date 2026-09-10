@@ -122,6 +122,23 @@ fn native_module_arguments_resolved_at_compile_time_are_checked_by_the_front_end
 }
 
 #[test]
+fn cli_is_tty_generates_after_check_approves() {
+    // `isTTY` is a zero-argument boolean query lowering to a plain libc call.
+    // The checker approves the call, so the backend must emit it; any argument
+    // passed is a front-end E0061 that never reaches codegen.
+    let _ = check_implies_codegen(
+        "cli-is-tty",
+        r#"
+            import { isTTY } from "tyrus:cli";
+            const main = (): void => {
+                const interactive: boolean = isTTY();
+                console.log(interactive);
+            };
+        "#,
+    );
+}
+
+#[test]
 fn ordinary_programs_hold_the_invariant() {
     let corpus: &[(&str, &str)] = &[
         (

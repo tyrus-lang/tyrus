@@ -3359,6 +3359,16 @@ fn exposes_native_module_signatures() {
         Some("(options: ConfirmOptions) => boolean")
     );
     assert_eq!(
+        native_import_type("tyrus:cli", "isTTY")
+            .unwrap()
+            .to_string(),
+        "() => boolean"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:cli", "isTTY"),
+        Some("() => boolean - true when stdout is an interactive terminal")
+    );
+    assert_eq!(
         native_import_type("tyrus:utils", "figlet")
             .unwrap()
             .to_string(),

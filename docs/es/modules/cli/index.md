@@ -9,7 +9,7 @@ description: Helpers nativos de prompt interactivo para programas CLI en tyrus.
 
 ## Imports
 
-<SignatureBlock>import { confirm, input, integer, multiselect, number, password, select } from "tyrus:cli";</SignatureBlock>
+<SignatureBlock>import { confirm, input, integer, isTTY, multiselect, number, password, select } from "tyrus:cli";</SignatureBlock>
 
 ## Ítems exportados
 
@@ -22,6 +22,7 @@ description: Helpers nativos de prompt interactivo para programas CLI en tyrus.
 | [`multiselect`](./multiselect.md) | `(options: MultiSelectOptions) => string[]` | Permite elegir múltiples opciones. |
 | [`number`](./number.md) | `(options: NumberOptions) => f64` | Lee un número de punto flotante. |
 | [`integer`](./integer.md) | `(options: IntegerOptions) => i64` | Lee un entero. |
+| [`isTTY`](./isTTY.md) | `() => boolean` | Informa si stdout es una terminal interactiva. |
 
 ::: tip El estilo de texto queda en tyrus:utils
 Usa [`styleText`](../utils/style-text.md) y [`figlet`](../utils/figlet.md) de `tyrus:utils` para banners y estilo ANSI.

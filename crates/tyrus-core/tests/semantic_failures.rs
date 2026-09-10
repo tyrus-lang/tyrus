@@ -48,11 +48,11 @@ fn fs_error_codes(body: &str) -> Vec<&'static str> {
 
 fn cli_error_codes(body: &str) -> Vec<&'static str> {
     let source = format!(
-        "import {{ input, password, confirm, select, multiselect, number }} from \"tyrus:cli\";\n{body}"
+        "import {{ input, password, confirm, select, multiselect, number, isTTY }} from \"tyrus:cli\";\n{body}"
     );
     let tokens = tyrus_core::lexer::lex(&source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
-    let imports: std::collections::HashMap<String, tyrus_core::ast::Type> =
+    let mut imports: std::collections::HashMap<String, tyrus_core::ast::Type> =
         tyrus_core::cli::prompt_builtins()
             .iter()
             .map(|builtin| {
@@ -62,12 +62,22 @@ fn cli_error_codes(body: &str) -> Vec<&'static str> {
                 )
             })
             .collect();
+    imports.insert("isTTY".to_string(), tyrus_core::cli::is_tty_type());
     TypeChecker::new()
         .check_program_with_imports(&program, &imports)
         .into_iter()
         .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
         .map(|diagnostic| diagnostic.code)
         .collect()
+}
+
+#[test]
+fn rejects_is_tty_with_arguments() {
+    // `isTTY` is a zero-argument query; passing anything is a caller bug.
+    let codes = cli_error_codes(
+        "const interactive: boolean = isTTY(\"anything\");\nconsole.log(interactive);",
+    );
+    assert!(codes.contains(&"E0061"), "got {codes:?}");
 }
 
 #[test]

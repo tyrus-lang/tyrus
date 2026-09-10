@@ -9,7 +9,7 @@ description: Native interactive terminal prompt helpers for tyrus command-line p
 
 ## Imports
 
-<SignatureBlock>import { confirm, input, integer, multiselect, number, password, select } from "tyrus:cli";</SignatureBlock>
+<SignatureBlock>import { confirm, input, integer, isTTY, multiselect, number, password, select } from "tyrus:cli";</SignatureBlock>
 
 ## Exported Items
 
@@ -22,6 +22,7 @@ description: Native interactive terminal prompt helpers for tyrus command-line p
 | [`multiselect`](./multiselect.md) | `(options: MultiSelectOptions) => string[]` | Lets the user choose multiple options. |
 | [`number`](./number.md) | `(options: NumberOptions) => f64` | Reads a floating-point number. |
 | [`integer`](./integer.md) | `(options: IntegerOptions) => i64` | Reads an integer. |
+| [`isTTY`](./isTTY.md) | `() => boolean` | Reports whether stdout is an interactive terminal. |
 
 ::: tip Text styling lives in tyrus:utils
 Use [`styleText`](../utils/style-text.md) and [`figlet`](../utils/figlet.md) from `tyrus:utils` for banners and ANSI styling.
