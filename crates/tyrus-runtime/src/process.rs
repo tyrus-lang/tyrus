@@ -94,7 +94,7 @@ pub unsafe extern "C" fn tyrus_process_take_error(out: *mut ProcessErrorTaken) {
     });
 }
 
-fn process_args(args: TyrusStringArray) -> Option<Vec<String>> {
+fn process_args(args: &TyrusStringArray) -> Option<Vec<String>> {
     if args.length == 0 {
         return Some(Vec::new());
     }
@@ -114,7 +114,7 @@ fn process_args(args: TyrusStringArray) -> Option<Vec<String>> {
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_process_exec(
     command: TyrusString,
-    args: TyrusStringArray,
+    args: *const TyrusStringArray,
 ) -> *const TyrusChildProcess {
     if command.is_null() {
         set_process_error(
@@ -123,7 +123,7 @@ pub unsafe extern "C" fn tyrus_process_exec(
         );
         return std::ptr::null();
     }
-    let Some(args) = process_args(args) else {
+    let Some(args) = (unsafe { args.as_ref() }).and_then(process_args) else {
         set_process_error(
             c"ERR_PROCESS_INVALID_ARGUMENT",
             c"arguments must be valid strings",
@@ -682,7 +682,7 @@ mod tests {
         let child = unsafe {
             tyrus_process_exec(
                 command,
-                TyrusStringArray {
+                &TyrusStringArray {
                     data: arguments.as_ptr(),
                     length: arguments.len(),
                     capacity: arguments.len(),
@@ -718,7 +718,7 @@ mod tests {
         let child = unsafe {
             tyrus_process_exec(
                 command,
-                TyrusStringArray {
+                &TyrusStringArray {
                     data: arguments.as_ptr(),
                     length: arguments.len(),
                     capacity: arguments.len(),
@@ -748,7 +748,7 @@ mod tests {
         let child = unsafe {
             tyrus_process_exec(
                 command,
-                TyrusStringArray {
+                &TyrusStringArray {
                     data: std::ptr::null(),
                     length: 0,
                     capacity: 0,
@@ -778,7 +778,7 @@ mod tests {
         let child = unsafe {
             tyrus_process_exec(
                 command,
-                TyrusStringArray {
+                &TyrusStringArray {
                     data: arguments.as_ptr(),
                     length: arguments.len(),
                     capacity: arguments.len(),
@@ -824,7 +824,7 @@ mod tests {
         let child = unsafe {
             tyrus_process_exec(
                 command,
-                TyrusStringArray {
+                &TyrusStringArray {
                     data: arguments.as_ptr(),
                     length: arguments.len(),
                     capacity: arguments.len(),
@@ -863,7 +863,7 @@ mod tests {
         let child = unsafe {
             tyrus_process_exec(
                 command,
-                TyrusStringArray {
+                &TyrusStringArray {
                     data: arguments.as_ptr(),
                     length: arguments.len(),
                     capacity: arguments.len(),
@@ -896,7 +896,7 @@ mod tests {
         let child = unsafe {
             tyrus_process_exec(
                 command,
-                TyrusStringArray {
+                &TyrusStringArray {
                     data: arguments.as_ptr(),
                     length: arguments.len(),
                     capacity: arguments.len(),
@@ -947,7 +947,7 @@ mod tests {
         let child = unsafe {
             tyrus_process_exec(
                 command,
-                TyrusStringArray {
+                &TyrusStringArray {
                     data: arguments.as_ptr(),
                     length: arguments.len(),
                     capacity: arguments.len(),
@@ -1014,7 +1014,7 @@ mod tests {
         let child = unsafe {
             tyrus_process_exec(
                 command,
-                TyrusStringArray {
+                &TyrusStringArray {
                     data: arguments.as_ptr(),
                     length: arguments.len(),
                     capacity: arguments.len(),

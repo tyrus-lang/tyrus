@@ -202,17 +202,25 @@ impl<'ctx> Codegen<'ctx> {
             None => self.llvm_type(&argument_type).const_zero(),
         };
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let arguments_slot = self
+            .builder
+            .build_alloca(self.llvm_type(&argument_type), "process.args.abi")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(arguments_slot, arguments)
+            .map_err(|error| error.to_string())?;
         let exec = self.declare_libc_fn(
             "tyrus_process_exec",
-            &[
-                self.string_abi_type().into(),
-                self.llvm_type(&argument_type).into(),
-            ],
+            &[self.string_abi_type().into(), pointer.into()],
             Some(pointer.into()),
         );
         let child = self
             .builder
-            .build_call(exec, &[command.into(), arguments.into()], "process.exec")
+            .build_call(
+                exec,
+                &[command.into(), arguments_slot.into()],
+                "process.exec",
+            )
             .map_err(|error| error.to_string())?
             .try_as_basic_value()
             .basic()

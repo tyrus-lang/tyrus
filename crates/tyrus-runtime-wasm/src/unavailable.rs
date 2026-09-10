@@ -43,7 +43,7 @@ unsafe fn process_unavailable() -> ! {
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_process_exec(
     _command: TyrusString,
-    _args: TyrusStringArray,
+    _args: *const TyrusStringArray,
 ) -> *const TyrusChildProcess {
     unsafe { process_unavailable() }
 }

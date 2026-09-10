@@ -14489,6 +14489,10 @@ fn emits_child_process_streams_and_lifecycle_through_the_native_abi() {
     ] {
         assert!(ir.contains(symbol), "missing `{symbol}` dispatch:\n{ir}");
     }
+    assert!(
+        ir.contains("declare ptr @tyrus_process_exec({ ptr, i64 }, ptr)"),
+        "process arguments must cross the native ABI by pointer:\n{ir}"
+    );
 }
 
 #[test]
