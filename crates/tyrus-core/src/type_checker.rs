@@ -2855,6 +2855,12 @@ impl TypeChecker {
             {
                 true
             }
+            Type::Apply { name, args }
+                if matches!(name.as_str(), "DuplexStream" | "TransformStream")
+                    && args.len() == 2 =>
+            {
+                true
+            }
             Type::Lit(_) => true,
             Type::Str => true,
             Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),

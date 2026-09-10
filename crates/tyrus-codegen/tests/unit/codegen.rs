@@ -14357,7 +14357,7 @@ fn emits_array_repeat_nested_with_deep_clone() {
 fn emits_stream_capability_methods_through_the_native_abi() {
     let ir = compile_to_ir(
         r#"
-        import { ReadableStream, WritableStream } from "tyrus:stream";
+        import { DuplexStream, ReadableStream, TransformStream, WritableStream } from "tyrus:stream";
 
         function read(source: ReadableStream<u8[]>): Promise<u8[]?> {
             return source.read();
@@ -14379,6 +14379,18 @@ fn emits_stream_capability_methods_through_the_native_abi() {
             return destination.close();
         }
 
+        function inspectDuplex(stream: DuplexStream<u8[], string>): Promise<void> {
+            const readable: ReadableStream<u8[]> = stream.readable;
+            const writable: WritableStream<string> = stream.writable;
+            return stream.close();
+        }
+
+        function inspectTransform(stream: TransformStream<string, u8[]>): Promise<void> {
+            const readable: ReadableStream<u8[]> = stream.readable;
+            const writable: WritableStream<string> = stream.writable;
+            return stream.close();
+        }
+
         function main(): void {}
         "#,
         "stream_capability_methods",
@@ -14389,6 +14401,12 @@ fn emits_stream_capability_methods_through_the_native_abi() {
         "tyrus_readable_stream_pipe_to",
         "tyrus_readable_stream_close",
         "tyrus_writable_stream_close",
+        "tyrus_duplex_stream_readable",
+        "tyrus_duplex_stream_writable",
+        "tyrus_duplex_stream_close",
+        "tyrus_transform_stream_readable",
+        "tyrus_transform_stream_writable",
+        "tyrus_transform_stream_close",
     ] {
         assert!(ir.contains(symbol), "missing `{symbol}` dispatch:\n{ir}");
     }

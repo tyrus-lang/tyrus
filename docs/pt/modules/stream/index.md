@@ -8,7 +8,7 @@ description: Transporte sequências limitadas de valores entre APIs nativas do T
 `tyrus:stream` define streams separados por capacidade para transportar valores progressivamente. Uma capacidade de leitura não pode escrever, uma capacidade de escrita não pode ler, e streams duplex e de transformação expõem seus dois lados explicitamente.
 
 ::: warning Estado da integração
-O sistema de tipos de stream, os métodos, a ABI nativa, a fila com backpressure, o ciclo de vida e o suporte do editor estão sendo concluídos antes que módulos nativos comecem a retornar esses handles. Os adaptadores de filesystem, HTTP, TCP, WebSocket e processos ainda não são públicos.
+A camada compartilhada de streams está concluída: seus tipos, métodos, ABI nativa, fila limitada com backpressure, ciclo de vida e suporte do editor estão disponíveis. Os adaptadores de filesystem, HTTP, TCP, WebSocket e processos ainda não retornam esses handles publicamente.
 :::
 
 ## Imports e API

@@ -140,6 +140,16 @@ pub struct TyrusWritableStream {
     operation_pending: Arc<AtomicBool>,
 }
 
+pub struct TyrusDuplexStream {
+    readable: Arc<TyrusReadableStream>,
+    writable: Arc<TyrusWritableStream>,
+}
+
+pub struct TyrusTransformStream {
+    readable: Arc<TyrusReadableStream>,
+    writable: Arc<TyrusWritableStream>,
+}
+
 #[repr(C)]
 pub struct TyrusStreamPair {
     pub readable: *const TyrusReadableStream,
@@ -233,6 +243,18 @@ unsafe fn retained_readable(stream: *const TyrusReadableStream) -> Arc<TyrusRead
 }
 
 unsafe fn retained_writable(stream: *const TyrusWritableStream) -> Arc<TyrusWritableStream> {
+    let stream = unsafe { Arc::from_raw(stream) };
+    let stream = std::mem::ManuallyDrop::new(stream);
+    Arc::clone(&stream)
+}
+
+unsafe fn retained_duplex(stream: *const TyrusDuplexStream) -> Arc<TyrusDuplexStream> {
+    let stream = unsafe { Arc::from_raw(stream) };
+    let stream = std::mem::ManuallyDrop::new(stream);
+    Arc::clone(&stream)
+}
+
+unsafe fn retained_transform(stream: *const TyrusTransformStream) -> Arc<TyrusTransformStream> {
     let stream = unsafe { Arc::from_raw(stream) };
     let stream = std::mem::ManuallyDrop::new(stream);
     Arc::clone(&stream)
@@ -451,6 +473,106 @@ pub unsafe extern "C" fn tyrus_writable_stream_free(stream: *const TyrusWritable
     if !stream.is_null() {
         drop(unsafe { Arc::from_raw(stream) });
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_new(
+    readable: *const TyrusReadableStream,
+    writable: *const TyrusWritableStream,
+) -> *const TyrusDuplexStream {
+    Arc::into_raw(Arc::new(TyrusDuplexStream {
+        readable: unsafe { retained_readable(readable) },
+        writable: unsafe { retained_writable(writable) },
+    }))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_retain(
+    stream: *const TyrusDuplexStream,
+) -> *const TyrusDuplexStream {
+    Arc::increment_strong_count(stream);
+    stream
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_free(stream: *const TyrusDuplexStream) {
+    if !stream.is_null() {
+        drop(unsafe { Arc::from_raw(stream) });
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_readable(
+    stream: *const TyrusDuplexStream,
+) -> *const TyrusReadableStream {
+    Arc::into_raw(Arc::clone(&unsafe { &*stream }.readable))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_writable(
+    stream: *const TyrusDuplexStream,
+) -> *const TyrusWritableStream {
+    Arc::into_raw(Arc::clone(&unsafe { &*stream }.writable))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_close(
+    stream: *const TyrusDuplexStream,
+) -> *mut TyrusPromise {
+    let stream = unsafe { &*stream };
+    stream.readable.inner.close();
+    stream.writable.inner.close();
+    crate::tyrus_promise_resolve_void()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_new(
+    readable: *const TyrusReadableStream,
+    writable: *const TyrusWritableStream,
+) -> *const TyrusTransformStream {
+    Arc::into_raw(Arc::new(TyrusTransformStream {
+        readable: unsafe { retained_readable(readable) },
+        writable: unsafe { retained_writable(writable) },
+    }))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_retain(
+    stream: *const TyrusTransformStream,
+) -> *const TyrusTransformStream {
+    Arc::increment_strong_count(stream);
+    stream
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_free(stream: *const TyrusTransformStream) {
+    if !stream.is_null() {
+        drop(unsafe { Arc::from_raw(stream) });
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_readable(
+    stream: *const TyrusTransformStream,
+) -> *const TyrusReadableStream {
+    Arc::into_raw(Arc::clone(&unsafe { &*stream }.readable))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_writable(
+    stream: *const TyrusTransformStream,
+) -> *const TyrusWritableStream {
+    Arc::into_raw(Arc::clone(&unsafe { &*stream }.writable))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_close(
+    stream: *const TyrusTransformStream,
+) -> *mut TyrusPromise {
+    let stream = unsafe { &*stream };
+    stream.readable.inner.close();
+    stream.writable.inner.close();
+    crate::tyrus_promise_resolve_void()
 }
 
 #[no_mangle]
@@ -839,6 +961,56 @@ mod tests {
             tyrus_writable_stream_free(pair.writable);
         }
         assert_eq!(ABI_DROPS.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn duplex_and_transform_compose_independently_owned_capabilities() {
+        let pair = unsafe { new_abi_pair(4) };
+        let duplex = unsafe { tyrus_duplex_stream_new(pair.readable, pair.writable) };
+        unsafe {
+            tyrus_readable_stream_free(pair.readable);
+            tyrus_writable_stream_free(pair.writable);
+        }
+        let readable = unsafe { tyrus_duplex_stream_readable(duplex) };
+        let writable = unsafe { tyrus_duplex_stream_writable(duplex) };
+        let write = unsafe {
+            tyrus_writable_stream_write(
+                writable,
+                Box::into_raw(Box::new(7_i32)).cast(),
+                4,
+                Some(drop_i32),
+            )
+        };
+        unsafe { crate::wait_until_settled(write) };
+        unsafe { crate::tyrus_promise_free(write) };
+        let read = unsafe { tyrus_readable_stream_read(readable) };
+        unsafe { crate::wait_until_settled(read) };
+        let optional = unsafe { crate::tyrus_promise_await(read).cast::<*mut c_void>() };
+        assert_eq!(unsafe { *(*optional).cast::<i32>() }, 7);
+        unsafe { crate::tyrus_promise_free(read) };
+        let close = unsafe { tyrus_duplex_stream_close(duplex) };
+        unsafe {
+            crate::tyrus_promise_free(close);
+            tyrus_readable_stream_free(readable);
+            tyrus_writable_stream_free(writable);
+            tyrus_duplex_stream_free(duplex);
+        }
+
+        let pair = unsafe { new_abi_pair(4) };
+        let transform = unsafe { tyrus_transform_stream_new(pair.readable, pair.writable) };
+        let transformed_readable = unsafe { tyrus_transform_stream_readable(transform) };
+        let transformed_writable = unsafe { tyrus_transform_stream_writable(transform) };
+        assert!(!transformed_readable.is_null());
+        assert!(!transformed_writable.is_null());
+        let close = unsafe { tyrus_transform_stream_close(transform) };
+        unsafe {
+            crate::tyrus_promise_free(close);
+            tyrus_readable_stream_free(transformed_readable);
+            tyrus_writable_stream_free(transformed_writable);
+            tyrus_transform_stream_free(transform);
+            tyrus_readable_stream_free(pair.readable);
+            tyrus_writable_stream_free(pair.writable);
+        }
     }
 }
 

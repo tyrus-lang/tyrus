@@ -99,6 +99,88 @@ pub unsafe extern "C" fn tyrus_readable_stream_pipe_to(
     unsafe { stream_unavailable() }
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_new(
+    readable: *const TyrusReadableStream,
+    writable: *const TyrusWritableStream,
+) -> *const TyrusDuplexStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_retain(
+    stream: *const TyrusDuplexStream,
+) -> *const TyrusDuplexStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_free(stream: *const TyrusDuplexStream) {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_readable(
+    stream: *const TyrusDuplexStream,
+) -> *const TyrusReadableStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_writable(
+    stream: *const TyrusDuplexStream,
+) -> *const TyrusWritableStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_close(
+    stream: *const TyrusDuplexStream,
+) -> *mut TyrusPromise {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_new(
+    readable: *const TyrusReadableStream,
+    writable: *const TyrusWritableStream,
+) -> *const TyrusTransformStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_retain(
+    stream: *const TyrusTransformStream,
+) -> *const TyrusTransformStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_free(stream: *const TyrusTransformStream) {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_readable(
+    stream: *const TyrusTransformStream,
+) -> *const TyrusReadableStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_writable(
+    stream: *const TyrusTransformStream,
+) -> *const TyrusWritableStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_close(
+    stream: *const TyrusTransformStream,
+) -> *mut TyrusPromise {
+    unsafe { stream_unavailable() }
+}
+
 /// Unavailable in the sandbox; see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32 {

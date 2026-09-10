@@ -17355,6 +17355,11 @@ impl<'ctx> Codegen<'ctx> {
             {
                 args.len() == 1
             }
+            Type::Apply { name, args }
+                if matches!(name.as_str(), "DuplexStream" | "TransformStream") =>
+            {
+                args.len() == 2
+            }
             Type::Lit(_) => true,
             Type::Str => true,
             Type::Array(element) => {
@@ -18531,6 +18536,29 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.builder.build_store(destination, retained).unwrap();
             }
+            Type::Apply { name, args }
+                if matches!(name.as_str(), "DuplexStream" | "TransformStream")
+                    && args.len() == 2 =>
+            {
+                let (symbol, label) = if name == "DuplexStream" {
+                    ("tyrus_duplex_stream_retain", "duplex")
+                } else {
+                    ("tyrus_transform_stream_retain", "transform")
+                };
+                let retain = self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        &format!("async.stream.{label}.retain"),
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
             Type::Apply { name, args } if name == "Mutex" && args.len() == 1 => {
                 // `Mutex<T>` is `Arc`-refcounted like `Sender`/`Receiver`
                 // above, for the same reason: a `Mutex<T>` captured into a
@@ -19170,15 +19198,26 @@ impl<'ctx> Codegen<'ctx> {
                     // independent reference instead of trying to transfer a
                     // capture slot the environment itself owns.
                     let retain = match transparent_codegen_type(&ty) {
-                        Type::Apply { name, args } if args.len() == 1 => match name.as_str() {
-                            "Sender" => Some("tyrus_channel_sender_retain"),
-                            "Receiver" => Some("tyrus_channel_receiver_retain"),
-                            "ReadableStream" => Some("tyrus_readable_stream_retain"),
-                            "WritableStream" => Some("tyrus_writable_stream_retain"),
-                            "Mutex" => Some("tyrus_mutex_retain"),
-                            "RwLock" => Some("tyrus_rwlock_retain"),
-                            _ => None,
-                        },
+                        Type::Apply { name, args }
+                            if args.len() == 1
+                                || (args.len() == 2
+                                    && matches!(
+                                        name.as_str(),
+                                        "DuplexStream" | "TransformStream"
+                                    )) =>
+                        {
+                            match name.as_str() {
+                                "Sender" => Some("tyrus_channel_sender_retain"),
+                                "Receiver" => Some("tyrus_channel_receiver_retain"),
+                                "ReadableStream" => Some("tyrus_readable_stream_retain"),
+                                "WritableStream" => Some("tyrus_writable_stream_retain"),
+                                "DuplexStream" => Some("tyrus_duplex_stream_retain"),
+                                "TransformStream" => Some("tyrus_transform_stream_retain"),
+                                "Mutex" => Some("tyrus_mutex_retain"),
+                                "RwLock" => Some("tyrus_rwlock_retain"),
+                                _ => None,
+                            }
+                        }
                         Type::Named(name) if name == "Semaphore" => Some("tyrus_semaphore_retain"),
                         _ => None,
                     };
@@ -19698,6 +19737,23 @@ impl<'ctx> Codegen<'ctx> {
                     "tyrus_readable_stream_free"
                 } else {
                     "tyrus_writable_stream_free"
+                };
+                let free = self.declare_libc_fn(symbol, &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Apply { name, args }
+                if matches!(name.as_str(), "DuplexStream" | "TransformStream")
+                    && args.len() == 2 =>
+            {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.composite_stream")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let symbol = if name == "DuplexStream" {
+                    "tyrus_duplex_stream_free"
+                } else {
+                    "tyrus_transform_stream_free"
                 };
                 let free = self.declare_libc_fn(symbol, &[pointer.into()], None);
                 self.builder.build_call(free, &[value.into()], "").unwrap();

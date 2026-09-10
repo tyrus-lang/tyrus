@@ -43,6 +43,14 @@ pub struct TyrusWritableStream {
     _opaque: [u8; 0],
 }
 
+pub struct TyrusDuplexStream {
+    _opaque: [u8; 0],
+}
+
+pub struct TyrusTransformStream {
+    _opaque: [u8; 0],
+}
+
 #[repr(C)]
 pub struct TyrusStreamPair {
     pub readable: *const TyrusReadableStream,

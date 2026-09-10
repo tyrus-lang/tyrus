@@ -2004,7 +2004,12 @@ impl<'ctx> Codegen<'ctx> {
         else {
             return None;
         };
-        if !matches!(name.as_str(), "ReadableStream" | "WritableStream") || stream_args.len() != 1 {
+        let valid_stream = match name.as_str() {
+            "ReadableStream" | "WritableStream" => stream_args.len() == 1,
+            "DuplexStream" | "TransformStream" => stream_args.len() == 2,
+            _ => false,
+        };
+        if !valid_stream {
             return None;
         }
         let payload_ty = stream_args[0].clone();
@@ -2117,6 +2122,22 @@ impl<'ctx> Codegen<'ctx> {
                         "tyrus_readable_stream_close"
                     } else {
                         "tyrus_writable_stream_close"
+                    };
+                    let close =
+                        self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
+                    Ok(self
+                        .builder
+                        .build_call(close, &[stream.into()], "stream.close")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap())
+                }
+                ("DuplexStream", "close") | ("TransformStream", "close") if args.is_empty() => {
+                    let symbol = if name == "DuplexStream" {
+                        "tyrus_duplex_stream_close"
+                    } else {
+                        "tyrus_transform_stream_close"
                     };
                     let close =
                         self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
@@ -2777,6 +2798,46 @@ impl<'ctx> Codegen<'ctx> {
                     return self.emit_regex_field_access(object, field);
                 }
                 if let Type::Apply { name, args } = transparent_codegen_type(&object_type) {
+                    if matches!(name.as_str(), "DuplexStream" | "TransformStream")
+                        && args.len() == 2
+                        && matches!(field.as_str(), "readable" | "writable")
+                    {
+                        let stream = self.emit_expr(object)?.into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let symbol = match (name.as_str(), field.as_str()) {
+                            ("DuplexStream", "readable") => "tyrus_duplex_stream_readable",
+                            ("DuplexStream", "writable") => "tyrus_duplex_stream_writable",
+                            ("TransformStream", "readable") => "tyrus_transform_stream_readable",
+                            ("TransformStream", "writable") => "tyrus_transform_stream_writable",
+                            _ => unreachable!(),
+                        };
+                        let accessor =
+                            self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
+                        let value = self
+                            .builder
+                            .build_call(accessor, &[stream.into()], "stream.capability")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        let payload = match (name.as_str(), field.as_str()) {
+                            ("DuplexStream", "readable") => args[0].clone(),
+                            ("DuplexStream", "writable") => args[1].clone(),
+                            ("TransformStream", "readable") => args[1].clone(),
+                            ("TransformStream", "writable") => args[0].clone(),
+                            _ => unreachable!(),
+                        };
+                        let capability = Type::Apply {
+                            name: if field == "readable" {
+                                "ReadableStream".to_string()
+                            } else {
+                                "WritableStream".to_string()
+                            },
+                            args: vec![payload],
+                        };
+                        self.record_owned_native_result(value, capability);
+                        return Ok(value);
+                    }
                     if name == "MutexGuard" && args.len() == 1 && field == "value" {
                         let payload_ty = self.resolve_type(&args[0]);
                         let guard = self.emit_expr(object)?.into_pointer_value();
