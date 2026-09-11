@@ -36,7 +36,7 @@ Ejecuta `tyrus new` sin información suficiente para usar el flujo interactivo. 
 | `tyrus build [--release] [--rotate-seal-key] [--pgo-generate\|--pgo-use]` | Compila el proyecto. |
 | `tyrus pgo-merge` | Fusiona los perfiles que una ejecución instrumentada escribió en un archivo. |
 | `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compila y ejecuta `src/main.tyr`, o el archivo especificado como entrada independiente; los argumentos después de `--` se pasan al programa. |
-| `tyrus test [--release]` | Ejecuta funciones marcadas para el test harness. |
+| `tyrus test [<path>] [--release] [--filter <text>] [--bail] [--ci] [--color <when>]` | Ejecuta funciones `@test` y suites de `tyrus:test` e informa los resultados. |
 
 Pasa una ruta de fuente a `tyrus run` para ejecutar un archivo separado sin cambiar `src/main.tyr`. Esto es útil para experimentos rápidos y ejemplos que contienen statements de nivel superior:
 
@@ -54,6 +54,40 @@ Sin una ruta, `tyrus run` sigue compilando y ejecutando `src/main.tyr`.
 | `tyrus lint [--fix] [--format json] [--max-warnings <n>] [--explain <rule>] [--init] [--default] [<path>...]` | Reporta diagnósticos de lint. |
 | `tyrus lsp` | Inicia el Language Server por stdio. |
 | `tyrus repl` | Inicia la consola interactiva REPL. |
+
+## Suites de prueba
+
+Las suites se escriben con `describe`, `it` (o su alias `test`) y `expect` del módulo `tyrus:test`, normalmente en archivos `*.test.tyr`. `beforeAll`, `afterAll`, `beforeEach` y `afterEach` registran hooks; `beforeEach` y `afterEach` también se aplican a todas las suites anidadas. Las pruebas y las suites anidadas se ejecutan en el orden en que se escribieron.
+
+<!-- @include: ../../.fragments/tooling/cli/test-suites.md -->
+
+Todo matcher se puede invertir con `.not`, como en `expect(value).not.toBe(0)`. El valor pasado a `expect` se evalúa exactamente una vez. Un matcher que falla reprueba la prueba con un mensaje que nombra los valores comparados, como `expected 15 to be 10`.
+
+| Matcher | Pasa cuando |
+| --- | --- |
+| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | el valor escalar es igual a `expected` |
+| `toBeTruthy()`, `toBeFalsy()` | el valor es truthy o falsy |
+| `toBeNull()`, `toBeUndefined()`, `toBeDefined()` | un valor opcional está ausente o presente |
+| `toBeGreaterThan(n)`, `toBeGreaterThanOrEqual(n)` | el número es mayor que `n` (o igual a él) |
+| `toBeLessThan(n)`, `toBeLessThanOrEqual(n)` | el número es menor que `n` (o igual a él) |
+| `toBeCloseTo(n)` | el float está a lo sumo a `0.005` de `n` |
+| `toHaveLength(n)` | la string o el array tiene longitud `n` |
+| `toContain(text)`, `toMatch(text)` | la string contiene `text` |
+| `toThrow()`, `toThrow(message)` | llamar a la función lanza (y la `string` lanzada es igual a `message`); la función debe declarar `throws` y no recibir argumentos |
+
+`test.skip` y `describe.skip` mantienen una prueba o una suite registradas y listadas sin ejecutarlas, así que su cuerpo aún debe compilar. `test.only` y `describe.only` enfocan un archivo: cuando alguna prueba está enfocada, solo se ejecutan las pruebas enfocadas y el resto cuenta como omitidas, y `.skip` prevalece sobre `.only`. `test.todo(name)` lista una prueba que aún no se ha escrito. `it` acepta los mismos modificadores.
+
+<!-- @include: ../../.fragments/tooling/cli/test-modifiers.md -->
+
+`tyrus test` ejecuta `src/main.tyr` y todos los archivos `*.test.tyr` dentro de `src/` y `tests/`. Cada archivo se compila en su propio binario y se ejecuta en su propio proceso, así que un archivo que falla de forma abrupta no detiene a los demás, y la ejecución termina con un resumen combinado. Cuando existen archivos de prueba y `src/main.tyr` no declara pruebas, queda fuera. Pasa una ruta para ejecutar un solo archivo.
+
+<!-- @include: ../../.fragments/tooling/cli/test-options.md -->
+
+`--filter <text>` conserva solo las pruebas cuya ruta completa `suite > name` contiene `<text>`; las suites que quedan sin pruebas no ejecutan sus hooks. `--bail` se detiene en el primer fallo, aunque los hooks `afterAll` de la suite en ejecución siguen ejecutándose. `--ci` desactiva los colores, implica `--bail` y se niega a ejecutar un archivo que enfoca pruebas con `.only`. `--color` acepta `auto` (el valor predeterminado, según la terminal y `NO_COLOR`), `always` o `never`.
+
+Las funciones `@test` y las suites comparten un único informe. Una prueba que falla imprime su mensaje debajo de su nombre, y el proceso termina con estado 1 cuando alguna prueba falla.
+
+<!-- @include: ../../.fragments/tooling/cli/test-report.md -->
 
 ## Aserciones
 

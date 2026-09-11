@@ -3162,7 +3162,7 @@ const main = (): void => {
 
 `tyrus run <path>` compiles and executes the specified source file as a standalone entry point. This is useful for quick experiments and examples with top-level statements; without a path, `tyrus run` continues to execute `src/main.tyr`.
 
-Tests are functions annotated with `@test`. `tyrus test` runs each one in isolation and reports `ok`/`FAIL` per test, exiting non-zero if any assertion fails (`tyrus run` runs `main` and ignores tests). The built-in `assert(condition, message?)` and `assertEqual(a, b)` (for scalar values) throw on failure, the message becomes the reported reason.
+Tests are functions annotated with `@test`, or suites written with the `tyrus:test` module. `tyrus test` runs both through one runner and one report, and exits with status 1 if any test fails (`tyrus run` runs `main` and ignores tests). The built-in `assert(condition, message?)` and `assertEqual(a, b)` (for scalar values) throw on failure, the message becomes the reported reason.
 
 ```typescript
 const double = (n: i32): i32 => n * 2;
@@ -3193,9 +3193,44 @@ const testThrows = (): void => {
 
 ```
 $ tyrus test
-ok testDouble
-failures: 0
+Running 2 tests...
+
+✓ testDouble
+✓ testThrows
+
+2 passed, 0 failed (0.00s)
 ```
+
+#### Test suites with `tyrus:test`
+
+`describe`, `it` (alias `test`) and `expect` come from the `tyrus:test` module, together with the `beforeAll`, `afterAll`, `beforeEach` and `afterEach` hooks. `beforeEach`/`afterEach` also wrap every test of nested suites, and tests and nested suites run in the order they are written. Suites usually live in `*.test.tyr` files, which `tyrus test` discovers under `src/` and `tests/`; each file is compiled into its own binary and runs in its own process, and the run ends with a combined summary. `tyrus test <path>` runs a single file.
+
+```typescript
+import { describe, it, expect } from "tyrus:test";
+
+const clamp = (value: i32, low: i32, high: i32): i32 => {
+    if (value < low) {
+        return low;
+    }
+    if (value > high) {
+        return high;
+    }
+    return value;
+};
+
+describe("clamp", () => {
+    it("lowers a value above the range", () => {
+        expect(clamp(15, 0, 10)).toBe(10);
+        expect(clamp(15, 0, 10)).not.toBe(15);
+    });
+});
+```
+
+The matchers are `toBe`, `toEqual` and `toStrictEqual` (scalar values), `toBeTruthy`, `toBeFalsy`, `toBeNull`, `toBeUndefined`, `toBeDefined`, `toBeGreaterThan`, `toBeGreaterThanOrEqual`, `toBeLessThan`, `toBeLessThanOrEqual`, `toBeCloseTo` (within `0.005`), `toHaveLength` (strings and arrays), `toContain`/`toMatch` (substring of a string) and `toThrow()`/`toThrow(message)`, which calls a function that declares `throws` and takes no arguments; `.not` inverts any of them. The value given to `expect` is evaluated exactly once, and a failure names the compared values: `expected 15 to be 10`.
+
+`test.skip` and `describe.skip` keep a test or suite listed without running it (its body still compiles), `test.only` and `describe.only` focus a file so only focused tests run (`.skip` wins over `.only`), and `test.todo(name)` lists a test not written yet; `it` accepts the same modifiers, and aliased imports work too.
+
+`tyrus test --filter <text>` keeps only tests whose `suite > name` path contains `<text>` (suites left empty do not run their hooks), `--bail` stops at the first failure (the running suite's `afterAll` still runs), `--ci` turns color off, implies `--bail` and refuses a file that focuses tests with `.only`, and `--color auto|always|never` controls color (`auto` follows the terminal and `NO_COLOR`).
 
 ### Tuples
 

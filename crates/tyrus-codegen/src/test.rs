@@ -57,7 +57,12 @@ impl<'ctx> Codegen<'ctx> {
                 args.len()
             ));
         }
-        self.emit_test_registration("tyrus_test_describe", None, Some(&args[0]), &args[1])
+        self.emit_test_registration(
+            "tyrus_test_describe_mode",
+            Some(0),
+            Some(&args[0]),
+            &args[1],
+        )
     }
 
     /// `expect(actual)` alone: evaluate the argument for its side effects and
@@ -171,7 +176,8 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_store(context, closure).unwrap();
 
         let wrapper = self.emit_test_wrapper(closure_ty, &callback_return)?;
-        let drop_fn = self.declare_libc_fn("tyrus_drop_promise_closure_context", &[ptr_ty.into()], None);
+        let drop_fn =
+            self.declare_libc_fn("tyrus_drop_promise_closure_context", &[ptr_ty.into()], None);
 
         let mut params: Vec<BasicTypeEnum<'ctx>> = Vec::new();
         let mut call_args: Vec<BasicMetadataValueEnum<'ctx>> = Vec::new();
@@ -216,7 +222,9 @@ impl<'ctx> Codegen<'ctx> {
         let wrapper = self.module.add_function(&name, wrapper_ty, None);
         let saved_block = self.builder.get_insert_block();
 
-        let entry = self.context.append_basic_block(wrapper, "test.wrapper.entry");
+        let entry = self
+            .context
+            .append_basic_block(wrapper, "test.wrapper.entry");
         self.builder.position_at_end(entry);
         let result_ptr = wrapper.get_nth_param(0).unwrap().into_pointer_value();
         let context_ptr = wrapper.get_nth_param(1).unwrap().into_pointer_value();
@@ -273,9 +281,7 @@ impl<'ctx> Codegen<'ctx> {
                 owned_slot,
             )
             .unwrap();
-        self.builder
-            .build_store(catch_top_ptr, ctx_slot)
-            .unwrap();
+        self.builder.build_store(catch_top_ptr, ctx_slot).unwrap();
 
         let jbuf = self
             .builder
@@ -300,8 +306,12 @@ impl<'ctx> Codegen<'ctx> {
             )
             .map_err(|error| error.to_string())?;
 
-        let body_bb = self.context.append_basic_block(wrapper, "test.wrapper.body");
-        let catch_bb = self.context.append_basic_block(wrapper, "test.wrapper.catch");
+        let body_bb = self
+            .context
+            .append_basic_block(wrapper, "test.wrapper.body");
+        let catch_bb = self
+            .context
+            .append_basic_block(wrapper, "test.wrapper.catch");
         self.builder
             .build_conditional_branch(caught, catch_bb, body_bb)
             .map_err(|error| error.to_string())?;
@@ -363,7 +373,12 @@ impl<'ctx> Codegen<'ctx> {
         // every assertion message on the floor.
         let status_field = self
             .builder
-            .build_struct_gep(self.result_slot_type(), result_ptr, 0, "test.wrapper.status")
+            .build_struct_gep(
+                self.result_slot_type(),
+                result_ptr,
+                0,
+                "test.wrapper.status",
+            )
             .map_err(|error| error.to_string())?;
         self.builder
             .build_store(status_field, i32_ty.const_int(1, false))
@@ -420,6 +435,14 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
         use tyrus_core::test::*;
 
+        // `test.skip(...)` and the other registrar modifiers: the loader has
+        // already renamed the registrar to its export target.
+        if let ExprKind::Ident(target) = object.kind() {
+            if let Some(modifier) = test_modifier(target, method) {
+                return self.emit_test_modifier(target, modifier, args).map(Some);
+            }
+        }
+
         // Peel the `.not` chain inward until the receiver is `expect(...)`. The
         // grammar spells `.not` without parentheses, so the parser represents
         // it as a field access (`expect(x).not.toBe(y)`), while an explicit
@@ -468,6 +491,14 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(Some(self.context.i8_type().const_zero().into()));
         }
 
+        // `toThrow` calls the function instead of comparing its value, so the
+        // function reference is never materialized as a closure value.
+        if matcher_name == "toThrow" {
+            return self
+                .emit_test_to_throw(actual, args.first(), negative)
+                .map(Some);
+        }
+
         let actual_value = self.emit_expr(actual)?;
         let actual_ty = self
             .expr_type_hint(actual)
@@ -499,17 +530,30 @@ impl<'ctx> Codegen<'ctx> {
         };
 
         let passed = match matcher_name {
-            "toBe" | "toEqual" | "toStrictEqual" => self.emit_test_equal(actual_value, args, &actual_ty, matcher_name)?,
+            "toBe" | "toEqual" | "toStrictEqual" => {
+                self.emit_test_equal(actual_value, args, &actual_ty, matcher_name)?
+            }
             "toBeTruthy" => self.emit_test_truthy(actual_value, &actual_ty, true, matcher_name)?,
             "toBeFalsy" => self.emit_test_truthy(actual_value, &actual_ty, false, matcher_name)?,
             "toBeNull" => self.emit_test_nullness(actual_value, &actual_ty, false, matcher_name)?,
-            "toBeDefined" => self.emit_test_nullness(actual_value, &actual_ty, true, matcher_name)?,
-            "toBeUndefined" => self.emit_test_nullness(actual_value, &actual_ty, false, matcher_name)?,
-            "toBeGreaterThan" | "toBeGreaterThanOrEqual" | "toBeLessThan" | "toBeLessThanOrEqual" => {
+            "toBeDefined" => {
+                self.emit_test_nullness(actual_value, &actual_ty, true, matcher_name)?
+            }
+            "toBeUndefined" => {
+                self.emit_test_nullness(actual_value, &actual_ty, false, matcher_name)?
+            }
+            "toBeGreaterThan"
+            | "toBeGreaterThanOrEqual"
+            | "toBeLessThan"
+            | "toBeLessThanOrEqual" => {
                 self.emit_test_ordering(actual_value, args, &actual_ty, matcher_name)?
             }
-            "toBeCloseTo" => self.emit_test_close_to(actual_value, args, &actual_ty, matcher_name)?,
-            "toHaveLength" => self.emit_test_has_length(actual_value, args, &actual_ty, matcher_name)?,
+            "toBeCloseTo" => {
+                self.emit_test_close_to(actual_value, args, &actual_ty, matcher_name)?
+            }
+            "toHaveLength" => {
+                self.emit_test_has_length(actual_value, args, &actual_ty, matcher_name)?
+            }
             "toContain" => self.emit_test_contains(actual_value, args, &actual_ty, matcher_name)?,
             "toMatch" => self.emit_test_matches(actual_value, args, &actual_ty, matcher_name)?,
             _ => return Ok(None),
@@ -528,8 +572,12 @@ impl<'ctx> Codegen<'ctx> {
             .get_insert_block()
             .and_then(|block| block.get_parent())
             .ok_or_else(|| "internal: matcher outside a function".to_string())?;
-        let fail = self.context.append_basic_block(function, "test.matcher.fail");
-        let cont = self.context.append_basic_block(function, "test.matcher.cont");
+        let fail = self
+            .context
+            .append_basic_block(function, "test.matcher.fail");
+        let cont = self
+            .context
+            .append_basic_block(function, "test.matcher.cont");
         self.builder
             .build_conditional_branch(passed, cont, fail)
             .map_err(|error| error.to_string())?;
@@ -543,6 +591,189 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_throw(&message, function)?;
         self.builder.position_at_end(cont);
         Ok(Some(self.context.i8_type().const_zero().into()))
+    }
+
+    /// `test.skip`/`test.only`/`test.todo` and `describe.skip`/`describe.only`.
+    ///
+    /// Skipped and focused tests register like plain ones, with the modifier
+    /// carried in the registration kind, so a skipped test is still compiled
+    /// (and still has to type-check) but the runtime never invokes it.
+    fn emit_test_modifier(
+        &mut self,
+        target: &str,
+        modifier: tyrus_core::test::TestModifier,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        use tyrus_core::test::{TestModifier, DESCRIBE_TARGET};
+        if modifier == TestModifier::Todo {
+            let name = args
+                .first()
+                .ok_or_else(|| "error: `test.todo` expects 1 argument, found 0".to_string())?;
+            let name_value = self.emit_expr_as(name, &Type::Str)?.into_struct_value();
+            let todo = self.declare_libc_fn("tyrus_test_todo", &[self.string_abi_type()], None);
+            self.builder
+                .build_call(todo, &[name_value.into()], "test.todo")
+                .map_err(|error| error.to_string())?;
+            return Ok(self.context.i8_type().const_zero().into());
+        }
+        if args.len() != 2 {
+            return Err(format!(
+                "error: test modifiers expect 2 arguments, found {}",
+                args.len()
+            ));
+        }
+        let skip = modifier == TestModifier::Skip;
+        let (runtime_name, kind) = if target == DESCRIBE_TARGET {
+            ("tyrus_test_describe_mode", if skip { 1 } else { 2 })
+        } else {
+            ("tyrus_test_register", if skip { 5 } else { 6 })
+        };
+        self.emit_test_registration(runtime_name, Some(kind), Some(&args[0]), &args[1])
+    }
+
+    /// `expect(fn).toThrow()`, `.toThrow(message)` and their `.not` forms.
+    ///
+    /// Lowered to the language's own `try`/`catch` around a call to `fn`, the
+    /// same path `assertThrows` takes, so a thrown value travels the ordinary
+    /// error machinery. The expected message is bound once before the call,
+    /// and every failure names the function and, for a thrown `string`, what
+    /// it actually threw.
+    fn emit_test_to_throw(
+        &mut self,
+        actual: &Expr,
+        expected: Option<&Expr>,
+        negative: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        use tyrus_core::ast::{AssignOp, BinOp, Stmt, StmtKind};
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "internal: toThrow outside a function".to_string())?;
+        let ExprKind::Ident(name) = actual.kind() else {
+            return Err("internal: `toThrow` expects a function name".to_string());
+        };
+        let thrown = self
+            .fn_throws
+            .get(name)
+            .and_then(|types| types.first())
+            .cloned()
+            .ok_or_else(|| format!("internal: `{name}` declares no thrown type"))?;
+        let display = tyrus_core::module_loader::original_global_name(name).to_string();
+        let thrown_is_text = matches!(thrown, Type::Str);
+
+        // Unique per call site, shared with `assertThrows`, so two assertions
+        // in one function never share a binding.
+        let id = self.next_assert_throws_id;
+        self.next_assert_throws_id += 1;
+        let flag = format!("__tyrus_threw_{id}");
+        let caught = format!("__tyrus_caught_{id}");
+        let wanted = format!("__tyrus_wanted_{id}");
+
+        let ident = |binding: &str| Expr::synthetic(ExprKind::Ident(binding.to_string()));
+        let text = |value: String| TemplatePart::Text(value);
+        let part = |binding: &str| TemplatePart::Expr(ident(binding), None);
+        let template = |parts: Vec<TemplatePart>| Expr::synthetic(ExprKind::TemplateLit(parts));
+        let assert = |condition: Expr, message: Expr| {
+            Stmt::synthetic(StmtKind::Expr(Expr::synthetic(ExprKind::FnCall {
+                callee: "assert".to_string(),
+                type_args: Vec::new(),
+                args: vec![condition, message],
+            })))
+        };
+        let equals = |left: Expr, right: Expr| {
+            Expr::synthetic(ExprKind::BinOp {
+                op: BinOp::Eq,
+                left: Box::new(left),
+                right: Box::new(right),
+            })
+        };
+
+        let mut statements = vec![Stmt::synthetic(StmtKind::VarDecl {
+            mutable: true,
+            name: flag.clone(),
+            ty: Type::Bool,
+            value: Some(Expr::synthetic(ExprKind::BoolLit(false))),
+            onfail: None,
+        })];
+        if let Some(expected) = expected {
+            statements.push(Stmt::synthetic(StmtKind::VarDecl {
+                mutable: false,
+                name: wanted.clone(),
+                ty: Type::Str,
+                value: Some(expected.clone()),
+                onfail: None,
+            }));
+        }
+
+        let mut catch_body = vec![Stmt::synthetic(StmtKind::Assign {
+            name: flag.clone(),
+            op: AssignOp::Assign,
+            value: Expr::synthetic(ExprKind::BoolLit(true)),
+        })];
+        match (negative, expected.is_some()) {
+            (false, true) => catch_body.push(assert(
+                equals(ident(&caught), ident(&wanted)),
+                template(vec![
+                    text(format!("expected {display} to throw \"")),
+                    part(&wanted),
+                    text("\", but it threw \"".to_string()),
+                    part(&caught),
+                    text("\"".to_string()),
+                ]),
+            )),
+            (true, true) => catch_body.push(assert(
+                Expr::synthetic(ExprKind::Not(Box::new(equals(
+                    ident(&caught),
+                    ident(&wanted),
+                )))),
+                template(vec![
+                    text(format!("expected {display} not to throw \"")),
+                    part(&wanted),
+                    text("\"".to_string()),
+                ]),
+            )),
+            (true, false) => {
+                let message = if thrown_is_text {
+                    template(vec![
+                        text(format!("expected {display} not to throw, but it threw \"")),
+                        part(&caught),
+                        text("\"".to_string()),
+                    ])
+                } else {
+                    Expr::synthetic(ExprKind::StrLit(format!("expected {display} not to throw")))
+                };
+                catch_body.push(assert(Expr::synthetic(ExprKind::BoolLit(false)), message));
+            }
+            (false, false) => {}
+        }
+
+        statements.push(Stmt::synthetic(StmtKind::TryCatch {
+            try_body: vec![Stmt::synthetic(StmtKind::Expr(Expr::synthetic(
+                ExprKind::FnCall {
+                    callee: name.clone(),
+                    type_args: Vec::new(),
+                    args: Vec::new(),
+                },
+            )))],
+            catch_binding: caught.clone(),
+            catch_type: thrown,
+            catch_body,
+            finally_body: None,
+        }));
+        if !negative {
+            statements.push(assert(
+                ident(&flag),
+                Expr::synthetic(ExprKind::StrLit(format!("expected {display} to throw"))),
+            ));
+        }
+
+        self.push_scope();
+        for statement in &statements {
+            self.emit_stmt(statement, function)?;
+        }
+        self.pop_scope();
+        Ok(self.context.i8_type().const_zero().into())
     }
 
     /// Store one already-evaluated operand in a stack slot bound to a reserved
@@ -932,13 +1163,17 @@ const EXPECTED_TEMP: &str = "__tyrus_test_expected";
 /// kind.
 fn expected_operand_type(matcher_name: &str, actual_ty: &Type) -> Option<Type> {
     match matcher_name {
-        "toBe" | "toEqual" | "toStrictEqual" | "toBeGreaterThan" | "toBeGreaterThanOrEqual"
-        | "toBeLessThan" | "toBeLessThanOrEqual" | "toBeCloseTo" => {
-            match resolve_scalar_kind(actual_ty) {
-                ScalarKind::Other => None,
-                _ => Some(actual_ty.clone()),
-            }
-        }
+        "toBe"
+        | "toEqual"
+        | "toStrictEqual"
+        | "toBeGreaterThan"
+        | "toBeGreaterThanOrEqual"
+        | "toBeLessThan"
+        | "toBeLessThanOrEqual"
+        | "toBeCloseTo" => match resolve_scalar_kind(actual_ty) {
+            ScalarKind::Other => None,
+            _ => Some(actual_ty.clone()),
+        },
         // A length is compared as an integer whatever the container is.
         "toHaveLength" => Some(Type::I64),
         "toContain" | "toMatch" => Some(Type::Str),

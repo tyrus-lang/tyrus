@@ -31,10 +31,31 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tyrus_string::TyrusString;
 
+/// How a test or suite was registered: plainly, with `.skip`, or with `.only`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Normal,
+    Skip,
+    Only,
+}
+
+impl Mode {
+    /// The `describe` ABI's mode argument: 0 plain, 1 `.skip`, 2 `.only`.
+    fn from_describe(mode: i32) -> Self {
+        match mode {
+            1 => Mode::Skip,
+            2 => Mode::Only,
+            _ => Mode::Normal,
+        }
+    }
+}
+
 /// Per-registration closure a test or hook registers. Contexts are released
 /// after the suite run; the runtime invokes the wrapper exactly once per test.
 struct TestClosure {
     name: Option<String>,
+    /// Only meaningful for tests; hooks are always `Normal`.
+    mode: Mode,
     wrapper: unsafe extern "C" fn(*mut TyrusTestResult, *mut c_void) -> i32,
     context: *mut c_void,
     drop_context: unsafe extern "C" fn(*mut c_void),
@@ -64,11 +85,16 @@ enum Entry {
     Test(usize),
     /// Id of a nested suite.
     Suite(usize),
+    /// Index into the suite's own `todos`.
+    Todo(usize),
 }
 
 struct SuiteNode {
     name: String,
     parent: usize,
+    mode: Mode,
+    /// Names registered with `test.todo`, which have no body to run.
+    todos: Vec<String>,
     entries: Vec<Entry>,
     tests: Vec<TestClosure>,
     before_all: Vec<TestClosure>,
@@ -91,6 +117,8 @@ impl TestState {
             suites: vec![SuiteNode {
                 name: String::new(),
                 parent: usize::MAX,
+                mode: Mode::Normal,
+                todos: Vec::new(),
                 entries: Vec::new(),
                 tests: Vec::new(),
                 before_all: Vec::new(),
@@ -218,6 +246,20 @@ pub unsafe extern "C" fn tyrus_test_describe(
     context: *mut c_void,
     drop_context: unsafe extern "C" fn(*mut c_void),
 ) {
+    unsafe { tyrus_test_describe_mode(0, name, wrapper, context, drop_context) };
+}
+
+/// `describe` with a mode: 0 plain, 1 `describe.skip`, 2 `describe.only`.
+/// The callback runs in every mode, so the tests of a skipped suite are still
+/// registered and can be listed as skipped rather than vanishing.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_test_describe_mode(
+    mode: i32,
+    name: TyrusString,
+    wrapper: unsafe extern "C" fn(*mut TyrusTestResult, *mut c_void) -> i32,
+    context: *mut c_void,
+    drop_context: unsafe extern "C" fn(*mut c_void),
+) {
     boot();
     let text = if name.is_null() {
         "describe".to_string()
@@ -229,12 +271,16 @@ pub unsafe extern "C" fn tyrus_test_describe(
     // *nested* `describe` had pushed last, so a setup error landed on the
     // wrong suite whenever the callback contained one.
     let (parent, id) = {
-        let mut guard = state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = state()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let parent = guard.current;
         let id = guard.suites.len();
         guard.suites.push(SuiteNode {
             name: text.clone(),
             parent,
+            mode: Mode::from_describe(mode),
+            todos: Vec::new(),
             entries: Vec::new(),
             tests: Vec::new(),
             before_all: Vec::new(),
@@ -267,7 +313,9 @@ pub unsafe extern "C" fn tyrus_test_describe(
         unsafe { (drop_context)(context) };
     }
 
-    let mut guard = state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     guard.current = parent;
     if let Some(error) = callback_error {
         guard.suites[id].setup_error = Some(error);
@@ -291,15 +339,23 @@ pub unsafe extern "C" fn tyrus_test_register(
     };
     let closure = TestClosure {
         name: display,
+        mode: match kind {
+            5 => Mode::Skip,
+            6 => Mode::Only,
+            _ => Mode::Normal,
+        },
         wrapper,
         context,
         drop_context,
     };
-    let mut guard = state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut guard = state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let current = guard.current;
     let suite = &mut guard.suites[current];
     match kind {
-        0 => {
+        // 0 a plain test, 5 `test.skip`, 6 `test.only`.
+        0 | 5 | 6 => {
             suite.entries.push(Entry::Test(suite.tests.len()));
             suite.tests.push(closure);
         }
@@ -330,6 +386,8 @@ struct Config {
     bail: bool,
     /// Emit ANSI color.
     color: bool,
+    /// Refuse to run a file that focuses tests with `.only` (`--ci`).
+    forbid_only: bool,
 }
 
 impl Config {
@@ -344,14 +402,26 @@ impl Config {
         let color = match std::env::var("TYRUS_TEST_COLOR").ok().as_deref() {
             Some("always") => true,
             Some("never") => false,
-            _ => std::env::var_os("NO_COLOR").is_none() && crate::print_lock::tyrus_stdout_is_terminal(),
+            _ => {
+                std::env::var_os("NO_COLOR").is_none()
+                    && crate::print_lock::tyrus_stdout_is_terminal()
+            }
         };
-        Self { filter, bail, color }
+        let forbid_only = env_flag("TYRUS_TEST_FORBID_ONLY");
+        Self {
+            filter,
+            bail,
+            color,
+            forbid_only,
+        }
     }
 }
 
 fn env_flag(name: &str) -> bool {
-    matches!(std::env::var(name).ok().as_deref(), Some("1") | Some("true"))
+    matches!(
+        std::env::var(name).ok().as_deref(),
+        Some("1") | Some("true")
+    )
 }
 
 /// ANSI wrappers that collapse to the bare text when color is off, so the
@@ -405,6 +475,7 @@ struct Runner {
     passed: u32,
     failed: u32,
     skipped: u32,
+    todo: u32,
     /// Set once `bail` has tripped, so the walk unwinds without running more.
     stopped: bool,
     out: String,
@@ -438,80 +509,169 @@ impl Runner {
 
 // ── Selection ────────────────────────────────────────────────────────────────
 
-/// Which tests a `--filter` leaves to run, computed before anything executes.
+/// What becomes of one registered test in this run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Status {
+    /// Runs and is reported.
+    Run,
+    /// Listed as skipped without running: `.skip` on the test or on a suite
+    /// around it.
+    Skip,
+    /// Neither run nor listed: excluded by `--filter`, or left out because
+    /// another test in the file is focused with `.only`. Counted as skipped.
+    Hidden,
+}
+
+/// Which tests run, computed before anything executes.
 ///
-/// The pre-pass is what keeps a filtered run honest: a suite with no surviving
-/// test must not print a header and, more importantly, must not run its
-/// `beforeAll`/`afterAll`, which may open resources no test will use.
+/// The pre-pass is what keeps a filtered or focused run honest: a suite with
+/// no test left to run must not run its `beforeAll`/`afterAll`, which may open
+/// resources no test will use, and prints no header when nothing under it is
+/// listed.
 struct Selection {
-    /// Per suite, one flag per registered test.
-    tests: Vec<Vec<bool>>,
-    /// Whether the suite or anything below it still has a selected test.
-    subtree: Vec<bool>,
-    /// Tests excluded by the filter, reported as skipped in the summary.
-    filtered_out: u32,
+    /// Per suite, one status per registered test.
+    tests: Vec<Vec<Status>>,
+    /// Per suite, whether each `test.todo` entry is listed.
+    todos: Vec<Vec<bool>>,
+    /// Whether anything under the suite is listed: run, skipped or todo.
+    visible: Vec<bool>,
+    /// Whether anything under the suite runs, which is when its hooks do.
+    runnable: Vec<bool>,
+    /// Tests skipped or left out, reported in the summary.
+    skipped: u32,
+    /// `test.todo` entries listed.
+    todo: u32,
+    /// Whether any test or suite in the program is focused with `.only`.
+    has_only: bool,
+}
+
+/// What a suite hands down to everything inside it.
+#[derive(Clone, Copy, Default)]
+struct Inherited {
+    /// Inside a `describe.skip`.
+    skip: bool,
+    /// Inside a `describe.only`.
+    focused: bool,
 }
 
 fn select(state: &TestState, filter: Option<&str>) -> Selection {
+    let has_only = state.suites.iter().any(|suite| {
+        suite.mode == Mode::Only || suite.tests.iter().any(|test| test.mode == Mode::Only)
+    });
+    let count = state.suites.len();
     let mut selection = Selection {
-        tests: vec![Vec::new(); state.suites.len()],
-        subtree: vec![false; state.suites.len()],
-        filtered_out: 0,
+        tests: vec![Vec::new(); count],
+        todos: vec![Vec::new(); count],
+        visible: vec![false; count],
+        runnable: vec![false; count],
+        skipped: 0,
+        todo: 0,
+        has_only,
     };
     let mut path = String::new();
-    visit_selection(state, 0, &mut path, filter, &mut selection);
+    visit_selection(
+        state,
+        0,
+        &mut path,
+        filter,
+        Inherited::default(),
+        &mut selection,
+    );
     selection
 }
 
-/// Depth-first pass filling `Selection`, threading the `suite > suite` prefix
-/// down so a filter can match a test by its full path and not just its name.
+/// Whether a test named `name` under the `suite > suite` prefix `path` passes
+/// `--filter`. Matching the full path lets a filter pick one suite's test out
+/// of several tests that share a name.
+fn matches_filter(path: &str, name: &str, filter: Option<&str>) -> bool {
+    let Some(filter) = filter else {
+        return true;
+    };
+    if path.is_empty() {
+        name.contains(filter)
+    } else {
+        format!("{path} > {name}").contains(filter)
+    }
+}
+
+/// Depth-first pass filling `Selection`, threading the path prefix and the
+/// inherited modifiers down. Returns whether the suite is `(visible, runnable)`.
 fn visit_selection(
     state: &TestState,
     id: usize,
     path: &mut String,
     filter: Option<&str>,
+    inherited: Inherited,
     selection: &mut Selection,
-) -> bool {
+) -> (bool, bool) {
     let restore = path.len();
-    let name = &state.suites[id].name;
-    if !name.is_empty() {
+    let suite = &state.suites[id];
+    if !suite.name.is_empty() {
         if !path.is_empty() {
             path.push_str(" > ");
         }
-        path.push_str(name);
+        path.push_str(&suite.name);
     }
+    let inherited = Inherited {
+        skip: inherited.skip || suite.mode == Mode::Skip,
+        focused: inherited.focused || suite.mode == Mode::Only,
+    };
 
-    let mut any = false;
-    let mut flags = Vec::with_capacity(state.suites[id].tests.len());
-    for test in &state.suites[id].tests {
-        let keep = match filter {
-            None => true,
-            Some(filter) => {
-                let display = test.name.as_deref().unwrap_or("unnamed");
-                let full = if path.is_empty() {
-                    display.to_string()
-                } else {
-                    format!("{path} > {display}")
-                };
-                full.contains(filter)
-            }
+    let mut visible = false;
+    let mut runnable = false;
+    let mut statuses = Vec::with_capacity(suite.tests.len());
+    for test in &suite.tests {
+        let name = test.name.as_deref().unwrap_or("unnamed");
+        let focused = inherited.focused || test.mode == Mode::Only;
+        // `.skip` wins over `.only`: focusing a test never brings back one
+        // its author turned off on purpose.
+        let status = if !matches_filter(path.as_str(), name, filter) {
+            Status::Hidden
+        } else if inherited.skip || test.mode == Mode::Skip {
+            Status::Skip
+        } else if selection.has_only && !focused {
+            Status::Hidden
+        } else {
+            Status::Run
         };
-        if !keep {
-            selection.filtered_out += 1;
+        match status {
+            Status::Run => {
+                runnable = true;
+                visible = true;
+            }
+            Status::Skip => {
+                visible = true;
+                selection.skipped += 1;
+            }
+            Status::Hidden => selection.skipped += 1,
         }
-        any |= keep;
-        flags.push(keep);
+        statuses.push(status);
     }
-    selection.tests[id] = flags;
+    selection.tests[id] = statuses;
 
-    let children = state.suites[id].children.clone();
-    for child in children {
-        any |= visit_selection(state, child, path, filter, selection);
+    let mut todos = Vec::with_capacity(suite.todos.len());
+    for name in &suite.todos {
+        let listed = matches_filter(path.as_str(), name, filter)
+            && (!selection.has_only || inherited.focused);
+        if listed {
+            visible = true;
+            selection.todo += 1;
+        }
+        todos.push(listed);
+    }
+    selection.todos[id] = todos;
+
+    for child in &suite.children {
+        let (child_visible, child_runnable) =
+            visit_selection(state, *child, path, filter, inherited, selection);
+        visible |= child_visible;
+        runnable |= child_runnable;
     }
 
-    selection.subtree[id] = any;
+    selection.visible[id] = visible;
+    selection.runnable[id] = runnable;
     path.truncate(restore);
-    any
+    (visible, runnable)
 }
 
 // ── Execution ────────────────────────────────────────────────────────────────
@@ -536,7 +696,9 @@ pub unsafe fn run_registered_suites() -> bool {
     // `state().lock()` and deadlock the process; now it registers into a fresh
     // state that nothing runs, which is inert instead of fatal.
     let state = {
-        let mut guard = state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = state()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         std::mem::replace(&mut *guard, TestState::root())
     };
 
@@ -549,18 +711,37 @@ pub unsafe fn run_registered_suites() -> bool {
     let total: usize = selection
         .tests
         .iter()
-        .map(|flags| flags.iter().filter(|keep| **keep).count())
+        .map(|flags| {
+            flags
+                .iter()
+                .filter(|status| **status == Status::Run)
+                .count()
+        })
         .sum();
 
     let mut runner = Runner {
-        palette: Palette { color: config.color },
+        palette: Palette {
+            color: config.color,
+        },
         config,
         passed: 0,
         failed: 0,
         skipped: 0,
+        todo: 0,
         stopped: false,
         out: String::new(),
     };
+
+    // A `.only` left in a file is a partial run that looks like a green one.
+    // CI refuses it rather than report a pass for tests that never ran.
+    if selection.has_only && runner.config.forbid_only {
+        eprintln!(
+            "error: tests are focused with `.only`, which `--ci` does not allow\nhelp: remove `.only` so the whole suite runs"
+        );
+        write_report(&runner);
+        drop(state);
+        return true;
+    }
 
     let plural = if total == 1 { "test" } else { "tests" };
     runner.line(0, &format!("Running {total} {plural}..."));
@@ -570,7 +751,8 @@ pub unsafe fn run_registered_suites() -> bool {
     unsafe { run_suite(&state, 0, 0, &selection, &mut runner) };
     let elapsed = started.elapsed();
 
-    runner.skipped += selection.filtered_out;
+    runner.skipped += selection.skipped;
+    runner.todo = selection.todo;
     runner.line(0, "");
 
     // Each count is painted on its own rather than wrapping the whole line: a
@@ -578,27 +760,33 @@ pub unsafe fn run_registered_suites() -> bool {
     // already-colored string would end the bold at the first colored run.
     let mut summary = format!(
         "{} passed, {} failed",
-        runner.palette.bold(&runner.palette.green(&runner.passed.to_string())),
+        runner
+            .palette
+            .bold(&runner.palette.green(&runner.passed.to_string())),
         if runner.failed == 0 {
             runner.palette.bold(&runner.failed.to_string())
         } else {
-            runner.palette.bold(&runner.palette.red(&runner.failed.to_string()))
+            runner
+                .palette
+                .bold(&runner.palette.red(&runner.failed.to_string()))
         }
     );
     if runner.skipped > 0 {
         summary.push_str(&format!(", {} skipped", runner.skipped));
+    }
+    if runner.todo > 0 {
+        summary.push_str(&format!(", {} todo", runner.todo));
     }
     // The summary always reads in seconds: it is the number a reader compares
     // between runs, and `0ms` vs `1ms` is not that number.
     summary.push_str(&format!(" ({:.2}s)", elapsed.as_secs_f64()));
     runner.line(0, &summary);
     if runner.stopped {
-        let note = runner
-            .palette
-            .dim("stopped at the first failure (--bail)");
+        let note = runner.palette.dim("stopped at the first failure (--bail)");
         runner.line(0, &note);
     }
     runner.flush();
+    write_report(&runner);
 
     // The registry owns every closure context; dropping it here releases them
     // all while the program is still a going concern, rather than leaving them
@@ -607,13 +795,53 @@ pub unsafe fn run_registered_suites() -> bool {
     runner.failed > 0
 }
 
+/// Leave the counts where the `tyrus test` CLI can read them back.
+///
+/// A project with several test files runs one binary per file and prints a
+/// combined summary at the end; parsing the human report for that would tie
+/// the CLI to its wording and colors. The file is a single line of three
+/// integers, `passed failed skipped`, and is only written when the CLI asks.
+fn write_report(runner: &Runner) {
+    let Some(path) = std::env::var_os("TYRUS_TEST_REPORT") else {
+        return;
+    };
+    let line = format!(
+        "{} {} {} {}\n",
+        runner.passed, runner.failed, runner.skipped, runner.todo
+    );
+    if let Err(error) = std::fs::write(&path, line) {
+        // The run itself already reported every result; a lost summary is
+        // worth a warning, not a failed run.
+        eprintln!("warning: could not write the test report: {error}");
+    }
+}
+
 fn has_any_registration(state: &TestState) -> bool {
     state.suites.len() > 1
         || !state.suites[0].tests.is_empty()
+        || !state.suites[0].todos.is_empty()
         || !state.suites[0].before_all.is_empty()
         || !state.suites[0].after_all.is_empty()
         || !state.suites[0].before_each.is_empty()
         || !state.suites[0].after_each.is_empty()
+}
+
+/// Register a `test.todo(name)` placeholder into the current suite frame.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_test_todo(name: TyrusString) {
+    boot();
+    let text = if name.is_null() {
+        "todo".to_string()
+    } else {
+        unsafe { name.as_str() }.to_string()
+    };
+    let mut guard = state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let current = guard.current;
+    let suite = &mut guard.suites[current];
+    suite.entries.push(Entry::Todo(suite.todos.len()));
+    suite.todos.push(text);
 }
 
 /// Ancestor chain from the root suite down to `id`.
@@ -656,7 +884,7 @@ unsafe fn run_suite(
     selection: &Selection,
     runner: &mut Runner,
 ) {
-    if runner.stopped || !selection.subtree[id] {
+    if runner.stopped || !selection.visible[id] {
         return;
     }
 
@@ -667,6 +895,10 @@ unsafe fn run_suite(
         runner.line(depth, &header);
     }
     let inner = if named { depth + 1 } else { depth };
+    let running_here = selection.tests[id]
+        .iter()
+        .filter(|status| **status == Status::Run)
+        .count() as u32;
 
     // A `describe` body that threw never finished registering, so nothing
     // under it can be trusted to have been set up: report the suite once and
@@ -674,23 +906,31 @@ unsafe fn run_suite(
     if let Some(error) = &suite.setup_error {
         let label = runner.palette.red("✗");
         runner.line(inner, &format!("{label} {} (describe failed)", suite.name));
-        runner.line(inner + 1, &runner.palette.red(error).clone());
-        let count = selection.tests[id].iter().filter(|keep| **keep).count() as u32;
-        runner.failed += count.max(1);
+        let detail = runner.palette.red(error);
+        runner.line(inner + 1, &detail);
+        runner.failed += running_here.max(1);
         if runner.config.bail {
             runner.stopped = true;
         }
         return;
     }
 
-    if let Err(message) = unsafe { run_hooks(&suite.before_all) } {
-        report_suite_hook_failure(runner, inner, &suite.name, "beforeAll", &message);
-        let count = selection.tests[id].iter().filter(|keep| **keep).count() as u32;
-        runner.failed += count;
-        if runner.config.bail {
-            runner.stopped = true;
+    // Put the header (and, for the root, the `Running N tests...` banner) out
+    // before `beforeAll` runs, so whatever the hook prints lands under the
+    // suite it belongs to instead of above the whole report.
+    runner.flush();
+    // Hooks set up for tests that run; a suite whose tests are all skipped,
+    // filtered out or unfocused has nothing for them to set up.
+    let runnable = selection.runnable[id];
+    if runnable {
+        if let Err(message) = unsafe { run_hooks(&suite.before_all) } {
+            report_suite_hook_failure(runner, inner, &suite.name, "beforeAll", &message);
+            runner.failed += running_here;
+            if runner.config.bail {
+                runner.stopped = true;
+            }
+            return;
         }
-        return;
     }
 
     let hooks = each_hooks(state, id);
@@ -699,11 +939,22 @@ unsafe fn run_suite(
             break;
         }
         match *entry {
-            Entry::Test(index) => {
-                if !selection.tests[id][index] {
-                    continue;
+            Entry::Test(index) => match selection.tests[id][index] {
+                Status::Run => unsafe { run_one_test(&suite.tests[index], &hooks, inner, runner) },
+                Status::Skip => {
+                    let name = suite.tests[index].name.as_deref().unwrap_or("unnamed");
+                    let line = runner.palette.dim(&format!("○ {name} (skipped)"));
+                    runner.line(inner, &line);
                 }
-                unsafe { run_one_test(&suite.tests[index], &hooks, inner, runner) };
+                Status::Hidden => {}
+            },
+            Entry::Todo(index) => {
+                if selection.todos[id][index] {
+                    let line = runner
+                        .palette
+                        .dim(&format!("○ {} (todo)", suite.todos[index]));
+                    runner.line(inner, &line);
+                }
             }
             Entry::Suite(child) => unsafe { run_suite(state, child, inner, selection, runner) },
         }
@@ -711,10 +962,13 @@ unsafe fn run_suite(
 
     // `afterAll` runs even after a bail, so a suite that opened a resource in
     // `beforeAll` still gets to close it.
-    if let Err(message) = unsafe { run_hooks(&suite.after_all) } {
-        report_suite_hook_failure(runner, inner, &suite.name, "afterAll", &message);
-        runner.failed += 1;
+    if runnable {
+        if let Err(message) = unsafe { run_hooks(&suite.after_all) } {
+            report_suite_hook_failure(runner, inner, &suite.name, "afterAll", &message);
+            runner.failed += 1;
+        }
     }
+    runner.flush();
 }
 
 fn report_suite_hook_failure(
@@ -797,7 +1051,9 @@ unsafe fn run_one_test(
             // Only slow tests earn a duration; annotating every fast one turns
             // the report into a column of noise.
             let timing = if elapsed.as_millis() >= 1 {
-                runner.palette.dim(&format!(" {}", format_duration(elapsed)))
+                runner
+                    .palette
+                    .dim(&format!(" {}", format_duration(elapsed)))
             } else {
                 String::new()
             };

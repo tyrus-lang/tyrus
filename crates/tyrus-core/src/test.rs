@@ -77,6 +77,9 @@ pub enum MatcherArg {
     Length,
     /// A string needle: `toContain` and `toMatch`.
     Text,
+    /// An optional expected message: `toThrow`. The actual value must name a
+    /// function that declares `throws`, which the matcher calls.
+    Throws,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -86,22 +89,74 @@ pub struct MatcherDef {
 }
 
 pub const MATCHERS: &[MatcherDef] = &[
-    MatcherDef { name: "toBe", arg: MatcherArg::Any },
-    MatcherDef { name: "toEqual", arg: MatcherArg::Any },
-    MatcherDef { name: "toStrictEqual", arg: MatcherArg::Any },
-    MatcherDef { name: "toBeTruthy", arg: MatcherArg::None },
-    MatcherDef { name: "toBeFalsy", arg: MatcherArg::None },
-    MatcherDef { name: "toBeNull", arg: MatcherArg::None },
-    MatcherDef { name: "toBeDefined", arg: MatcherArg::None },
-    MatcherDef { name: "toBeUndefined", arg: MatcherArg::None },
-    MatcherDef { name: "toBeGreaterThan", arg: MatcherArg::Numeric },
-    MatcherDef { name: "toBeGreaterThanOrEqual", arg: MatcherArg::Numeric },
-    MatcherDef { name: "toBeLessThan", arg: MatcherArg::Numeric },
-    MatcherDef { name: "toBeLessThanOrEqual", arg: MatcherArg::Numeric },
-    MatcherDef { name: "toBeCloseTo", arg: MatcherArg::Numeric },
-    MatcherDef { name: "toHaveLength", arg: MatcherArg::Length },
-    MatcherDef { name: "toContain", arg: MatcherArg::Text },
-    MatcherDef { name: "toMatch", arg: MatcherArg::Text },
+    MatcherDef {
+        name: "toBe",
+        arg: MatcherArg::Any,
+    },
+    MatcherDef {
+        name: "toEqual",
+        arg: MatcherArg::Any,
+    },
+    MatcherDef {
+        name: "toStrictEqual",
+        arg: MatcherArg::Any,
+    },
+    MatcherDef {
+        name: "toBeTruthy",
+        arg: MatcherArg::None,
+    },
+    MatcherDef {
+        name: "toBeFalsy",
+        arg: MatcherArg::None,
+    },
+    MatcherDef {
+        name: "toBeNull",
+        arg: MatcherArg::None,
+    },
+    MatcherDef {
+        name: "toBeDefined",
+        arg: MatcherArg::None,
+    },
+    MatcherDef {
+        name: "toBeUndefined",
+        arg: MatcherArg::None,
+    },
+    MatcherDef {
+        name: "toBeGreaterThan",
+        arg: MatcherArg::Numeric,
+    },
+    MatcherDef {
+        name: "toBeGreaterThanOrEqual",
+        arg: MatcherArg::Numeric,
+    },
+    MatcherDef {
+        name: "toBeLessThan",
+        arg: MatcherArg::Numeric,
+    },
+    MatcherDef {
+        name: "toBeLessThanOrEqual",
+        arg: MatcherArg::Numeric,
+    },
+    MatcherDef {
+        name: "toBeCloseTo",
+        arg: MatcherArg::Numeric,
+    },
+    MatcherDef {
+        name: "toHaveLength",
+        arg: MatcherArg::Length,
+    },
+    MatcherDef {
+        name: "toContain",
+        arg: MatcherArg::Text,
+    },
+    MatcherDef {
+        name: "toMatch",
+        arg: MatcherArg::Text,
+    },
+    MatcherDef {
+        name: "toThrow",
+        arg: MatcherArg::Throws,
+    },
 ];
 
 pub fn matcher_def(name: &str) -> Option<&'static MatcherDef> {
@@ -110,8 +165,12 @@ pub fn matcher_def(name: &str) -> Option<&'static MatcherDef> {
 
 /// Matchers the engine does not implement yet. Kept here so documents and
 /// diagnostics share one list instead of drifting into prose.
-pub const UNIMPLEMENTED_MATCHERS: &[&str] =
-    &["toHaveProperty", "toThrow", "resolveState", "rejectState", "toBeInstanceOf"];
+pub const UNIMPLEMENTED_MATCHERS: &[&str] = &[
+    "toHaveProperty",
+    "resolveState",
+    "rejectState",
+    "toBeInstanceOf",
+];
 
 /// Whether `target` is the runtime symbol of a `tyrus:test` registration or
 /// assertion entry, which the code generator handles specially.
@@ -127,6 +186,97 @@ pub fn is_test_target(target: &str) -> bool {
             | AFTER_EACH_TARGET
             | EXPECT_TARGET
     )
+}
+
+/// Whether `name` is the runtime symbol of `describe`, `test` or `it`, the
+/// registrars that accept a modifier such as `test.skip(...)`.
+///
+/// The loader renames every imported reference to its export target, aliases
+/// included, so `import { test as check }` still reaches the checker and the
+/// code generator as this symbol.
+pub fn is_registrar_target(name: &str) -> bool {
+    matches!(name, DESCRIBE_TARGET | TEST_TARGET | IT_TARGET)
+}
+
+/// The name a diagnostic uses for a registrar target.
+pub fn registrar_display(target: &str) -> &'static str {
+    match target {
+        DESCRIBE_TARGET => "describe",
+        IT_TARGET => "it",
+        _ => "test",
+    }
+}
+
+/// A modifier on a registrar: `test.skip`, `it.only`, `test.todo`,
+/// `describe.skip` and `describe.only`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TestModifier {
+    /// Registered and listed, never run.
+    Skip,
+    /// Focused: when any test in a file is focused, only focused tests run.
+    Only,
+    /// A placeholder with a name and no body.
+    Todo,
+}
+
+/// The modifier `target.method` names, or `None` when there is no such one.
+/// `describe.todo` does not exist: a suite with no tests is already empty.
+pub fn test_modifier(target: &str, method: &str) -> Option<TestModifier> {
+    let modifier = match method {
+        "skip" => TestModifier::Skip,
+        "only" => TestModifier::Only,
+        "todo" => TestModifier::Todo,
+        _ => return None,
+    };
+    match target {
+        TEST_TARGET | IT_TARGET => Some(modifier),
+        DESCRIBE_TARGET if modifier != TestModifier::Todo => Some(modifier),
+        _ => None,
+    }
+}
+
+/// Modifiers of the documented surface the engine does not implement yet, so
+/// the diagnostic can say "not implemented" instead of "no such modifier".
+pub const UNIMPLEMENTED_MODIFIERS: &[&str] = &[
+    "each",
+    "concurrent",
+    "fails",
+    "sequential",
+    "skipIf",
+    "runIf",
+];
+
+/// The expression passed to `expect(...)` at the root of a matcher chain,
+/// looking through any number of `.not` modifiers.
+///
+/// `is_expect` decides whether a callee is `expect`. The type checker runs on
+/// the names the source wrote, where the callee is still `expect` (or the
+/// alias it was imported under), while later passes see the renamed target,
+/// so each caller supplies the resolution it can make.
+pub fn expectation_actual(expr: &Expr, is_expect: impl Fn(&str) -> bool) -> Option<&Expr> {
+    let mut receiver = expr;
+    loop {
+        match receiver.kind() {
+            ExprKind::MethodCall {
+                object: inner_object,
+                method: inner_method,
+                ..
+            }
+            | ExprKind::FieldAccess {
+                object: inner_object,
+                field: inner_method,
+            } if inner_method == "not" => {
+                receiver = inner_object;
+            }
+            _ => break,
+        }
+    }
+    match receiver.kind() {
+        ExprKind::FnCall { callee, args, .. } if is_expect(callee) && args.len() == 1 => {
+            Some(&args[0])
+        }
+        _ => None,
+    }
 }
 
 /// Whether any expression in `program` calls into the `tyrus:test` framework.
@@ -153,9 +303,7 @@ fn stmts_use_framework(stmts: &[Stmt]) -> bool {
 
 fn stmt_uses_framework(stmt: &Stmt) -> bool {
     match &stmt.kind {
-        StmtKind::VarDecl {
-            value, onfail, ..
-        } => {
+        StmtKind::VarDecl { value, onfail, .. } => {
             value.as_ref().is_some_and(expr_uses_framework)
                 || onfail.as_ref().is_some_and(|onfail| match &onfail.handler {
                     crate::ast::OnFailHandler::Expr(expr) => expr_uses_framework(expr),
@@ -199,10 +347,12 @@ fn stmt_uses_framework(stmt: &Stmt) -> bool {
                 || stmt_uses_framework(update)
                 || stmts_use_framework(body)
         }
-        StmtKind::ForOf {
-            iterable, body, ..
-        } => expr_uses_framework(iterable) || stmts_use_framework(body),
-        StmtKind::ForIn { object, body, .. } => expr_uses_framework(object) || stmts_use_framework(body),
+        StmtKind::ForOf { iterable, body, .. } => {
+            expr_uses_framework(iterable) || stmts_use_framework(body)
+        }
+        StmtKind::ForIn { object, body, .. } => {
+            expr_uses_framework(object) || stmts_use_framework(body)
+        }
         StmtKind::Switch {
             expr,
             cases,
@@ -210,9 +360,9 @@ fn stmt_uses_framework(stmt: &Stmt) -> bool {
             ..
         } => {
             expr_uses_framework(expr)
-                || cases.iter().any(|case| {
-                    expr_uses_framework(&case.value) || stmts_use_framework(&case.body)
-                })
+                || cases
+                    .iter()
+                    .any(|case| expr_uses_framework(&case.value) || stmts_use_framework(&case.body))
                 || default.as_deref().is_some_and(stmts_use_framework)
         }
         StmtKind::Match {
@@ -242,9 +392,11 @@ fn expr_uses_framework(expr: &Expr) -> bool {
         | ExprKind::BoolLit(_)
         | ExprKind::Null
         | ExprKind::None
-        | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => false,
+        // `test.skip(...)` reaches here as a method call on the registrar's
+        // symbol, so a bare reference to one counts as using the framework.
+        ExprKind::Ident(name) => is_test_target(name),
         ExprKind::FnCall { callee, args, .. } => {
             is_test_target(callee) || args.iter().any(expr_uses_framework)
         }
@@ -255,15 +407,24 @@ fn expr_uses_framework(expr: &Expr) -> bool {
         ExprKind::CallValue { callee, args, .. } => {
             expr_uses_framework(callee) || args.iter().any(expr_uses_framework)
         }
-        ExprKind::FieldAccess { object, .. } | ExprKind::Typeof(object) | ExprKind::Await(object) => {
-            expr_uses_framework(object)
-        }
+        ExprKind::FieldAccess { object, .. }
+        | ExprKind::Typeof(object)
+        | ExprKind::Await(object) => expr_uses_framework(object),
         ExprKind::IndexAccess { object, index }
-        | ExprKind::BinOp { left: object, right: index, .. }
-        | ExprKind::In { key: object, object: index }
-        | ExprKind::Range { start: object, end: index, .. } => {
-            expr_uses_framework(object) || expr_uses_framework(index)
+        | ExprKind::BinOp {
+            left: object,
+            right: index,
+            ..
         }
+        | ExprKind::In {
+            key: object,
+            object: index,
+        }
+        | ExprKind::Range {
+            start: object,
+            end: index,
+            ..
+        } => expr_uses_framework(object) || expr_uses_framework(index),
         ExprKind::ChainedComparison { terms, .. } => terms.iter().any(expr_uses_framework),
         ExprKind::Pipeline { left, right } => {
             expr_uses_framework(left) || expr_uses_framework(right)
@@ -298,11 +459,9 @@ fn expr_uses_framework(expr: &Expr) -> bool {
         }
         ExprKind::ArrayLit(values) => values.iter().any(expr_uses_framework),
         ExprKind::ArrayRepeat { value, .. } => expr_uses_framework(value),
-        ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
-            initial
-                .as_ref()
-                .is_some_and(|initial| expr_uses_framework(initial))
-        }
+        ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => initial
+            .as_ref()
+            .is_some_and(|initial| expr_uses_framework(initial)),
         ExprKind::TemplateLit(parts) => parts.iter().any(|part| match part {
             TemplatePart::Text(_) => false,
             TemplatePart::Expr(expr, _) => expr_uses_framework(expr),
@@ -339,13 +498,28 @@ fn export(target: &str, ty: Type) -> ExportInfo {
 /// `TyrusTestAssertion` value `expect` returns (see `matcher_def`).
 pub(crate) fn test_builtins() -> HashMap<String, ExportInfo> {
     let mut builtins = HashMap::new();
-    builtins.insert("describe".to_string(), export(DESCRIBE_TARGET, describe_type()));
+    builtins.insert(
+        "describe".to_string(),
+        export(DESCRIBE_TARGET, describe_type()),
+    );
     builtins.insert("test".to_string(), export(TEST_TARGET, test_type()));
     builtins.insert("it".to_string(), export(IT_TARGET, test_type()));
-    builtins.insert("beforeAll".to_string(), export(BEFORE_ALL_TARGET, hook_type()));
-    builtins.insert("afterAll".to_string(), export(AFTER_ALL_TARGET, hook_type()));
-    builtins.insert("beforeEach".to_string(), export(BEFORE_EACH_TARGET, hook_type()));
-    builtins.insert("afterEach".to_string(), export(AFTER_EACH_TARGET, hook_type()));
+    builtins.insert(
+        "beforeAll".to_string(),
+        export(BEFORE_ALL_TARGET, hook_type()),
+    );
+    builtins.insert(
+        "afterAll".to_string(),
+        export(AFTER_ALL_TARGET, hook_type()),
+    );
+    builtins.insert(
+        "beforeEach".to_string(),
+        export(BEFORE_EACH_TARGET, hook_type()),
+    );
+    builtins.insert(
+        "afterEach".to_string(),
+        export(AFTER_EACH_TARGET, hook_type()),
+    );
     builtins.insert("expect".to_string(), export(EXPECT_TARGET, expect_type()));
     builtins
 }

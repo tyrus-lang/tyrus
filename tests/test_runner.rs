@@ -1,0 +1,682 @@
+//! End-to-end coverage for `tyrus test` and the `tyrus:test` runner: each case
+//! writes a scratch project, runs the real CLI on it and checks the report,
+//! the exit status and, where it matters, the order things ran in.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn project(name: &str) -> PathBuf {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("tyrus-{name}-{suffix}"));
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        format!(
+            r#"{{
+  "project": {{
+    "name": "{name}",
+    "version": "0.1.0",
+    "authors": [],
+    "description": "tyrus test runner test"
+  }},
+  "dependencies": {{}}
+}}
+"#
+        ),
+    )
+    .unwrap();
+    root
+}
+
+fn write(root: &Path, relative: &str, source: &str) {
+    let path = root.join(relative);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, source).unwrap();
+}
+
+fn tyrus_test(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("test")
+        .args(args)
+        .current_dir(root)
+        // The report must be byte-comparable whatever terminal runs the suite.
+        .env("TYRUS_TEST_COLOR", "never")
+        .output()
+        .unwrap()
+}
+
+/// The program's stdout without the build's own progress lines, which are not
+/// part of the test report.
+fn stdout(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone())
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with("  Compiling ") && !line.starts_with("  Finished "))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// The report with the timing-dependent summary suffix removed, so the rest of
+/// it can be compared exactly.
+fn report(output: &Output) -> String {
+    stdout(output)
+        .lines()
+        .map(|line| match line.rfind(" (") {
+            Some(index) if line.ends_with("s)") => &line[..index],
+            _ => line,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn describe_failure(output: &Output) -> String {
+    format!(
+        "status: {:?}\nstdout:\n{}\nstderr:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+/// Hooks and tests run in Jest's order: `beforeAll`, then the suite's entries
+/// in the order they were declared (a nested suite runs where it was written,
+/// not before its parent's tests), then `afterAll`. Root-level hooks apply to
+/// the whole file, and `beforeEach`/`afterEach` wrap every descendant test.
+#[test]
+fn runs_hooks_and_tests_in_declaration_order() {
+    let root = project("test-runner-order");
+    write(
+        &root,
+        "src/main.tyr",
+        r#"import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "tyrus:test";
+
+beforeAll(() => { console.log("root beforeAll"); });
+afterAll(() => { console.log("root afterAll"); });
+
+describe("outer", () => {
+    beforeEach(() => { console.log("outer beforeEach"); });
+    afterEach(() => { console.log("outer afterEach"); });
+
+    it("first", () => { console.log("first body"); });
+
+    describe("inner", () => {
+        it("nested", () => { console.log("nested body"); });
+    });
+
+    it("last", () => { console.log("last body"); });
+});
+
+it("top level", () => { expect(1).toBe(1); });
+
+const main = (): void => {};
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert!(output.status.success(), "{}", describe_failure(&output));
+    assert_eq!(
+        report(&output),
+        "Running 4 tests...\n\
+         \n\
+         root beforeAll\n\
+         outer\n\
+         outer beforeEach\n\
+         first body\n\
+         outer afterEach\n\
+         \x20\x20✓ first\n\
+         \x20\x20inner\n\
+         outer beforeEach\n\
+         nested body\n\
+         outer afterEach\n\
+         \x20\x20\x20\x20✓ nested\n\
+         outer beforeEach\n\
+         last body\n\
+         outer afterEach\n\
+         \x20\x20✓ last\n\
+         ✓ top level\n\
+         root afterAll\n\
+         \n\
+         4 passed, 0 failed"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// A failed matcher reports the values that were compared, strings quoted, and
+/// the run exits non-zero. Before, every failure read `test threw`: the wrapper
+/// never marked the result slot, so the runtime discarded the message.
+#[test]
+fn failed_matchers_report_the_compared_values() {
+    let root = project("test-runner-messages");
+    write(
+        &root,
+        "src/main.tyr",
+        r#"import { it, expect } from "tyrus:test";
+
+it("toBe", () => { expect(2 + 3).toBe(6); });
+it("toEqual", () => { expect("abc").toEqual("abd"); });
+it("negated", () => { expect(4).not.toBe(4); });
+it("ordering", () => { expect(3).toBeGreaterThan(10); });
+it("closeTo", () => { expect(1.5).toBeCloseTo(2); });
+it("length", () => { expect("abc").toHaveLength(5); });
+it("contains", () => { expect("hello").toContain("xyz"); });
+it("truthy", () => { expect(false).toBeTruthy(); });
+
+const main = (): void => {};
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&output)
+    );
+    let text = stdout(&output);
+    for expected in [
+        "expected 5 to be 6",
+        "expected \"abc\" to equal \"abd\"",
+        "expected 4 not to be 4",
+        "expected 3 to be greater than 10",
+        "expected 1.5 to be close to 2.0",
+        "expected \"abc\" to have length 5",
+        "expected \"hello\" to contain \"xyz\"",
+        "expected false to be truthy",
+    ] {
+        assert!(text.contains(expected), "missing `{expected}` in:\n{text}");
+    }
+    assert!(!text.contains("test threw"), "{text}");
+    assert!(report(&output).ends_with("0 passed, 8 failed"), "{text}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// The value under test is evaluated exactly once, on the passing path and on
+/// the failing one: the message reads the value the comparison used rather
+/// than evaluating the expression again. An assertion inside a hot loop must
+/// not grow the stack either, which a per-iteration slot would.
+#[test]
+fn assertions_evaluate_the_actual_once_and_run_in_loops() {
+    let root = project("test-runner-single-eval");
+    write(
+        &root,
+        "src/main.tyr",
+        r#"import { it, expect } from "tyrus:test";
+
+let calls: i32 = 0;
+
+function bump(): i32 {
+    calls += 1;
+    return calls;
+}
+
+function callCount(): i32 {
+    return calls;
+}
+
+it("fails once", () => { expect(bump()).toBe(99); });
+it("counted one call", () => { expect(callCount()).toBe(1); });
+it("passes once", () => { expect(bump()).toBe(2); });
+it("counted two calls", () => { expect(callCount()).toBe(2); });
+it("loops", () => {
+    for (let i: i32 = 0; i < 1000000; i += 1) {
+        expect(i).toBeLessThan(1000000);
+    }
+});
+
+const main = (): void => {};
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    let text = stdout(&output);
+    assert!(
+        text.contains("expected 1 to be 99"),
+        "{}",
+        describe_failure(&output)
+    );
+    assert!(report(&output).ends_with("4 passed, 1 failed"), "{text}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// A `describe` body whose assertion fails at registration time fails that
+/// suite, attributed to that suite, even when it registered a nested suite
+/// first. The id used to be re-derived after the callback, which named the
+/// nested suite instead. (A bare `throw` there is a compile error, so a failed
+/// `expect` is how a suite body fails at run time.)
+#[test]
+fn a_throwing_describe_fails_its_own_suite() {
+    let root = project("test-runner-describe-throws");
+    write(
+        &root,
+        "src/main.tyr",
+        r#"import { describe, it, expect } from "tyrus:test";
+
+describe("broken", () => {
+    describe("child", () => {
+        it("never runs", () => { expect(1).toBe(1); });
+    });
+    it("also never runs", () => { expect(1).toBe(1); });
+    expect(1).toBe(2);
+});
+
+describe("healthy", () => {
+    it("still runs", () => { expect(1).toBe(1); });
+});
+
+const main = (): void => {};
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&output)
+    );
+    let text = report(&output);
+    assert!(
+        text.contains("✗ broken (describe failed)\n    expected 1 to be 2"),
+        "{text}"
+    );
+    assert!(!text.contains("child"), "{text}");
+    assert!(text.contains("✓ still runs"), "{text}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `@test` functions go through the same runner as suites: one report, and
+/// the program's own `main` does not run in test mode.
+#[test]
+fn test_functions_share_the_suite_runner() {
+    let root = project("test-runner-attribute");
+    write(
+        &root,
+        "src/main.tyr",
+        r#"import { describe, it, expect } from "tyrus:test";
+
+const alwaysRejects = (): void throws string => {
+    throw "insufficient funds";
+};
+
+@test
+const testPasses = (): void => {
+    assertEqual(21 * 2, 42);
+};
+
+@test
+const testFails = (): void => {
+    assertEqual(2 * 2, 5);
+};
+
+@test
+const testThrows = (): void => {
+    assertThrows(alwaysRejects, "insufficient funds");
+};
+
+describe("suite", () => {
+    it("works", () => { expect(1).toBe(1); });
+});
+
+const main = (): void => {
+    console.log("main must not run");
+};
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&output)
+    );
+    let text = report(&output);
+    assert!(text.contains("✓ testPasses"), "{text}");
+    assert!(text.contains("✗ testFails"), "{text}");
+    assert!(text.contains("✓ testThrows"), "{text}");
+    assert!(text.contains("  ✓ works"), "{text}");
+    assert!(!text.contains("main must not run"), "{text}");
+    assert!(text.ends_with("3 passed, 1 failed"), "{text}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `--filter` keeps only tests whose `suite > name` path contains the text.
+/// A suite with no surviving test prints no header and runs no hooks, since a
+/// `beforeAll` there would set up for tests that never run.
+#[test]
+fn filter_selects_by_full_path_and_skips_empty_suites() {
+    let root = project("test-runner-filter");
+    write(
+        &root,
+        "src/main.tyr",
+        r#"import { describe, it, expect, beforeAll } from "tyrus:test";
+
+describe("UserService", () => {
+    beforeAll(() => { console.log("user setup"); });
+    it("creates", () => { expect(1).toBe(1); });
+});
+
+describe("MathService", () => {
+    beforeAll(() => { console.log("math setup"); });
+    it("creates", () => { expect(1).toBe(1); });
+    it("adds", () => { expect(1).toBe(1); });
+});
+
+const main = (): void => {};
+"#,
+    );
+
+    let output = tyrus_test(&root, &["--filter", "MathService > creates"]);
+    assert!(output.status.success(), "{}", describe_failure(&output));
+    assert_eq!(
+        report(&output),
+        "Running 1 test...\n\nMathService\nmath setup\n  ✓ creates\n\n1 passed, 0 failed, 2 skipped"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `--bail` stops at the first failing test and says so; `afterAll` of the
+/// suite that was running still gets to release what `beforeAll` acquired.
+#[test]
+fn bail_stops_at_the_first_failure_but_runs_after_all() {
+    let root = project("test-runner-bail");
+    write(
+        &root,
+        "src/main.tyr",
+        r#"import { describe, it, expect, afterAll } from "tyrus:test";
+
+describe("suite", () => {
+    afterAll(() => { console.log("cleanup ran"); });
+    it("fails", () => { expect(1).toBe(2); });
+    it("never runs", () => { expect(1).toBe(1); });
+});
+
+const main = (): void => {};
+"#,
+    );
+
+    let output = tyrus_test(&root, &["--bail"]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&output)
+    );
+    let text = report(&output);
+    assert!(!text.contains("never runs"), "{text}");
+    assert!(text.contains("cleanup ran"), "{text}");
+    assert!(text.contains("0 passed, 1 failed"), "{text}");
+    assert!(
+        text.ends_with("stopped at the first failure (--bail)"),
+        "{text}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `*.test.tyr` files under `src/` and `tests/` are discovered and each runs
+/// as its own binary; the run ends with a combined summary. `src/main.tyr`
+/// without tests is left out instead of failing the run.
+#[test]
+fn discovers_test_files_and_combines_their_results() {
+    let root = project("test-runner-discovery");
+    write(&root, "src/main.tyr", "const main = (): void => {};\n");
+    write(
+        &root,
+        "src/math.test.tyr",
+        r#"import { it, expect } from "tyrus:test";
+
+it("adds", () => { expect(1 + 1).toBe(2); });
+"#,
+    );
+    write(
+        &root,
+        "tests/strings/text.test.tyr",
+        r#"import { it, expect } from "tyrus:test";
+
+it("contains", () => { expect("hello").toContain("ell"); });
+it("fails", () => { expect("a").toBe("b"); });
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&output)
+    );
+    let text = report(&output);
+    let math = text.find("src/math.test.tyr").expect(&text);
+    let strings = text.find("tests/strings/text.test.tyr").expect(&text);
+    assert!(math < strings, "{text}");
+    assert!(text.contains("Test files: 1 passed, 1 failed"), "{text}");
+    assert!(text.ends_with("Tests: 2 passed, 1 failed"), "{text}");
+
+    // A single path runs only that file, with the runner's own report.
+    let single = tyrus_test(&root, &["src/math.test.tyr"]);
+    assert!(single.status.success(), "{}", describe_failure(&single));
+    assert!(
+        !report(&single).contains("Test files:"),
+        "{}",
+        report(&single)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// Outside a project, `tyrus test` names the missing file rather than falling
+/// through to "no tests found"; a bad flag fails before anything compiles.
+#[test]
+fn reports_a_missing_project_and_bad_flags() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-test-runner-no-project-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&root).unwrap();
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("`tyrus.json` not found"), "{stderr}");
+    fs::remove_dir_all(&root).unwrap();
+
+    let project = project("test-runner-bad-flag");
+    let output = tyrus_test(&project, &["--wat"]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("unknown option `--wat`"), "{stderr}");
+    fs::remove_dir_all(project).unwrap();
+}
+
+/// `.skip` keeps a test or a suite listed without running it (a skipped
+/// suite's hooks do not run either), and `test.todo` lists a placeholder.
+/// Both are counted in the summary.
+#[test]
+fn skip_and_todo_are_listed_without_running() {
+    let root = project("test-runner-skip-todo");
+    write(
+        &root,
+        "src/main.tyr",
+        r#"import { describe, test, it, expect, beforeAll } from "tyrus:test";
+
+describe("modifiers", () => {
+    test.skip("skipped", () => { expect(1).toBe(2); });
+    test.todo("write this later");
+    it("runs", () => { expect(1).toBe(1); });
+});
+
+describe.skip("skipped suite", () => {
+    beforeAll(() => { console.log("skipped suite setup"); });
+    it("inner", () => { expect(1).toBe(2); });
+});
+
+const main = (): void => {};
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert!(output.status.success(), "{}", describe_failure(&output));
+    assert_eq!(
+        report(&output),
+        "Running 1 test...\n\n\
+         modifiers\n\
+         \x20\x20○ skipped (skipped)\n\
+         \x20\x20○ write this later (todo)\n\
+         \x20\x20✓ runs\n\
+         skipped suite\n\
+         \x20\x20○ inner (skipped)\n\
+         \n\
+         1 passed, 0 failed, 2 skipped, 1 todo"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// With any test or suite focused by `.only`, only focused tests run and the
+/// rest count as skipped, while `.skip` still wins over `.only`. `--ci`
+/// refuses a focused file, since it would pass on a fraction of the suite.
+#[test]
+fn only_focuses_the_file_and_ci_refuses_it() {
+    let root = project("test-runner-only");
+    write(
+        &root,
+        "src/main.tyr",
+        r#"import { describe, it, expect } from "tyrus:test";
+
+it("not focused", () => { expect(1).toBe(2); });
+it.only("focused", () => { expect(1).toBe(1); });
+describe.only("focused suite", () => {
+    it("inside", () => { expect(2).toBe(2); });
+    it.skip("skip wins", () => { expect(1).toBe(2); });
+});
+
+const main = (): void => {};
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert!(output.status.success(), "{}", describe_failure(&output));
+    assert_eq!(
+        report(&output),
+        "Running 2 tests...\n\n\
+         ✓ focused\n\
+         focused suite\n\
+         \x20\x20✓ inside\n\
+         \x20\x20○ skip wins (skipped)\n\
+         \n\
+         2 passed, 0 failed, 2 skipped"
+    );
+
+    let ci = tyrus_test(&root, &["--ci"]);
+    assert_eq!(ci.status.code(), Some(1), "{}", describe_failure(&ci));
+    let stderr = String::from_utf8_lossy(&ci.stderr);
+    assert!(
+        stderr.contains("focused with `.only`, which `--ci` does not allow"),
+        "{stderr}"
+    );
+    assert!(!stdout(&ci).contains("✓"), "{}", describe_failure(&ci));
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `toThrow` calls the function through the language's own `try`/`catch` and
+/// reports each way it can fail with the function's name and, for a thrown
+/// `string`, what was actually thrown.
+#[test]
+fn to_throw_reports_every_failure_shape() {
+    let root = project("test-runner-to-throw");
+    write(
+        &root,
+        "src/main.tyr",
+        r#"import { it, expect } from "tyrus:test";
+
+const boom = (): void throws string => {
+    throw "boom";
+};
+
+const calm = (): void throws string => {
+    if (false) {
+        throw "never";
+    }
+};
+
+it("throws", () => { expect(boom).toThrow(); });
+it("throws the message", () => { expect(boom).toThrow("boom"); });
+it("keeps calm", () => { expect(calm).not.toThrow(); });
+it("avoids one message", () => { expect(boom).not.toThrow("other"); });
+it("wrong message", () => { expect(boom).toThrow("bam"); });
+it("unexpected throw", () => { expect(boom).not.toThrow(); });
+it("missing throw", () => { expect(calm).toThrow(); });
+it("forbidden message", () => { expect(boom).not.toThrow("boom"); });
+
+const main = (): void => {};
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&output)
+    );
+    let text = report(&output);
+    for expected in [
+        "✗ wrong message\n  expected boom to throw \"bam\", but it threw \"boom\"",
+        "✗ unexpected throw\n  expected boom not to throw, but it threw \"boom\"",
+        "✗ missing throw\n  expected calm to throw",
+        "✗ forbidden message\n  expected boom not to throw \"boom\"",
+    ] {
+        assert!(text.contains(expected), "missing `{expected}` in:\n{text}");
+    }
+    assert!(text.ends_with("4 passed, 4 failed"), "{text}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// Modifiers are resolved through the import, so they work on aliased
+/// registrars, and a file whose only tests are modifiers still counts as a
+/// test file.
+#[test]
+fn modifiers_work_through_import_aliases() {
+    let root = project("test-runner-alias");
+    write(&root, "src/main.tyr", "const main = (): void => {};\n");
+    write(
+        &root,
+        "tests/alias.test.tyr",
+        r#"import { describe as suite, test as check, expect } from "tyrus:test";
+
+suite.only("focused through an alias", () => {
+    check("runs", () => { expect(1).toBe(1); });
+});
+check.skip("skipped through an alias", () => { expect(1).toBe(2); });
+"#,
+    );
+    write(
+        &root,
+        "tests/todo.test.tyr",
+        "import { test } from \"tyrus:test\";\n\ntest.todo(\"nothing written yet\");\n",
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert!(output.status.success(), "{}", describe_failure(&output));
+    let text = report(&output);
+    assert!(
+        text.contains("focused through an alias\n  ✓ runs"),
+        "{text}"
+    );
+    assert!(
+        text.contains("○ skipped through an alias (skipped)"),
+        "{text}"
+    );
+    assert!(text.contains("○ nothing written yet (todo)"), "{text}");
+    assert!(text.contains("Test files: 2 passed, 0 failed"), "{text}");
+    assert!(
+        text.ends_with("Tests: 1 passed, 0 failed, 1 skipped, 1 todo"),
+        "{text}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}

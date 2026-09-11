@@ -36,7 +36,7 @@ Usage:
                            <path> runs a single file instead of `src/main.tyr`
                            --filter keeps only tests whose `suite > name` path contains <text>
                            --bail stops at the first failure
-                           --ci turns color off and implies --bail
+                           --ci turns color off, implies --bail and refuses `.only`
                            --color is `auto` (default), `always` or `never`
    tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]
                            Compile and run `src/main.tyr`, or the specified file
@@ -1033,18 +1033,22 @@ fn cmd_check(dir: &Path) {
 fn inject_test_harness(program: &mut tyrus_core::ast::Program) {
     use tyrus_core::ast::{Item, Stmt, StmtKind};
 
-    let mut source = String::from("const main = (): void => {\n    let __tyrus_failed: i32 = 0;\n");
+    // Every `@test` function is registered with the `tyrus:test` runner, the
+    // same one `describe`/`it` feed, instead of being driven by a loop of its
+    // own. One runner means one report: `@test` functions and suites in the
+    // same program share the output format, `--filter`, `--bail` and the
+    // summary line, rather than printing two reports that disagree on shape.
+    let mut source = String::from("const main = (): void => {\n");
     for test in &program.tests {
         // Display the original test name, stripping the module-unique prefix
         // (`__tyrus_module_<id>_`) the loader adds.
         let display = tyrus_core::module_loader::original_global_name(test);
         source.push_str(&format!(
-            "    try {{\n        {test}();\n        console.log(\"ok\", \"{display}\");\n    }} catch (__tyrus_error: string) {{\n        console.log(\"FAIL\", \"{display}\", __tyrus_error);\n        __tyrus_failed += 1;\n    }}\n"
+            "    {}(\"{display}\", (): void => {{\n        {test}();\n    }});\n",
+            tyrus_core::test::TEST_TARGET
         ));
     }
-    source.push_str(
-        "    console.log(\"failures:\", __tyrus_failed);\n    if (__tyrus_failed > 0) {\n        process.exit(1);\n    }\n};\n",
-    );
+    source.push_str("};\n");
 
     let harness_program = tyrus_core::parser::Parser::from_source(&source)
         .expect("internal: test harness must lex")
@@ -1561,6 +1565,8 @@ struct TestOptions {
     /// Substring a test's `suite > name` path must contain to run.
     filter: Option<String>,
     bail: bool,
+    /// Refuse to run a file that focuses tests with `.only`.
+    forbid_only: bool,
     /// `None` leaves the choice to the runner, which looks at the terminal.
     color: Option<bool>,
     /// A single file to run instead of the project entry point.
@@ -1583,19 +1589,22 @@ fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
             "--ci" => {
                 options.bail = true;
                 options.color = Some(false);
+                // A forgotten `.only` would turn CI green on a fraction of
+                // the suite; refusing it keeps a pass meaning "all passed".
+                options.forbid_only = true;
             }
             "--filter" => {
                 index += 1;
-                let value = args
-                    .get(index)
-                    .ok_or_else(|| "error: `--filter` needs a value, as in `--filter \"UserService\"`".to_string())?;
+                let value = args.get(index).ok_or_else(|| {
+                    "error: `--filter` needs a value, as in `--filter \"UserService\"`".to_string()
+                })?;
                 options.filter = Some(value.clone());
             }
             "--color" => {
                 index += 1;
-                let value = args
-                    .get(index)
-                    .ok_or_else(|| "error: `--color` needs a value: `auto`, `always` or `never`".to_string())?;
+                let value = args.get(index).ok_or_else(|| {
+                    "error: `--color` needs a value: `auto`, `always` or `never`".to_string()
+                })?;
                 options.color = match value.as_str() {
                     "auto" => None,
                     "always" => Some(true),
@@ -1624,35 +1633,138 @@ fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
     Ok(options)
 }
 
-/// Build the project in test mode and run the resulting binary.
+/// Directories the test discovery walks, relative to the project root.
+const TEST_ROOTS: &[&str] = &["src", "tests"];
+
+/// Every `*.test.tyr` file under the project's `src/` and `tests/`, sorted so
+/// the run order (and therefore the report) is the same on every machine.
 ///
-/// The options reach the test binary through the environment rather than
+/// Symbolic links are not followed, so a link pointing back up the tree cannot
+/// turn the walk into a loop, and `target/`, `node_modules/` and hidden
+/// directories are skipped: they hold build output and tooling state, never
+/// test sources.
+fn discover_test_files(dir: &Path) -> Vec<PathBuf> {
+    fn walk(path: &Path, found: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(path) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if kind.is_dir() {
+                if name.starts_with('.') || name == "target" || name == "node_modules" {
+                    continue;
+                }
+                walk(&entry.path(), found);
+            } else if kind.is_file() && name.ends_with(".test.tyr") {
+                found.push(entry.path());
+            }
+        }
+    }
+
+    let mut found = Vec::new();
+    for root in TEST_ROOTS {
+        walk(&dir.join(root), &mut found);
+    }
+    found.sort();
+    found
+}
+
+/// Whether the program rooted at `entry` declares any test, `@test` function
+/// or `tyrus:test` suite, anywhere in its module graph.
+///
+/// A load failure answers `true`: the entry is then built, and the build is
+/// what reports the error, with its code frame, instead of this check hiding
+/// it by skipping the file.
+fn entry_has_tests(entry: &Path) -> bool {
+    match module_loader::load_program_sandboxed(entry, None, true) {
+        Ok(program) => {
+            !program.tests.is_empty() || tyrus_core::test::program_uses_test_framework(&program)
+        }
+        Err(_) => true,
+    }
+}
+
+/// The entry points a `tyrus test` run compiles, one binary each.
+///
+/// With test files present, `src/main.tyr` joins them only when it has tests
+/// of its own, so a project whose tests all live in `*.test.tyr` files does
+/// not fail on an entry point that was never meant to be one. Without test
+/// files, `src/main.tyr` is the entry as before, and a program with no tests
+/// at all is still reported as such by the build.
+fn test_entries(dir: &Path) -> Vec<PathBuf> {
+    let files = discover_test_files(dir);
+    let main = dir.join("src/main.tyr");
+    if files.is_empty() {
+        return vec![main];
+    }
+    let mut entries = Vec::with_capacity(files.len() + 1);
+    if main.exists() && entry_has_tests(&main) {
+        entries.push(main);
+    }
+    entries.extend(files);
+    entries
+}
+
+/// Counts one test binary reported through `TYRUS_TEST_REPORT`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct TestCounts {
+    passed: u64,
+    failed: u64,
+    skipped: u64,
+    todo: u64,
+}
+
+/// Parse the one-line `passed failed skipped todo` report the runtime writes.
+fn parse_test_report(text: &str) -> Option<TestCounts> {
+    let mut fields = text
+        .split_whitespace()
+        .map(|field| field.parse::<u64>().ok());
+    let counts = TestCounts {
+        passed: fields.next()??,
+        failed: fields.next()??,
+        skipped: fields.next()??,
+        todo: fields.next()??,
+    };
+    fields.next().is_none().then_some(counts)
+}
+
+/// Build the project in test mode and run the resulting binaries.
+///
+/// The options reach each test binary through the environment rather than
 /// through its argument list: the binary is a plain tyrus program whose `main`
 /// belongs to the program under test, so its arguments are the program's own.
+///
+/// Every test file is its own binary and its own process. A file that crashes
+/// (a segfault, an abort from a runtime check) takes down only its own run,
+/// is reported as a failed file, and the remaining files still run.
 fn cmd_test(dir: &Path, args: &[String]) {
     let options = test_options_from(args).unwrap_or_else(|message| {
         eprintln!("{message}");
         process::exit(1);
     });
 
-    if let Some(entry) = &options.entry {
-        let resolved = dir.join(entry);
-        if !resolved.exists() {
-            eprintln!("error: test file `{}` not found", resolved.display());
-            process::exit(1);
-        }
+    // `tyrus.json` is checked here, before discovery, so a directory that is
+    // not a project says so instead of "no tests found".
+    if !dir.join("tyrus.json").exists() {
+        eprintln!("error: `tyrus.json` not found in `{}`\nhelp: run `tyrus new <name>` to create a project, or run `tyrus test` from the project root", dir.display());
+        process::exit(1);
     }
 
-    let binary = cmd_build(
-        dir,
-        options.release,
-        false,
-        true,
-        options.entry.as_deref(),
-        codegen::CompileTarget::Native,
-        false,
-        compile::PgoMode::Off,
-    );
+    let entries = match &options.entry {
+        Some(entry) => {
+            let resolved = dir.join(entry);
+            if !resolved.exists() {
+                eprintln!("error: test file `{}` not found", resolved.display());
+                process::exit(1);
+            }
+            vec![resolved]
+        }
+        None => test_entries(dir),
+    };
 
     let mut environment: Vec<(&str, String)> = Vec::new();
     if let Some(filter) = &options.filter {
@@ -1661,11 +1773,123 @@ fn cmd_test(dir: &Path, args: &[String]) {
     if options.bail {
         environment.push(("TYRUS_TEST_BAIL", "1".to_string()));
     }
+    if options.forbid_only {
+        environment.push(("TYRUS_TEST_FORBID_ONLY", "1".to_string()));
+    }
     if let Some(color) = options.color {
         let value = if color { "always" } else { "never" };
         environment.push(("TYRUS_TEST_COLOR", value.to_string()));
     }
-    cmd_run_with_env(&binary, &[], &environment);
+
+    // One entry keeps the runner's own report as the whole output, exactly as
+    // a single-file run always looked.
+    if entries.len() == 1 {
+        let binary = build_test_entry(dir, &options, &entries[0]);
+        cmd_run_with_env(&binary, &[], &environment);
+        return;
+    }
+
+    let report_path = dir
+        .join("target")
+        .join(format!(".tyrus-test-report-{}", process::id()));
+    environment.push((
+        "TYRUS_TEST_REPORT",
+        report_path.to_string_lossy().into_owned(),
+    ));
+
+    let mut total = TestCounts::default();
+    let mut files_passed = 0u64;
+    let mut files_failed = 0u64;
+    let started = std::time::Instant::now();
+    for entry in &entries {
+        let display = entry
+            .strip_prefix(dir)
+            .unwrap_or(entry)
+            .display()
+            .to_string();
+        let binary = build_test_entry(dir, &options, entry);
+        println!("\n{display}");
+        // Flush before the child writes to the same terminal, so the header is
+        // above the file's report rather than wherever the buffer lands.
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+
+        let _ = fs::remove_file(&report_path);
+        let status = run_test_binary(&binary, &environment);
+        let counts = fs::read_to_string(&report_path)
+            .ok()
+            .as_deref()
+            .and_then(parse_test_report);
+        let _ = fs::remove_file(&report_path);
+
+        let succeeded = status.is_some_and(|status| status.success());
+        match counts {
+            Some(counts) => {
+                total.passed += counts.passed;
+                total.failed += counts.failed;
+                total.skipped += counts.skipped;
+                total.todo += counts.todo;
+            }
+            // No report means the binary never reached the runner's summary:
+            // it crashed, or its `main` exited early. Either way the file did
+            // not finish, which is a failure even when the exit status is 0.
+            None => eprintln!("error: `{display}` exited before reporting its results"),
+        }
+        if succeeded && counts.is_some() {
+            files_passed += 1;
+        } else {
+            files_failed += 1;
+            if options.bail {
+                break;
+            }
+        }
+    }
+
+    let elapsed = started.elapsed();
+    println!();
+    println!(
+        "Test files: {files_passed} passed, {files_failed} failed ({})",
+        entries.len()
+    );
+    let mut tests = format!("Tests: {} passed, {} failed", total.passed, total.failed);
+    if total.skipped > 0 {
+        tests.push_str(&format!(", {} skipped", total.skipped));
+    }
+    if total.todo > 0 {
+        tests.push_str(&format!(", {} todo", total.todo));
+    }
+    println!("{tests} ({:.2}s)", elapsed.as_secs_f64());
+    if files_failed > 0 {
+        process::exit(1);
+    }
+}
+
+fn build_test_entry(dir: &Path, options: &TestOptions, entry: &Path) -> PathBuf {
+    cmd_build(
+        dir,
+        options.release,
+        false,
+        true,
+        Some(entry),
+        codegen::CompileTarget::Native,
+        false,
+        compile::PgoMode::Off,
+    )
+}
+
+/// Run one test binary and hand back its status instead of exiting with it,
+/// so a failing file does not end a run that has more files to go.
+fn run_test_binary(binary: &Path, environment: &[(&str, String)]) -> Option<process::ExitStatus> {
+    let mut command = process::Command::new(binary);
+    for (name, value) in environment {
+        command.env(name, value);
+    }
+    match command.status() {
+        Ok(status) => Some(status),
+        Err(error) => {
+            eprintln!("error: could not run `{}`: {error}", binary.display());
+            None
+        }
+    }
 }
 
 fn cmd_run(binary: &Path, forwarded: &[String]) {
@@ -1678,12 +1902,10 @@ fn cmd_run_with_env(binary: &Path, forwarded: &[String], environment: &[(&str, S
     for (name, value) in environment {
         command.env(name, value);
     }
-    let status = command
-        .status()
-        .unwrap_or_else(|e| {
-            eprintln!("error: could not run `{}`: {e}", binary.display());
-            process::exit(1);
-        });
+    let status = command.status().unwrap_or_else(|e| {
+        eprintln!("error: could not run `{}`: {e}", binary.display());
+        process::exit(1);
+    });
 
     if !status.success() {
         process::exit(status.code().unwrap_or(1));
@@ -1784,6 +2006,115 @@ fn find_wasm_runtime_library() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    #[test]
+    fn test_options_parse_every_flag() {
+        let options = super::test_options_from(&strings(&[
+            "tests/a.test.tyr",
+            "--release",
+            "--filter",
+            "UserService > creates",
+            "--bail",
+            "--color",
+            "always",
+        ]))
+        .unwrap();
+        assert_eq!(
+            options,
+            super::TestOptions {
+                release: true,
+                filter: Some("UserService > creates".to_string()),
+                bail: true,
+                forbid_only: false,
+                color: Some(true),
+                entry: Some(std::path::PathBuf::from("tests/a.test.tyr")),
+            }
+        );
+    }
+
+    #[test]
+    fn test_options_ci_turns_color_off_and_bails() {
+        let options = super::test_options_from(&strings(&["--ci"])).unwrap();
+        assert!(options.bail);
+        assert_eq!(options.color, Some(false));
+        assert!(options.forbid_only);
+    }
+
+    #[test]
+    fn test_options_reject_malformed_input() {
+        let missing = super::test_options_from(&strings(&["--filter"])).unwrap_err();
+        assert!(missing.contains("`--filter` needs a value"), "{missing}");
+        let unknown = super::test_options_from(&strings(&["--watch"])).unwrap_err();
+        assert!(unknown.contains("unknown option `--watch`"), "{unknown}");
+        let color = super::test_options_from(&strings(&["--color", "sometimes"])).unwrap_err();
+        assert!(color.contains("unknown value `sometimes`"), "{color}");
+        let two = super::test_options_from(&strings(&["a.test.tyr", "b.test.tyr"])).unwrap_err();
+        assert!(two.contains("`b.test.tyr` is the second"), "{two}");
+    }
+
+    #[test]
+    fn test_report_parses_only_the_exact_shape() {
+        assert_eq!(
+            super::parse_test_report("3 1 2 4\n"),
+            Some(super::TestCounts {
+                passed: 3,
+                failed: 1,
+                skipped: 2,
+                todo: 4,
+            })
+        );
+        assert_eq!(super::parse_test_report("3 1 2"), None);
+        assert_eq!(super::parse_test_report("3 1 2 4 5"), None);
+        assert_eq!(super::parse_test_report("3 x 2 4"), None);
+        assert_eq!(super::parse_test_report(""), None);
+    }
+
+    #[test]
+    fn test_discovery_finds_test_files_in_order_and_skips_build_output() {
+        let root = std::env::temp_dir().join(format!("tyrus-discovery-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in [
+            "src/nested",
+            "tests/deep",
+            "src/target",
+            "tests/.cache",
+            "tests/node_modules",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for file in [
+            "src/nested/b.test.tyr",
+            "src/a.test.tyr",
+            "src/helper.tyr",
+            "tests/deep/c.test.tyr",
+            "src/target/skipped.test.tyr",
+            "tests/.cache/skipped.test.tyr",
+            "tests/node_modules/skipped.test.tyr",
+        ] {
+            std::fs::write(root.join(file), "").unwrap();
+        }
+        let found: Vec<String> = super::discover_test_files(&root)
+            .into_iter()
+            .map(|path| {
+                path.strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                "src/a.test.tyr",
+                "src/nested/b.test.tyr",
+                "tests/deep/c.test.tyr"
+            ]
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     /// Profile-guided optimization is two builds and a run between them, so the
     /// two flags are steps and not options: asking for both at once is a

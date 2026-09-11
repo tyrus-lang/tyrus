@@ -4989,3 +4989,42 @@ fn inferred_type_hint_keeps_a_signed_for_counter_as_i32() {
     let types: Vec<&str> = hints.iter().map(|(_, ty)| ty.as_str()).collect();
     assert_eq!(types, vec!["i32"]);
 }
+
+/// A `tyrus:test` registrar modifier error reaches the editor anchored at the
+/// member, with its `help:`, when the document resolves the import the way the
+/// module loader does.
+#[test]
+fn test_modifier_diagnostic_publishes_the_member_range_and_help_to_lsp() {
+    use std::collections::HashMap;
+    use tyrus_core::analysis::{analyze_with_context, AnalyzeContext};
+    use tyrus_core::test::{test_type, TEST_TARGET};
+
+    let source = "import { test } from \"tyrus:test\";\n\ntest.wat(\"unknown\", () => {});\ntest(\"later\", () => {});\n";
+    let import_types = HashMap::from([("test".to_string(), test_type())]);
+    let import_targets = HashMap::from([("test".to_string(), TEST_TARGET.to_string())]);
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            import_types: Some(&import_types),
+            import_targets: Some(&import_targets),
+            ..AnalyzeContext::default()
+        },
+    );
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0599")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(diagnostic.message, "no modifier named `wat` on `test`");
+    let uri = Url::parse("file:///suite.test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let member = source.find("wat").expect("member is present");
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, member..member + "wat".len())
+    );
+    assert_eq!(
+        diagnostic.help,
+        ["the available modifiers are `test.skip`, `test.only` or `test.todo`"]
+    );
+}

@@ -2082,3 +2082,225 @@ fn flags_zip_without_array_argument() {
         "must report E0277 for a non-array zip argument"
     );
 }
+
+/// One error reported against the `tyrus:test` surface: its code, message, the
+/// byte offset its span starts at, the source text the span covers, and help.
+type TestModuleError = (&'static str, String, usize, String, Vec<String>);
+
+/// Type-checks `source` against the `tyrus:test` surface, mapping the imported
+/// names to their native targets the way the module loader does.
+fn test_module_errors(source: &str) -> Vec<TestModuleError> {
+    use tyrus_core::test::{
+        describe_type, expect_type, test_type, DESCRIBE_TARGET, EXPECT_TARGET, IT_TARGET,
+        TEST_TARGET,
+    };
+    // `from_source` keeps the source spans on the AST; a bare token list does
+    // not, and the ranges are what these tests are about.
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let imports: std::collections::HashMap<String, tyrus_core::ast::Type> =
+        std::collections::HashMap::from([
+            ("describe".to_string(), describe_type()),
+            ("test".to_string(), test_type()),
+            ("it".to_string(), test_type()),
+            ("expect".to_string(), expect_type()),
+        ]);
+    let mut checker = TypeChecker::new();
+    checker.set_import_targets(std::collections::HashMap::from([
+        ("describe".to_string(), DESCRIBE_TARGET.to_string()),
+        ("test".to_string(), TEST_TARGET.to_string()),
+        ("it".to_string(), IT_TARGET.to_string()),
+        ("expect".to_string(), EXPECT_TARGET.to_string()),
+    ]));
+    checker
+        .check_program_with_imports(&program, &imports)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .map(|diagnostic| {
+            let span = diagnostic
+                .span
+                .unwrap_or_else(|| panic!("`{}` has no span", diagnostic.message));
+            (
+                diagnostic.code,
+                diagnostic.message,
+                span.start,
+                source[span.start..span.end].to_string(),
+                diagnostic.help,
+            )
+        })
+        .collect()
+}
+
+/// The one error with `code` whose message contains `fragment`.
+fn test_module_error<'a>(
+    errors: &'a [TestModuleError],
+    code: &str,
+    fragment: &str,
+) -> &'a TestModuleError {
+    errors
+        .iter()
+        .find(|(c, message, ..)| *c == code && message.contains(fragment))
+        .unwrap_or_else(|| panic!("no {code} containing `{fragment}` in {errors:#?}"))
+}
+
+/// Where `anchor` starts in `source`, plus `skip` bytes into it: the expected
+/// start of a span that covers part of that fragment.
+fn offset_in(source: &str, anchor: &str, skip: usize) -> usize {
+    source
+        .find(anchor)
+        .unwrap_or_else(|| panic!("`{anchor}` not in source"))
+        + skip
+}
+
+/// Registrar modifiers report at the member the author has to change, with a
+/// concrete `help:`; a non-string name reports at the argument itself.
+#[test]
+fn test_modifier_errors_anchor_at_the_member_and_carry_help() {
+    let source = r#"import { describe, test, it, expect } from "tyrus:test";
+
+test.each("unsupported", () => {});
+test.wat("unknown", () => {});
+describe.todo("no todo on suites");
+it.skip("missing callback");
+test.todo(42);
+test.skip("fine", () => {});
+const main = (): void => {};
+"#;
+    let errors = test_module_errors(source);
+    assert_eq!(errors.len(), 5, "{errors:#?}");
+
+    let (_, _, start, text, help) =
+        test_module_error(&errors, "E0599", "`test.each` is not implemented yet");
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "test.each", 5), "each")
+    );
+    assert_eq!(
+        help,
+        &["the available modifiers are `test.skip`, `test.only` or `test.todo`"]
+    );
+
+    let (_, _, start, text, _) =
+        test_module_error(&errors, "E0599", "no modifier named `wat` on `test`");
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "test.wat", 5), "wat")
+    );
+
+    let (_, _, start, text, help) =
+        test_module_error(&errors, "E0599", "no modifier named `todo` on `describe`");
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "describe.todo", 9), "todo")
+    );
+    assert_eq!(
+        help,
+        &["the available modifiers are `describe.skip` or `describe.only`"]
+    );
+
+    let (_, _, start, text, help) = test_module_error(
+        &errors,
+        "E0061",
+        "`it.skip` expects 2 arguments, but 1 were provided",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "it.skip(\"missing", 3), "skip")
+    );
+    assert_eq!(
+        help,
+        &["pass a name and a callback, as in `it.skip(\"name\", () => { ... })`"]
+    );
+
+    let (_, _, start, text, help) = test_module_error(
+        &errors,
+        "E0308",
+        "the name passed to `test.todo` must be a `string`, found `integer literal`",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "test.todo(42)", 10), "42")
+    );
+    assert_eq!(
+        help,
+        &["write the name as a string, as in `test.todo(\"name\")`"]
+    );
+}
+
+/// `toThrow` and `assertThrows` report at the function passed to them. Every
+/// function here is called again later, which is the occurrence a search for
+/// the name would land on; the span must stay on the argument.
+#[test]
+fn to_throw_and_assert_throws_errors_anchor_at_the_argument() {
+    let source = r#"import { it, expect } from "tyrus:test";
+
+const plain = (): void => {};
+const needsArg = (n: i32): void throws string => {
+    throw "x";
+};
+
+it("no throws", () => { expect(plain).toThrow(); });
+it("needs an argument", () => { expect(needsArg).toThrow(); });
+const direct = (): void => { assertThrows(plain); };
+it("too many", () => { expect(needsArg).toThrow("a", "b"); });
+
+const main = (): void => {
+    plain();
+    try {
+        needsArg(1);
+    } catch (error: string) {
+        console.log(error);
+    }
+};
+"#;
+    let errors = test_module_errors(source);
+    // `expect(needsArg)` appears twice, and each one is its own arity error.
+    assert_eq!(errors.len(), 5, "{errors:#?}");
+
+    let plain: Vec<(usize, &str)> = errors
+        .iter()
+        .filter(|(code, message, ..)| *code == "E0277" && message.contains("`plain`"))
+        .map(|(_, _, start, text, _)| (*start, text.as_str()))
+        .collect();
+    assert_eq!(
+        plain,
+        [
+            (offset_in(source, "expect(plain)", 7), "plain"),
+            (offset_in(source, "assertThrows(plain)", 13), "plain"),
+        ]
+    );
+
+    let needs_arg: Vec<(usize, &str)> = errors
+        .iter()
+        .filter(|(code, message, ..)| {
+            *code == "E0061"
+                && message == "`toThrow` calls `needsArg` with no arguments, but it requires 1"
+        })
+        .map(|(_, _, start, text, _)| (*start, text.as_str()))
+        .collect();
+    assert_eq!(
+        needs_arg,
+        [
+            (
+                offset_in(source, "expect(needsArg).toThrow()", 7),
+                "needsArg"
+            ),
+            (
+                offset_in(source, "expect(needsArg).toThrow(\"a\"", 7),
+                "needsArg"
+            ),
+        ]
+    );
+
+    let (_, _, start, text, _) = test_module_error(
+        &errors,
+        "E0061",
+        "`.toThrow()` expects 0 or 1 arguments, but 2 were provided",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "toThrow(\"a\"", 0), "toThrow")
+    );
+}

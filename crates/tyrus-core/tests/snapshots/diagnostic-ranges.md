@@ -331,7 +331,7 @@ error[async-await-outside-async]: `await` can only be used inside an async funct
 ```tyrus
 const main = (): void => {
     const value: i32? = null;
-    console.log(value ?? 0);
+        console.log(value ?? 0);
 };
 ```
 
