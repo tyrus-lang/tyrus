@@ -15,6 +15,7 @@ Use-o em um `body` de requisição, em um status de resposta, ou nos dois. O str
 
 ```tyrus
 import { createRouter, HttpRouter, HttpStatus, StreamBody } from "tyrus:http";
+import { ReadableStream } from "tyrus:stream";
 
 const app: HttpRouter = createRouter();
 

@@ -276,6 +276,17 @@ unsafe extern "C" fn streamed_request_handler(
     promise
 }
 
+/// Mirrors `reply.status(...).send(request.body)` for a route that uses
+/// `StreamBody` on both sides of the HTTP boundary.
+unsafe extern "C" fn streamed_relay_handler(
+    request: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    (*response).status = 200;
+    assert_eq!(tyrus_http_reply_stream(response, (*request).body_stream), 0);
+    ptr::null_mut()
+}
+
 unsafe extern "C" fn invalid_response_handler(
     _: *const HttpRequest,
     _: *mut HttpResponse,
@@ -665,6 +676,48 @@ async fn streamed_request_body_fails_when_it_exceeds_the_route_limit() {
             .code,
         "ERR_STREAM_SOURCE_FAILED"
     );
+}
+
+/// A route can hand its incoming stream straight to its response. This is the
+/// zero-buffer relay shape used for files, media bytes, and arbitrary binary
+/// transfers: the request-side pump and response-side socket advance together.
+#[tokio::test]
+async fn relays_a_streamed_request_body_without_buffering() {
+    let router = tyrus_http_router_new();
+    let path = TyrusString::literal("/relay");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_post(
+                router,
+                path.borrow(),
+                Some(streamed_relay_handler),
+                -1,
+                -1,
+                -1,
+                4,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/relay")
+                .body(Body::from(vec![0u8, 255, 10, 0, 66]))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+        &[0u8, 255, 10, 0, 66]
+    );
+    unsafe { tyrus_http_router_free(router) };
 }
 
 #[tokio::test]

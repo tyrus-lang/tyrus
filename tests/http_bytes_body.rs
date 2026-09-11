@@ -138,10 +138,9 @@ const main = (): void => {{
     }});
     app.post("/stream", {{
         body: StreamBody,
-        response: {{ 200: TextBody }},
+        response: {{ 200: StreamBody }},
         handler: (request, reply): void => {{
-            const source: ReadableStream<u8[]> = request.body;
-            reply.status(HttpStatus.Ok).send("accepted");
+            reply.status(HttpStatus.Ok).send(request.body);
         }},
     }});
     app.get("/json", {{

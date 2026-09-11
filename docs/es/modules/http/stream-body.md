@@ -15,6 +15,7 @@ description: Transfiere bytes HTTP de forma progresiva.
 
 ```tyrus
 import { createRouter, HttpRouter, HttpStatus, StreamBody } from "tyrus:http";
+import { ReadableStream } from "tyrus:stream";
 
 const app: HttpRouter = createRouter();
 

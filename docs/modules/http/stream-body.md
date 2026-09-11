@@ -15,6 +15,7 @@ Use it on a request `body`, a response status, or both. The stream is bounded, s
 
 ```tyrus
 import { createRouter, HttpRouter, HttpStatus, StreamBody } from "tyrus:http";
+import { ReadableStream } from "tyrus:stream";
 
 const app: HttpRouter = createRouter();
 

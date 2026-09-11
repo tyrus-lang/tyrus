@@ -800,7 +800,10 @@ fn effective_body_limit(body_limit: i64) -> usize {
 /// Pumps an incoming HTTP body into the bounded byte stream a `StreamBody`
 /// handler reads. A full queue pauses this task at `write`, which stops polling
 /// the socket body until the handler consumes a chunk.
-fn stream_request_body(body: Body, body_limit: usize) -> *const crate::stream::TyrusReadableStream {
+pub(crate) fn stream_request_body(
+    body: Body,
+    body_limit: usize,
+) -> *const crate::stream::TyrusReadableStream {
     let capacity = body_limit.min(HTTP_STREAM_BUFFER_BYTES).max(1);
     let (readable, producer) = crate::stream::byte_readable_stream(capacity);
     executor().spawn(async move {
