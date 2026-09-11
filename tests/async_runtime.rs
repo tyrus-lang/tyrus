@@ -5574,3 +5574,48 @@ export async function main(): Promise<void> {
         "the explicit array drop must release its buffer before the frame teardown: {ir}"
     );
 }
+
+/// An `async` arrow nested in a synchronous closure may bind the result of an
+/// `await`. The code generator's pre-flight validation used to apply the
+/// synchronous rules to the nested arrow's body and reject
+/// `const value = await f();` with "await codegen is not implemented yet",
+/// which broke every `async` test written inside a `describe`.
+#[test]
+fn async_arrow_nested_in_a_sync_closure_binds_an_await() {
+    let project = AsyncProject::new(
+        r#"async function fetchCount(): Promise<i32> {
+    return 3;
+}
+
+const makeTask = (): void => {
+    const task = async (): Promise<void> => {
+        const count = await fetchCount();
+        console.log(count);
+    };
+    console.log("task defined");
+};
+
+async function main(): Promise<void> {
+    makeTask();
+    const direct = async (): Promise<i32> => {
+        const count = await fetchCount();
+        return count + 1;
+    };
+    console.log(await direct());
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "task defined\n4\n");
+}

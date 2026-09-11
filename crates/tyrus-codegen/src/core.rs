@@ -20079,7 +20079,15 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
             if !*is_async {
                 validate_codegen_type(ret_type)?;
             }
-            validate_codegen_stmts(body)?;
+            // An `async` arrow's body is validated by the async emitter, the
+            // same as an `async` function's. Applying the synchronous rules here
+            // rejected `const value = await f();` in any `async` arrow nested in
+            // a synchronous closure, such as an `async` test inside `describe`.
+            if *is_async {
+                validate_async_codegen_stmts(body)?;
+            } else {
+                validate_codegen_stmts(body)?;
+            }
         }
         ExprKind::ObjectLit(fields) => {
             for (_, value) in fields {

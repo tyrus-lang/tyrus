@@ -77,6 +77,9 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     semaphore: 'Semaphore',
     tasksRuntime: 'Runtime',
     tasksPromises: 'Tasks and Promises',
+    testHooks: 'Hooks',
+    testModifiers: 'Modifiers',
+    testRunning: 'Running Tests',
     math: 'tyrus:math',
     algorithmTypes: 'Types',
     algorithmAlgorithms: 'Algorithms',
@@ -240,6 +243,9 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     semaphore: 'Semaphore',
     tasksRuntime: 'Runtime',
     tasksPromises: 'Tasks e Promises',
+    testHooks: 'Hooks',
+    testModifiers: 'Modificadores',
+    testRunning: 'Executando testes',
     math: 'tyrus:math',
     algorithmTypes: 'Tipos',
     algorithmAlgorithms: 'Algoritmos',
@@ -403,6 +409,9 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     semaphore: 'Semaphore',
     tasksRuntime: 'Runtime',
     tasksPromises: 'Tasks y Promises',
+    testHooks: 'Hooks',
+    testModifiers: 'Modificadores',
+    testRunning: 'Ejecución de pruebas',
     math: 'tyrus:math',
     algorithmTypes: 'Tipos',
     algorithmAlgorithms: 'Algoritmos',
@@ -908,6 +917,19 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'TimeZone', link: withLocale('/modules/temporal/time-zone') },
             { text: 'PlainYearMonth', link: withLocale('/modules/temporal/plain-year-month') },
             { text: 'PlainMonthDay', link: withLocale('/modules/temporal/plain-month-day') }
+          ]
+        },
+        {
+          text: 'tyrus:test',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/test/') },
+            { text: 'describe', link: withLocale('/modules/test/describe') },
+            { text: 'test / it', link: withLocale('/modules/test/test') },
+            { text: 'expect', link: withLocale('/modules/test/expect') },
+            { text: t.testHooks, link: withLocale('/modules/test/hooks') },
+            { text: t.testModifiers, link: withLocale('/modules/test/modifiers') },
+            { text: t.testRunning, link: withLocale('/modules/test/running') }
           ]
         }
       ]

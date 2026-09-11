@@ -159,6 +159,60 @@ pub const MATCHERS: &[MatcherDef] = &[
     },
 ];
 
+/// How a matcher reads in an editor: `toBe(expected)`, `toThrow(message?)`.
+pub fn matcher_signature(def: &MatcherDef) -> String {
+    let params = match def.arg {
+        MatcherArg::None => "",
+        MatcherArg::Any | MatcherArg::Numeric => "expected",
+        MatcherArg::Length => "length",
+        MatcherArg::Text => "text",
+        MatcherArg::Throws => "message?",
+    };
+    format!("{}({params})", def.name)
+}
+
+/// One sentence on when a matcher passes, for completion and hover.
+pub fn matcher_summary(name: &str) -> &'static str {
+    match name {
+        "toBe" => "Passes when the scalar value equals `expected`.",
+        "toEqual" => "Passes when the scalar value equals `expected`.",
+        "toStrictEqual" => "Passes when the scalar value equals `expected`.",
+        "toBeTruthy" => "Passes when the value is truthy.",
+        "toBeFalsy" => "Passes when the value is falsy.",
+        "toBeNull" => "Passes when the optional value is absent.",
+        "toBeUndefined" => "Passes when the optional value is absent.",
+        "toBeDefined" => "Passes when the optional value is present.",
+        "toBeGreaterThan" => "Passes when the number is greater than `expected`.",
+        "toBeGreaterThanOrEqual" => "Passes when the number is greater than or equal to `expected`.",
+        "toBeLessThan" => "Passes when the number is less than `expected`.",
+        "toBeLessThanOrEqual" => "Passes when the number is less than or equal to `expected`.",
+        "toBeCloseTo" => "Passes when the float is within `0.005` of `expected`.",
+        "toHaveLength" => "Passes when the string or array has `length` elements.",
+        "toContain" => "Passes when the string contains `text`.",
+        "toMatch" => "Passes when the string contains `text`.",
+        "toThrow" => "Calls the function, which must declare `throws` and take no arguments, and passes when it throws; with `message`, the thrown `string` must equal it.",
+        _ => "",
+    }
+}
+
+/// Signature and summary of a registrar modifier, for completion and hover.
+pub fn modifier_help(owner: &str, modifier: TestModifier) -> (String, &'static str) {
+    match modifier {
+        TestModifier::Skip => (
+            format!("{owner}.skip(name, callback)"),
+            "Lists the test as skipped without running it; the callback still has to compile.",
+        ),
+        TestModifier::Only => (
+            format!("{owner}.only(name, callback)"),
+            "Focuses the file: when anything is focused, only focused tests run. `--ci` refuses it.",
+        ),
+        TestModifier::Todo => (
+            format!("{owner}.todo(name)"),
+            "Lists a test that has not been written yet.",
+        ),
+    }
+}
+
 pub fn matcher_def(name: &str) -> Option<&'static MatcherDef> {
     MATCHERS.iter().find(|candidate| candidate.name == name)
 }

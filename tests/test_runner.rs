@@ -680,3 +680,59 @@ check.skip("skipped through an alias", () => { expect(1).toBe(2); });
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+/// `async` tests and hooks are awaited before the next step runs, including
+/// `const value = await f();` inside an `async` callback nested in a
+/// `describe`, and a rejected expectation fails the test with its message.
+#[test]
+fn async_tests_and_hooks_are_awaited() {
+    let root = project("test-runner-async");
+    write(
+        &root,
+        "src/main.tyr",
+        r#"import { describe, it, expect, beforeEach } from "tyrus:test";
+import { sleepAsync } from "tyrus:task";
+
+async function fetchCount(): Promise<i32> {
+    await sleepAsync(2);
+    return 3;
+}
+
+describe("async", () => {
+    beforeEach(async () => {
+        await sleepAsync(1);
+        console.log("async hook ran");
+    });
+
+    it("awaits a value", async () => {
+        const count = await fetchCount();
+        expect(count).toBe(3);
+    });
+
+    it("fails after awaiting", async () => {
+        const count = await fetchCount();
+        expect(count).toBe(4);
+    });
+});
+
+const main = (): void => {};
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&output)
+    );
+    let text = report(&output);
+    assert_eq!(text.matches("async hook ran").count(), 2, "{text}");
+    assert!(text.contains("✓ awaits a value"), "{text}");
+    assert!(
+        text.contains("✗ fails after awaiting\n    expected 3 to be 4"),
+        "{text}"
+    );
+    assert!(text.ends_with("1 passed, 1 failed"), "{text}");
+    fs::remove_dir_all(root).unwrap();
+}
