@@ -2620,6 +2620,27 @@ async fn serves_a_readable_stream_body_incrementally() {
 }
 
 #[tokio::test]
+async fn dropping_a_readable_http_response_cancels_its_retained_source() {
+    let (stream, producer) = crate::stream::byte_readable_stream(64);
+    let mut source = HttpResponse::empty();
+    source.status = 200;
+    source.body = HttpBody::from_stream(stream);
+    let response =
+        crate::http::finalize_response(source, ptr::null(), false, false, None, None, None);
+
+    // The route still owns `stream`, which is the case that used to hide a
+    // client disconnect from its producer. Dropping only the HTTP body must
+    // nevertheless make the next write fail rather than wait for a reader
+    // which no longer exists.
+    drop(response);
+    assert_eq!(
+        producer.write(vec![7]).await.unwrap_err().code,
+        "ERR_STREAM_CLOSED"
+    );
+    unsafe { crate::stream::tyrus_readable_stream_free(stream) };
+}
+
+#[tokio::test]
 async fn gzip_compresses_a_readable_stream_without_collecting_its_body() {
     use std::io::Read;
 

@@ -29,8 +29,8 @@ async function download(url: string): Promise<void> {
     try {
         const response: HttpClientStreamResponse = await fetch.stream(url);
         const body: ReadableStream<u8[]> = await response.stream();
-        const first: u8[]? = await body.read();
         response.close();
+        const first: u8[]? = await body.read();
     } catch (error: HttpError) {
         console.error(error.code);
     } catch (error: StreamError) {
@@ -39,4 +39,4 @@ async function download(url: string): Promise<void> {
 }
 ```
 
-Use ordinary `fetch(...)` when the full body is needed as `text()`, `bytes()`, or `json<T>()`. `fetch.stream(...)` keeps at most a bounded transfer buffer in memory and applies backpressure while `ReadableStream.read()` is waiting. A transport failure before the headers arrive rejects `fetch.stream(...)` with `HttpError`; a failure after that point fails the readable stream with `StreamError`.
+Use ordinary `fetch(...)` when the full body is needed as `text()`, `bytes()`, or `json<T>()`. `fetch.stream(...)` keeps at most a bounded transfer buffer in memory and applies backpressure while `ReadableStream.read()` is waiting. Once `stream()` returns its reader, `close()` releases the response head without interrupting that reader; close the reader to abandon the transfer. Closing a response before obtaining a reader cancels its transfer. A transport failure before the headers arrive rejects `fetch.stream(...)` with `HttpError`; a failure after that point fails the readable stream with `StreamError`.

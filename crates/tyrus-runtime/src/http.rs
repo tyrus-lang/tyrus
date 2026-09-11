@@ -1501,6 +1501,19 @@ enum HttpResponseStreamSource {
     Writable(Option<Box<crate::stream::ByteStreamConsumer>>),
 }
 
+impl Drop for HttpResponseStreamSource {
+    fn drop(&mut self) {
+        // The route may keep its original readable handle after handing a
+        // retained reference to the response. Releasing only this adapter
+        // reference would then leave its producer blocked forever after the
+        // client disconnects. Closing the reader reaches that producer while
+        // leaving the route's handle safe to release normally.
+        if let Self::Readable(stream) = self {
+            crate::stream::close_owned_byte_stream(stream);
+        }
+    }
+}
+
 impl HttpResponseStreamSource {
     async fn next(&mut self) -> Result<Option<Vec<u8>>, std::io::Error> {
         match self {

@@ -627,6 +627,14 @@ pub(crate) async fn read_owned_byte_stream(
     }))
 }
 
+/// Cancels an owned reader without releasing its ABI reference. HTTP response
+/// adapters use this when a peer disconnects: the source may still have an
+/// application-owned handle, but its producer must learn that this transport
+/// will not consume another byte.
+pub(crate) fn close_owned_byte_stream(stream: &Arc<TyrusReadableStream>) {
+    stream.inner.close();
+}
+
 pub(crate) async unsafe fn write_byte_stream(
     stream: *const TyrusWritableStream,
     bytes: Vec<u8>,
@@ -683,6 +691,19 @@ pub unsafe extern "C" fn tyrus_readable_stream_free(stream: *const TyrusReadable
     if !stream.is_null() {
         drop(unsafe { Arc::from_raw(stream) });
     }
+}
+
+/// Reports whether an ABI-readable stream has a retained owner other than the
+/// caller's reference. Adapters use this before releasing their own reference
+/// to decide whether closing the adapter must also stop its underlying I/O.
+pub(crate) unsafe fn readable_stream_has_other_owner(stream: *const TyrusReadableStream) -> bool {
+    if stream.is_null() {
+        return false;
+    }
+    let stream = unsafe { Arc::from_raw(stream) };
+    let retained = Arc::strong_count(&stream) > 1;
+    std::mem::forget(stream);
+    retained
 }
 
 #[no_mangle]

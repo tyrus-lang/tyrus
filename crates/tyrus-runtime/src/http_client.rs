@@ -50,6 +50,17 @@ enum RequestBody {
     Stream(std::sync::Arc<TyrusReadableStream>),
 }
 
+/// Owns the readable side while an outbound request pulls it. The application
+/// can retain a separate handle, so dropping the transport must explicitly
+/// close this reader to wake a producer blocked by backpressure.
+struct HttpRequestStreamSource(std::sync::Arc<TyrusReadableStream>);
+
+impl Drop for HttpRequestStreamSource {
+    fn drop(&mut self) {
+        crate::stream::close_owned_byte_stream(&self.0);
+    }
+}
+
 /// How much of a response body is kept when the caller does not say.
 pub const DEFAULT_MAX_BODY_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -84,7 +95,14 @@ pub struct HttpClientStreamResponse {
 
 impl Drop for HttpClientStreamResponse {
     fn drop(&mut self) {
-        self.request.abort();
+        // `stream()` gives the program another ownership reference. That
+        // reader is a complete transfer capability, so releasing the response
+        // head must not tear down a download it still owns. If no reader was
+        // retained, the response was the last owner and aborting promptly
+        // closes the underlying request instead of leaving it in flight.
+        if unsafe { !crate::stream::readable_stream_has_other_owner(self.stream) } {
+            self.request.abort();
+        }
         unsafe { crate::stream::tyrus_readable_stream_free(self.stream) };
     }
 }
@@ -486,18 +504,21 @@ unsafe extern "C" fn drop_abort_handle(context: *mut c_void) {
 fn request_body(body: RequestBody) -> reqwest::Body {
     match body {
         RequestBody::Text(text) => reqwest::Body::from(text),
-        RequestBody::Stream(stream) => reqwest::Body::wrap_stream(
-            futures_util::stream::try_unfold(stream, |stream| async move {
-                match crate::stream::read_owned_byte_stream(&stream).await {
-                    Ok(Some(chunk)) => Ok(Some((Bytes::from(chunk), stream))),
-                    Ok(None) => Ok(None),
-                    Err(_) => Err(std::io::Error::new(
-                        std::io::ErrorKind::BrokenPipe,
-                        "the request body stream failed",
-                    )),
-                }
-            }),
-        ),
+        RequestBody::Stream(stream) => {
+            reqwest::Body::wrap_stream(futures_util::stream::try_unfold(
+                HttpRequestStreamSource(stream),
+                |source| async move {
+                    match crate::stream::read_owned_byte_stream(&source.0).await {
+                        Ok(Some(chunk)) => Ok(Some((Bytes::from(chunk), source))),
+                        Ok(None) => Ok(None),
+                        Err(_) => Err(std::io::Error::new(
+                            std::io::ErrorKind::BrokenPipe,
+                            "the request body stream failed",
+                        )),
+                    }
+                },
+            ))
+        }
     }
 }
 
@@ -927,5 +948,77 @@ unsafe extern "C" fn drop_readable_stream_payload(value: *mut c_void) {
 pub unsafe extern "C" fn tyrus_http_client_stream_response_free(handle: *mut c_void) {
     if !handle.is_null() {
         drop(Box::from_raw(handle.cast::<HttpClientStreamResponse>()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn closing_a_stream_response_keeps_a_retained_body_reader_alive() {
+        let (stream, producer) = crate::stream::byte_readable_stream(64);
+        let transport = crate::executor::executor().spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            producer.write(vec![7, 0, 9]).await.unwrap();
+            producer.close();
+        });
+        let response = HttpClientStreamResponse {
+            status: 200,
+            headers: Vec::new(),
+            stream,
+            request: transport.abort_handle(),
+        };
+        let reader = unsafe { crate::stream::tyrus_readable_stream_retain(stream) };
+        drop(response);
+
+        let bytes = tokio::time::timeout(Duration::from_secs(1), unsafe {
+            crate::stream::read_byte_stream(reader)
+        })
+        .await
+        .expect("closing the response must not abort its retained reader")
+        .unwrap();
+        assert_eq!(bytes, Some(vec![7, 0, 9]));
+        unsafe { crate::stream::tyrus_readable_stream_free(reader) };
+    }
+
+    #[tokio::test]
+    async fn closing_a_stream_response_without_a_reader_aborts_its_transport() {
+        let (stream, producer) = crate::stream::byte_readable_stream(64);
+        let (started, started_at) = tokio::sync::oneshot::channel();
+        let transport = crate::executor::executor().spawn(async move {
+            let _ = started.send(());
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            producer.write(vec![7]).await.unwrap();
+            producer.close();
+        });
+        started_at.await.unwrap();
+        let response = HttpClientStreamResponse {
+            status: 200,
+            headers: Vec::new(),
+            stream,
+            request: transport.abort_handle(),
+        };
+        drop(response);
+        tokio::time::timeout(Duration::from_secs(1), transport)
+            .await
+            .expect("closing an unclaimed response must abort its transport")
+            .unwrap_err();
+    }
+
+    #[tokio::test]
+    async fn dropping_an_outbound_request_source_cancels_its_retained_producer() {
+        let (stream, producer) = crate::stream::byte_readable_stream(64);
+        let source =
+            HttpRequestStreamSource(unsafe { crate::stream::take_owned_readable_stream(stream) });
+        // Keep the application's handle alive. Cancellation belongs to the
+        // transport reader rather than being delayed until every alias drops.
+        let retained = unsafe { crate::stream::tyrus_readable_stream_retain(stream) };
+        drop(source);
+        assert_eq!(
+            producer.write(vec![7]).await.unwrap_err().code,
+            "ERR_STREAM_CLOSED"
+        );
+        unsafe { crate::stream::tyrus_readable_stream_free(retained) };
     }
 }
