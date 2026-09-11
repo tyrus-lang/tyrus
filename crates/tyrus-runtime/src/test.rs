@@ -53,9 +53,23 @@ impl Drop for TestClosure {
 // threads; this only lets `TestState` live in a `static`.
 unsafe impl Send for TestClosure {}
 
+/// One child of a suite, in the order the source declared it.
+///
+/// Tests and nested suites live in separate vectors because they are consumed
+/// differently, but a reader expects them reported in the order they were
+/// written, so the declaration order is recorded alongside them.
+#[derive(Clone, Copy)]
+enum Entry {
+    /// Index into the suite's own `tests`.
+    Test(usize),
+    /// Id of a nested suite.
+    Suite(usize),
+}
+
 struct SuiteNode {
     name: String,
     parent: usize,
+    entries: Vec<Entry>,
     tests: Vec<TestClosure>,
     before_all: Vec<TestClosure>,
     after_all: Vec<TestClosure>,
@@ -77,6 +91,7 @@ impl TestState {
             suites: vec![SuiteNode {
                 name: String::new(),
                 parent: usize::MAX,
+                entries: Vec::new(),
                 tests: Vec::new(),
                 before_all: Vec::new(),
                 after_all: Vec::new(),
@@ -118,15 +133,17 @@ impl Default for TyrusTestResult {
     }
 }
 
-/// Whether the current test result carries an exception (`status != 0`), and
-/// if so its message, which the slot owns until this call releases it.
+/// Reads the message a wrapper left in the slot and releases the slot's claim
+/// on it, whether or not the wrapper also set `status`.
+///
+/// The authority on "did this throw" is the wrapper's *return value*, not this
+/// field: the field is a second copy of the same fact, and trusting it alone
+/// silently swallowed every assertion message while also leaking the string.
+/// The message is taken unconditionally so the slot never owns a `TyrusString`
+/// past this call.
 unsafe fn take_result_message(result: &mut TyrusTestResult) -> Option<String> {
-    if result.status == 0 {
-        return None;
-    }
-    eprintln!("[dbg] take_result_message status={} message={:?}", result.status, result.message);
     if result.message.is_null() {
-        return Some("test threw".to_string());
+        return None;
     }
     let message = std::mem::replace(&mut result.message, TyrusString::null());
     let text = message.as_str().to_string();
@@ -141,18 +158,24 @@ unsafe fn invoke_closure(closure: &TestClosure) -> Result<(), String> {
     let mut result = TyrusTestResult::default();
     unsafe {
         let status = (closure.wrapper)(&mut result, closure.context);
+        let message = take_result_message(&mut result);
         if status != 0 {
-            return Err(take_result_message(&mut result).unwrap_or_else(|| "test threw".to_string()));
+            // A wrapper that returns "threw" must not also hand back a promise;
+            // if it somehow did, release it rather than leaking the handle.
+            if !result.promise.is_null() {
+                let _ = crate::promise::tyrus_promise_free(result.promise);
+            }
+            return Err(message.unwrap_or_else(|| "test threw".to_string()));
         }
         let promise = result.promise;
         if !promise.is_null() {
             let settled = wait_until_settled(promise);
             if settled == TYRUS_PROMISE_REJECTED {
-                let message = crate::promise::tyrus_promise_error_message(promise);
-                let text = if message.is_null() {
+                let error = crate::promise::tyrus_promise_error_message(promise);
+                let text = if error.is_null() {
                     "test rejected asynchronously".to_string()
                 } else {
-                    message.as_str().to_string()
+                    error.as_str().to_string()
                 };
                 let _ = crate::promise::tyrus_promise_free(promise);
                 return Err(text);
@@ -174,7 +197,12 @@ fn boot() {
     extern "C" fn run_at_exit() {
         let failed = unsafe { crate::test::run_registered_suites() };
         if failed {
-            std::process::exit(1);
+            // `std::process::exit` runs the `atexit` chain, and this *is* an
+            // `atexit` handler: calling it here re-enters `exit`, which C
+            // leaves undefined. `_exit` skips the chain, so the libc stdout
+            // buffer is flushed by hand first.
+            crate::print_lock::flush_stdout();
+            unsafe { libc::_exit(1) };
         }
     }
     unsafe { libc::atexit(run_at_exit) };
@@ -196,13 +224,18 @@ pub unsafe extern "C" fn tyrus_test_describe(
     } else {
         unsafe { name.as_str() }.to_string()
     };
-    let parent = {
+    // The id of the frame this call opens, remembered across the callback.
+    // Re-deriving it afterwards as `suites.len() - 1` named whichever suite a
+    // *nested* `describe` had pushed last, so a setup error landed on the
+    // wrong suite whenever the callback contained one.
+    let (parent, id) = {
         let mut guard = state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let parent = guard.current;
         let id = guard.suites.len();
         guard.suites.push(SuiteNode {
             name: text.clone(),
             parent,
+            entries: Vec::new(),
             tests: Vec::new(),
             before_all: Vec::new(),
             after_all: Vec::new(),
@@ -212,14 +245,20 @@ pub unsafe extern "C" fn tyrus_test_describe(
             setup_error: None,
         });
         guard.suites[parent].children.push(id);
+        guard.suites[parent].entries.push(Entry::Suite(id));
         guard.current = id;
-        parent
+        (parent, id)
     };
 
     let callback_error = {
         let mut result = TyrusTestResult::default();
         let status = unsafe { wrapper(&mut result, context) };
-        unsafe { take_result_message(&mut result) }.filter(|_| status != 0)
+        let message = unsafe { take_result_message(&mut result) };
+        if status != 0 {
+            Some(message.unwrap_or_else(|| "describe callback threw".to_string()))
+        } else {
+            None
+        }
     };
     // The describe callback context is done; release it now rather than
     // waiting for the suite run, which never invokes it again. The tests and
@@ -230,9 +269,8 @@ pub unsafe extern "C" fn tyrus_test_describe(
 
     let mut guard = state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     guard.current = parent;
-    let current = guard.suites.len() - 1;
     if let Some(error) = callback_error {
-        guard.suites[current].setup_error = Some(format!("{text}: {error}"));
+        guard.suites[id].setup_error = Some(error);
     }
 }
 
@@ -261,7 +299,10 @@ pub unsafe extern "C" fn tyrus_test_register(
     let current = guard.current;
     let suite = &mut guard.suites[current];
     match kind {
-        0 => suite.tests.push(closure),
+        0 => {
+            suite.entries.push(Entry::Test(suite.tests.len()));
+            suite.tests.push(closure);
+        }
         1 => suite.before_all.push(closure),
         2 => suite.after_all.push(closure),
         3 => suite.before_each.push(closure),
@@ -272,6 +313,307 @@ pub unsafe extern "C" fn tyrus_test_register(
             panic!("tyrus runtime error: unknown test registration kind {kind}");
         }
     }
+}
+
+// ── Reporting ────────────────────────────────────────────────────────────────
+
+/// Runner options, read once from the environment the `tyrus test` CLI sets.
+///
+/// The test binary is a separate process from the CLI that launched it, so the
+/// environment is the channel between them. Keeping the options here rather
+/// than in the registration ABI means adding a flag never changes a signature
+/// that generated code has to agree on.
+struct Config {
+    /// Run only tests whose full `suite > name` path contains this substring.
+    filter: Option<String>,
+    /// Stop at the first failing test.
+    bail: bool,
+    /// Emit ANSI color.
+    color: bool,
+}
+
+impl Config {
+    fn from_env() -> Self {
+        let filter = std::env::var("TYRUS_TEST_FILTER")
+            .ok()
+            .filter(|value| !value.is_empty());
+        let bail = env_flag("TYRUS_TEST_BAIL");
+        // `NO_COLOR` is honored without a value, per the no-color.org
+        // convention; `TYRUS_TEST_COLOR` overrides it in both directions so
+        // `--ci` and a forced-color pipe are both expressible.
+        let color = match std::env::var("TYRUS_TEST_COLOR").ok().as_deref() {
+            Some("always") => true,
+            Some("never") => false,
+            _ => std::env::var_os("NO_COLOR").is_none() && crate::print_lock::tyrus_stdout_is_terminal(),
+        };
+        Self { filter, bail, color }
+    }
+}
+
+fn env_flag(name: &str) -> bool {
+    matches!(std::env::var(name).ok().as_deref(), Some("1") | Some("true"))
+}
+
+/// ANSI wrappers that collapse to the bare text when color is off, so the
+/// reporter never has to branch at every call site.
+struct Palette {
+    color: bool,
+}
+
+impl Palette {
+    fn paint(&self, code: &str, text: &str) -> String {
+        if self.color {
+            format!("\u{1b}[{code}m{text}\u{1b}[0m")
+        } else {
+            text.to_string()
+        }
+    }
+
+    fn green(&self, text: &str) -> String {
+        self.paint("32", text)
+    }
+
+    fn red(&self, text: &str) -> String {
+        self.paint("31", text)
+    }
+
+    fn dim(&self, text: &str) -> String {
+        self.paint("2", text)
+    }
+
+    fn bold(&self, text: &str) -> String {
+        self.paint("1", text)
+    }
+}
+
+/// Render a duration the way a reader scans it: whole milliseconds while the
+/// number is small, seconds once it stops being.
+fn format_duration(elapsed: std::time::Duration) -> String {
+    let millis = elapsed.as_secs_f64() * 1000.0;
+    if millis < 1000.0 {
+        format!("{millis:.0}ms")
+    } else {
+        format!("{:.2}s", elapsed.as_secs_f64())
+    }
+}
+
+/// Everything the run mutates, kept in one place so the recursive walk carries
+/// a single `&mut` instead of a widening tuple of counters.
+struct Runner {
+    config: Config,
+    palette: Palette,
+    passed: u32,
+    failed: u32,
+    skipped: u32,
+    /// Set once `bail` has tripped, so the walk unwinds without running more.
+    stopped: bool,
+    out: String,
+}
+
+impl Runner {
+    fn line(&mut self, indent: usize, text: &str) {
+        for _ in 0..indent {
+            self.out.push_str("  ");
+        }
+        self.out.push_str(text);
+        self.out.push('\n');
+    }
+
+    /// Flush what has been rendered so far to the shared libc stdout stream.
+    ///
+    /// Buffering the whole run and writing once keeps the reporter off the
+    /// per-line syscall path, and writing through libc (not `io::stdout`)
+    /// keeps it in the same buffer as the `console.log` calls the tests
+    /// themselves make, so the two cannot come out reordered.
+    fn flush(&mut self) {
+        if self.out.is_empty() {
+            return;
+        }
+        crate::print_lock::tyrus_stdout_lock_begin();
+        crate::print_lock::write_stdout(&self.out);
+        crate::print_lock::tyrus_stdout_lock_end();
+        self.out.clear();
+    }
+}
+
+// ── Selection ────────────────────────────────────────────────────────────────
+
+/// Which tests a `--filter` leaves to run, computed before anything executes.
+///
+/// The pre-pass is what keeps a filtered run honest: a suite with no surviving
+/// test must not print a header and, more importantly, must not run its
+/// `beforeAll`/`afterAll`, which may open resources no test will use.
+struct Selection {
+    /// Per suite, one flag per registered test.
+    tests: Vec<Vec<bool>>,
+    /// Whether the suite or anything below it still has a selected test.
+    subtree: Vec<bool>,
+    /// Tests excluded by the filter, reported as skipped in the summary.
+    filtered_out: u32,
+}
+
+fn select(state: &TestState, filter: Option<&str>) -> Selection {
+    let mut selection = Selection {
+        tests: vec![Vec::new(); state.suites.len()],
+        subtree: vec![false; state.suites.len()],
+        filtered_out: 0,
+    };
+    let mut path = String::new();
+    visit_selection(state, 0, &mut path, filter, &mut selection);
+    selection
+}
+
+/// Depth-first pass filling `Selection`, threading the `suite > suite` prefix
+/// down so a filter can match a test by its full path and not just its name.
+fn visit_selection(
+    state: &TestState,
+    id: usize,
+    path: &mut String,
+    filter: Option<&str>,
+    selection: &mut Selection,
+) -> bool {
+    let restore = path.len();
+    let name = &state.suites[id].name;
+    if !name.is_empty() {
+        if !path.is_empty() {
+            path.push_str(" > ");
+        }
+        path.push_str(name);
+    }
+
+    let mut any = false;
+    let mut flags = Vec::with_capacity(state.suites[id].tests.len());
+    for test in &state.suites[id].tests {
+        let keep = match filter {
+            None => true,
+            Some(filter) => {
+                let display = test.name.as_deref().unwrap_or("unnamed");
+                let full = if path.is_empty() {
+                    display.to_string()
+                } else {
+                    format!("{path} > {display}")
+                };
+                full.contains(filter)
+            }
+        };
+        if !keep {
+            selection.filtered_out += 1;
+        }
+        any |= keep;
+        flags.push(keep);
+    }
+    selection.tests[id] = flags;
+
+    let children = state.suites[id].children.clone();
+    for child in children {
+        any |= visit_selection(state, child, path, filter, selection);
+    }
+
+    selection.subtree[id] = any;
+    path.truncate(restore);
+    any
+}
+
+// ── Execution ────────────────────────────────────────────────────────────────
+
+/// Hook chains that apply to every test inside a suite: `beforeEach` from the
+/// outermost ancestor inward, `afterEach` in the reverse order, matching Jest.
+struct EachHooks<'a> {
+    before: Vec<&'a TestClosure>,
+    after: Vec<&'a TestClosure>,
+}
+
+/// Runs everything the program registered and reports it, returning whether
+/// anything failed.
+///
+/// Ordering within a suite is Jest's: `beforeAll`, then the suite's own tests,
+/// then nested suites, then `afterAll`. The previous version ran nested suites
+/// *first*, which reported a child's tests before its parent's and, worse, ran
+/// them before the parent's `beforeAll` had set anything up.
+pub unsafe fn run_registered_suites() -> bool {
+    // Take the registry out of the mutex rather than holding the guard across
+    // the run. A test body that calls `it(...)` would otherwise re-enter
+    // `state().lock()` and deadlock the process; now it registers into a fresh
+    // state that nothing runs, which is inert instead of fatal.
+    let state = {
+        let mut guard = state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::mem::replace(&mut *guard, TestState::root())
+    };
+
+    if !has_any_registration(&state) {
+        return false;
+    }
+
+    let config = Config::from_env();
+    let selection = select(&state, config.filter.as_deref());
+    let total: usize = selection
+        .tests
+        .iter()
+        .map(|flags| flags.iter().filter(|keep| **keep).count())
+        .sum();
+
+    let mut runner = Runner {
+        palette: Palette { color: config.color },
+        config,
+        passed: 0,
+        failed: 0,
+        skipped: 0,
+        stopped: false,
+        out: String::new(),
+    };
+
+    let plural = if total == 1 { "test" } else { "tests" };
+    runner.line(0, &format!("Running {total} {plural}..."));
+    runner.line(0, "");
+
+    let started = std::time::Instant::now();
+    unsafe { run_suite(&state, 0, 0, &selection, &mut runner) };
+    let elapsed = started.elapsed();
+
+    runner.skipped += selection.filtered_out;
+    runner.line(0, "");
+
+    // Each count is painted on its own rather than wrapping the whole line: a
+    // nested `\e[0m` closes every attribute, so bolding the outside of an
+    // already-colored string would end the bold at the first colored run.
+    let mut summary = format!(
+        "{} passed, {} failed",
+        runner.palette.bold(&runner.palette.green(&runner.passed.to_string())),
+        if runner.failed == 0 {
+            runner.palette.bold(&runner.failed.to_string())
+        } else {
+            runner.palette.bold(&runner.palette.red(&runner.failed.to_string()))
+        }
+    );
+    if runner.skipped > 0 {
+        summary.push_str(&format!(", {} skipped", runner.skipped));
+    }
+    // The summary always reads in seconds: it is the number a reader compares
+    // between runs, and `0ms` vs `1ms` is not that number.
+    summary.push_str(&format!(" ({:.2}s)", elapsed.as_secs_f64()));
+    runner.line(0, &summary);
+    if runner.stopped {
+        let note = runner
+            .palette
+            .dim("stopped at the first failure (--bail)");
+        runner.line(0, &note);
+    }
+    runner.flush();
+
+    // The registry owns every closure context; dropping it here releases them
+    // all while the program is still a going concern, rather than leaving them
+    // to a static that never drops.
+    drop(state);
+    runner.failed > 0
+}
+
+fn has_any_registration(state: &TestState) -> bool {
+    state.suites.len() > 1
+        || !state.suites[0].tests.is_empty()
+        || !state.suites[0].before_all.is_empty()
+        || !state.suites[0].after_all.is_empty()
+        || !state.suites[0].before_each.is_empty()
+        || !state.suites[0].after_each.is_empty()
 }
 
 /// Ancestor chain from the root suite down to `id`.
@@ -290,144 +632,179 @@ fn ancestors(state: &TestState, id: usize) -> Vec<usize> {
     chain
 }
 
-/// Runs everything the program registered, printing one line per test and a
-/// `failures:` count, mirroring the `@test` harness. Returns whether any test
-/// or suite failed.
-pub unsafe fn run_registered_suites() -> bool {
-    let guard = state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if guard.suites.len() == 1 {
-        let root = &guard.suites[0];
-        if root.tests.is_empty()
-            && root.children.is_empty()
-            && root.before_all.is_empty()
-            && root.after_all.is_empty()
-            && root.before_each.is_empty()
-            && root.after_each.is_empty()
-        {
-            return false;
-        }
+fn each_hooks<'a>(state: &'a TestState, id: usize) -> EachHooks<'a> {
+    let chain = ancestors(state, id);
+    let mut before: Vec<&TestClosure> = Vec::new();
+    for suite in &chain {
+        before.extend(state.suites[*suite].before_each.iter());
     }
-    let state = &*guard;
-    let mut failures: i32 = 0;
+    let mut after: Vec<&TestClosure> = Vec::new();
+    for suite in chain.iter().rev() {
+        after.extend(state.suites[*suite].after_each.iter());
+    }
+    EachHooks { before, after }
+}
 
-    fn report_failure(failures: &mut i32, name: &str, message: &str) {
-        *failures += 1;
-        println!("FAIL {name} {message}");
+/// Run one suite and, below it, its nested suites.
+///
+/// `depth` is the indentation level: the root suite is unnamed and prints no
+/// header, so its tests sit at depth 0 alongside the first level of headers.
+unsafe fn run_suite(
+    state: &TestState,
+    id: usize,
+    depth: usize,
+    selection: &Selection,
+    runner: &mut Runner,
+) {
+    if runner.stopped || !selection.subtree[id] {
+        return;
     }
 
-    fn report_ok(name: &str) {
-        println!("ok {name}");
+    let suite = &state.suites[id];
+    let named = !suite.name.is_empty();
+    if named {
+        let header = runner.palette.bold(&suite.name);
+        runner.line(depth, &header);
+    }
+    let inner = if named { depth + 1 } else { depth };
+
+    // A `describe` body that threw never finished registering, so nothing
+    // under it can be trusted to have been set up: report the suite once and
+    // count its tests as failed instead of running them against half a frame.
+    if let Some(error) = &suite.setup_error {
+        let label = runner.palette.red("✗");
+        runner.line(inner, &format!("{label} {} (describe failed)", suite.name));
+        runner.line(inner + 1, &runner.palette.red(error).clone());
+        let count = selection.tests[id].iter().filter(|keep| **keep).count() as u32;
+        runner.failed += count.max(1);
+        if runner.config.bail {
+            runner.stopped = true;
+        }
+        return;
     }
 
-    fn run_suite(state: &TestState, id: usize, failures: &mut i32) {
-        // Hooks of the whole chain run for every descendant test: outer suites
-        // first for `beforeEach`, and in reverse for `afterEach`.
-        let chain = ancestors(state, id);
-        let mut before_each: Vec<&TestClosure> = Vec::new();
-        for suite in &chain {
-            before_each.extend(state.suites[*suite].before_each.iter());
+    if let Err(message) = unsafe { run_hooks(&suite.before_all) } {
+        report_suite_hook_failure(runner, inner, &suite.name, "beforeAll", &message);
+        let count = selection.tests[id].iter().filter(|keep| **keep).count() as u32;
+        runner.failed += count;
+        if runner.config.bail {
+            runner.stopped = true;
         }
-        let mut after_each: Vec<&TestClosure> = Vec::new();
-        for suite in chain.iter().rev() {
-            after_each.extend(state.suites[*suite].after_each.iter());
+        return;
+    }
+
+    let hooks = each_hooks(state, id);
+    for entry in &suite.entries {
+        if runner.stopped {
+            break;
         }
-
-        let children = state.suites[id].children.clone();
-        for child in &children {
-            run_suite(state, *child, failures);
-        }
-
-        let name = state.suites[id].name.clone();
-        let mut before_all_ok = true;
-        for closure in &state.suites[id].before_all {
-            if let Err(message) = unsafe { invoke_closure(closure) } {
-                report_failure(failures, &name, &format!("beforeAll: {message}"));
-                before_all_ok = false;
-                break;
-            }
-        }
-
-        if let Some(error) = &state.suites[id].setup_error {
-            report_failure(failures, &name, &format!("describe: {error}"));
-            for test in &state.suites[id].tests {
-                let display = test.name.clone().unwrap_or_else(|| "unnamed".to_string());
-                report_failure(failures, &display, &format!("describe: {error}"));
-            }
-            return;
-        }
-
-        if !before_all_ok {
-            for test in &state.suites[id].tests {
-                let display = test.name.clone().unwrap_or_else(|| "unnamed".to_string());
-                report_failure(failures, &display, "beforeAll failed");
-            }
-        } else {
-            for test in &state.suites[id].tests {
-                let display = test.name.clone().unwrap_or_else(|| "unnamed".to_string());
-                let mut failed = None;
-
-                for closure in &before_each {
-                    if let Err(message) = unsafe { invoke_closure(closure) } {
-                        failed = Some(message);
-                        break;
-                    }
+        match *entry {
+            Entry::Test(index) => {
+                if !selection.tests[id][index] {
+                    continue;
                 }
-                if failed.is_none() {
-                    if let Err(message) = unsafe { invoke_closure(test) } {
-                        failed = Some(message);
-                    }
-                }
-                for closure in &after_each {
-                    if let Err(message) = unsafe { invoke_closure(closure) } {
-                        let text = message;
-                        match &mut failed {
-                            Some(current) => *current = format!("{current}; afterEach: {text}"),
-                            None => failed = Some(format!("afterEach: {text}")),
-                        }
-                        break;
-                    }
-                }
-                match failed {
-                    Some(message) => report_failure(failures, &display, &message),
-                    None => report_ok(&display),
-                }
+                unsafe { run_one_test(&suite.tests[index], &hooks, inner, runner) };
             }
-        }
-
-        for closure in &state.suites[id].after_all {
-            if let Err(message) = unsafe { invoke_closure(closure) } {
-                report_failure(failures, &name, &format!("afterAll: {message}"));
-            }
+            Entry::Suite(child) => unsafe { run_suite(state, child, inner, selection, runner) },
         }
     }
 
-    let root_children = state.suites[0].children.clone();
-    for child in &root_children {
-        run_suite(&state, *child, &mut failures);
+    // `afterAll` runs even after a bail, so a suite that opened a resource in
+    // `beforeAll` still gets to close it.
+    if let Err(message) = unsafe { run_hooks(&suite.after_all) } {
+        report_suite_hook_failure(runner, inner, &suite.name, "afterAll", &message);
+        runner.failed += 1;
+    }
+}
+
+fn report_suite_hook_failure(
+    runner: &mut Runner,
+    indent: usize,
+    suite: &str,
+    hook: &str,
+    message: &str,
+) {
+    let label = runner.palette.red("✗");
+    let display = if suite.is_empty() { "<root>" } else { suite };
+    runner.line(indent, &format!("{label} {display} ({hook} failed)"));
+    let detail = runner.palette.red(message);
+    runner.line(indent + 1, &detail);
+}
+
+unsafe fn run_hooks(hooks: &[TestClosure]) -> Result<(), String> {
+    for hook in hooks {
+        unsafe { invoke_closure(hook) }?;
+    }
+    Ok(())
+}
+
+/// Run one test with its `beforeEach`/`afterEach` chain and report the line.
+///
+/// `afterEach` runs whatever the test did, so a failing test still releases
+/// what its setup acquired; an `afterEach` that itself fails is appended to the
+/// report rather than replacing the test's own failure, which is the one the
+/// reader needs.
+unsafe fn run_one_test(
+    test: &TestClosure,
+    hooks: &EachHooks<'_>,
+    indent: usize,
+    runner: &mut Runner,
+) {
+    let display = test.name.as_deref().unwrap_or("unnamed").to_string();
+    // Push what is already rendered out before the test runs, so anything the
+    // test itself prints appears under its own suite header rather than in one
+    // block ahead of the whole report.
+    runner.flush();
+    let started = std::time::Instant::now();
+
+    let mut failure = None;
+    for hook in &hooks.before {
+        if let Err(message) = unsafe { invoke_closure(hook) } {
+            failure = Some(format!("beforeEach: {message}"));
+            break;
+        }
+    }
+    if failure.is_none() {
+        if let Err(message) = unsafe { invoke_closure(test) } {
+            failure = Some(message);
+        }
+    }
+    for hook in &hooks.after {
+        if let Err(message) = unsafe { invoke_closure(hook) } {
+            match &mut failure {
+                Some(current) => current.push_str(&format!("; afterEach: {message}")),
+                None => failure = Some(format!("afterEach: {message}")),
+            }
+            break;
+        }
     }
 
-    // Tests registered at the top level (outside any `describe`) belong to the
-    // root suite.
-    for test in &state.suites[0].tests {
-        let display = test.name.clone().unwrap_or_else(|| "unnamed".to_string());
-        let mut failed = None;
-        for closure in &state.suites[0].before_each {
-            if let Err(message) = unsafe { invoke_closure(closure) } {
-                failed = Some(message);
-                break;
+    let elapsed = started.elapsed();
+    match failure {
+        Some(message) => {
+            runner.failed += 1;
+            let label = runner.palette.red("✗");
+            runner.line(indent, &format!("{label} {display}"));
+            let detail = runner.palette.red(&message);
+            runner.line(indent + 1, &detail);
+            if runner.config.bail {
+                runner.stopped = true;
             }
         }
-        if failed.is_none() {
-            if let Err(message) = unsafe { invoke_closure(test) } {
-                failed = Some(message);
-            }
-        }
-        match failed {
-            Some(message) => report_failure(&mut failures, &display, &message),
-            None => report_ok(&display),
+        None => {
+            runner.passed += 1;
+            let label = runner.palette.green("✓");
+            // Only slow tests earn a duration; annotating every fast one turns
+            // the report into a column of noise.
+            let timing = if elapsed.as_millis() >= 1 {
+                runner.palette.dim(&format!(" {}", format_duration(elapsed)))
+            } else {
+                String::new()
+            };
+            runner.line(indent, &format!("{label} {display}{timing}"));
         }
     }
-
-    println!("failures: {failures}");
-    failures > 0
+    // The result line belongs next to the output of the test that produced it,
+    // not after whatever the next hook prints, so it goes out now.
+    runner.flush();
 }

@@ -110,6 +110,27 @@ pub unsafe extern "C" fn tyrus_print_str(value: TyrusString, fd: i32) {
     libc::fwrite(value.as_raw_ptr().cast(), 1, bytes, stream);
 }
 
+/// Write `text` to the process stdout through the very same libc `FILE*` the
+/// generated code's `printf`/`fwrite` calls use.
+///
+/// The test reporter needs this for the same reason `tyrus_print_str` does:
+/// Rust's `io::stdout` keeps a buffer of its own, so a reporter line written
+/// through it and a `console.log` line written through libc come out ordered
+/// by which buffer flushed first, not by when the program produced them. A
+/// test that logs while running would have its output land after the summary.
+pub(crate) fn write_stdout(text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    unsafe { libc::fwrite(text.as_ptr().cast(), 1, text.len(), stdout) };
+}
+
+/// Flush the libc stdout stream, so output ordering is settled before the
+/// process leaves an `atexit` handler by a path that skips libc's own flush.
+pub(crate) fn flush_stdout() {
+    unsafe { libc::fflush(stdout) };
+}
+
 extern "C" {
     // `stdout`/`stderr` are objects, not functions: glibc defines them as
     // pointers to `FILE`. Naming them here is what makes the runtime write

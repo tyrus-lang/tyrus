@@ -357,6 +357,17 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_store(catch_top_ptr, prev)
             .map_err(|error| error.to_string())?;
+        // Mark the slot as carrying an exception. Leaving `status` at its
+        // caller-initialized zero while returning 1 made the two halves of the
+        // result disagree, and the runtime -- reading the field -- dropped
+        // every assertion message on the floor.
+        let status_field = self
+            .builder
+            .build_struct_gep(self.result_slot_type(), result_ptr, 0, "test.wrapper.status")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(status_field, i32_ty.const_int(1, false))
+            .map_err(|error| error.to_string())?;
         let message = self
             .builder
             .build_load(self.string_type(), err_slot, "test.wrapper.message")
@@ -463,6 +474,30 @@ impl<'ctx> Codegen<'ctx> {
             .map(|ty| self.resolve_type(&ty))
             .unwrap_or(Type::Unknown);
 
+        // Bind both operands to temporaries before comparing them, so the
+        // failure message can name the values that actually took part without
+        // re-emitting either expression. `expect(next()).toBe(3)` must advance
+        // the iterator once, whether it passes or fails.
+        let shows_actual = self.bind_test_operand(ACTUAL_TEMP, actual_value, &actual_ty)?;
+        let expected_ctx = expected_operand_type(matcher_name, &actual_ty);
+        let expected_arg;
+        let has_expected = expected_ctx.is_some();
+        // Strings are quoted in the message so a trailing space or an empty
+        // value is visible instead of vanishing into the surrounding prose.
+        let actual_is_text = matches!(resolve_scalar_kind(&actual_ty), ScalarKind::Str);
+        let expected_is_text = expected_ctx
+            .as_ref()
+            .is_some_and(|ty| matches!(resolve_scalar_kind(ty), ScalarKind::Str));
+        let args: &[Expr] = match (expected_ctx, args.first()) {
+            (Some(ctx), Some(expected)) => {
+                let value = self.emit_expr_as(expected, &ctx)?;
+                self.bind_test_operand(EXPECTED_TEMP, value, &ctx)?;
+                expected_arg = [Expr::synthetic(ExprKind::Ident(EXPECTED_TEMP.to_string()))];
+                &expected_arg
+            }
+            _ => args,
+        };
+
         let passed = match matcher_name {
             "toBe" | "toEqual" | "toStrictEqual" => self.emit_test_equal(actual_value, args, &actual_ty, matcher_name)?,
             "toBeTruthy" => self.emit_test_truthy(actual_value, &actual_ty, true, matcher_name)?,
@@ -499,12 +534,34 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(passed, cont, fail)
             .map_err(|error| error.to_string())?;
         self.builder.position_at_end(fail);
-        let message = Expr::synthetic(ExprKind::StrLit(format!(
-            "expect(...).{matcher_name}(...) failed"
-        )));
+        let message = assertion_message(
+            matcher_name,
+            negative,
+            shows_actual.then_some(actual_is_text),
+            has_expected.then_some(expected_is_text),
+        );
         self.emit_throw(&message, function)?;
         self.builder.position_at_end(cont);
         Ok(Some(self.context.i8_type().const_zero().into()))
+    }
+
+    /// Store one already-evaluated operand in a stack slot bound to a reserved
+    /// name, and report whether the failure message can render it.
+    ///
+    /// The slot is an entry-block alloca: an `expect` inside a loop would
+    /// otherwise allocate once per iteration and grow the frame without bound.
+    fn bind_test_operand(
+        &mut self,
+        name: &str,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> Result<bool, String> {
+        let slot = self.entry_alloca(value.get_type(), name)?;
+        self.builder
+            .build_store(slot, value)
+            .map_err(|error| error.to_string())?;
+        self.store_var(name, slot, ty.clone());
+        Ok(is_renderable(ty))
     }
 
     // ── Individual matcher comparisons ───────────────────────────────────────
@@ -859,6 +916,106 @@ impl<'ctx> Codegen<'ctx> {
             .build_int_compare(IntPredicate::EQ, left, right, name)
             .map_err(|error| error.to_string())
     }
+}
+
+/// Reserved names the two operands of an assertion are bound to. The `__tyrus`
+/// prefix is not writable from source, so neither can shadow a user binding.
+const ACTUAL_TEMP: &str = "__tyrus_test_actual";
+const EXPECTED_TEMP: &str = "__tyrus_test_expected";
+
+/// The type a matcher's argument is evaluated at, or `None` for a matcher that
+/// takes no argument or whose actual value has no usable type.
+///
+/// Giving the argument the actual's type is what makes `expect(1.5).toBeCloseTo(2)`
+/// work: without a contextual type the literal `2` lowers to an integer, and
+/// the float comparison that follows would be handed a value of the wrong
+/// kind.
+fn expected_operand_type(matcher_name: &str, actual_ty: &Type) -> Option<Type> {
+    match matcher_name {
+        "toBe" | "toEqual" | "toStrictEqual" | "toBeGreaterThan" | "toBeGreaterThanOrEqual"
+        | "toBeLessThan" | "toBeLessThanOrEqual" | "toBeCloseTo" => {
+            match resolve_scalar_kind(actual_ty) {
+                ScalarKind::Other => None,
+                _ => Some(actual_ty.clone()),
+            }
+        }
+        // A length is compared as an integer whatever the container is.
+        "toHaveLength" => Some(Type::I64),
+        "toContain" | "toMatch" => Some(Type::Str),
+        _ => None,
+    }
+}
+
+/// Whether a value of this type can be interpolated into the failure message.
+///
+/// Only the scalar shapes are rendered. An absent optional has no text to show
+/// and a container would bury the point of the message in its contents, so
+/// those assertions report the comparison without echoing the value.
+fn is_renderable(ty: &Type) -> bool {
+    !matches!(ty, Type::Optional(_)) && !matches!(resolve_scalar_kind(ty), ScalarKind::Other)
+}
+
+/// Build the message a failed assertion throws, reading like a sentence:
+/// `expected 5 to be 6`, `expected "ab" not to contain "b"`.
+///
+/// The operands are interpolated from the temporaries the assertion bound, so
+/// the message shows the values that were actually compared rather than the
+/// source text of the expressions that produced them.
+fn assertion_message(
+    matcher_name: &str,
+    negative: bool,
+    // Both operands are `Some(is_quoted)` when the message renders them and
+    // `None` when it does not.
+    shows_actual: Option<bool>,
+    has_expected: Option<bool>,
+) -> Expr {
+    let relation = match matcher_name {
+        "toBe" => "to be",
+        "toEqual" => "to equal",
+        "toStrictEqual" => "to strictly equal",
+        "toBeTruthy" => "to be truthy",
+        "toBeFalsy" => "to be falsy",
+        "toBeNull" => "to be null",
+        "toBeDefined" => "to be defined",
+        "toBeUndefined" => "to be undefined",
+        "toBeGreaterThan" => "to be greater than",
+        "toBeGreaterThanOrEqual" => "to be greater than or equal to",
+        "toBeLessThan" => "to be less than",
+        "toBeLessThanOrEqual" => "to be less than or equal to",
+        "toBeCloseTo" => "to be close to",
+        "toHaveLength" => "to have length",
+        "toContain" => "to contain",
+        "toMatch" => "to match",
+        other => other,
+    };
+
+    fn operand(parts: &mut Vec<TemplatePart>, name: &str, quoted: bool) {
+        let quote = if quoted { "\"" } else { "" };
+        parts.push(TemplatePart::Text(quote.to_string()));
+        parts.push(TemplatePart::Expr(
+            Expr::synthetic(ExprKind::Ident(name.to_string())),
+            None,
+        ));
+        parts.push(TemplatePart::Text(quote.to_string()));
+    }
+
+    let mut parts = vec![TemplatePart::Text("expected ".to_string())];
+    match shows_actual {
+        Some(quoted) => {
+            operand(&mut parts, ACTUAL_TEMP, quoted);
+            parts.push(TemplatePart::Text(" ".to_string()));
+        }
+        None => parts.push(TemplatePart::Text("value ".to_string())),
+    }
+    if negative {
+        parts.push(TemplatePart::Text("not ".to_string()));
+    }
+    parts.push(TemplatePart::Text(relation.to_string()));
+    if let Some(quoted) = has_expected {
+        parts.push(TemplatePart::Text(" ".to_string()));
+        operand(&mut parts, EXPECTED_TEMP, quoted);
+    }
+    Expr::synthetic(ExprKind::TemplateLit(parts))
 }
 
 /// Broad value categories the matchers dispatch on.

@@ -31,7 +31,13 @@ Usage:
                             --pgo-use builds against the merged profile (needs --release)
    tyrus pgo-merge           Merge the profiles an instrumented run wrote into one file
    tyrus check               Type-check and borrow-check the project without generating code
-   tyrus test [--release]    Run every `@test` function and report pass/fail
+   tyrus test [<path>] [--release] [--filter <text>] [--bail] [--ci] [--color <when>]
+                           Run every `@test` function and `tyrus:test` suite and report pass/fail
+                           <path> runs a single file instead of `src/main.tyr`
+                           --filter keeps only tests whose `suite > name` path contains <text>
+                           --bail stops at the first failure
+                           --ci turns color off and implies --bail
+                           --color is `auto` (default), `always` or `never`
    tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]
                            Compile and run `src/main.tyr`, or the specified file
                            arguments after `--` are passed to the program
@@ -99,17 +105,7 @@ fn main() {
         }
         Some("test") => {
             let dir = env::current_dir().unwrap();
-            let binary = cmd_build(
-                &dir,
-                args.iter().any(|arg| arg == "--release"),
-                false,
-                true,
-                None,
-                codegen::CompileTarget::Native,
-                false,
-                compile::PgoMode::Off,
-            );
-            cmd_run(&binary, &[]);
+            cmd_test(&dir, &args[2..]);
         }
         Some("info") => {
             let dir = env::current_dir().unwrap();
@@ -1557,9 +1553,132 @@ fn find_development_runtime_library(executable_dir: &Path) -> Option<PathBuf> {
 
 // ── tyrus run ──────────────────────────────────────────────────────────────────
 
+/// Everything `tyrus test` accepts, parsed before anything is compiled so a
+/// typo is reported in a second rather than after a full build.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct TestOptions {
+    release: bool,
+    /// Substring a test's `suite > name` path must contain to run.
+    filter: Option<String>,
+    bail: bool,
+    /// `None` leaves the choice to the runner, which looks at the terminal.
+    color: Option<bool>,
+    /// A single file to run instead of the project entry point.
+    entry: Option<PathBuf>,
+}
+
+/// Parse the arguments of `tyrus test`, separated from running them so the
+/// rules are testable without compiling a program.
+fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
+    let mut options = TestOptions::default();
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        match arg {
+            "--release" => options.release = true,
+            "--bail" => options.bail = true,
+            // CI output is read from a log, where escape codes are noise, and
+            // a run that is going to fail should say so without burning the
+            // rest of the suite's time first.
+            "--ci" => {
+                options.bail = true;
+                options.color = Some(false);
+            }
+            "--filter" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or_else(|| "error: `--filter` needs a value, as in `--filter \"UserService\"`".to_string())?;
+                options.filter = Some(value.clone());
+            }
+            "--color" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or_else(|| "error: `--color` needs a value: `auto`, `always` or `never`".to_string())?;
+                options.color = match value.as_str() {
+                    "auto" => None,
+                    "always" => Some(true),
+                    "never" => Some(false),
+                    other => {
+                        return Err(format!(
+                            "error: unknown value `{other}` for `--color`\nhelp: use `auto`, `always` or `never`"
+                        ))
+                    }
+                };
+            }
+            other if other.starts_with('-') => {
+                return Err(format!("error: unknown option `{other}` for `tyrus test`"))
+            }
+            path => {
+                if options.entry.is_some() {
+                    return Err(format!(
+                        "error: `tyrus test` takes at most one path, and `{path}` is the second"
+                    ));
+                }
+                options.entry = Some(PathBuf::from(path));
+            }
+        }
+        index += 1;
+    }
+    Ok(options)
+}
+
+/// Build the project in test mode and run the resulting binary.
+///
+/// The options reach the test binary through the environment rather than
+/// through its argument list: the binary is a plain tyrus program whose `main`
+/// belongs to the program under test, so its arguments are the program's own.
+fn cmd_test(dir: &Path, args: &[String]) {
+    let options = test_options_from(args).unwrap_or_else(|message| {
+        eprintln!("{message}");
+        process::exit(1);
+    });
+
+    if let Some(entry) = &options.entry {
+        let resolved = dir.join(entry);
+        if !resolved.exists() {
+            eprintln!("error: test file `{}` not found", resolved.display());
+            process::exit(1);
+        }
+    }
+
+    let binary = cmd_build(
+        dir,
+        options.release,
+        false,
+        true,
+        options.entry.as_deref(),
+        codegen::CompileTarget::Native,
+        false,
+        compile::PgoMode::Off,
+    );
+
+    let mut environment: Vec<(&str, String)> = Vec::new();
+    if let Some(filter) = &options.filter {
+        environment.push(("TYRUS_TEST_FILTER", filter.clone()));
+    }
+    if options.bail {
+        environment.push(("TYRUS_TEST_BAIL", "1".to_string()));
+    }
+    if let Some(color) = options.color {
+        let value = if color { "always" } else { "never" };
+        environment.push(("TYRUS_TEST_COLOR", value.to_string()));
+    }
+    cmd_run_with_env(&binary, &[], &environment);
+}
+
 fn cmd_run(binary: &Path, forwarded: &[String]) {
-    let status = process::Command::new(binary)
-        .args(forwarded)
+    cmd_run_with_env(binary, forwarded, &[]);
+}
+
+fn cmd_run_with_env(binary: &Path, forwarded: &[String], environment: &[(&str, String)]) {
+    let mut command = process::Command::new(binary);
+    command.args(forwarded);
+    for (name, value) in environment {
+        command.env(name, value);
+    }
+    let status = command
         .status()
         .unwrap_or_else(|e| {
             eprintln!("error: could not run `{}`: {e}", binary.display());
