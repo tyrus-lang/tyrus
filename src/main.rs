@@ -419,6 +419,7 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
 
     // src/ — the entry point (and any extra folders) vary by target.
     write_target_sources(root, target);
+    write_test_scaffold(root, target);
 
     // .gitignore — ignore every env file (`.env`, `.env.test`, ...) but keep
     // the committable `.env*.example` mirrors.
@@ -433,21 +434,86 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
     println!("  Get started:");
     println!("    cd {name}");
     println!("    tyrus run");
+    println!("    tyrus test");
 }
 
 /// Writes the target-specific sources under `src/`.
+/// Writes `__tests__/` with one passing test.
+///
+/// A new project ships a test that runs, rather than an empty folder: `tyrus
+/// test` has something to report from the first run, and the file shows the
+/// naming rule that decides what a test is. The `script` target tests a module
+/// of its own, which also shows a `#/` import; the other targets, whose
+/// generated code is interactive or HTTP-bound, get a self-contained example.
+fn write_test_scaffold(root: &Path, target: Target) {
+    fs::create_dir_all(root.join("__tests__")).unwrap();
+    let header = concat!(
+        "// Any file named `*.test.tyr` is a test, wherever it is in the\n",
+        "// project, and `tyrus test` runs it. `__tests__/` is the conventional\n",
+        "// folder; a test may also sit next to the code it covers.\n",
+    );
+    let body = match target {
+        Target::Script => concat!(
+            "import { describe, it, expect } from \"tyrus:test\";\n",
+            "import { greeting } from \"#/greeting\";\n",
+            "\n",
+            "describe(\"greeting\", () => {\n",
+            "    it(\"greets by name\", () => {\n",
+            "        expect(greeting(\"tyrus\")).toBe(\"hello, tyrus!\");\n",
+            "    });\n",
+            "});\n",
+        ),
+        Target::Cli | Target::Api => concat!(
+            "import { describe, it, expect } from \"tyrus:test\";\n",
+            "\n",
+            "const total = (prices: i32[]): i32 => {\n",
+            "    let sum: i32 = 0;\n",
+            "    for (const price of prices) {\n",
+            "        sum += price;\n",
+            "    }\n",
+            "    return sum;\n",
+            "};\n",
+            "\n",
+            "describe(\"total\", () => {\n",
+            "    it(\"adds the prices\", () => {\n",
+            "        expect(total([10, 20, 12])).toBe(42);\n",
+            "    });\n",
+            "});\n",
+        ),
+    };
+    let name = match target {
+        Target::Script => "__tests__/greeting.test.tyr",
+        Target::Cli | Target::Api => "__tests__/example.test.tyr",
+    };
+    fs::write(root.join(name), format!("{header}{body}")).unwrap();
+}
+
 fn write_target_sources(root: &Path, target: Target) {
     match target {
         Target::Script => {
+            fs::write(
+                root.join("src/greeting.tyr"),
+                concat!(
+                    "// A module of its own, so `__tests__/greeting.test.tyr` has\n",
+                    "// something to import and check.\n",
+                    "\n",
+                    "export const greeting = (name: string): string => {\n",
+                    "    return `hello, ${name}!`;\n",
+                    "};\n",
+                ),
+            )
+            .unwrap();
             fs::write(
                 root.join("src/main.tyr"),
                 concat!(
                     "// Welcome to tyrus!\n",
                     "// TypeScript syntax, Rust semantics.\n",
                     "\n",
+                    "import { greeting } from \"#/greeting\";\n",
+                    "\n",
                     "const main = (): void => {\n",
                     "    const environment: string = process.env.TYRUS_ENV;\n",
-                    "    console.log(\"hello, tyrus!\");\n",
+                    "    console.log(greeting(\"tyrus\"));\n",
                     "    console.log(environment);\n",
                     "};\n",
                 ),
@@ -1167,13 +1233,6 @@ fn cmd_build(
     // test file must not: `tyrus:test` arms a runner that executes when the
     // program exits, which has no place in a production binary.
     let uses_test_framework = tyrus_core::test::program_uses_test_framework(&program);
-    if test_mode && !uses_test_framework {
-        eprintln!(
-            "error: no tests found in `{}`\nhelp: register tests with `test(\"name\", () => {{ ... }})` from `tyrus:test`",
-            entry.display()
-        );
-        process::exit(1);
-    }
     if !test_mode && uses_test_framework {
         eprintln!(
             "error: `{}` uses `tyrus:test`, which only `tyrus test` can run\nhelp: move the tests into a `*.test.tyr` file, for example under `__tests__/`, and run `tyrus test`",
@@ -1610,14 +1669,6 @@ fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
     Ok(options)
 }
 
-/// Whether `path` names a test file: any file whose name ends in `.test.tyr`.
-/// The name is the whole contract; `__tests__/` is only the conventional place.
-fn is_test_file(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.ends_with(".test.tyr"))
-}
-
 /// Every test file under `dir`, at any depth, sorted so
 /// the run order (and therefore the report) is the same on every machine.
 ///
@@ -1641,7 +1692,7 @@ fn discover_test_files(dir: &Path) -> Vec<PathBuf> {
                     continue;
                 }
                 walk(&entry.path(), found);
-            } else if kind.is_file() && is_test_file(&entry.path()) {
+            } else if kind.is_file() && tyrus_core::test::is_test_file(&entry.path()) {
                 found.push(entry.path());
             }
         }
@@ -1706,7 +1757,7 @@ fn cmd_test(dir: &Path, args: &[String]) {
             } else if !resolved.exists() {
                 eprintln!("error: `{}` not found", entry.display());
                 process::exit(1);
-            } else if !is_test_file(&resolved) {
+            } else if !tyrus_core::test::is_test_file(&resolved) {
                 let stem = resolved
                     .file_stem()
                     .and_then(|stem| stem.to_str())
@@ -1744,14 +1795,6 @@ fn cmd_test(dir: &Path, args: &[String]) {
         environment.push(("TYRUS_TEST_COLOR", value.to_string()));
     }
 
-    // One entry keeps the runner's own report as the whole output, exactly as
-    // a single-file run always looked.
-    if entries.len() == 1 {
-        let binary = build_test_entry(dir, &options, &entries[0]);
-        cmd_run_with_env(&binary, &[], &environment);
-        return;
-    }
-
     let report_path = dir
         .join("target")
         .join(format!(".tyrus-test-report-{}", process::id()));
@@ -1759,6 +1802,9 @@ fn cmd_test(dir: &Path, args: &[String]) {
         "TYRUS_TEST_REPORT",
         report_path.to_string_lossy().into_owned(),
     ));
+    // A single file keeps the runner's own report as the whole output: no
+    // per-file header, no combined summary.
+    let single = entries.len() == 1;
 
     let mut total = TestCounts::default();
     let mut files_passed = 0u64;
@@ -1771,10 +1817,12 @@ fn cmd_test(dir: &Path, args: &[String]) {
             .display()
             .to_string();
         let binary = build_test_entry(dir, &options, entry);
-        println!("\n{display}");
-        // Flush before the child writes to the same terminal, so the header is
-        // above the file's report rather than wherever the buffer lands.
-        let _ = std::io::Write::flush(&mut std::io::stdout());
+        if !single {
+            println!("\n{display}");
+            // Flush before the child writes to the same terminal, so the header
+            // is above the file's report rather than wherever the buffer lands.
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+        }
 
         let _ = fs::remove_file(&report_path);
         let status = run_test_binary(&binary, &environment);
@@ -1792,12 +1840,15 @@ fn cmd_test(dir: &Path, args: &[String]) {
                 total.skipped += counts.skipped;
                 total.todo += counts.todo;
             }
-            // No report means the binary never reached the runner's summary:
-            // it crashed, or its `main` exited early. Either way the file did
-            // not finish, which is a failure even when the exit status is 0.
+            // A file that registered nothing wrote no report: it is a module of
+            // test helpers, which must be named `*.test.tyr` to import
+            // `tyrus:test` at all. It contributes no tests instead of failing.
+            None if succeeded => {}
+            // A file that ended badly without reporting crashed, or its `main`
+            // exited early; that is a failure whatever the status says.
             None => eprintln!("error: `{display}` exited before reporting its results"),
         }
-        if succeeded && counts.is_some() {
+        if succeeded {
             files_passed += 1;
         } else {
             files_failed += 1;
@@ -1808,6 +1859,20 @@ fn cmd_test(dir: &Path, args: &[String]) {
     }
 
     let elapsed = started.elapsed();
+    // Files may exist and still register nothing, so "no tests" is a property
+    // of the run, not of the discovery.
+    if total.passed + total.failed + total.skipped + total.todo == 0 && files_failed == 0 {
+        eprintln!(
+            "No tests found.\nhelp: register tests with `test(\"name\", () => {{ ... }})` from `tyrus:test` in a `*.test.tyr` file"
+        );
+        process::exit(1);
+    }
+    if single {
+        if files_failed > 0 {
+            process::exit(1);
+        }
+        return;
+    }
     println!();
     println!(
         "Test files: {files_passed} passed, {files_failed} failed ({})",
@@ -2080,9 +2145,13 @@ mod tests {
                 "src/c.test.tyr",
             ]
         );
-        assert!(super::is_test_file(std::path::Path::new("x/main.test.tyr")));
-        assert!(!super::is_test_file(std::path::Path::new("x/test.tyr")));
-        assert!(!super::is_test_file(std::path::Path::new(
+        assert!(tyrus_core::test::is_test_file(std::path::Path::new(
+            "x/main.test.tyr"
+        )));
+        assert!(!tyrus_core::test::is_test_file(std::path::Path::new(
+            "x/test.tyr"
+        )));
+        assert!(!tyrus_core::test::is_test_file(std::path::Path::new(
             "x/main.test.tyr.bak"
         )));
         std::fs::remove_dir_all(&root).unwrap();

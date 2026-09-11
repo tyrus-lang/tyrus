@@ -16,6 +16,17 @@ use std::collections::HashMap;
 
 pub const MODULE: &str = "tyrus:test";
 
+/// Whether `path` names a test file: any file whose name ends in `.test.tyr`.
+///
+/// The name is the whole contract. It decides what `tyrus test` runs and who
+/// may import [`MODULE`], so the compiler, the CLI and the editor all answer
+/// the question here rather than each spelling the suffix out again.
+pub fn is_test_file(path: &std::path::Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(".test.tyr"))
+}
+
 /// The declared return type of `expect(...)`. Methods on it are the matchers;
 /// the type is compiler-controlled and is not a constructable interface.
 pub const ASSERTION_TYPE: &str = "TyrusTestAssertion";

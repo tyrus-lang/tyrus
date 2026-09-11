@@ -251,8 +251,20 @@ fn resolve_project_path(root: &Path, destination: &Path, source: &str) -> Result
 fn resolve_candidate_path(mut candidate: PathBuf, source: &str) -> Result<PathBuf, String> {
     if candidate.is_dir() {
         candidate = candidate.join("index.tyr");
-    } else if candidate.extension().is_none() {
-        candidate.set_extension("tyr");
+    } else if !candidate.is_file() {
+        // `#/helpers` names `helpers.tyr`, and `#/helpers.test` names
+        // `helpers.test.tyr` the same way: a module of test helpers has to
+        // carry the `.test` suffix to import `tyrus:test` at all, and that
+        // suffix is not an extension the author chose. A path that exists as
+        // written still wins, so nothing that resolves today changes.
+        let mut with_extension = candidate.clone().into_os_string();
+        with_extension.push(".tyr");
+        let with_extension = PathBuf::from(with_extension);
+        if with_extension.is_file() {
+            candidate = with_extension;
+        } else if candidate.extension().is_none() {
+            candidate.set_extension("tyr");
+        }
     }
     candidate
         .canonicalize()
@@ -761,5 +773,41 @@ mod tests {
         assert!(config.contains("\"lint\": \"tyrus lint\""));
         assert!(config.contains("\"#\": \"./src\""));
         assert!(config.contains("\"target\": \"cli\""));
+    }
+    /// A module path resolves to `<path>.tyr` even when its name already looks
+    /// like it carries an extension. A module of test helpers has to be named
+    /// `helpers.test.tyr` to import `tyrus:test` at all, and `#/helpers.test`
+    /// has to reach it the way `#/helpers` reaches `helpers.tyr`.
+    #[test]
+    fn a_module_path_resolves_through_a_dotted_name() {
+        let root = std::env::temp_dir().join(format!(
+            "tyrus-resolve-dotted-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        let src = root.join("src");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("helpers.test.tyr"), "").unwrap();
+        fs::write(src.join("plain.tyr"), "").unwrap();
+        let document = src.join("main.tyr");
+        let helper = src.join("helpers.test.tyr").canonicalize().unwrap();
+
+        assert_eq!(
+            resolve_import_path(&document, "./helpers.test").unwrap(),
+            Some(helper.clone())
+        );
+        // The literal path still wins when it exists.
+        assert_eq!(
+            resolve_import_path(&document, "./helpers.test.tyr").unwrap(),
+            Some(helper)
+        );
+        assert_eq!(
+            resolve_import_path(&document, "./plain").unwrap(),
+            Some(src.join("plain.tyr").canonicalize().unwrap())
+        );
+        assert!(resolve_import_path(&document, "./missing.test").is_err());
+
+        fs::remove_dir_all(&root).unwrap();
     }
 }

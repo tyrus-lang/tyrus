@@ -9,7 +9,7 @@ description: Descubrimiento, opciones de línea de comandos y el informe.
 
 Un archivo de prueba es cualquier archivo cuyo nombre termina en `.test.tyr`, esté donde esté en el proyecto. `__tests__/` es la carpeta convencional para ellos, pero no obligatoria: una prueba también puede estar junto al código que cubre. `tyrus test` encuentra todos los archivos de prueba, omitiendo `target/`, `node_modules/` y los directorios ocultos, compila cada uno en su propio binario y lo ejecuta en su propio proceso, así que un archivo que falla de forma abrupta no detiene a los demás, y una ejecución con más de un archivo termina con un resumen combinado. Pasa un archivo para ejecutar solo ese archivo, o un directorio para ejecutar los archivos de prueba que contiene.
 
-Un archivo que no es de prueba no puede usar `tyrus:test`: `tyrus build` y `tyrus run` rechazan ese programa, así que el runner de pruebas nunca llega a un binario de producción. `@test` no es una forma de declarar pruebas y se informa como un error que remite a los archivos `*.test.tyr`.
+Solo un archivo de prueba puede importar `tyrus:test`. Un módulo de helpers de prueba compartidos que llama a `expect` es, por lo tanto, también un archivo de prueba: nómbralo `helpers.test.tyr`, impórtalo como `#/helpers.test`, y no aporta pruebas propias. El import se rechaza en cualquier otro lugar (`E0434`), incluso en un módulo auxiliar que una prueba importe, así que el runner que el módulo arma nunca llega a un binario de producción. `@test` tampoco es una forma de declarar pruebas, y se informa como un error que remite a los archivos `*.test.tyr`.
 
 ## Opciones
 

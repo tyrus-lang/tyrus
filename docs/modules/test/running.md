@@ -9,7 +9,7 @@ description: Discovery, command-line options, and the report.
 
 A test file is any file whose name ends in `.test.tyr`, wherever it is in the project. `__tests__/` is the conventional folder for them, but not a required one: a test can also sit next to the code it covers. `tyrus test` finds every test file, skipping `target/`, `node_modules/` and hidden directories, compiles each one into its own binary and runs it in its own process, so a file that crashes does not stop the others, and a run with more than one file ends with a combined summary. Pass a file to run only that file, or a directory to run the test files under it.
 
-A file that is not a test file cannot use `tyrus:test`: `tyrus build` and `tyrus run` reject such a program, so the test runner never reaches a production binary. `@test` is not a way to declare tests and is reported as an error that points to `*.test.tyr` files.
+Only a test file may import `tyrus:test`. A module of shared test helpers that calls `expect` is therefore a test file too: name it `helpers.test.tyr`, import it as `#/helpers.test`, and it contributes no tests of its own. The import is rejected anywhere else (`E0434`), including in a helper module a test imports, so the runner the module arms never reaches a production binary. `@test` is not a way to declare tests either, and is reported as an error that points to `*.test.tyr` files.
 
 ## Options
 

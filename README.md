@@ -3162,7 +3162,7 @@ const main = (): void => {
 
 `tyrus run <path>` compiles and executes the specified source file as a standalone entry point. This is useful for quick experiments and examples with top-level statements; without a path, `tyrus run` continues to execute `src/main.tyr`.
 
-Tests are files: any file named `*.test.tyr` is a test file, wherever it sits in the project. `__tests__/` is the conventional folder for them, but not a required one, so a test can also live next to the code it covers. `tyrus test` finds every test file, compiles each one into its own binary, runs it in its own process, and exits with status 1 when any test fails. A file that is not a test file cannot use `tyrus:test`: `tyrus build` and `tyrus run` reject such a program, so the test runner never reaches a production binary.
+Tests are files: any file named `*.test.tyr` is a test file, wherever it sits in the project. `__tests__/` is the conventional folder for them, but not a required one, so a test can also live next to the code it covers. `tyrus test` finds every test file, compiles each one into its own binary, runs it in its own process, and exits with status 1 when any test fails. Only a test file may import `tyrus:test`; the import is rejected anywhere else (`E0434`), including in a helper module a test imports, so the runner it arms never reaches a production binary.
 
 `describe`, `it` (alias `test`) and `expect` come from the `tyrus:test` module, together with the `beforeAll`, `afterAll`, `beforeEach` and `afterEach` hooks. `beforeEach`/`afterEach` also wrap every test of nested suites, and tests and nested suites run in the order they are written.
 

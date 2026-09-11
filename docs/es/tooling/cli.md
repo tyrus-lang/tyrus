@@ -17,6 +17,8 @@ Usa `--target` cuando ya sabes la forma del proyecto.
 
 Ejecuta `tyrus new` sin información suficiente para usar el flujo interactivo. La CLI pregunta el nombre del proyecto y el target, luego escribe la estructura del proyecto.
 
+`tyrus new` también escribe `__tests__/` con una prueba que pasa, así que `tyrus test` informa un resultado desde la primera ejecución.
+
 ::: tip Proyectos API
 `tyrus new --target api` crea estructura orientada a API y defaults de lint para capas route, controller, service y repository.
 :::
@@ -81,7 +83,7 @@ Todo matcher se puede invertir con `.not`, como en `expect(value).not.toBe(0)`. 
 
 Un archivo de prueba es cualquier archivo cuyo nombre termina en `.test.tyr`, esté donde esté en el proyecto. `__tests__/` es la carpeta convencional para ellos, pero no obligatoria: una prueba también puede estar junto al código que cubre. `tyrus test` encuentra todos los archivos de prueba, omitiendo `target/`, `node_modules/` y los directorios ocultos, compila cada uno en su propio binario y lo ejecuta en su propio proceso, así que un archivo que falla de forma abrupta no detiene a los demás, y una ejecución con más de un archivo termina con un resumen combinado. Pasa un archivo para ejecutar solo ese archivo, o un directorio para ejecutar los archivos de prueba que contiene.
 
-Un archivo que no es de prueba no puede usar `tyrus:test`: `tyrus build` y `tyrus run` rechazan ese programa, así que el runner de pruebas nunca llega a un binario de producción. `@test` no es una forma de declarar pruebas y se informa como un error que remite a los archivos `*.test.tyr`.
+Solo un archivo de prueba puede importar `tyrus:test`. El import se rechaza en cualquier otro lugar (`E0434`), incluso en un módulo auxiliar que una prueba importe, así que el runner que el módulo arma nunca llega a un binario de producción. `@test` tampoco es una forma de declarar pruebas, y se informa como un error que remite a los archivos `*.test.tyr`.
 
 <!-- @include: ../../.fragments/tooling/cli/test-options.md -->
 

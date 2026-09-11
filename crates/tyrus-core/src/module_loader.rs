@@ -2414,6 +2414,33 @@ impl ModuleLoader<'_> {
         Ok(())
     }
 
+    /// Refuse `tyrus:test` outside a test file.
+    ///
+    /// The module arms a runner that executes when the program exits, so a
+    /// file that is not a test must not reach it: importing it anywhere else
+    /// would put the runner in a production binary. The file name is the whole
+    /// rule, which is why the diagnostic names the file and the rename.
+    fn reject_test_framework_outside_test_file(
+        importer: &Path,
+        source: &str,
+    ) -> Result<(), String> {
+        if source != crate::test::MODULE || crate::test::is_test_file(importer) {
+            return Ok(());
+        }
+        let name = importer
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("this file");
+        let stem = importer
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("example");
+        Err(format!(
+            "error[E0434]: `{source}` can only be imported by a test file, and `{name}` is not one\n\
+             help: rename it to `{stem}.test.tyr`, or move the import into a `*.test.tyr` file such as `__tests__/{stem}.test.tyr`"
+        ))
+    }
+
     /// Exports of the module a reexport clause points at, native or local.
     fn resolve_export_source(
         &mut self,
@@ -2422,6 +2449,7 @@ impl ModuleLoader<'_> {
     ) -> Result<HashMap<String, ExportInfo>, String> {
         if source.starts_with("tyrus:") {
             self.reject_if_sandboxed(source)?;
+            Self::reject_test_framework_outside_test_file(importer, source)?;
             return native_builtins(source)
                 .ok_or_else(|| format!("error: unsupported native module `{source}`"));
         }
@@ -2484,6 +2512,7 @@ impl ModuleLoader<'_> {
             let is_native = import.source.starts_with("tyrus:");
             let imported_symbols = if is_native {
                 self.reject_if_sandboxed(&import.source)?;
+                Self::reject_test_framework_outside_test_file(path, &import.source)?;
                 native_builtins(&import.source).ok_or_else(|| {
                     format!("error: unsupported native module `{}`", import.source)
                 })?

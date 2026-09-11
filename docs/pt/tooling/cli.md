@@ -17,6 +17,8 @@ Use `--target` quando você já sabe o formato do projeto.
 
 Execute `tyrus new` sem informação suficiente para usar o fluxo interativo. A CLI pergunta o nome do projeto e o target, depois escreve a estrutura do projeto.
 
+O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyrus test` reporta um resultado já na primeira execução.
+
 ::: tip Projetos API
 `tyrus new --target api` cria estrutura orientada a API e defaults de lint para camadas route, controller, service e repository.
 :::
@@ -81,7 +83,7 @@ Todo matcher pode ser invertido com `.not`, como em `expect(value).not.toBe(0)`.
 
 Um arquivo de teste é qualquer arquivo cujo nome termina em `.test.tyr`, onde quer que esteja no projeto. `__tests__/` é a pasta convencional para eles, mas não obrigatória: um teste também pode ficar ao lado do código que cobre. `tyrus test` encontra todos os arquivos de teste, ignorando `target/`, `node_modules/` e diretórios ocultos, compila cada um em um binário próprio e o executa em um processo próprio, então um arquivo que cai não interrompe os outros, e uma execução com mais de um arquivo termina com um resumo combinado. Passe um arquivo para executar só esse arquivo, ou um diretório para executar os arquivos de teste dentro dele.
 
-Um arquivo que não é de teste não pode usar `tyrus:test`: `tyrus build` e `tyrus run` rejeitam esse programa, então o runner de testes nunca chega a um binário de produção. `@test` não é uma forma de declarar testes e é reportado como um erro que aponta para arquivos `*.test.tyr`.
+Só um arquivo de teste pode importar `tyrus:test`. O import é recusado em qualquer outro lugar (`E0434`), inclusive em um módulo auxiliar que um teste importe, então o runner que o módulo arma nunca chega a um binário de produção. `@test` também não é uma forma de declarar testes, e é reportado como um erro que aponta para arquivos `*.test.tyr`.
 
 <!-- @include: ../../.fragments/tooling/cli/test-options.md -->
 

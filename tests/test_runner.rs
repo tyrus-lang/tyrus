@@ -17,16 +17,19 @@ fn project(name: &str) -> PathBuf {
     fs::write(
         root.join("tyrus.json"),
         format!(
-            r#"{{
+            r##"{{
   "project": {{
     "name": "{name}",
     "version": "0.1.0",
     "authors": [],
-    "description": "tyrus test runner test"
+        "description": "tyrus test runner test"
+  }},
+  "imports": {{
+    "#": "./src"
   }},
   "dependencies": {{}}
 }}
-"#
+"##
         ),
     )
     .unwrap();
@@ -316,20 +319,21 @@ fn test_attribute_is_rejected_with_a_migration_error() {
     fs::remove_dir_all(root).unwrap();
 }
 
-/// A program that is not a test file cannot use `tyrus:test`: the runner it
-/// would arm executes at exit, which has no place in a production binary.
+/// The test framework never reaches a program: importing it outside a test
+/// file is `E0434`, and a test file, which may import it, is still refused as
+/// a program by `tyrus run`, since its runner executes when the process exits.
 #[test]
 fn production_builds_refuse_the_test_framework() {
     let root = project("test-runner-production");
     write(
         &root,
         "src/main.tyr",
-        r#"import { it, expect } from "tyrus:test";
+        r##"import { it, expect } from "tyrus:test";
 
 it("would run at exit", () => { expect(1).toBe(1); });
 
 const main = (): void => {};
-"#,
+"##,
     );
 
     let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
@@ -339,6 +343,31 @@ const main = (): void => {};
         .unwrap();
     assert_eq!(build.status.code(), Some(1), "{}", describe_failure(&build));
     let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(stderr.contains("E0434"), "{stderr}");
+    assert!(
+        stderr.contains(
+            "`tyrus:test` can only be imported by a test file, and `main.tyr` is not one"
+        ),
+        "{stderr}"
+    );
+
+    // A test file may import it, and is still not a program.
+    write(&root, "src/main.tyr", "const main = (): void => {};\n");
+    write(
+        &root,
+        "__tests__/suite.test.tyr",
+        r##"import { it, expect } from "tyrus:test";
+
+it("runs under tyrus test", () => { expect(1).toBe(1); });
+"##,
+    );
+    let ran = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .args(["run", "__tests__/suite.test.tyr"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert_eq!(ran.status.code(), Some(1), "{}", describe_failure(&ran));
+    let stderr = String::from_utf8_lossy(&ran.stderr);
     assert!(
         stderr.contains("uses `tyrus:test`, which only `tyrus test` can run"),
         "{stderr}"
@@ -787,4 +816,115 @@ const main = (): void => {};
     );
     assert!(text.ends_with("1 passed, 1 failed"), "{text}");
     fs::remove_dir_all(root).unwrap();
+}
+
+/// Only a test file may import `tyrus:test`. A helper module that reaches for
+/// it is rejected even when a test file is what imports the helper, because
+/// the module arms a runner that executes when the program exits.
+#[test]
+fn only_test_files_may_import_the_framework() {
+    let root = project("test-runner-import-rule");
+    write(
+        &root,
+        "src/helpers.tyr",
+        r##"import { expect } from "tyrus:test";
+
+export const expectPositive = (value: i32): void => {
+    expect(value).toBeGreaterThan(0);
+};
+"##,
+    );
+    write(
+        &root,
+        "__tests__/uses-helper.test.tyr",
+        r##"import { it } from "tyrus:test";
+import { expectPositive } from "#/helpers";
+
+it("delegates to the helper", () => { expectPositive(1); });
+"##,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&output)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("E0434"), "{stderr}");
+    assert!(
+        stderr.contains(
+            "`tyrus:test` can only be imported by a test file, and `helpers.tyr` is not one"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("rename it to `helpers.test.tyr`"),
+        "{stderr}"
+    );
+
+    // Renaming the helper is the fix the diagnostic points at. The renamed
+    // file is itself a test file that registers no test, which contributes
+    // nothing rather than failing the run.
+    fs::rename(
+        root.join("src/helpers.tyr"),
+        root.join("src/helpers.test.tyr"),
+    )
+    .unwrap();
+    write(
+        &root,
+        "__tests__/uses-helper.test.tyr",
+        r##"import { it } from "tyrus:test";
+import { expectPositive } from "#/helpers.test";
+
+it("delegates to the helper", () => { expectPositive(1); });
+"##,
+    );
+    let output = tyrus_test(&root, &[]);
+    assert!(output.status.success(), "{}", describe_failure(&output));
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// A new project ships a passing test: `tyrus new` writes `__tests__/` with
+/// one, so the first `tyrus test` reports a result instead of "No tests
+/// found.", and `tyrus run` still builds the program itself.
+#[test]
+fn a_new_project_ships_a_passing_test() {
+    let parent = std::env::temp_dir().join(format!(
+        "tyrus-new-scaffold-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&parent).unwrap();
+    let created = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .args(["new", "scaffolded"])
+        .current_dir(&parent)
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{}", describe_failure(&created));
+
+    let root = parent.join("scaffolded");
+    assert!(root.join("__tests__/greeting.test.tyr").exists());
+
+    let tested = tyrus_test(&root, &[]);
+    assert!(tested.status.success(), "{}", describe_failure(&tested));
+    let text = report(&tested);
+    assert!(text.contains("✓ greets by name"), "{text}");
+    assert!(text.ends_with("1 passed, 0 failed"), "{text}");
+
+    let ran = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("run")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{}", describe_failure(&ran));
+    assert!(
+        String::from_utf8_lossy(&ran.stdout).contains("hello, tyrus!"),
+        "{}",
+        describe_failure(&ran)
+    );
+    fs::remove_dir_all(parent).unwrap();
 }
