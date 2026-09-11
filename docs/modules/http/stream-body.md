@@ -28,7 +28,7 @@ app.post("/relay", {
 });
 ```
 
-`StreamBody` responses use `application/octet-stream` unless `reply.type(...)` supplies another content type. They are never buffered or assigned a synthetic `Content-Length`. When the response has a compressible content type and the client negotiates gzip, each bounded chunk is gzip-compressed as it leaves the response.
+`StreamBody` responses use `application/octet-stream` unless `reply.type(...)` supplies another content type. They are never buffered or assigned a synthetic `Content-Length`. When the response has a compressible content type and the client negotiates Brotli or gzip, one continuous encoder compresses bounded chunks as they leave the response without collecting the body.
 
 ## Writing a response progressively
 

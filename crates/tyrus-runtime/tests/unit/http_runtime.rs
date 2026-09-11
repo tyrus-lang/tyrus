@@ -2644,8 +2644,107 @@ async fn gzip_compresses_a_readable_stream_without_collecting_its_body() {
     assert!(response.headers().get("content-length").is_none());
     let compressed = to_bytes(response.into_body(), 8192).await.unwrap();
     let mut text = Vec::new();
-    flate2::read::MultiGzDecoder::new(compressed.as_ref())
+    flate2::read::GzDecoder::new(compressed.as_ref())
         .read_to_end(&mut text)
         .unwrap();
     assert_eq!(text, [vec![b'x'; 2048], vec![b'y'; 2048]].concat());
+}
+
+#[tokio::test]
+async fn brotli_compresses_a_readable_stream_with_one_continuous_encoder() {
+    use std::io::Read;
+
+    let (stream, producer) = crate::stream::byte_readable_stream(4096);
+    producer.write(vec![b'x'; 2048]).await.unwrap();
+    producer.write(vec![b'y'; 2048]).await.unwrap();
+    producer.close();
+
+    let mut source = HttpResponse::empty();
+    source.status = 200;
+    unsafe {
+        assert_eq!(
+            tyrus_http_reply_type(&mut source, TyrusString::literal("text/plain")),
+            0
+        );
+    }
+    source.body = HttpBody::from_stream(stream);
+    let source_key: *const HttpResponse = &source;
+    let response = crate::http::finalize_response(
+        source,
+        source_key,
+        false,
+        false,
+        None,
+        None,
+        Some("br, gzip"),
+    );
+    assert_eq!(response.headers().get("content-encoding").unwrap(), "br");
+    assert!(response.headers().get("content-length").is_none());
+    let compressed = to_bytes(response.into_body(), 8192).await.unwrap();
+    let mut text = Vec::new();
+    brotli::Decompressor::new(compressed.as_ref(), 4096)
+        .read_to_end(&mut text)
+        .unwrap();
+    assert_eq!(text, [vec![b'x'; 2048], vec![b'y'; 2048]].concat());
+}
+
+#[tokio::test]
+async fn gzip_compresses_a_writable_reply_stream_with_one_continuous_encoder() {
+    use std::io::Read;
+
+    let mut source = HttpResponse::empty();
+    source.status = 200;
+    unsafe {
+        assert_eq!(
+            tyrus_http_reply_type(&mut source, TyrusString::literal("text/plain")),
+            0
+        );
+    }
+    let source_key: *const HttpResponse = &source;
+    let mut writer = ptr::null();
+    unsafe {
+        assert_eq!(
+            tyrus_http_reply_writable_stream(&mut source, &mut writer),
+            0
+        );
+    }
+    for bytes in [vec![b'x'; 2048], vec![b'y'; 2048]] {
+        let data = unsafe { libc::malloc(bytes.len()) }.cast::<u8>();
+        assert!(!data.is_null());
+        unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len()) };
+        let payload = Box::into_raw(Box::new(TyrusArray {
+            data,
+            length: bytes.len(),
+            capacity: bytes.len(),
+        }))
+        .cast();
+        let write = unsafe {
+            crate::stream::tyrus_writable_stream_write(
+                writer,
+                payload,
+                bytes.len(),
+                Some(crate::async_payload::tyrus_drop_async_copy_array),
+            )
+        };
+        unsafe { crate::wait_until_settled(write) };
+        assert_eq!(
+            unsafe { crate::tyrus_promise_state(write) },
+            crate::TYRUS_PROMISE_FULFILLED
+        );
+        unsafe { crate::tyrus_promise_free(write) };
+    }
+    let close = unsafe { crate::stream::tyrus_writable_stream_close(writer) };
+    unsafe { crate::tyrus_promise_free(close) };
+
+    let response =
+        crate::http::finalize_response(source, source_key, false, false, None, None, Some("gzip"));
+    assert_eq!(response.headers().get("content-encoding").unwrap(), "gzip");
+    assert!(response.headers().get("content-length").is_none());
+    let compressed = to_bytes(response.into_body(), 8192).await.unwrap();
+    let mut text = Vec::new();
+    flate2::read::GzDecoder::new(compressed.as_ref())
+        .read_to_end(&mut text)
+        .unwrap();
+    assert_eq!(text, [vec![b'x'; 2048], vec![b'y'; 2048]].concat());
+    unsafe { crate::stream::tyrus_writable_stream_free(writer) };
 }
