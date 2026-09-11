@@ -3188,7 +3188,7 @@ describe("clamp", () => {
 });
 ```
 
-The matchers are `toBe`, `toEqual` and `toStrictEqual` (scalar values), `toBeTruthy`, `toBeFalsy`, `toBeNull`, `toBeUndefined`, `toBeDefined`, `toBeGreaterThan`, `toBeGreaterThanOrEqual`, `toBeLessThan`, `toBeLessThanOrEqual`, `toBeCloseTo` (within `0.005`), `toHaveLength` (strings and arrays), `toContain`/`toMatch` (substring of a string) and `toThrow()`/`toThrow(message)`, which calls a function that declares `throws` and takes no arguments; `.not` inverts any of them. The value given to `expect` is evaluated exactly once, and a failure names the compared values: `expected 15 to be 10`.
+The matchers are `toBe`, `toEqual` and `toStrictEqual` (scalar values, and arrays of them compared element by element), `toBeTruthy`, `toBeFalsy`, `toBeNull`, `toBeUndefined`, `toBeDefined`, `toBeGreaterThan`, `toBeGreaterThanOrEqual`, `toBeLessThan`, `toBeLessThanOrEqual`, `toBeCloseTo` (within `0.005`), `toHaveLength` (strings and arrays), `toContain`/`toMatch` (substring of a string) and `toThrow()`/`toThrow(message)`, which calls a function that declares `throws` and takes no arguments; `.not` inverts any of them. The value given to `expect` is evaluated exactly once, and a failure names the compared values: `expected 15 to be 10`.
 
 `test.skip` and `describe.skip` keep a test or suite listed without running it (its body still compiles), `test.only` and `describe.only` focus a file so only focused tests run (`.skip` wins over `.only`), and `test.todo(name)` lists a test not written yet; `it` accepts the same modifiers, and aliased imports work too. Test and hook callbacks can be `async`: each one is awaited before the next runs, and a failed assertion after an `await` fails its test.
 

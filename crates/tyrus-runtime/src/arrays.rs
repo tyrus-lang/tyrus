@@ -535,6 +535,44 @@ unsafe fn float_unique_key(element: *const u8, kind: i32) -> Option<u64> {
     Some(value.to_bits())
 }
 
+/// Whether two arrays hold the same elements in the same order, using the
+/// comparison `.includes()`/`.indexOf()` already use (`array_values_equal`).
+///
+/// This is what `expect(a).toEqual(b)` lowers to. The language has no `===`
+/// for arrays, so the matcher needs a definition of its own; taking the one
+/// the array methods already answer with keeps a single notion of element
+/// equality, `NaN` and `-0.0` included, instead of a second one that could
+/// disagree with `includes`.
+///
+/// A malformed array is never equal to anything, the same way `index_of`
+/// reports "not found" for one rather than reading past its buffer.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_equals(
+    left: *const TyrusArray,
+    right: *const TyrusArray,
+    element_size: u64,
+    kind: i32,
+) -> bool {
+    let element_size = element_size as usize;
+    let (Some(left), Some(right)) = (left.as_ref(), right.as_ref()) else {
+        return false;
+    };
+    if validate_array(left, element_size).is_err() || validate_array(right, element_size).is_err() {
+        return false;
+    }
+    if left.length != right.length {
+        return false;
+    }
+    (0..left.length).all(|index| {
+        array_values_equal(
+            left.data.add(index * element_size),
+            right.data.add(index * element_size),
+            element_size,
+            kind,
+        )
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_index_of(
     array: *const TyrusArray,

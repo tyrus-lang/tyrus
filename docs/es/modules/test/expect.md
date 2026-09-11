@@ -11,7 +11,7 @@ description: Comprueba un valor con un matcher.
 
 | Matcher | Pasa cuando |
 | --- | --- |
-| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | el valor escalar es igual a `expected` |
+| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | los valores son iguales: un escalar, o un array de escalares comparado elemento a elemento |
 | `toBeTruthy()`, `toBeFalsy()` | el valor es truthy o falsy |
 | `toBeNull()`, `toBeUndefined()`, `toBeDefined()` | un valor opcional está ausente o presente |
 | `toBeGreaterThan(n)`, `toBeGreaterThanOrEqual(n)` | el número es mayor que `n` (o igual a él) |
@@ -21,6 +21,6 @@ description: Comprueba un valor con un matcher.
 | `toContain(text)`, `toMatch(text)` | la string contiene `text` |
 | `toThrow()`, `toThrow(message)` | llamar a la función lanza (y la `string` lanzada es igual a `message`); la función debe declarar `throws` y no recibir argumentos |
 
-Un matcher que falla nombra los valores comparados, con los strings entre comillas: `expected "abc" to equal "abd"`. `toBe`, `toEqual` y `toStrictEqual` comparan valores escalares; comparar objetos y arrays aún no es compatible y se informa al compilar el programa.
+Un matcher que falla nombra los valores comparados, con los strings entre comillas: `expected "abc" to equal "abd"`. `toBe`, `toEqual` y `toStrictEqual` comparan valores escalares, y arrays de ellos elemento a elemento, con la misma igualdad de elemento que usan `includes` e `indexOf`. Comparar objetos, o arrays de arrays, aún no es compatible y se informa al compilar el programa.
 
 <!-- @include: ../../../.fragments/modules/test/expect.md -->

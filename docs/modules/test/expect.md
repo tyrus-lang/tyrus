@@ -11,7 +11,7 @@ description: Check a value with a matcher.
 
 | Matcher | Passes when |
 | --- | --- |
-| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | the scalar value equals `expected` |
+| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | the values are equal: a scalar, or an array of scalars compared element by element |
 | `toBeTruthy()`, `toBeFalsy()` | the value is truthy or falsy |
 | `toBeNull()`, `toBeUndefined()`, `toBeDefined()` | an optional value is absent or present |
 | `toBeGreaterThan(n)`, `toBeGreaterThanOrEqual(n)` | the number is above `n` (or equal to it) |
@@ -21,6 +21,6 @@ description: Check a value with a matcher.
 | `toContain(text)`, `toMatch(text)` | the string contains `text` |
 | `toThrow()`, `toThrow(message)` | calling the function throws (and the thrown `string` equals `message`); the function must declare `throws` and take no arguments |
 
-A failed matcher names the values that were compared, with strings in quotes: `expected "abc" to equal "abd"`. `toBe`, `toEqual` and `toStrictEqual` compare scalar values; comparing objects and arrays is not supported yet and is reported when the program is compiled.
+A failed matcher names the values that were compared, with strings in quotes: `expected "abc" to equal "abd"`. `toBe`, `toEqual` and `toStrictEqual` compare scalar values, and arrays of them element by element, with the element equality `includes` and `indexOf` use. Comparing objects, or arrays of arrays, is not supported yet and is reported when the program is compiled.
 
 <!-- @include: ../../.fragments/modules/test/expect.md -->

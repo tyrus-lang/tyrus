@@ -582,12 +582,24 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(passed, cont, fail)
             .map_err(|error| error.to_string())?;
         self.builder.position_at_end(fail);
-        let message = assertion_message(
-            matcher_name,
-            negative,
-            shows_actual.then_some(actual_is_text),
-            has_expected.then_some(expected_is_text),
-        );
+        // Arrays cannot be interpolated into a string, so an equality failure
+        // over them names the comparison instead of promising values the
+        // message cannot show.
+        let compares_arrays = matches!(transparent_codegen_type(&actual_ty), Type::Array(_))
+            && matches!(matcher_name, "toBe" | "toEqual" | "toStrictEqual");
+        let message = if compares_arrays {
+            let negation = if negative { "not " } else { "" };
+            Expr::synthetic(ExprKind::StrLit(format!(
+                "expected the arrays {negation}to be equal"
+            )))
+        } else {
+            assertion_message(
+                matcher_name,
+                negative,
+                shows_actual.then_some(actual_is_text),
+                has_expected.then_some(expected_is_text),
+            )
+        };
         self.emit_throw(&message, function)?;
         self.builder.position_at_end(cont);
         Ok(Some(self.context.i8_type().const_zero().into()))
@@ -847,10 +859,89 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .map_err(|error| error.to_string())
             }
-            ScalarKind::Other => Err(format!(
-                "error: `{matcher_name}` on a value of type `{actual_ty}` is not supported yet"
-            )),
+            ScalarKind::Other => {
+                if let Type::Array(element) = transparent_codegen_type(actual_ty) {
+                    return self.emit_test_array_equals(
+                        actual,
+                        expected,
+                        actual_ty,
+                        &element,
+                        matcher_name,
+                    );
+                }
+                Err(format!(
+                    "error: `{matcher_name}` on a value of type `{actual_ty}` is not supported yet"
+                ))
+            }
         }
+    }
+
+    /// `toBe`/`toEqual`/`toStrictEqual` on arrays: the same length and the same
+    /// elements in the same order.
+    ///
+    /// The language has no `===` for arrays, so the matcher needs a definition
+    /// of its own. It calls the runtime helper that `includes`/`indexOf`
+    /// already compare elements with, so element equality means one thing
+    /// across the language instead of two that could disagree about `NaN` or
+    /// `-0.0`.
+    ///
+    /// Only scalar elements are compared. The runtime falls back to comparing
+    /// raw bytes for an element kind it does not know, which for an array of
+    /// arrays or of objects would compare pointers and call equal contents
+    /// different; refusing at compile time beats answering wrongly.
+    fn emit_test_array_equals(
+        &mut self,
+        actual: BasicValueEnum<'ctx>,
+        expected: &Expr,
+        actual_ty: &Type,
+        element: &Type,
+        matcher_name: &str,
+    ) -> Result<IntValue<'ctx>, String> {
+        if matches!(resolve_scalar_kind(element), ScalarKind::Other) {
+            return Err(format!(
+                "error: `{matcher_name}` on a value of type `{actual_ty}` is not supported yet: only arrays of numbers, `boolean`, `char` or `string` are compared"
+            ));
+        }
+        let expected_value = self.emit_expr_as(expected, actual_ty)?;
+        let array_ty = self.llvm_type(actual_ty);
+        let left = self.entry_alloca(array_ty, "test.equal.actual")?;
+        self.builder
+            .build_store(left, actual)
+            .map_err(|error| error.to_string())?;
+        let right = self.entry_alloca(array_ty, "test.equal.expected")?;
+        self.builder
+            .build_store(right, expected_value)
+            .map_err(|error| error.to_string())?;
+        let element_size = self
+            .llvm_type(element)
+            .size_of()
+            .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
+        let kind = self
+            .context
+            .i32_type()
+            .const_int(self.array_element_kind(element), false);
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let equals = self.declare_libc_fn(
+            "tyrus_array_equals",
+            &[
+                ptr_ty.into(),
+                ptr_ty.into(),
+                self.context.i64_type().into(),
+                self.context.i32_type().into(),
+            ],
+            Some(self.context.bool_type().into()),
+        );
+        self.builder
+            .build_call(
+                equals,
+                &[left.into(), right.into(), element_size.into(), kind.into()],
+                "test.array.equals",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| "internal: array equality returned no value".to_string())
+            .map(|value| value.into_int_value())
     }
 
     fn emit_test_truthy(

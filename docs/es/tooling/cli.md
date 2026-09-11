@@ -67,7 +67,7 @@ Todo matcher se puede invertir con `.not`, como en `expect(value).not.toBe(0)`. 
 
 | Matcher | Pasa cuando |
 | --- | --- |
-| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | el valor escalar es igual a `expected` |
+| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | los valores son iguales: un escalar, o un array de escalares comparado elemento a elemento |
 | `toBeTruthy()`, `toBeFalsy()` | el valor es truthy o falsy |
 | `toBeNull()`, `toBeUndefined()`, `toBeDefined()` | un valor opcional está ausente o presente |
 | `toBeGreaterThan(n)`, `toBeGreaterThanOrEqual(n)` | el número es mayor que `n` (o igual a él) |

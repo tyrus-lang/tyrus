@@ -928,3 +928,76 @@ fn a_new_project_ships_a_passing_test() {
     );
     fs::remove_dir_all(parent).unwrap();
 }
+
+/// `toEqual` compares arrays element by element, with the element equality the
+/// array methods already use: order and length matter, `-0.0` equals `0.0`,
+/// and `NaN` equals nothing. An array of arrays is refused when the program is
+/// compiled, because the runtime would compare buffer addresses there and call
+/// equal contents different.
+#[test]
+fn to_equal_compares_arrays_element_by_element() {
+    let root = project("test-runner-array-equality");
+    write(
+        &root,
+        "__tests__/arrays.test.tyr",
+        r#"import { describe, it, expect } from "tyrus:test";
+
+describe("arrays", () => {
+    it("equal numbers", () => { expect([1, 2, 3]).toEqual([1, 2, 3]); });
+    it("equal strings", () => { expect(["ada", "grace"]).toEqual(["ada", "grace"]); });
+    it("empty", () => {
+        const empty: i32[] = [];
+        expect(empty).toEqual([]);
+    });
+    it("negative zero equals zero", () => { expect([0.0]).toEqual([-0.0]); });
+    it("order matters", () => { expect([1, 2]).not.toEqual([2, 1]); });
+    it("length matters", () => { expect([1, 2]).not.toEqual([1, 2, 3]); });
+    it("nan equals nothing", () => {
+        const nan: f64[] = [0.0 / 0.0];
+        expect(nan).not.toEqual(nan);
+    });
+    it("reports a difference", () => { expect([1, 2, 3]).toEqual([1, 9, 3]); });
+});
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&output)
+    );
+    let text = report(&output);
+    assert!(
+        text.contains("✗ reports a difference\n    expected the arrays to be equal"),
+        "{text}"
+    );
+    assert!(text.ends_with("7 passed, 1 failed"), "{text}");
+
+    // An array of arrays is refused, rather than compared by address.
+    write(
+        &root,
+        "__tests__/arrays.test.tyr",
+        r#"import { it, expect } from "tyrus:test";
+
+it("nested", () => {
+    const grid: i32[][] = [[1, 2], [3]];
+    expect(grid).toEqual([[1, 2], [3]]);
+});
+"#,
+    );
+    let nested = tyrus_test(&root, &[]);
+    assert_eq!(
+        nested.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&nested)
+    );
+    let stderr = String::from_utf8_lossy(&nested.stderr);
+    assert!(
+        stderr.contains("only arrays of numbers, `boolean`, `char` or `string` are compared"),
+        "{stderr}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
