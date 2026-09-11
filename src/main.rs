@@ -32,8 +32,8 @@ Usage:
    tyrus pgo-merge           Merge the profiles an instrumented run wrote into one file
    tyrus check               Type-check and borrow-check the project without generating code
    tyrus test [<path>] [--release] [--filter <text>] [--bail] [--ci] [--color <when>]
-                           Run every `@test` function and `tyrus:test` suite and report pass/fail
-                           <path> runs a single file instead of `src/main.tyr`
+                           Run every `*.test.tyr` file in the project and report pass/fail
+                           <path> runs one test file, or every test file under a directory
                            --filter keeps only tests whose `suite > name` path contains <text>
                            --bail stops at the first failure
                            --ci turns color off, implies --bail and refuses `.only`
@@ -1026,50 +1026,6 @@ fn cmd_check(dir: &Path) {
     println!("  Finished — no errors");
 }
 
-/// Replaces the program entry point with a generated `main` that runs each
-/// `@test` function inside a try/catch, printing `ok`/`FAIL` per test and
-/// exiting non-zero when any assertion fails. The harness is generated as source
-/// and parsed, so its AST matches a hand-written entry point exactly.
-fn inject_test_harness(program: &mut tyrus_core::ast::Program) {
-    use tyrus_core::ast::{Item, Stmt, StmtKind};
-
-    // Every `@test` function is registered with the `tyrus:test` runner, the
-    // same one `describe`/`it` feed, instead of being driven by a loop of its
-    // own. One runner means one report: `@test` functions and suites in the
-    // same program share the output format, `--filter`, `--bail` and the
-    // summary line, rather than printing two reports that disagree on shape.
-    let mut source = String::from("const main = (): void => {\n");
-    for test in &program.tests {
-        // Display the original test name, stripping the module-unique prefix
-        // (`__tyrus_module_<id>_`) the loader adds.
-        let display = tyrus_core::module_loader::original_global_name(test);
-        source.push_str(&format!(
-            "    {}(\"{display}\", (): void => {{\n        {test}();\n    }});\n",
-            tyrus_core::test::TEST_TARGET
-        ));
-    }
-    source.push_str("};\n");
-
-    let harness_program = tyrus_core::parser::Parser::from_source(&source)
-        .expect("internal: test harness must lex")
-        .parse_program()
-        .expect("internal: test harness must parse");
-    let harness = harness_program
-        .items
-        .into_iter()
-        .next()
-        .expect("internal: test harness must produce a `main`");
-
-    // Drop any user-defined `main` so only the harness is the entry point.
-    program.items.retain(|item| {
-        !matches!(
-            item,
-            Item::Stmt(Stmt { kind: StmtKind::VarDecl { name, .. }, .. }) | Item::FnDecl { name, .. } if name == "main"
-        )
-    });
-    program.items.push(harness);
-}
-
 #[allow(clippy::too_many_arguments)]
 /// Reads `--pgo-generate` / `--pgo-use` off a build's arguments.
 ///
@@ -1201,26 +1157,29 @@ fn cmd_build(
     // 3. Resolve, parse and bundle the entry point and all of its modules --
     //    `load_program` already checks the entry point's `main` signature
     //    (E0580/E0601) as part of its semantic analysis.
-    let mut program = module_loader::load_program_sandboxed(&entry, env_schema.as_ref(), sandbox)
+    let program = module_loader::load_program_sandboxed(&entry, env_schema.as_ref(), sandbox)
         .unwrap_or_else(|e| {
             eprintln!("{e}");
             process::exit(1);
         });
 
-    // In test mode, replace the entry point with a harness that runs every
-    // `@test` function, isolating failures with try/catch. Programs that only
-    // use the `tyrus:test` framework (no `@test` functions) keep their own
-    // entry point: registration happens at startup and the runtime runner
-    // reports at exit, so injecting a second runner would double-report.
-    if test_mode {
-        if program.tests.is_empty() {
-            if !tyrus_core::test::program_uses_test_framework(&program) {
-                eprintln!("error: no tests found (`@test` functions or `tyrus:test` suites)");
-                process::exit(1);
-            }
-        } else {
-            inject_test_harness(&mut program);
-        }
+    // A test file has to register something, and a program that is not a
+    // test file must not: `tyrus:test` arms a runner that executes when the
+    // program exits, which has no place in a production binary.
+    let uses_test_framework = tyrus_core::test::program_uses_test_framework(&program);
+    if test_mode && !uses_test_framework {
+        eprintln!(
+            "error: no tests found in `{}`\nhelp: register tests with `test(\"name\", () => {{ ... }})` from `tyrus:test`",
+            entry.display()
+        );
+        process::exit(1);
+    }
+    if !test_mode && uses_test_framework {
+        eprintln!(
+            "error: `{}` uses `tyrus:test`, which only `tyrus test` can run\nhelp: move the tests into a `*.test.tyr` file, for example under `__tests__/`, and run `tyrus test`",
+            entry.display()
+        );
+        process::exit(1);
     }
 
     // 4. Prepare build artifacts.
@@ -1252,7 +1211,25 @@ fn cmd_build(
         None
     };
 
-    let ll_stem = target_dir.join(project_name);
+    // A test binary never overwrites the program's own binary: `tyrus build`
+    // writes `target/<project>`, while a test file compiles to
+    // `target/test/<file stem>`. Sharing the path meant a `tyrus test` run
+    // silently replaced the artifact that profiling and leak checks measure.
+    let (artifact_dir, artifact_stem) = if test_mode {
+        let test_dir = target_dir.join("test");
+        fs::create_dir_all(&test_dir).unwrap();
+        let stem = entry
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name.trim_end_matches(".tyr").trim_end_matches(".test"))
+            .unwrap_or(project_name.as_str())
+            .to_string();
+        (test_dir, stem)
+    } else {
+        (target_dir.clone(), project_name.to_string())
+    };
+
+    let ll_stem = artifact_dir.join(&artifact_stem);
     let ll_path = format!("{}.ll", ll_stem.display());
 
     codegen::compile_with_runtime_options(
@@ -1271,7 +1248,7 @@ fn cmd_build(
     });
 
     // 6. Link LLVM IR to final binary
-    let binary_path = target_dir.join(project_name);
+    let binary_path = artifact_dir.join(&artifact_stem);
 
     match compile_target {
         codegen::CompileTarget::Native => {
@@ -1633,10 +1610,15 @@ fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
     Ok(options)
 }
 
-/// Directories the test discovery walks, relative to the project root.
-const TEST_ROOTS: &[&str] = &["src", "tests"];
+/// Whether `path` names a test file: any file whose name ends in `.test.tyr`.
+/// The name is the whole contract; `__tests__/` is only the conventional place.
+fn is_test_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(".test.tyr"))
+}
 
-/// Every `*.test.tyr` file under the project's `src/` and `tests/`, sorted so
+/// Every test file under `dir`, at any depth, sorted so
 /// the run order (and therefore the report) is the same on every machine.
 ///
 /// Symbolic links are not followed, so a link pointing back up the tree cannot
@@ -1659,54 +1641,16 @@ fn discover_test_files(dir: &Path) -> Vec<PathBuf> {
                     continue;
                 }
                 walk(&entry.path(), found);
-            } else if kind.is_file() && name.ends_with(".test.tyr") {
+            } else if kind.is_file() && is_test_file(&entry.path()) {
                 found.push(entry.path());
             }
         }
     }
 
     let mut found = Vec::new();
-    for root in TEST_ROOTS {
-        walk(&dir.join(root), &mut found);
-    }
+    walk(dir, &mut found);
     found.sort();
     found
-}
-
-/// Whether the program rooted at `entry` declares any test, `@test` function
-/// or `tyrus:test` suite, anywhere in its module graph.
-///
-/// A load failure answers `true`: the entry is then built, and the build is
-/// what reports the error, with its code frame, instead of this check hiding
-/// it by skipping the file.
-fn entry_has_tests(entry: &Path) -> bool {
-    match module_loader::load_program_sandboxed(entry, None, true) {
-        Ok(program) => {
-            !program.tests.is_empty() || tyrus_core::test::program_uses_test_framework(&program)
-        }
-        Err(_) => true,
-    }
-}
-
-/// The entry points a `tyrus test` run compiles, one binary each.
-///
-/// With test files present, `src/main.tyr` joins them only when it has tests
-/// of its own, so a project whose tests all live in `*.test.tyr` files does
-/// not fail on an entry point that was never meant to be one. Without test
-/// files, `src/main.tyr` is the entry as before, and a program with no tests
-/// at all is still reported as such by the build.
-fn test_entries(dir: &Path) -> Vec<PathBuf> {
-    let files = discover_test_files(dir);
-    let main = dir.join("src/main.tyr");
-    if files.is_empty() {
-        return vec![main];
-    }
-    let mut entries = Vec::with_capacity(files.len() + 1);
-    if main.exists() && entry_has_tests(&main) {
-        entries.push(main);
-    }
-    entries.extend(files);
-    entries
 }
 
 /// Counts one test binary reported through `TYRUS_TEST_REPORT`.
@@ -1757,14 +1701,33 @@ fn cmd_test(dir: &Path, args: &[String]) {
     let entries = match &options.entry {
         Some(entry) => {
             let resolved = dir.join(entry);
-            if !resolved.exists() {
-                eprintln!("error: test file `{}` not found", resolved.display());
+            if resolved.is_dir() {
+                discover_test_files(&resolved)
+            } else if !resolved.exists() {
+                eprintln!("error: `{}` not found", entry.display());
                 process::exit(1);
+            } else if !is_test_file(&resolved) {
+                let stem = resolved
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("example");
+                eprintln!(
+                    "error: `{}` is not a test file\nhelp: test files are named `*.test.tyr`, for example `__tests__/{stem}.test.tyr`",
+                    entry.display()
+                );
+                process::exit(1);
+            } else {
+                vec![resolved]
             }
-            vec![resolved]
         }
-        None => test_entries(dir),
+        None => discover_test_files(dir),
     };
+    if entries.is_empty() {
+        eprintln!(
+            "No tests found.\nhelp: a test file is any file named `*.test.tyr`; `__tests__/` is the conventional folder for them"
+        );
+        process::exit(1);
+    }
 
     let mut environment: Vec<(&str, String)> = Vec::new();
     if let Some(filter) = &options.filter {
@@ -2073,26 +2036,29 @@ mod tests {
     }
 
     #[test]
-    fn test_discovery_finds_test_files_in_order_and_skips_build_output() {
+    fn test_discovery_finds_test_files_anywhere_and_skips_build_output() {
         let root = std::env::temp_dir().join(format!("tyrus-discovery-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for dir in [
-            "src/nested",
-            "tests/deep",
-            "src/target",
-            "tests/.cache",
-            "tests/node_modules",
+            "__tests__/nested",
+            "src",
+            "lib/deep",
+            "target/debug",
+            ".cache",
+            "node_modules/pkg",
         ] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
         for file in [
-            "src/nested/b.test.tyr",
-            "src/a.test.tyr",
-            "src/helper.tyr",
-            "tests/deep/c.test.tyr",
-            "src/target/skipped.test.tyr",
-            "tests/.cache/skipped.test.tyr",
-            "tests/node_modules/skipped.test.tyr",
+            "__tests__/nested/b.test.tyr",
+            "__tests__/a.test.tyr",
+            "src/c.test.tyr",
+            "src/main.tyr",
+            "src/test.tyr",
+            "lib/deep/d.test.tyr",
+            "target/debug/skipped.test.tyr",
+            ".cache/skipped.test.tyr",
+            "node_modules/pkg/skipped.test.tyr",
         ] {
             std::fs::write(root.join(file), "").unwrap();
         }
@@ -2108,11 +2074,17 @@ mod tests {
         assert_eq!(
             found,
             [
-                "src/a.test.tyr",
-                "src/nested/b.test.tyr",
-                "tests/deep/c.test.tyr"
+                "__tests__/a.test.tyr",
+                "__tests__/nested/b.test.tyr",
+                "lib/deep/d.test.tyr",
+                "src/c.test.tyr",
             ]
         );
+        assert!(super::is_test_file(std::path::Path::new("x/main.test.tyr")));
+        assert!(!super::is_test_file(std::path::Path::new("x/test.tyr")));
+        assert!(!super::is_test_file(std::path::Path::new(
+            "x/main.test.tyr.bak"
+        )));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

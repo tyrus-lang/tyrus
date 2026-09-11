@@ -207,7 +207,7 @@ It is still not a guarantee. A stack value that escapes is only caught when some
 Three ways a leak figure turned out to be an artefact. All three cost real time:
 
 1. **An empty `main`.** A program that allocates nothing reports zero, and `tyrus run` and `tyrus test` both pass. Check that the program produced output before believing a zero.
-2. **The test binary.** `tyrus test` overwrites `target/<project>` with the binary that runs only the `@test` functions. Measuring after it reported 16 bytes where the real program leaked 6,130. **Always run `tyrus build` immediately before valgrind.**
+2. **The test binary.** `tyrus test` compiles each `*.test.tyr` file to `target/test/<file stem>`, a path of its own, so it no longer replaces `target/<project>`. It used to, and measuring the test binary by mistake reported 16 bytes where the real program leaked 6,130. **Still run `tyrus build` immediately before valgrind**, so the artifact measured is the one the build produced.
 3. **The omitted summary.** With nothing outstanding, valgrind prints "no leaks are possible" and omits the summary section entirely. A parser looking for the `definitely lost` line has to read its absence as zero.
 
 4. **A concurrent `cargo` run.** The harness builds its own compiler with the system allocator, and an ordinary `cargo test --workspace` in another terminal replaces `libtyrus_runtime.a` underneath it mid-run: every case then fails to link, with `clang failed to compile the generated IR` and nothing explaining why. Run the corpus alone.

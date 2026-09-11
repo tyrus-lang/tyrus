@@ -336,9 +336,9 @@ pub fn expectation_actual(expr: &Expr, is_expect: impl Fn(&str) -> bool) -> Opti
 /// Whether any expression in `program` calls into the `tyrus:test` framework.
 ///
 /// The semantic loader returns a bundle without a dedicated list of framework
-/// call sites, so the CLI walks the AST to tell a `tyrus test` run that only
-/// uses `tyrus:test` (no `@test` functions) apart from a program with no tests
-/// at all, which stays an error.
+/// call sites, so the CLI walks the AST to answer two questions: whether a
+/// test file registered anything, and whether a program that is not a test
+/// file reaches for the framework, which it may not.
 pub fn program_uses_test_framework(program: &Program) -> bool {
     program.items.iter().any(item_uses_framework)
 }

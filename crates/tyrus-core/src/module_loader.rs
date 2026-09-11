@@ -2281,7 +2281,6 @@ pub fn load_program_sandboxed(
         imports: Vec::new(),
         exports: Vec::new(),
         items: loader.items,
-        tests: loader.tests,
     })
 }
 
@@ -2313,8 +2312,7 @@ struct ModuleLoader<'a> {
     visiting: Vec<PathBuf>,
     items: Vec<Item>,
     next_module_id: usize,
-    /// Renamed names of `@test` functions across every module, in load order.
-    tests: Vec<String>,
+
     /// Any module may read `process.env`, so the schema applies to all of them.
     env_schema: Option<&'a EnvSchema>,
     /// Reject imports of capability modules (see [`SANDBOX_FORBIDDEN_MODULES`]).
@@ -2759,11 +2757,6 @@ impl ModuleLoader<'_> {
             }
         }
 
-        // Record `@test` functions under their renamed (module-unique) names.
-        for test in &program.tests {
-            let renamed = symbols.get(test).cloned().unwrap_or_else(|| test.clone());
-            self.tests.push(renamed);
-        }
         for (local, enum_info) in &import_enums {
             let target = symbols.get(local).cloned().unwrap_or_else(|| local.clone());
             if self

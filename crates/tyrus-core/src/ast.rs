@@ -1616,8 +1616,6 @@ pub struct Program {
     pub imports: Vec<ImportDecl>,
     pub exports: Vec<ExportDecl>,
     pub items: Vec<Item>,
-    /// Names of top-level functions annotated with `@test`, in source order.
-    pub tests: Vec<String>,
 }
 
 /// The public name a default export is registered under. A default export is

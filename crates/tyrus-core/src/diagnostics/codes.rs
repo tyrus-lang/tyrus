@@ -73,6 +73,7 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E0002", "Invalid syntax", Parse),
     diagnostic!("E0003", "Reserved keyword", Parse),
     diagnostic!("E0004", "Non-exhaustive match", Pattern),
+    diagnostic!("E0005", "Removed test attribute", Parse),
     diagnostic!("E0034", "Multiple applicable items", Name),
     diagnostic!("E0057", "Wrong callback parameter count", Type),
     diagnostic!("E0061", "Wrong argument count", Type),

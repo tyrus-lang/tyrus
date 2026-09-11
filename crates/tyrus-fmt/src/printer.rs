@@ -232,16 +232,7 @@ impl Printer {
             });
             let exported = inline_export.is_some();
             let default_export = inline_export == Some(DEFAULT_EXPORT);
-            // `@test` is not stored on the item, so re-emit it for test functions.
-            let is_test = matches!(
-                item,
-                Item::FnDecl { name, .. } | Item::Stmt(Stmt { kind: StmtKind::VarDecl { name, .. }, .. })
-                    if program.tests.contains(name)
-            );
-            if is_test {
-                self.push("@test");
-                self.newline();
-            }
+
             self.print_item(item, exported, default_export);
         }
         self.print_export_clauses(program);

@@ -92,7 +92,7 @@ fn runs_hooks_and_tests_in_declaration_order() {
     let root = project("test-runner-order");
     write(
         &root,
-        "src/main.tyr",
+        "__tests__/suite.test.tyr",
         r#"import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "tyrus:test";
 
 beforeAll(() => { console.log("root beforeAll"); });
@@ -154,7 +154,7 @@ fn failed_matchers_report_the_compared_values() {
     let root = project("test-runner-messages");
     write(
         &root,
-        "src/main.tyr",
+        "__tests__/suite.test.tyr",
         r#"import { it, expect } from "tyrus:test";
 
 it("toBe", () => { expect(2 + 3).toBe(6); });
@@ -204,7 +204,7 @@ fn assertions_evaluate_the_actual_once_and_run_in_loops() {
     let root = project("test-runner-single-eval");
     write(
         &root,
-        "src/main.tyr",
+        "__tests__/suite.test.tyr",
         r#"import { it, expect } from "tyrus:test";
 
 let calls: i32 = 0;
@@ -253,7 +253,7 @@ fn a_throwing_describe_fails_its_own_suite() {
     let root = project("test-runner-describe-throws");
     write(
         &root,
-        "src/main.tyr",
+        "__tests__/suite.test.tyr",
         r#"import { describe, it, expect } from "tyrus:test";
 
 describe("broken", () => {
@@ -289,43 +289,15 @@ const main = (): void => {};
     fs::remove_dir_all(root).unwrap();
 }
 
-/// `@test` functions go through the same runner as suites: one report, and
-/// the program's own `main` does not run in test mode.
+/// `@test` is not a way to declare tests: a test is a `*.test.tyr` file. The
+/// old attribute is rejected with a diagnostic that says where tests go.
 #[test]
-fn test_functions_share_the_suite_runner() {
+fn test_attribute_is_rejected_with_a_migration_error() {
     let root = project("test-runner-attribute");
     write(
         &root,
-        "src/main.tyr",
-        r#"import { describe, it, expect } from "tyrus:test";
-
-const alwaysRejects = (): void throws string => {
-    throw "insufficient funds";
-};
-
-@test
-const testPasses = (): void => {
-    assertEqual(21 * 2, 42);
-};
-
-@test
-const testFails = (): void => {
-    assertEqual(2 * 2, 5);
-};
-
-@test
-const testThrows = (): void => {
-    assertThrows(alwaysRejects, "insufficient funds");
-};
-
-describe("suite", () => {
-    it("works", () => { expect(1).toBe(1); });
-});
-
-const main = (): void => {
-    console.log("main must not run");
-};
-"#,
+        "__tests__/legacy.test.tyr",
+        "@test\nconst testDouble = (): void => {\n    assertEqual(21 * 2, 42);\n};\n",
     );
 
     let output = tyrus_test(&root, &[]);
@@ -335,14 +307,94 @@ const main = (): void => {
         "{}",
         describe_failure(&output)
     );
-    let text = report(&output);
-    assert!(text.contains("✓ testPasses"), "{text}");
-    assert!(text.contains("✗ testFails"), "{text}");
-    assert!(text.contains("✓ testThrows"), "{text}");
-    assert!(text.contains("  ✓ works"), "{text}");
-    assert!(!text.contains("main must not run"), "{text}");
-    assert!(text.ends_with("3 passed, 1 failed"), "{text}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("E0005"), "{stderr}");
+    assert!(
+        stderr.contains("`@test` is no longer supported"),
+        "{stderr}"
+    );
     fs::remove_dir_all(root).unwrap();
+}
+
+/// A program that is not a test file cannot use `tyrus:test`: the runner it
+/// would arm executes at exit, which has no place in a production binary.
+#[test]
+fn production_builds_refuse_the_test_framework() {
+    let root = project("test-runner-production");
+    write(
+        &root,
+        "src/main.tyr",
+        r#"import { it, expect } from "tyrus:test";
+
+it("would run at exit", () => { expect(1).toBe(1); });
+
+const main = (): void => {};
+"#,
+    );
+
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert_eq!(build.status.code(), Some(1), "{}", describe_failure(&build));
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stderr.contains("uses `tyrus:test`, which only `tyrus test` can run"),
+        "{stderr}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// A test file is found by its name anywhere in the project, `__tests__/`
+/// being only the convention. A directory path narrows the run to the test
+/// files under it, a path that is not a test file is refused, and a project
+/// without test files says so.
+#[test]
+fn finds_test_files_by_name_and_narrows_by_path() {
+    let root = project("test-runner-naming");
+    write(&root, "src/main.tyr", "const main = (): void => {};\n");
+    write(
+        &root,
+        "__tests__/a.test.tyr",
+        "import { it, expect } from \"tyrus:test\";\n\nit(\"in tests folder\", () => { expect(1).toBe(1); });\n",
+    );
+    write(
+        &root,
+        "lib/b.test.tyr",
+        "import { it, expect } from \"tyrus:test\";\n\nit(\"next to the code\", () => { expect(2).toBe(2); });\n",
+    );
+
+    let all = tyrus_test(&root, &[]);
+    assert!(all.status.success(), "{}", describe_failure(&all));
+    let text = report(&all);
+    assert!(text.contains("__tests__/a.test.tyr"), "{text}");
+    assert!(text.contains("lib/b.test.tyr"), "{text}");
+    assert!(text.contains("Test files: 2 passed, 0 failed"), "{text}");
+
+    let folder = tyrus_test(&root, &["__tests__"]);
+    assert!(folder.status.success(), "{}", describe_failure(&folder));
+    let text = report(&folder);
+    assert!(text.contains("✓ in tests folder"), "{text}");
+    assert!(!text.contains("next to the code"), "{text}");
+
+    let not_a_test = tyrus_test(&root, &["src/main.tyr"]);
+    assert_eq!(not_a_test.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&not_a_test.stderr);
+    assert!(
+        stderr.contains("`src/main.tyr` is not a test file"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("`__tests__/main.test.tyr`"), "{stderr}");
+    fs::remove_dir_all(root).unwrap();
+
+    let empty = project("test-runner-empty");
+    write(&empty, "src/main.tyr", "const main = (): void => {};\n");
+    let output = tyrus_test(&empty, &[]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("No tests found."), "{stderr}");
+    fs::remove_dir_all(empty).unwrap();
 }
 
 /// `--filter` keeps only tests whose `suite > name` path contains the text.
@@ -353,7 +405,7 @@ fn filter_selects_by_full_path_and_skips_empty_suites() {
     let root = project("test-runner-filter");
     write(
         &root,
-        "src/main.tyr",
+        "__tests__/suite.test.tyr",
         r#"import { describe, it, expect, beforeAll } from "tyrus:test";
 
 describe("UserService", () => {
@@ -387,7 +439,7 @@ fn bail_stops_at_the_first_failure_but_runs_after_all() {
     let root = project("test-runner-bail");
     write(
         &root,
-        "src/main.tyr",
+        "__tests__/suite.test.tyr",
         r#"import { describe, it, expect, afterAll } from "tyrus:test";
 
 describe("suite", () => {
@@ -418,9 +470,9 @@ const main = (): void => {};
     fs::remove_dir_all(root).unwrap();
 }
 
-/// `*.test.tyr` files under `src/` and `tests/` are discovered and each runs
-/// as its own binary; the run ends with a combined summary. `src/main.tyr`
-/// without tests is left out instead of failing the run.
+/// `*.test.tyr` files are discovered wherever they are and each runs as its
+/// own binary; the run ends with a combined summary. `src/main.tyr` is not a
+/// test file and is never run by `tyrus test`.
 #[test]
 fn discovers_test_files_and_combines_their_results() {
     let root = project("test-runner-discovery");
@@ -502,7 +554,7 @@ fn skip_and_todo_are_listed_without_running() {
     let root = project("test-runner-skip-todo");
     write(
         &root,
-        "src/main.tyr",
+        "__tests__/suite.test.tyr",
         r#"import { describe, test, it, expect, beforeAll } from "tyrus:test";
 
 describe("modifiers", () => {
@@ -545,7 +597,7 @@ fn only_focuses_the_file_and_ci_refuses_it() {
     let root = project("test-runner-only");
     write(
         &root,
-        "src/main.tyr",
+        "__tests__/suite.test.tyr",
         r#"import { describe, it, expect } from "tyrus:test";
 
 it("not focused", () => { expect(1).toBe(2); });
@@ -591,7 +643,7 @@ fn to_throw_reports_every_failure_shape() {
     let root = project("test-runner-to-throw");
     write(
         &root,
-        "src/main.tyr",
+        "__tests__/suite.test.tyr",
         r#"import { it, expect } from "tyrus:test";
 
 const boom = (): void throws string => {
@@ -689,7 +741,7 @@ fn async_tests_and_hooks_are_awaited() {
     let root = project("test-runner-async");
     write(
         &root,
-        "src/main.tyr",
+        "__tests__/suite.test.tyr",
         r#"import { describe, it, expect, beforeEach } from "tyrus:test";
 import { sleepAsync } from "tyrus:task";
 

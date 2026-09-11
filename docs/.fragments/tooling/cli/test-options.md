@@ -1,6 +1,7 @@
 ```shell
 tyrus test
-tyrus test tests/math.test.tyr
+tyrus test __tests__/math.test.tyr
+tyrus test __tests__
 tyrus test --filter "clamp > keeps"
 tyrus test --bail
 tyrus test --ci

@@ -36,7 +36,7 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus build [--release] [--rotate-seal-key] [--pgo-generate\|--pgo-use]` | Compiles the project. |
 | `tyrus pgo-merge` | Fuses the profiles an instrumented run wrote into one file. |
 | `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compiles and runs `src/main.tyr`, or the specified file as a standalone entry; arguments after `--` are passed to the program. |
-| `tyrus test [<path>] [--release] [--filter <text>] [--bail] [--ci] [--color <when>]` | Runs `@test` functions and `tyrus:test` suites and reports the results. |
+| `tyrus test [<path>] [--release] [--filter <text>] [--bail] [--ci] [--color <when>]` | Runs every `*.test.tyr` file and reports the results. |
 
 Pass a source path to `tyrus run` to execute a separate file without changing `src/main.tyr`. This is useful for quick experiments and examples that contain top-level statements:
 
@@ -57,7 +57,7 @@ Without a path, `tyrus run` continues to compile and execute `src/main.tyr`.
 
 ## Test suites
 
-Suites are written with `describe`, `it` (or its alias `test`) and `expect` from the `tyrus:test` module, usually in `*.test.tyr` files. `beforeAll`, `afterAll`, `beforeEach` and `afterEach` register hooks; `beforeEach` and `afterEach` also apply to every nested suite. Tests and nested suites run in the order they are written.
+Suites are written with `describe`, `it` (or its alias `test`) and `expect` from the `tyrus:test` module, in `*.test.tyr` files. `beforeAll`, `afterAll`, `beforeEach` and `afterEach` register hooks; `beforeEach` and `afterEach` also apply to every nested suite. Tests and nested suites run in the order they are written.
 
 <!-- @include: ../.fragments/tooling/cli/test-suites.md -->
 
@@ -79,19 +79,21 @@ Every matcher can be inverted with `.not`, as in `expect(value).not.toBe(0)`. Th
 
 <!-- @include: ../.fragments/tooling/cli/test-modifiers.md -->
 
-`tyrus test` runs `src/main.tyr` and every `*.test.tyr` file under `src/` and `tests/`. Each file is compiled into its own binary and runs in its own process, so a file that crashes does not stop the others, and the run ends with a combined summary. When test files exist and `src/main.tyr` declares no tests, it is left out. Pass a path to run a single file.
+A test file is any file whose name ends in `.test.tyr`, wherever it is in the project. `__tests__/` is the conventional folder for them, but not a required one: a test can also sit next to the code it covers. `tyrus test` finds every test file, skipping `target/`, `node_modules/` and hidden directories, compiles each one into its own binary and runs it in its own process, so a file that crashes does not stop the others, and a run with more than one file ends with a combined summary. Pass a file to run only that file, or a directory to run the test files under it.
+
+A file that is not a test file cannot use `tyrus:test`: `tyrus build` and `tyrus run` reject such a program, so the test runner never reaches a production binary. `@test` is not a way to declare tests and is reported as an error that points to `*.test.tyr` files.
 
 <!-- @include: ../.fragments/tooling/cli/test-options.md -->
 
 `--filter <text>` keeps only the tests whose full `suite > name` path contains `<text>`; suites left without tests do not run their hooks. `--bail` stops at the first failure, although the `afterAll` hooks of the running suite still run. `--ci` turns color off, implies `--bail` and refuses to run a file that focuses tests with `.only`. `--color` accepts `auto` (the default, based on the terminal and `NO_COLOR`), `always` or `never`.
 
-`@test` functions and suites share one report. A failed test prints its message under its name, and the process exits with status 1 when any test fails.
+A failed test prints its message under its name, and the process exits with status 1 when any test fails.
 
 <!-- @include: ../.fragments/tooling/cli/test-report.md -->
 
 ## Assertions
 
-Tests are functions marked `@test`. Three assertions are built in: `assert(condition, message?)`, `assertEqual(a, b)` for scalar values, and `assertThrows(fn)`, which fails the test when `fn` returns without throwing, with `assertThrows(fn, expectedMessage)` also comparing the thrown `string`.
+Three assertions are built into the language and work anywhere, including test files: `assert(condition, message?)`, `assertEqual(a, b)` for scalar values, and `assertThrows(fn)`, which throws when `fn` returns without throwing, with `assertThrows(fn, expectedMessage)` also comparing the thrown `string`. Inside a test, a failed assertion fails the test with its message.
 
 <!-- @include: ../.fragments/tooling/cli/assertions.md -->
 

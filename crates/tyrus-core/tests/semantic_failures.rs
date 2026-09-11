@@ -969,13 +969,13 @@ fn rejects_wrong_map_key_type() {
 
 #[test]
 fn rejects_assert_non_boolean() {
-    let codes = error_codes("@test\nconst t = (): void => { assert(42); };");
+    let codes = error_codes("const t = (): void => { assert(42); };");
     assert!(codes.contains(&"E0308"), "got {codes:?}");
 }
 
 #[test]
 fn rejects_assert_equal_type_mismatch() {
-    let codes = error_codes("@test\nconst t = (): void => { assertEqual(1, \"x\"); };");
+    let codes = error_codes("const t = (): void => { assertEqual(1, \"x\"); };");
     assert!(codes.contains(&"E0308"), "got {codes:?}");
 }
 
@@ -1292,7 +1292,7 @@ fn rejects_assert_throws_on_a_function_that_cannot_throw() {
     // would pass for a function that never throws.
     let codes = error_codes(
         "function quiet(): void { console.log(\"x\"); }\n\
-         @test\nconst t = (): void => { assertThrows(quiet); };",
+         const t = (): void => { assertThrows(quiet); };",
     );
     assert!(codes.contains(&"E0277"), "got: {codes:?}");
 }
@@ -1303,7 +1303,7 @@ fn rejects_assert_throws_on_a_function_that_requires_arguments() {
     // never be satisfied.
     let codes = error_codes(
         "function boom(value: i32): void throws string { throw \"x\"; }\n\
-         @test\nconst t = (): void => { assertThrows(boom); };",
+         const t = (): void => { assertThrows(boom); };",
     );
     assert!(codes.contains(&"E0061"), "got: {codes:?}");
 }
@@ -1313,7 +1313,7 @@ fn rejects_an_assert_throws_message_when_the_thrown_value_is_not_a_string() {
     let codes = error_codes(
         "interface Failure { code: i32 }\n\
          function boom(): void throws Failure { throw { code: 1 }; }\n\
-         @test\nconst t = (): void => { assertThrows(boom, \"x\"); };",
+         const t = (): void => { assertThrows(boom, \"x\"); };",
     );
     assert!(codes.contains(&"E0308"), "got: {codes:?}");
 }

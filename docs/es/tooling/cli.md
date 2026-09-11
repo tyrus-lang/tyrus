@@ -36,7 +36,7 @@ Ejecuta `tyrus new` sin información suficiente para usar el flujo interactivo. 
 | `tyrus build [--release] [--rotate-seal-key] [--pgo-generate\|--pgo-use]` | Compila el proyecto. |
 | `tyrus pgo-merge` | Fusiona los perfiles que una ejecución instrumentada escribió en un archivo. |
 | `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compila y ejecuta `src/main.tyr`, o el archivo especificado como entrada independiente; los argumentos después de `--` se pasan al programa. |
-| `tyrus test [<path>] [--release] [--filter <text>] [--bail] [--ci] [--color <when>]` | Ejecuta funciones `@test` y suites de `tyrus:test` e informa los resultados. |
+| `tyrus test [<path>] [--release] [--filter <text>] [--bail] [--ci] [--color <when>]` | Ejecuta todos los archivos `*.test.tyr` e informa los resultados. |
 
 Pasa una ruta de fuente a `tyrus run` para ejecutar un archivo separado sin cambiar `src/main.tyr`. Esto es útil para experimentos rápidos y ejemplos que contienen statements de nivel superior:
 
@@ -57,7 +57,7 @@ Sin una ruta, `tyrus run` sigue compilando y ejecutando `src/main.tyr`.
 
 ## Suites de prueba
 
-Las suites se escriben con `describe`, `it` (o su alias `test`) y `expect` del módulo `tyrus:test`, normalmente en archivos `*.test.tyr`. `beforeAll`, `afterAll`, `beforeEach` y `afterEach` registran hooks; `beforeEach` y `afterEach` también se aplican a todas las suites anidadas. Las pruebas y las suites anidadas se ejecutan en el orden en que se escribieron.
+Las suites se escriben con `describe`, `it` (o su alias `test`) y `expect` del módulo `tyrus:test`, en archivos `*.test.tyr`. `beforeAll`, `afterAll`, `beforeEach` y `afterEach` registran hooks; `beforeEach` y `afterEach` también se aplican a todas las suites anidadas. Las pruebas y las suites anidadas se ejecutan en el orden en que se escribieron.
 
 <!-- @include: ../../.fragments/tooling/cli/test-suites.md -->
 
@@ -79,19 +79,21 @@ Todo matcher se puede invertir con `.not`, como en `expect(value).not.toBe(0)`. 
 
 <!-- @include: ../../.fragments/tooling/cli/test-modifiers.md -->
 
-`tyrus test` ejecuta `src/main.tyr` y todos los archivos `*.test.tyr` dentro de `src/` y `tests/`. Cada archivo se compila en su propio binario y se ejecuta en su propio proceso, así que un archivo que falla de forma abrupta no detiene a los demás, y la ejecución termina con un resumen combinado. Cuando existen archivos de prueba y `src/main.tyr` no declara pruebas, queda fuera. Pasa una ruta para ejecutar un solo archivo.
+Un archivo de prueba es cualquier archivo cuyo nombre termina en `.test.tyr`, esté donde esté en el proyecto. `__tests__/` es la carpeta convencional para ellos, pero no obligatoria: una prueba también puede estar junto al código que cubre. `tyrus test` encuentra todos los archivos de prueba, omitiendo `target/`, `node_modules/` y los directorios ocultos, compila cada uno en su propio binario y lo ejecuta en su propio proceso, así que un archivo que falla de forma abrupta no detiene a los demás, y una ejecución con más de un archivo termina con un resumen combinado. Pasa un archivo para ejecutar solo ese archivo, o un directorio para ejecutar los archivos de prueba que contiene.
+
+Un archivo que no es de prueba no puede usar `tyrus:test`: `tyrus build` y `tyrus run` rechazan ese programa, así que el runner de pruebas nunca llega a un binario de producción. `@test` no es una forma de declarar pruebas y se informa como un error que remite a los archivos `*.test.tyr`.
 
 <!-- @include: ../../.fragments/tooling/cli/test-options.md -->
 
 `--filter <text>` conserva solo las pruebas cuya ruta completa `suite > name` contiene `<text>`; las suites que quedan sin pruebas no ejecutan sus hooks. `--bail` se detiene en el primer fallo, aunque los hooks `afterAll` de la suite en ejecución siguen ejecutándose. `--ci` desactiva los colores, implica `--bail` y se niega a ejecutar un archivo que enfoca pruebas con `.only`. `--color` acepta `auto` (el valor predeterminado, según la terminal y `NO_COLOR`), `always` o `never`.
 
-Las funciones `@test` y las suites comparten un único informe. Una prueba que falla imprime su mensaje debajo de su nombre, y el proceso termina con estado 1 cuando alguna prueba falla.
+Una prueba que falla imprime su mensaje debajo de su nombre, y el proceso termina con estado 1 cuando alguna prueba falla.
 
 <!-- @include: ../../.fragments/tooling/cli/test-report.md -->
 
 ## Aserciones
 
-Las pruebas son funciones marcadas con `@test`. Tres aserciones son nativas: `assert(condition, message?)`, `assertEqual(a, b)` para valores escalares y `assertThrows(fn)`, que falla la prueba cuando `fn` retorna sin lanzar, con `assertThrows(fn, expectedMessage)` comparando también la `string` lanzada.
+Tres aserciones son nativas del lenguaje y funcionan en cualquier lugar, incluidos los archivos de prueba: `assert(condition, message?)`, `assertEqual(a, b)` para valores escalares y `assertThrows(fn)`, que lanza cuando `fn` retorna sin lanzar, con `assertThrows(fn, expectedMessage)` comparando también la `string` lanzada. Dentro de una prueba, una aserción que falla reprueba la prueba con su mensaje.
 
 <!-- @include: ../../.fragments/tooling/cli/assertions.md -->
 

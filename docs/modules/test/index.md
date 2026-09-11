@@ -9,7 +9,7 @@ description: Test suites, assertions, hooks, and modifiers run by `tyrus test`.
 
 <!-- @include: ../../.fragments/modules/test/describe.md -->
 
-Every name is imported explicitly, as with any other native module. Functions marked `@test` run through the same runner and appear in the same report.
+Every name is imported explicitly, as with any other native module. A test file is any file whose name ends in `.test.tyr`; `__tests__/` is the conventional folder for them, but not a required one.
 
 ## API
 

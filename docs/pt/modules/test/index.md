@@ -9,7 +9,7 @@ description: Suítes de teste, asserções, hooks e modificadores executados por
 
 <!-- @include: ../../../.fragments/modules/test/describe.md -->
 
-Todo nome é importado explicitamente, como em qualquer outro módulo nativo. Funções marcadas com `@test` executam pelo mesmo runner e aparecem no mesmo relatório.
+Todo nome é importado explicitamente, como em qualquer outro módulo nativo. Um arquivo de teste é qualquer arquivo cujo nome termina em `.test.tyr`; `__tests__/` é a pasta convencional para eles, mas não obrigatória.
 
 ## API
 

@@ -3162,50 +3162,12 @@ const main = (): void => {
 
 `tyrus run <path>` compiles and executes the specified source file as a standalone entry point. This is useful for quick experiments and examples with top-level statements; without a path, `tyrus run` continues to execute `src/main.tyr`.
 
-Tests are functions annotated with `@test`, or suites written with the `tyrus:test` module. `tyrus test` runs both through one runner and one report, and exits with status 1 if any test fails (`tyrus run` runs `main` and ignores tests). The built-in `assert(condition, message?)` and `assertEqual(a, b)` (for scalar values) throw on failure, the message becomes the reported reason.
+Tests are files: any file named `*.test.tyr` is a test file, wherever it sits in the project. `__tests__/` is the conventional folder for them, but not a required one, so a test can also live next to the code it covers. `tyrus test` finds every test file, compiles each one into its own binary, runs it in its own process, and exits with status 1 when any test fails. A file that is not a test file cannot use `tyrus:test`: `tyrus build` and `tyrus run` reject such a program, so the test runner never reaches a production binary.
+
+`describe`, `it` (alias `test`) and `expect` come from the `tyrus:test` module, together with the `beforeAll`, `afterAll`, `beforeEach` and `afterEach` hooks. `beforeEach`/`afterEach` also wrap every test of nested suites, and tests and nested suites run in the order they are written.
 
 ```typescript
-const double = (n: i32): i32 => n * 2;
-
-@test
-const testDouble = (): void => {
-    assert(double(0) === 0, "doubling zero stays zero");
-    assertEqual(double(21), 42);
-    assertEqual((255).toString(), "255");
-};
-```
-
-`assertThrows(fn)` asserts the error path: it calls `fn` and fails the test if the call returns without throwing. `assertThrows(fn, expectedMessage)` additionally compares the thrown `string`.
-
-```typescript
-const alwaysRejects = (): void throws string => {
-    throw "insufficient funds";
-};
-
-@test
-const testThrows = (): void => {
-    assertThrows(alwaysRejects);
-    assertThrows(alwaysRejects, "insufficient funds");
-};
-```
-
-`fn` must declare what it throws and take no arguments. A function without a `throws` clause is rejected at compile time (`E0277`): there would be no type to catch, and the assertion would pass for a function that can never throw. A message can only be compared when the value thrown is a `string`, since no other type has a defined textual form. Internally the assertion lowers to an ordinary `try`/`catch`, so it uses the same error path as the rest of the language rather than a second mechanism.
-
-```
-$ tyrus test
-Running 2 tests...
-
-✓ testDouble
-✓ testThrows
-
-2 passed, 0 failed (0.00s)
-```
-
-#### Test suites with `tyrus:test`
-
-`describe`, `it` (alias `test`) and `expect` come from the `tyrus:test` module, together with the `beforeAll`, `afterAll`, `beforeEach` and `afterEach` hooks. `beforeEach`/`afterEach` also wrap every test of nested suites, and tests and nested suites run in the order they are written. Suites usually live in `*.test.tyr` files, which `tyrus test` discovers under `src/` and `tests/`; each file is compiled into its own binary and runs in its own process, and the run ends with a combined summary. `tyrus test <path>` runs a single file.
-
-```typescript
+// __tests__/clamp.test.tyr
 import { describe, it, expect } from "tyrus:test";
 
 const clamp = (value: i32, low: i32, high: i32): i32 => {
@@ -3230,7 +3192,42 @@ The matchers are `toBe`, `toEqual` and `toStrictEqual` (scalar values), `toBeTru
 
 `test.skip` and `describe.skip` keep a test or suite listed without running it (its body still compiles), `test.only` and `describe.only` focus a file so only focused tests run (`.skip` wins over `.only`), and `test.todo(name)` lists a test not written yet; `it` accepts the same modifiers, and aliased imports work too. Test and hook callbacks can be `async`: each one is awaited before the next runs, and a failed assertion after an `await` fails its test.
 
-`tyrus test --filter <text>` keeps only tests whose `suite > name` path contains `<text>` (suites left empty do not run their hooks), `--bail` stops at the first failure (the running suite's `afterAll` still runs), `--ci` turns color off, implies `--bail` and refuses a file that focuses tests with `.only`, and `--color auto|always|never` controls color (`auto` follows the terminal and `NO_COLOR`).
+`tyrus test --filter <text>` keeps only tests whose `suite > name` path contains `<text>` (suites left empty do not run their hooks), `--bail` stops at the first failure (the running suite's `afterAll` still runs), `--ci` turns color off, implies `--bail` and refuses a file that focuses tests with `.only`, and `--color auto|always|never` controls color (`auto` follows the terminal and `NO_COLOR`). `tyrus test <path>` runs a single test file, or every test file under a directory.
+
+The built-in `assert(condition, message?)`, `assertEqual(a, b)` (for scalar values) and `assertThrows(fn)` are part of the language and work anywhere, including inside tests: they throw on failure, and the message becomes the reported reason. `assertThrows(fn)` fails when `fn` returns without throwing, and `assertThrows(fn, expectedMessage)` also compares the thrown `string`. `fn` must declare what it throws and take no arguments: a function without a `throws` clause is rejected at compile time (`E0277`), since there would be no type to catch and the assertion would pass for a function that can never throw. A message can only be compared when the value thrown is a `string`. Internally the assertion lowers to an ordinary `try`/`catch`, so it uses the same error path as the rest of the language rather than a second mechanism.
+
+```typescript
+// __tests__/assertions.test.tyr
+import { it } from "tyrus:test";
+
+const double = (n: i32): i32 => n * 2;
+
+const alwaysRejects = (): void throws string => {
+    throw "insufficient funds";
+};
+
+it("doubles", () => {
+    assert(double(0) === 0, "doubling zero stays zero");
+    assertEqual(double(21), 42);
+});
+
+it("throws", () => {
+    assertThrows(alwaysRejects);
+    assertThrows(alwaysRejects, "insufficient funds");
+});
+```
+
+```
+$ tyrus test
+Running 3 tests...
+
+clamp
+  ✓ lowers a value above the range
+✓ doubles
+✓ throws
+
+3 passed, 0 failed (0.01s)
+```
 
 ### Tuples
 
