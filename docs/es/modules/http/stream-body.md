@@ -14,7 +14,7 @@ description: Transfiere bytes HTTP de forma progresiva.
 Úsalo en un `body` de solicitud, en un estado de respuesta, o en ambos. El stream está limitado, por lo que un consumidor lento aplica backpressure en vez de acumular toda la transferencia en memoria.
 
 ```tyrus
-import { createRouter, HttpRouter, HttpStatus, StreamBody } from "tyrus:http";
+import { createRouter, HttpReply, HttpRouter, HttpStatus, StreamBody } from "tyrus:http";
 import { ReadableStream } from "tyrus:stream";
 
 const app: HttpRouter = createRouter();

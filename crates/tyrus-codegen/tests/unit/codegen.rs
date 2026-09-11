@@ -44,7 +44,7 @@ fn compile_module_to_ir(source: &str, label: &str) -> String {
 
 #[test]
 fn emits_length_guard_before_array_match_element_accesses() {
-    let ir = compile_to_ir(
+    let ir = compile_module_to_ir(
         r#"
             function main(): void {
                 const values: i32[] = [1, 2, 3];
@@ -14434,9 +14434,9 @@ fn emits_stream_capability_methods_through_the_native_abi() {
 
 #[test]
 fn emits_a_writable_http_reply_stream_through_the_native_abi() {
-    let ir = compile_to_ir(
+    let ir = compile_module_to_ir(
         r#"
-        import { createRouter, HttpRouter, HttpStatus, StreamBody } from "tyrus:http";
+        import { createRouter, HttpReply, HttpRouter, HttpStatus, StreamBody } from "tyrus:http";
         import { WritableStream } from "tyrus:stream";
 
         const app: HttpRouter = createRouter();
