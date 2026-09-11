@@ -31,13 +31,16 @@ Usage:
                             --pgo-use builds against the merged profile (needs --release)
    tyrus pgo-merge           Merge the profiles an instrumented run wrote into one file
    tyrus check               Type-check and borrow-check the project without generating code
-   tyrus test [<path>] [--release] [--filter <text>] [--bail] [--ci] [--color <when>]
+      tyrus test [<path>] [--release] [--filter <text>] [--bail] [--ci] [--color <when>]
+                           [--jobs <n>] [--sequential]
                            Run every `*.test.tyr` file in the project and report pass/fail
                            <path> runs one test file, or every test file under a directory
                            --filter keeps only tests whose `suite > name` path contains <text>
                            --bail stops at the first failure
                            --ci turns color off, implies --bail and refuses `.only`
-                           --color is `auto` (default), `always` or `never`
+                                                      --color is `auto` (default), `always` or `never`
+                           --jobs runs that many test files at once (default: CPUs)
+                           --sequential is the same as --jobs 1
    tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]
                            Compile and run `src/main.tyr`, or the specified file
                            arguments after `--` are passed to the program
@@ -1274,15 +1277,23 @@ fn cmd_build(
     // writes `target/<project>`, while a test file compiles to
     // `target/test/<file stem>`. Sharing the path meant a `tyrus test` run
     // silently replaced the artifact that profiling and leak checks measure.
-    let (artifact_dir, artifact_stem) = if test_mode {
-        let test_dir = target_dir.join("test");
-        fs::create_dir_all(&test_dir).unwrap();
-        let stem = entry
+        let (artifact_dir, artifact_stem) = if test_mode {
+        // The path mirrors where the file sits, so two test files that share a
+        // name in different folders get different binaries. Sequentially that
+        // was only an overwrite; run in parallel, it would be two processes
+        // writing one path.
+        let relative = entry.strip_prefix(dir).unwrap_or(entry);
+        let stem = relative
             .file_name()
             .and_then(|name| name.to_str())
             .map(|name| name.trim_end_matches(".tyr").trim_end_matches(".test"))
             .unwrap_or(project_name.as_str())
             .to_string();
+        let test_dir = match relative.parent() {
+            Some(parent) => target_dir.join("test").join(parent),
+            None => target_dir.join("test"),
+        };
+        fs::create_dir_all(&test_dir).unwrap();
         (test_dir, stem)
     } else {
         (target_dir.clone(), project_name.to_string())
@@ -1601,8 +1612,10 @@ struct TestOptions {
     /// Substring a test's `suite > name` path must contain to run.
     filter: Option<String>,
     bail: bool,
-    /// Refuse to run a file that focuses tests with `.only`.
+        /// Refuse to run a file that focuses tests with `.only`.
     forbid_only: bool,
+    /// How many test files to compile and run at once. `None` asks the machine.
+    jobs: Option<usize>,
     /// `None` leaves the choice to the runner, which looks at the terminal.
     color: Option<bool>,
     /// A single file to run instead of the project entry point.
@@ -1618,7 +1631,22 @@ fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
         let arg = args[index].as_str();
         match arg {
             "--release" => options.release = true,
-            "--bail" => options.bail = true,
+                        "--bail" => options.bail = true,
+            "--sequential" => options.jobs = Some(1),
+            "--jobs" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .ok_or_else(|| "error: `--jobs` needs a value, as in `--jobs 4`".to_string())?;
+                let parsed: usize = value
+                    .parse()
+                    .ok()
+                    .filter(|jobs| *jobs > 0)
+                    .ok_or_else(|| {
+                        format!("error: `--jobs` expects a positive number, found `{value}`")
+                    })?;
+                options.jobs = Some(parsed);
+            }
             // CI output is read from a log, where escape codes are noise, and
             // a run that is going to fail should say so without burning the
             // rest of the suite's time first.
