@@ -341,3 +341,29 @@ error[unsupported-null-literal]: `null` is not a value in tyrus; use `T?` for nu
           const value: i32? = null;
                               ^^^^
 ```
+
+## E0308: numeric mismatch on a compound assignment, with a later read
+
+```tyrus
+const main = (): void => {
+    let sum = 0;
+    const values: i32[] = [0, 1, 2, 3];
+    for (let i = 0; i < values.length; i += 1) {
+        sum += values[i];
+        sum += i;
+    }
+    console.log(sum);
+};
+```
+
+```text
+error[E0308]: type mismatch for `sum`: expected `i32`, found `usize`
+  at 6:9
+              sum += i;
+              ^^^^^^^^^
+  related: value of type `usize` found here
+  at 6:16
+              sum += i;
+                     ^
+  help: `usize` does not convert to `i32` on its own; write the conversion explicitly with `as i32`
+```

@@ -1012,12 +1012,24 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             }
         }
         // A numeric mismatch has one concrete fix, so the help names the target
-        // type instead of the generic `value as <type>`.
+        // type instead of the generic `value as <type>`. When the mismatch sits
+        // on an assignment to a named binding (`sum += i`, `sum = i`), a related
+        // label points at the value expression itself, so the editor can offer
+        // the `value as <type>` insertion as a Quick Fix without guessing.
         if diagnostic.code == "E0308" {
             if let Some((expected, found)) = numeric_mismatch_types(&message) {
                 help.push(format!(
                     "`{found}` does not convert to `{expected}` on its own; write the conversion explicitly with `as {expected}`"
                 ));
+                let value_range = node.as_ref().and_then(|node| {
+                    locate_assignment_value_range(diagnostic.subject.as_deref(), node, &tokens)
+                });
+                if let Some(value_range) = value_range {
+                    related.push(AnalysisRelatedInformation {
+                        range: value_range,
+                        message: format!("value of type `{found}` found here"),
+                    });
+                }
             }
         }
         // A help the checker computed itself wins: it names the concrete
@@ -2472,7 +2484,11 @@ fn checker_help(
 
 /// The `expected`/`found` pair of a type mismatch, when both sides are numeric
 /// scalars — the case where `as <type>` is the whole fix.
-fn numeric_mismatch_types(message: &str) -> Option<(String, String)> {
+/// Parses an `E0308` message into the two numeric types it names (`(expected,
+/// found)`), returning `None` when either side is not a numeric type name or
+/// when both are the same. Also shared by the LSP so the Quick Fix casts to
+/// exactly the type the help names.
+pub fn numeric_mismatch_types(message: &str) -> Option<(String, String)> {
     const NUMERIC: [&str; 16] = [
         "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
         "f32", "f64", "f128", "decimal",
@@ -3264,6 +3280,86 @@ fn locate_index_access(
         return Some(range);
     }
     None
+}
+
+/// The assignment operators that can put a mismatching numeric value behind a
+/// named binding: `x = v`, `x += v`, `x <<= v`, `x ??= v`, and every other
+/// compound form. `::` and `?` are not here, so `x = foo.y()` and `x = y?`
+/// keep their plain flows.
+const ASSIGNMENT_OPERATORS: [Token; 16] = [
+    Token::Eq,
+    Token::PlusEq,
+    Token::MinusEq,
+    Token::StarEq,
+    Token::SlashEq,
+    Token::PercentEq,
+    Token::PowerEq,
+    Token::AndEq,
+    Token::OrEq,
+    Token::AmpersandEq,
+    Token::PipeEq,
+    Token::CaretEq,
+    Token::ShlEq,
+    Token::ShrEq,
+    Token::UShrEq,
+    Token::NullCoalesceEq,
+];
+
+/// Locate the RHS value of an assignment (`sum += i;`, `sum = i;`) for the
+/// numeric-mismatch Quick Fix. Only the last `Ident(subject)` inside `node`
+/// followed by an assignment operator counts, so the fix never rewrites an
+/// object field, a spread element or a call argument whose message happens to
+/// have the same `expected`/`found` shape. The value runs from the token after
+/// the operator to the end of the statement: the `;` when it sits inside the
+/// node, otherwise the node's own edge (a span that stops before the `;`).
+fn locate_assignment_value_range(
+    subject: Option<&str>,
+    node: &Range<usize>,
+    tokens: &[SpannedToken],
+) -> Option<Range<usize>> {
+    let subject = subject?;
+    let mut last: Option<(usize, usize)> = None;
+    for (index, token) in tokens.iter().enumerate() {
+        if token.range.end > node.end {
+            break;
+        }
+        if token.range.start < node.start {
+            continue;
+        }
+        if !matches!(&token.token, Token::Ident(name) if name == subject) {
+            continue;
+        }
+        let Some(assign) = tokens.get(index + 1) else {
+            continue;
+        };
+        if !ASSIGNMENT_OPERATORS.contains(&assign.token) {
+            continue;
+        }
+        let within_node = |cursor: &(usize, &SpannedToken)| cursor.1.range.end <= node.end;
+        let value_start = index + 2;
+        let end = tokens
+            .iter()
+            .enumerate()
+            .skip(value_start)
+            .take_while(within_node)
+            .find(|(_, token)| token.token == Token::Semicolon)
+            .map(|(cursor, _)| cursor)
+            .or_else(|| {
+                tokens
+                    .iter()
+                    .enumerate()
+                    .skip(value_start)
+                    .take_while(within_node)
+                    .last()
+                    .map(|(cursor, _)| cursor + 1)
+            })?;
+        if end == value_start {
+            continue;
+        }
+        last = Some((value_start, end.saturating_sub(1)));
+    }
+    let (start, end) = last?;
+    Some(tokens[start].range.start..tokens[end].range.end)
 }
 
 fn locate_force_unwrap(subject: Option<&str>, tokens: &[SpannedToken]) -> Option<Range<usize>> {

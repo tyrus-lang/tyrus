@@ -202,6 +202,19 @@ const main = (): void => {
 };
 "#,
         ),
+        (
+            "E0308: numeric mismatch on a compound assignment, with a later read",
+            r#"const main = (): void => {
+    let sum = 0;
+    const values: i32[] = [0, 1, 2, 3];
+    for (let i = 0; i < values.length; i += 1) {
+        sum += values[i];
+        sum += i;
+    }
+    console.log(sum);
+};
+"#,
+        ),
     ]
 }
 

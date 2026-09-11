@@ -1160,6 +1160,13 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_widen_integer_annotation_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
+        if diagnostic_code_is(diagnostic, "E0308") {
+            if let Some((expected, _)) =
+                tyrus_core::analysis::numeric_mismatch_types(&diagnostic.message)
+            {
+                push_numeric_cast_code_action(&mut actions, uri, source, diagnostic, &expected);
+            }
+        }
         if diagnostic_code_is(diagnostic, "E0310") {
             push_annotate_object_literal_code_actions(&mut actions, uri, source, diagnostic);
             continue;
@@ -1707,6 +1714,87 @@ fn suggested_integer_type_help(help: &str) -> Option<String> {
         .split('`')
         .next()
         .map(ToString::to_string)
+}
+
+/// Quick fix for an `E0308` numeric mismatch on an assignment (`sum += i`,
+/// `sum = i`): insert the explicit cast the `help:` names right after the
+/// value expression, turning the line into `sum += i as i32;`. The analyzer
+/// publishes the value's range as a "value of type `usize` found here" related
+/// label; without it the fix has nothing deterministic to wrap and is not
+/// offered. Compound value expressions are wrapped in parentheses because `as`
+/// binds tighter than the binary operators: `i + 1` becomes `(i + 1) as i32`,
+/// not `i + (1 as i32)`.
+pub(super) fn push_numeric_cast_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+    expected: &str,
+) {
+    let Some(value_site) = diagnostic.related_information.as_ref().and_then(|related| {
+        related
+            .iter()
+            .find(|entry| entry.message.starts_with("value of type `"))
+            .map(|entry| entry.location.range)
+    }) else {
+        return;
+    };
+    let value = &source[position_to_byte_offset(source, value_site.start)
+        ..position_to_byte_offset(source, value_site.end)];
+    let replacement = if cast_requires_parentheses(value) {
+        format!("({}) as {expected}", value.trim())
+    } else {
+        format!("{} as {expected}", value.trim())
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Cast the expression to `{expected}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: value_site,
+                    new_text: replacement,
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+/// Whether `value` contains a top-level operator that `as` binds tighter than,
+/// which would make `value as T` cast only its last term. `values[i]`,
+/// `shape.area` and `size` are atomic and cast cleanly; `i + 1`, `sum / 2.0`
+/// and `-offset` must be wrapped: `(i + 1) as i32`.
+fn cast_requires_parentheses(value: &str) -> bool {
+    let mut depth: i32 = 0;
+    let mut quote: Option<char> = None;
+    for ch in value.chars() {
+        if let Some(delimiter) = quote {
+            if ch == '\\' {
+                continue;
+            }
+            if ch == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            '"' | '\'' => quote = Some(ch),
+            '+' | '-' | '*' | '/' | '%' | '<' | '>' | '=' | '!' | '&' | '|' | '^' | '?'
+                if depth == 0 =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The range of the type annotation that precedes `literal` on its line, i.e.

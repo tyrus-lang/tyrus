@@ -821,6 +821,127 @@ fn moved_value_quick_fix_offers_borrow_and_annotated_declaration() {
 }
 
 #[test]
+fn numeric_mismatch_quick_fix_inserts_the_cast_at_the_value_expression() {
+    let source = "const main = (): void => {\n    let sum = 0;\n    const values = [0, 1, 2, 3];\n    for (let i = 0; i < values.length; i += 1) {\n        sum += values[i];\n        sum += i;\n    }\n    console.log(sum);\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0308" && diagnostic.message.contains("type mismatch for `sum`")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    assert_eq!(
+        lsp.message,
+        "type mismatch for `sum`: expected `i32`, found `usize`"
+    );
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        std::path::Path::new("/workspace/src/main.tyr"),
+        &[],
+        &[],
+        std::slice::from_ref(&lsp),
+    );
+    assert_eq!(actions.len(), 1, "actions: {actions:#?}");
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action, got {:#?}", actions[0]);
+    };
+    assert_eq!(action.title, "Cast the expression to `i32`");
+    assert_eq!(action.is_preferred, Some(true));
+    let edits = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("the action should carry an edit for this document");
+    assert_eq!(edits.len(), 1);
+    let value_start = source.rfind("sum += i;").unwrap() + "sum += ".len();
+    assert_eq!(
+        edits[0].range,
+        byte_range_to_lsp(source, value_start..value_start + 1),
+        "the cast must anchor on the value expression, not on the whole statement"
+    );
+    assert_eq!(edits[0].new_text, "i as i32");
+
+    // The Quick Fix code lens mirrors the exact same action and edit.
+    let lenses = quick_fix_code_lenses(&actions);
+    assert_eq!(lenses.len(), 1);
+    assert_eq!(lenses[0].range, lsp.range);
+    assert_eq!(
+        lenses[0]
+            .command
+            .as_ref()
+            .expect("lens carries its command")
+            .title,
+        "Cast the expression to `i32`"
+    );
+}
+
+#[test]
+fn numeric_mismatch_quick_fix_wraps_compound_value_expressions_in_parentheses() {
+    let source = "const main = (): void => {\n    let total: u32 = 0;\n    let offset: i64 = 1;\n    total = offset + 1;\n    console.log(total);\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0308" && diagnostic.message.contains("type mismatch for `total`")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        std::path::Path::new("/workspace/src/main.tyr"),
+        &[],
+        &[],
+        std::slice::from_ref(&lsp),
+    );
+    assert_eq!(actions.len(), 1, "actions: {actions:#?}");
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action, got {:#?}", actions[0]);
+    };
+    assert_eq!(action.title, "Cast the expression to `u32`");
+    let edits = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("the action should carry an edit for this document");
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].new_text, "(offset + 1) as u32");
+    let start = position_to_byte_offset(source, edits[0].range.start);
+    let end = position_to_byte_offset(source, edits[0].range.end);
+    assert_eq!(&source[start..end], "offset + 1");
+}
+
+#[test]
+fn non_numeric_mismatch_offers_no_cast_quick_fix() {
+    let source = "const main = (): void => {\n    const result: i32 = \"not a number\";\n    console.log(result);\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        std::path::Path::new("/workspace/src/main.tyr"),
+        &[],
+        &[],
+        std::slice::from_ref(&lsp),
+    );
+    assert!(actions.is_empty(), "actions: {actions:#?}");
+}
+
+#[test]
 fn signature_return_type_parser_keeps_promise_payload() {
     assert_eq!(
         crate::server::signature_return_type_from_detail("(value: i32) => Promise<i32>").as_deref(),

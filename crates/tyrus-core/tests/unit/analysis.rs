@@ -773,6 +773,46 @@ fn positions_type_errors_at_the_declaration() {
 }
 
 #[test]
+fn numeric_mismatch_at_assignment_relates_the_value_expression() {
+    let source = "const main = (): void => {\n    let sum: i32 = 0;\n    const values: i32[] = [0, 1, 2, 3];\n    for (let i = 0; i < values.length; i += 1) {\n        sum += values[i];\n        sum += i;\n    }\n    console.log(sum);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0308" && diagnostic.message.contains("type mismatch for `sum`")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(diagnostic.related.len(), 1);
+    assert_eq!(&source[diagnostic.related[0].range.clone()], "i");
+    assert!(diagnostic.related[0]
+        .message
+        .contains("value of type `usize`"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("write the conversion explicitly with `as i32`")));
+}
+
+#[test]
+fn plain_assignment_mismatch_relates_the_value_expression() {
+    let source = "const main = (): void => {\n    let width: u32 = 10;\n    let depth: i64 = 1;\n    width = depth;\n    console.log(width, depth);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0308" && diagnostic.message.contains("type mismatch for `width`")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(diagnostic.related.len(), 1);
+    assert_eq!(&source[diagnostic.related[0].range.clone()], "depth");
+    assert!(diagnostic.related[0]
+        .message
+        .contains("value of type `i64`"));
+}
+
+#[test]
 fn initializer_type_mismatch_prefers_declaration_over_later_reference() {
     let source = r#"
         const main = (): void => {
