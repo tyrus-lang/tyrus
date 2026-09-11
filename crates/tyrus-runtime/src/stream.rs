@@ -472,6 +472,7 @@ pub(crate) struct ByteStreamProducer {
 pub(crate) struct ByteStreamConsumer {
     readable: ReadableStreamHandle<StreamPayload>,
     controller: StreamController<StreamPayload>,
+    completed: Arc<AtomicBool>,
 }
 
 unsafe extern "C" fn drop_byte_array_payload(value: *mut c_void) {
@@ -533,6 +534,7 @@ pub(crate) fn byte_writable_stream(
         ByteStreamConsumer {
             readable,
             controller,
+            completed: Arc::new(AtomicBool::new(false)),
         },
     )
 }
@@ -567,11 +569,21 @@ impl ByteStreamConsumer {
     }
 
     pub(crate) fn close(&self) {
+        self.completed.store(true, Ordering::Release);
         self.controller.complete();
     }
 
     pub(crate) fn fail(&self) {
+        self.completed.store(true, Ordering::Release);
         self.controller.fail(StreamError::DESTINATION_FAILED);
+    }
+}
+
+impl Drop for ByteStreamConsumer {
+    fn drop(&mut self) {
+        if !self.completed.swap(true, Ordering::AcqRel) {
+            self.controller.fail(StreamError::DESTINATION_FAILED);
+        }
     }
 }
 

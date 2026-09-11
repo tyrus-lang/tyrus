@@ -16160,7 +16160,7 @@ impl TypeChecker {
         if http_reply_chain_sets_status(expr, reply_name) {
             return;
         }
-        let message = "`reply.send(...)` must be preceded by `reply.status(HttpStatus.X)`";
+        let message = "`reply.send(...)` or `reply.stream()` must be preceded by `reply.status(HttpStatus.X)`";
         match http_reply_send_span(expr, reply_name) {
             Some(span) => self.error_at("E3101", message.to_string(), span),
             None => self.error("E3101", message.to_string(), Some("send")),
@@ -16179,8 +16179,9 @@ impl TypeChecker {
             }
             match statement.kind() {
                 StmtKind::Expr(expr)
-                    if http_reply_finalization_chain_count(expr, reply_name) > 0 =>
-                {
+                | StmtKind::VarDecl {
+                    value: Some(expr), ..
+                } if http_reply_finalization_chain_count(expr, reply_name) > 0 => {
                     let send_count = http_reply_finalization_chain_count(expr, reply_name);
                     self.check_http_reply_chain_status(expr, reply_name);
                     let mut reported = false;
@@ -16520,6 +16521,44 @@ impl TypeChecker {
                             Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(status as i128)))),
                             schema,
                         ],
+                    }),
+                    optional_receiver,
+                ))
+            }
+            "stream" => {
+                let object_ty = transparent_value_type(object_ty)?;
+                let (status, schema) = match http_reply_status_payload(object_ty) {
+                    Some(payload) => payload,
+                    None => (200, http_reply_payload(object_ty)?.clone()),
+                };
+                if !args.is_empty() {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`reply.stream` expects 0 argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                }
+                if http_status_forbids_body(status)
+                    || !matches!(&schema, Type::Named(name) if name == "StreamBody")
+                {
+                    self.error(
+                        "E0308",
+                        "`reply.stream()` requires this response status to declare `StreamBody`"
+                            .to_string(),
+                        Some(method),
+                    );
+                    return Some(ValueType::Error);
+                }
+                Some(optional_value_type(
+                    ValueType::Known(Type::Apply {
+                        name: "WritableStream".to_string(),
+                        args: vec![Type::Array(Box::new(Type::U8))],
                     }),
                     optional_receiver,
                 ))
@@ -20386,7 +20425,9 @@ fn http_named_param(param: &Param) -> Option<String> {
 
 fn http_reply_finalization_chain_count(expr: &Expr, reply_name: &str) -> usize {
     match expr.kind() {
-        ExprKind::MethodCall { object, method, .. } if method == "send" || method == "error" => {
+        ExprKind::MethodCall { object, method, .. }
+            if method == "send" || method == "stream" || method == "error" =>
+        {
             let inner_count = http_reply_finalization_chain_count(object, reply_name);
             if inner_count > 0 || http_reply_chain_rooted_expr(object, reply_name) {
                 inner_count + 1
@@ -20558,13 +20599,14 @@ fn http_reply_send_span(expr: &Expr, reply_name: &str) -> Option<Span> {
             method,
             method_span,
             ..
-        } if method == "send" || method == "error" => http_reply_send_span(object, reply_name)
-            .or_else(|| {
+        } if method == "send" || method == "stream" || method == "error" => {
+            http_reply_send_span(object, reply_name).or_else(|| {
                 (http_reply_chain_rooted_expr(object, reply_name) && !method_span.is_dummy())
                     .then_some(*method_span)
-            }),
+            })
+        }
         ExprKind::OptionalMethodCall { object, method, .. }
-            if method == "send" || method == "error" =>
+            if method == "send" || method == "stream" || method == "error" =>
         {
             http_reply_send_span(object, reply_name)
         }

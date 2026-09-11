@@ -287,6 +287,56 @@ unsafe extern "C" fn streamed_relay_handler(
     ptr::null_mut()
 }
 
+#[tokio::test]
+async fn a_writable_reply_stream_transfers_bytes_without_buffering_the_response() {
+    let mut response = HttpResponse::empty();
+    response.status = 200;
+    let mut writer = ptr::null();
+    unsafe {
+        assert_eq!(
+            tyrus_http_reply_writable_stream(&mut response, &mut writer),
+            0
+        );
+    }
+    assert!(!writer.is_null());
+
+    let bytes = [0u8, 255, 10, 0, 66];
+    let data = unsafe { libc::malloc(bytes.len()) }.cast::<u8>();
+    assert!(!data.is_null());
+    unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len()) };
+    let payload = Box::into_raw(Box::new(TyrusArray {
+        data,
+        length: bytes.len(),
+        capacity: bytes.len(),
+    }))
+    .cast();
+    let write = unsafe {
+        crate::stream::tyrus_writable_stream_write(
+            writer,
+            payload,
+            bytes.len(),
+            Some(crate::async_payload::tyrus_drop_async_copy_array),
+        )
+    };
+    unsafe { crate::wait_until_settled(write) };
+    assert_eq!(
+        unsafe { crate::tyrus_promise_state(write) },
+        crate::TYRUS_PROMISE_FULFILLED
+    );
+    unsafe { crate::tyrus_promise_free(write) };
+    let close = unsafe { crate::stream::tyrus_writable_stream_close(writer) };
+    unsafe { crate::tyrus_promise_free(close) };
+
+    let response =
+        crate::http::finalize_response(response, ptr::null(), false, false, None, None, None);
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+        bytes
+    );
+    unsafe { crate::stream::tyrus_writable_stream_free(writer) };
+}
+
 unsafe extern "C" fn invalid_response_handler(
     _: *const HttpRequest,
     _: *mut HttpResponse,

@@ -14433,6 +14433,34 @@ fn emits_stream_capability_methods_through_the_native_abi() {
 }
 
 #[test]
+fn emits_a_writable_http_reply_stream_through_the_native_abi() {
+    let ir = compile_to_ir(
+        r#"
+        import { createRouter, HttpRouter, HttpStatus, StreamBody } from "tyrus:http";
+        import { WritableStream } from "tyrus:stream";
+
+        const app: HttpRouter = createRouter();
+
+        app.get("/bytes", {
+            response: { 200: StreamBody },
+            handler: async (request, reply): Promise<void> => {
+                const body: WritableStream<u8[]> = reply.status(HttpStatus.Ok).stream();
+                await body.write([0, 255]);
+                await body.close();
+            },
+        });
+
+        function main(): void {}
+        "#,
+        "http_reply_writable_stream",
+    );
+    assert!(
+        ir.contains("tyrus_http_reply_writable_stream"),
+        "reply.stream must open its writable HTTP body through the native ABI:\n{ir}"
+    );
+}
+
+#[test]
 fn emits_stream_adapters_and_methods_through_import_aliases() {
     let ir = compile_module_to_ir(
         r#"

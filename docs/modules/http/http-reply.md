@@ -58,7 +58,7 @@ export function listUsers(reply: HttpReply<UserResponse>): void {
 
 Header names and values are validated at the native boundary. Headers that control message framing (`connection`, `content-length`, and `transfer-encoding`) and `set-cookie` cannot be changed through the generic header API. Use `setCookie(name, value, options?)` and `clearCookie` for cookies. Cookie options can set `domain`, `path`, `maxAge`, `secure`, `httpOnly`, and `sameSite`; `sameSite: "none"` requires `secure: true`. JSON is the default content type when `type(...)` is not called.
 
-A `send` must be preceded by `status(...)`: the response slot starts at `500`, so sending without choosing a status would serve the success body under a failure status. The checker reports that at the `send` itself.
+A `send` or `stream` must be preceded by `status(...)`: the response slot starts at `500`, so sending without choosing a status would serve the success body under a failure status. The checker reports that at the final reply method itself. `stream()` is available only for a status declared as `StreamBody`; it returns a `WritableStream<u8[]>` that begins the response progressively. See [`StreamBody`](./stream-body.md) for its signature and lifecycle.
 
 Header and cookie names and values are validated. A name written as a literal is checked at compile time, with the error pointing at the literal; a name built at run time is checked at the native boundary, where a rejection is written to stderr and the header or cookie is not sent. Framing headers (`connection`, `content-length`, `transfer-encoding`) and `set-cookie` are protected: use the cookie methods for cookies.
 

@@ -6,6 +6,7 @@ use crate::temporal::Instant;
 use futures_util::StreamExt;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Instant as StdInstant, UNIX_EPOCH};
 use tyrus_string::TyrusString;
@@ -86,6 +87,7 @@ impl Drop for ResponseSlot {
         // metadata matters twice over: a leftover entry grows the map without
         // bound, and a later slot the allocator places at this address would
         // inherit the headers of a request that was abandoned.
+        unregister_reply_writable(self.response.get());
         clear_reply_headers(self.response.get());
         // SAFETY: the slot is being destroyed, so no writer remains.
         unsafe { (*self.response.get()).release() };
@@ -97,6 +99,50 @@ impl Drop for ResponseSlot {
 /// exposing a newline-delimited wire representation to generated programs.
 static REPLY_HEADERS: LazyLock<Mutex<HashMap<usize, Vec<(HeaderName, HeaderValue)>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// A handler opens a writable reply before its Promise settles. This signal
+/// lets the request future hand the response head and bounded body adapter to
+/// Hyper immediately, so an `await writer.write(...)` can be relieved by the
+/// socket rather than waiting for the handler to return first.
+static REPLY_WRITABLE_OPEN: LazyLock<Mutex<HashMap<usize, ReplyWritableSignal>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+#[derive(Clone)]
+struct ReplyWritableSignal {
+    ready: Arc<tokio::sync::Notify>,
+    opened: Arc<AtomicBool>,
+}
+
+fn register_reply_writable(response: *const HttpResponse) -> ReplyWritableSignal {
+    let ready = Arc::new(tokio::sync::Notify::new());
+    let opened = Arc::new(AtomicBool::new(false));
+    let signal = ReplyWritableSignal {
+        ready: Arc::clone(&ready),
+        opened: Arc::clone(&opened),
+    };
+    let mut entries = REPLY_WRITABLE_OPEN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    entries.insert(reply_header_key(response), signal.clone());
+    signal
+}
+
+fn unregister_reply_writable(response: *const HttpResponse) {
+    let mut entries = REPLY_WRITABLE_OPEN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    entries.remove(&reply_header_key(response));
+}
+
+fn notify_reply_writable(response: *const HttpResponse) {
+    let entries = REPLY_WRITABLE_OPEN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(signal) = entries.get(&reply_header_key(response)) {
+        signal.opened.store(true, Ordering::Release);
+        signal.ready.notify_one();
+    }
+}
 
 #[derive(Clone, Copy)]
 struct RateLimitBucket {
@@ -1033,6 +1079,7 @@ async fn invoke(
         }
     };
     let slot = ResponseSlot::new();
+    let writable_signal = register_reply_writable(slot.as_ptr());
     // Keep all request-side raw pointers in a scope that ends before the await.
     // Generated async handlers clone their request argument into the owned frame
     // before returning the Promise; only the heap response slot remains live.
@@ -1130,15 +1177,40 @@ async fn invoke(
                 promise_address as *mut TyrusPromise,
             ) as usize)
         };
-        let settled = tokio::task::spawn_blocking(move || {
+        let mut settled = tokio::task::spawn_blocking(move || {
             let state = unsafe { wait_until_settled(waiting.0 as *mut TyrusPromise) };
             drop(writing);
             drop(waiting);
             state
-        })
-        .await;
+        });
+        // Opening a writable reply is the hand-off point: wait for either the
+        // handler to settle normally or for that hand-off, then return the
+        // response body while the handler keeps writing to its bounded queue.
+        // The predicate is checked before waiting because `Notify` can record
+        // an opening that happened between two polls.
+        let settled = loop {
+            if writable_signal.opened.load(Ordering::Acquire) {
+                break None;
+            }
+            tokio::select! {
+                state = &mut settled => break Some(state),
+                () = writable_signal.ready.notified() => {}
+            }
+        };
+        if settled.is_none() {
+            let response = unsafe { slot.take() };
+            return finalize_response(
+                response,
+                slot.as_ptr(),
+                is_head,
+                conditional_get,
+                if_none_match.as_deref(),
+                if_modified_since.as_deref(),
+                accept_encoding.as_deref(),
+            );
+        }
         let promise = held.0 as *mut TyrusPromise;
-        let state = match settled {
+        let state = match settled.expect("the handler settlement is present") {
             Ok(state) => state,
             Err(error) => {
                 return omit_body_for_head(
@@ -1187,10 +1259,11 @@ pub(crate) fn finalize_response(
     accept_encoding: Option<&str>,
 ) -> Response<Body> {
     let streaming_body = response.body.tag == 2;
+    let writable_streaming_body = response.body.tag == 3;
     // Both fields are read into owned values *before* either is released:
     // `text` hands back a borrow into the value's own buffer, which must not
     // outlive it.
-    let binary_body = response.body.tag == 1 || streaming_body;
+    let binary_body = response.body.tag == 1 || streaming_body || writable_streaming_body;
     let body = unsafe {
         match response.body.tag {
             0 => response
@@ -1210,6 +1283,7 @@ pub(crate) fn finalize_response(
             // The stream itself moves out below. Keep a harmless placeholder
             // here so the shared buffered-body validation path can continue.
             2 => Ok(Vec::new()),
+            3 => Ok(Vec::new()),
             _ => Err(()),
         }
     };
@@ -1240,6 +1314,11 @@ pub(crate) fn finalize_response(
     } else {
         None
     };
+    let writable = if writable_streaming_body {
+        unsafe { response.body.take_writable_stream() }
+    } else {
+        None
+    };
 
     // Which field was safe to reclaim used to be an open question: `.body` can
     // hold text the handler allocated or text that lives in `.rodata`, and
@@ -1255,6 +1334,9 @@ pub(crate) fn finalize_response(
         if let Some(stream) = stream {
             drop(stream);
         }
+        if let Some(writable) = writable {
+            drop(writable);
+        }
         return omit_body_for_head(
             internal_server_error_response("handler returned an invalid body"),
             is_head,
@@ -1269,6 +1351,9 @@ pub(crate) fn finalize_response(
             if let Some(stream) = stream {
                 drop(stream);
             }
+            if let Some(writable) = writable {
+                drop(writable);
+            }
             return omit_body_for_head(
                 internal_server_error_response("handler returned an invalid status"),
                 is_head,
@@ -1276,6 +1361,7 @@ pub(crate) fn finalize_response(
         }
     };
     if !streaming_body
+        && !writable_streaming_body
         && conditional_get
         && status.is_success()
         && conditional_request_matches(if_none_match, if_modified_since, &headers)
@@ -1287,7 +1373,7 @@ pub(crate) fn finalize_response(
     // HEAD asks what a GET would answer, so the body is still built and still
     // negotiated: it is only left unsent. Skipping the work would change the
     // headers that describe it, starting with the length.
-    let body = if bodyless || streaming_body {
+    let body = if bodyless || streaming_body || writable_streaming_body {
         body
     } else {
         maybe_compress_response(body, accept_encoding, content_type.as_deref(), &mut headers)
@@ -1300,7 +1386,7 @@ pub(crate) fn finalize_response(
     {
         builder = builder.header("content-type", content_type.unwrap_or_default());
     }
-    if is_head && !bodyless && !streaming_body {
+    if is_head && !bodyless && !streaming_body && !writable_streaming_body {
         builder = builder.header(axum::http::header::CONTENT_LENGTH, body.len());
     }
     let mut response = builder
@@ -1320,6 +1406,29 @@ pub(crate) fn finalize_response(
             ),
             Some(stream) => {
                 drop(stream);
+                Body::empty()
+            }
+            None if writable_streaming_body && !bodyless && !is_head => Body::from_stream(
+                futures_util::stream::unfold(writable, |writable| async move {
+                    let writable = writable?;
+                    match writable.read().await {
+                        Ok(Some(bytes)) => Some((
+                            Ok::<Bytes, std::io::Error>(Bytes::from(bytes)),
+                            Some(writable),
+                        )),
+                        Ok(None) => {
+                            writable.close();
+                            None
+                        }
+                        Err(error) => {
+                            writable.fail();
+                            Some((Err(std::io::Error::other(error.message)), None))
+                        }
+                    }
+                }),
+            ),
+            None if writable_streaming_body => {
+                drop(writable);
                 Body::empty()
             }
             None if bodyless || is_head => Body::empty(),
@@ -3042,6 +3151,27 @@ pub unsafe extern "C" fn tyrus_http_reply_stream(
     }
     response.body.release();
     response.body = HttpBody::from_stream(crate::stream::tyrus_readable_stream_retain(stream));
+    0
+}
+
+/// Opens a bounded byte stream that writes directly into this response. The
+/// response head becomes available to the transport immediately after this
+/// call, while the handler retains the returned writer until it closes it.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_reply_writable_stream(
+    response: *mut HttpResponse,
+    out: *mut *const crate::stream::TyrusWritableStream,
+) -> i32 {
+    let (Some(response), Some(out)) = (response.as_mut(), out.as_mut()) else {
+        return reject_reply(format_args!(
+            "a writable reply stream needs a response and output"
+        ));
+    };
+    let (writer, consumer) = crate::stream::byte_writable_stream(HTTP_STREAM_BUFFER_BYTES);
+    response.body.release();
+    response.body = HttpBody::from_writable_stream(consumer);
+    *out = writer;
+    notify_reply_writable(response);
     0
 }
 

@@ -5,7 +5,7 @@ description: Transfira bytes HTTP de forma progressiva.
 
 # StreamBody
 
-`StreamBody` declara um corpo HTTP transferido como `ReadableStream<u8[]>`. Ele é opt-in: rotas sem ele mantêm seu `body` e suas respostas comuns em buffer.
+`StreamBody` declara um corpo HTTP transferido progressivamente. Ele é opt-in: rotas sem ele mantêm seu `body` e suas respostas comuns em buffer.
 
 <SignatureBlock>StreamBody</SignatureBlock>
 
@@ -29,6 +29,28 @@ app.post("/relay", {
 ```
 
 Respostas `StreamBody` usam `application/octet-stream`, a menos que `reply.type(...)` forneça outro tipo de conteúdo. Elas não entram em buffer, não são comprimidas e não recebem um `Content-Length` sintético.
+
+## Escrevendo uma resposta progressivamente
+
+Use `reply.status(HttpStatus.X).stream()` quando o próprio handler produz os bytes ao longo do tempo. Ele retorna um `WritableStream<u8[]>` e inicia a resposta assim que o writer é aberto, então `await writer.write(...)` observa o backpressure do socket enquanto o handler ainda está executando. O status de resposta selecionado deve declarar `StreamBody`.
+
+```tyrus
+import { createRouter, HttpRouter, HttpStatus, StreamBody } from "tyrus:http";
+import { WritableStream } from "tyrus:stream";
+
+const app: HttpRouter = createRouter();
+
+app.get("/events", {
+    response: { 200: StreamBody },
+    handler: async (request, reply): Promise<void> => {
+        const body: WritableStream<u8[]> = reply.type("application/octet-stream").status(HttpStatus.Ok).stream();
+        await body.write([1, 2, 3]);
+        await body.close();
+    },
+});
+```
+
+Depois que `stream()` abre a resposta, escreva cada chunk pelo writer retornado e finalize-o com `await close()`. Uma escrita que falha significa que o cliente desconectou ou que a resposta não pôde mais ser entregue; ela rejeita com `StreamError`.
 
 ## Servindo um arquivo local
 

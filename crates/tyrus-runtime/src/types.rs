@@ -132,6 +132,28 @@ impl HttpBody {
         Some(stream)
     }
 
+    /// A writable response owns the consumer paired with the handle given to
+    /// the handler. The HTTP adapter takes this consumer once it can start
+    /// polling the socket, and completing or dropping it settles `close()` on
+    /// the writer.
+    pub(crate) fn from_writable_stream(consumer: crate::stream::ByteStreamConsumer) -> Self {
+        let mut body = Self::empty_text();
+        body.tag = 3;
+        body.payload[0] = Box::into_raw(Box::new(consumer)) as u64;
+        body
+    }
+
+    pub(crate) unsafe fn take_writable_stream(
+        &mut self,
+    ) -> Option<Box<crate::stream::ByteStreamConsumer>> {
+        if self.tag != 3 {
+            return None;
+        }
+        let consumer = self.payload[0] as *mut crate::stream::ByteStreamConsumer;
+        *self = Self::empty_text();
+        (!consumer.is_null()).then(|| Box::from_raw(consumer))
+    }
+
     pub unsafe fn release(&mut self) {
         match self.tag {
             0 => {
@@ -147,6 +169,12 @@ impl HttpBody {
             2 => crate::stream::tyrus_readable_stream_free(
                 self.payload[0] as *const crate::stream::TyrusReadableStream,
             ),
+            3 => {
+                let consumer = self.payload[0] as *mut crate::stream::ByteStreamConsumer;
+                if !consumer.is_null() {
+                    drop(Box::from_raw(consumer));
+                }
+            }
             _ => {}
         }
         *self = Self::empty_text();

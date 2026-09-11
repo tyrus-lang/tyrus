@@ -252,6 +252,7 @@ impl<'ctx> Codegen<'ctx> {
             "removeHeader" if is_reply => self.emit_http_reply_remove_header(object, args),
             "type" if is_reply => self.emit_http_reply_type(object, args),
             "status" => self.emit_http_reply_status(object, args),
+            "stream" => self.emit_http_reply_writable_stream(object, args),
             "send" => self.emit_http_reply_send(object, args),
             _ => Err(format!("error: unsupported HttpReply method `{method}`")),
         })
@@ -961,6 +962,45 @@ impl<'ctx> Codegen<'ctx> {
             )
             .map_err(|error| error.to_string())?;
         self.emit_http_reply_content_type(reply, "application/octet-stream")
+    }
+
+    /// Opens the response body before an async handler starts writing. The
+    /// runtime gives Hyper the paired readable side immediately, so each write
+    /// observes the socket's bounded demand instead of accumulating chunks in
+    /// the handler frame.
+    fn emit_http_reply_writable_stream(
+        &mut self,
+        object: &Expr,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if !args.is_empty() {
+            return Err(format!(
+                "error: `reply.stream` expects 0 argument(s), found {}",
+                args.len()
+            ));
+        }
+        let reply = self.emit_http_reply_receiver(object)?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let out = self.entry_alloca(pointer, "http.reply.writable_stream")?;
+        self.builder
+            .build_store(out, pointer.const_null())
+            .map_err(|error| error.to_string())?;
+        let function = self.declare_libc_fn(
+            "tyrus_http_reply_writable_stream",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        self.builder
+            .build_call(
+                function,
+                &[reply.into(), out.into()],
+                "http.reply.writable_stream.open",
+            )
+            .map_err(|error| error.to_string())?;
+        self.emit_http_reply_content_type(reply, "application/octet-stream")?;
+        self.builder
+            .build_load(pointer, out, "http.reply.writable_stream.value")
+            .map_err(|error| error.to_string())
     }
 
     fn emit_http_reply_content_type(
