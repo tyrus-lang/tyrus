@@ -16,6 +16,7 @@ const OPAQUE_HANDLE_NAMES: &[&str] = &[
     "DigestStream",
     "FSWatcher",
     "HttpClientResponse",
+    "HttpClientStreamResponse",
     "HttpRouter",
     "HttpServer",
     "ChildProcess",

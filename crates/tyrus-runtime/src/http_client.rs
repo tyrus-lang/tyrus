@@ -13,6 +13,7 @@
 
 use crate::abi::TyrusArray;
 use crate::promise::{PromiseReference, TyrusPromise};
+use crate::stream::{byte_readable_stream, TyrusReadableStream};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -51,11 +52,34 @@ pub const DEFAULT_MAX_BODY_BYTES: u64 = 8 * 1024 * 1024;
 /// because a server that redirects to itself would otherwise never end.
 pub const DEFAULT_REDIRECTS: i64 = 5;
 
+/// The bounded hand-off between the HTTP transport and a program reading a
+/// streamed response. It is large enough for useful network throughput while
+/// still making a slow reader stop the socket from filling memory.
+const HTTP_STREAM_BUFFER_BYTES: usize = 64 * 1024;
+
 /// A response the program holds: its head, and the body already read.
 pub struct HttpClientResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+}
+
+/// A response whose body remains in the transport until the program reads its
+/// `ReadableStream`. The response owns one stream reference and the request
+/// task; a reader receives a second reference, so it can finish safely after
+/// the response itself is closed.
+pub struct HttpClientStreamResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    stream: *const TyrusReadableStream,
+    request: tokio::task::AbortHandle,
+}
+
+impl Drop for HttpClientStreamResponse {
+    fn drop(&mut self) {
+        self.request.abort();
+        unsafe { crate::stream::tyrus_readable_stream_free(self.stream) };
+    }
 }
 
 /// The client for a redirect limit, built once per distinct limit.
@@ -350,6 +374,83 @@ pub unsafe extern "C" fn tyrus_http_fetch(
     promise
 }
 
+/// Performs one request and resolves when its response head is available.
+///
+/// Unlike [`tyrus_http_fetch`], this leaves the body in the transport and
+/// feeds it through a bounded `ReadableStream`. The promise still represents
+/// the request head: transport failures before a response exists reject as
+/// `HttpError`; a failure while reading the body fails the stream instead.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_fetch_stream(
+    url: TyrusString,
+    options: *const FetchOptions,
+) -> *mut TyrusPromise {
+    let promise = crate::tyrus_promise_pending();
+    if url.is_null() {
+        crate::tyrus_promise_retain(promise);
+        let held = PromiseReference(promise as usize);
+        crate::executor::executor().spawn(async move {
+            let promise = held.0 as *mut TyrusPromise;
+            reject(promise, "ERR_HTTP_FETCH_URL", "the request URL is empty");
+        });
+        return promise;
+    }
+    let url = url.as_str().to_owned();
+    let (method, headers, body, timeout, max_body_bytes, redirects) = match options.as_ref() {
+        None => (
+            None,
+            Vec::new(),
+            None,
+            None,
+            DEFAULT_MAX_BODY_BYTES,
+            DEFAULT_REDIRECTS,
+        ),
+        Some(options) => (
+            take_optional_string(options.method),
+            take_headers(options.headers),
+            take_optional_string(options.body),
+            (options.timeout_millis >= 0)
+                .then(|| Duration::from_millis(options.timeout_millis as u64)),
+            if options.max_body_bytes >= 0 {
+                options.max_body_bytes as u64
+            } else {
+                DEFAULT_MAX_BODY_BYTES
+            },
+            if options.redirects >= 0 {
+                options.redirects
+            } else {
+                DEFAULT_REDIRECTS
+            },
+        ),
+    };
+    crate::tyrus_promise_retain(promise);
+    let held = PromiseReference(promise as usize);
+    let running = crate::executor::executor().spawn(async move {
+        let outcome = perform_stream(
+            url,
+            method,
+            headers,
+            body,
+            timeout,
+            max_body_bytes,
+            redirects,
+        )
+        .await;
+        let promise = held.0 as *mut TyrusPromise;
+        match outcome {
+            Ok(response) => fulfill_stream(promise, response),
+            Err((code, message)) => reject(promise, code, message),
+        }
+    });
+    crate::tyrus_promise_on_cancel_request(
+        promise,
+        abort_request,
+        Box::into_raw(Box::new(running.abort_handle())).cast(),
+        Some(drop_abort_handle),
+    );
+    promise
+}
+
 unsafe extern "C" fn abort_request(context: *mut c_void) {
     (*context.cast::<tokio::task::AbortHandle>()).abort();
 }
@@ -431,6 +532,94 @@ async fn perform(
     })
 }
 
+/// Starts a streamed response after its status and headers have arrived.
+#[allow(clippy::too_many_arguments)]
+async fn perform_stream(
+    url: String,
+    method: Option<String>,
+    headers: Vec<(String, String)>,
+    body: Option<String>,
+    timeout: Option<Duration>,
+    max_body_bytes: u64,
+    redirects: i64,
+) -> Result<HttpClientStreamResponse, (&'static str, &'static str)> {
+    let method = match method.as_deref() {
+        None => reqwest::Method::GET,
+        Some(name) => reqwest::Method::from_bytes(name.as_bytes())
+            .map_err(|_| ("ERR_HTTP_FETCH_METHOD", "the request method is not valid"))?,
+    };
+    let client = client_for(redirects);
+    let mut request = client.request(method, &url);
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    if let Some(body) = body {
+        request = request.body(body);
+    }
+    if let Some(timeout) = timeout {
+        request = request.timeout(timeout);
+    }
+    let request = request
+        .build()
+        .map_err(|_| ("ERR_HTTP_FETCH_URL", "the request URL is not valid"))?;
+    if !crate::fetch_policy::url_is_permitted(request.url()) {
+        return Err(crate::fetch_policy::BLOCKED);
+    }
+    let response = client
+        .execute(request)
+        .await
+        .map_err(|error| transport_failure(&error))?;
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_body_bytes)
+    {
+        return Err((
+            "ERR_HTTP_FETCH_BODY_TOO_LARGE",
+            "the response body is larger than the caller allows",
+        ));
+    }
+    let status = response.status().as_u16();
+    let headers = response
+        .headers()
+        .iter()
+        .filter_map(|(name, value)| {
+            value
+                .to_str()
+                .ok()
+                .map(|value| (name.as_str().to_owned(), value.to_owned()))
+        })
+        .collect::<Vec<_>>();
+    let (stream, producer) = byte_readable_stream(HTTP_STREAM_BUFFER_BYTES);
+    let request = crate::executor::executor().spawn(async move {
+        let mut response = response;
+        let mut received = 0_u64;
+        loop {
+            let chunk = match response.chunk().await {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) => {
+                    producer.close();
+                    return;
+                }
+                Err(_) => {
+                    producer.fail();
+                    return;
+                }
+            };
+            received = received.saturating_add(chunk.len() as u64);
+            if received > max_body_bytes || producer.write(chunk.to_vec()).await.is_err() {
+                producer.fail();
+                return;
+            }
+        }
+    });
+    Ok(HttpClientStreamResponse {
+        status,
+        headers,
+        stream,
+        request: request.abort_handle(),
+    })
+}
+
 /// Reads the body a chunk at a time, stopping at the limit.
 ///
 /// Not `bytes()`: that reads to the end first and checks afterwards, which is
@@ -468,11 +657,33 @@ fn fulfill(promise: *mut TyrusPromise, response: HttpClientResponse) {
     };
 }
 
+fn fulfill_stream(promise: *mut TyrusPromise, response: HttpClientStreamResponse) {
+    let handle = Box::into_raw(Box::new(response));
+    let payload = Box::into_raw(Box::new(handle));
+    unsafe {
+        crate::tyrus_promise_fulfill_owned(
+            promise,
+            payload.cast(),
+            Some(drop_stream_response_payload),
+        )
+    };
+}
+
 unsafe extern "C" fn drop_response_payload(value: *mut c_void) {
     if value.is_null() {
         return;
     }
     let slot = Box::from_raw(value.cast::<*mut HttpClientResponse>());
+    if !slot.is_null() {
+        drop(Box::from_raw(*slot));
+    }
+}
+
+unsafe extern "C" fn drop_stream_response_payload(value: *mut c_void) {
+    if value.is_null() {
+        return;
+    }
+    let slot = Box::from_raw(value.cast::<*mut HttpClientStreamResponse>());
     if !slot.is_null() {
         drop(Box::from_raw(*slot));
     }
@@ -596,4 +807,87 @@ pub unsafe extern "C" fn tyrus_http_client_response_free(handle: *mut c_void) {
         return;
     }
     drop(Box::from_raw(handle.cast::<HttpClientResponse>()));
+}
+
+/// The status of a streamed response.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_client_stream_response_status(handle: *mut c_void) -> i32 {
+    handle
+        .cast::<HttpClientStreamResponse>()
+        .as_ref()
+        .map_or(0, |response| i32::from(response.status))
+}
+
+/// Whether the status of a streamed response is successful.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_client_stream_response_ok(handle: *mut c_void) -> bool {
+    handle
+        .cast::<HttpClientStreamResponse>()
+        .as_ref()
+        .is_some_and(|response| (200..300).contains(&response.status))
+}
+
+/// Looks up one header on a streamed response.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_client_stream_response_header(
+    handle: *mut c_void,
+    name: TyrusString,
+) -> *const TyrusString {
+    let (Some(response), false) = (
+        handle.cast::<HttpClientStreamResponse>().as_ref(),
+        name.is_null(),
+    ) else {
+        return std::ptr::null();
+    };
+    let wanted = name.as_str().to_ascii_lowercase();
+    let Some((_, value)) = response
+        .headers
+        .iter()
+        .find(|(header, _)| header.eq_ignore_ascii_case(&wanted))
+    else {
+        return std::ptr::null();
+    };
+    let boxed = libc::malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
+    if boxed.is_null() {
+        return std::ptr::null();
+    }
+    boxed.write(crate::strings::alloc_string(value));
+    boxed
+}
+
+/// Gives the caller a retained reference to the streamed body.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_client_stream_response_stream(
+    handle: *mut c_void,
+) -> *mut TyrusPromise {
+    let promise = crate::tyrus_promise_pending();
+    let Some(response) = handle.cast::<HttpClientStreamResponse>().as_ref() else {
+        crate::tyrus_promise_fulfill_owned(promise, std::ptr::null_mut(), None);
+        return promise;
+    };
+    let stream = crate::stream::tyrus_readable_stream_retain(response.stream);
+    let payload = Box::into_raw(Box::new(stream));
+    crate::tyrus_promise_fulfill_owned(
+        promise,
+        payload.cast(),
+        Some(drop_readable_stream_payload),
+    );
+    promise
+}
+
+unsafe extern "C" fn drop_readable_stream_payload(value: *mut c_void) {
+    if value.is_null() {
+        return;
+    }
+    let stream = *Box::from_raw(value.cast::<*const TyrusReadableStream>());
+    crate::stream::tyrus_readable_stream_free(stream);
+}
+
+/// Releases a streamed response, aborting its transport if a body read remains
+/// in flight.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_client_stream_response_free(handle: *mut c_void) {
+    if !handle.is_null() {
+        drop(Box::from_raw(handle.cast::<HttpClientStreamResponse>()));
+    }
 }

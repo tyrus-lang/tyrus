@@ -1036,6 +1036,18 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "HttpClientStreamResponse".to_string(),
+            ExportInfo {
+                target: "HttpClientStreamResponse".to_string(),
+                ty: Type::Named("HttpClientStreamResponse".to_string()),
+                interface_fields: Some(Vec::new()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "FetchOptions".to_string(),
             ExportInfo {
                 target: "FetchOptions".to_string(),

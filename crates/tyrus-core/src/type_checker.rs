@@ -10410,9 +10410,13 @@ impl TypeChecker {
                     && self
                         .lookup(name)
                         .is_some_and(|symbol| symbol.kind == SymbolKind::Import)
-                    && crate::http_body::fetch_verb_method(method).is_some()
                 {
-                    return self.check_fetch_verb(method, method_span, args, object.span);
+                    if crate::http_body::fetch_verb_method(method).is_some() {
+                        return self.check_fetch_verb(method, method_span, args, object.span);
+                    }
+                    if method == "stream" {
+                        return self.check_fetch_stream(method_span, args, object.span);
+                    }
                 }
             }
         }
@@ -11805,6 +11809,56 @@ impl TypeChecker {
                 // server that sends `x-total: ` and one that sends nothing are
                 // different answers.
                 "header" => Type::Optional(Box::new(Type::Str)),
+                _ => Type::Void,
+            };
+            return optional_value_type(ValueType::Known(result), optional_receiver);
+        }
+        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpClientStreamResponse")
+        {
+            let expected: Option<Vec<Type>> = match method {
+                "status" | "ok" | "stream" | "close" => Some(Vec::new()),
+                "header" => Some(vec![Type::Str]),
+                _ => None,
+            };
+            let Some(expected) = expected else {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for type `HttpClientStreamResponse`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            };
+            if args.len() != expected.len() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "method `{method}` expects {} argument(s), but {} were provided",
+                        expected.len(),
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for (index, arg) in args.iter().enumerate() {
+                let actual = self.check_expr(arg);
+                if let Some(expected) = expected.get(index) {
+                    self.require_assignable(expected, &actual, method, "E0308");
+                }
+            }
+            let result = match method {
+                "status" => Type::I32,
+                "ok" => Type::Bool,
+                "header" => Type::Optional(Box::new(Type::Str)),
+                "stream" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Apply {
+                        name: "ReadableStream".to_string(),
+                        args: vec![Type::Array(Box::new(Type::U8))],
+                    }],
+                },
                 _ => Type::Void,
             };
             return optional_value_type(ValueType::Known(result), optional_receiver);
@@ -15244,6 +15298,67 @@ impl TypeChecker {
         ValueType::Known(Type::Apply {
             name: "Promise".to_string(),
             args: vec![Type::Named("HttpClientResponse".to_string())],
+        })
+    }
+
+    /// `fetch.stream(url, options?)` resolves with the response head while its
+    /// body remains available through `HttpClientStreamResponse.stream()`.
+    fn check_fetch_stream(
+        &mut self,
+        method_span: Option<Span>,
+        args: &[Expr],
+        object_span: Span,
+    ) -> ValueType {
+        if args.is_empty() || args.len() > 2 {
+            self.error(
+                "E0061",
+                format!(
+                    "`fetch.stream` expects 1 to 2 argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some("stream"),
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        }
+        let url = self.check_expr_as(&args[0], &Type::Str);
+        if !self.is_assignable(&Type::Str, &url) {
+            self.error_at(
+                "E0308",
+                format!(
+                    "`fetch.stream` expects a `string` URL, found `{}`",
+                    url.display()
+                ),
+                args[0].span,
+            );
+        }
+        if let Some(options) = args.get(1) {
+            let expected = Type::Named("FetchOptions".to_string());
+            let before = self.diagnostics.len();
+            let actual = self.check_expr_as(options, &expected);
+            let reported_specifically = self.diagnostics.len() > before;
+            if !reported_specifically && !self.is_assignable(&expected, &actual) {
+                self.error_at(
+                    "E0308",
+                    format!(
+                        "`fetch.stream` options expect `FetchOptions`, found `{}`",
+                        actual.display()
+                    ),
+                    options.span,
+                );
+            }
+        }
+        self.check_unhandled_effect(
+            &Type::Named("HttpError".to_string()),
+            "call to `fetch.stream`",
+            method_span.unwrap_or(object_span),
+            true,
+        );
+        ValueType::Known(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Named("HttpClientStreamResponse".to_string())],
         })
     }
 
