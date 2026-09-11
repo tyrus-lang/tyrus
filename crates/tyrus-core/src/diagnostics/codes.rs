@@ -266,6 +266,7 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E3116", "Invalid trusted proxy", Validation),
     diagnostic!("E3117", "Invalid header name", Validation),
     diagnostic!("E3118", "Protected response header", Validation),
+    diagnostic!("E3119", "Reply used after stream", ControlFlow),
     diagnostic!("E3140", "Environment file not configured", Module),
     diagnostic!("E3141", "Undeclared environment variable", Name),
     diagnostic!("E3142", "Duplicate environment variable", Name),

@@ -2457,6 +2457,12 @@ fn checker_help(
                     .to_string(),
             ];
         }
+        "E3119" => {
+            return vec![
+                "configure headers and cookies before `reply.stream()`, then use only the returned `WritableStream<u8[]>`"
+                    .to_string(),
+            ];
+        }
         "E3103" => {
             return vec![
                 "set the HTTP status once and chain metadata methods before `status(...)`"
@@ -2608,6 +2614,10 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
         ),
         "E3104" => Some(
             "keep a single `reply.status(...).send(...)` finalization for each handler path"
+                .to_string(),
+        ),
+        "E3119" => Some(
+            "configure headers and cookies before `reply.stream()`, then use only the returned `WritableStream<u8[]>`"
                 .to_string(),
         ),
         "E3103" => Some(

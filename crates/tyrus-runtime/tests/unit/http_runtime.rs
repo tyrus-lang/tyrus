@@ -287,6 +287,54 @@ unsafe extern "C" fn streamed_relay_handler(
     ptr::null_mut()
 }
 
+/// Opens a progressive response, then deliberately keeps the handler promise
+/// pending. The route test proves that opening the writer, rather than settling
+/// that promise, is the transport hand-off point.
+unsafe extern "C" fn delayed_writable_reply_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    (*response).status = 200;
+    let mut writer = ptr::null();
+    assert_eq!(tyrus_http_reply_writable_stream(response, &mut writer), 0);
+    let promise = tyrus_promise_pending();
+    tyrus_promise_retain(promise);
+    let promise_address = promise as usize;
+    let writer_address = writer as usize;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let bytes = [0u8, 255, 10, 0, 66];
+        let data = unsafe { libc::malloc(bytes.len()) }.cast::<u8>();
+        assert!(!data.is_null());
+        unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len()) };
+        let payload = Box::into_raw(Box::new(TyrusArray {
+            data,
+            length: bytes.len(),
+            capacity: bytes.len(),
+        }))
+        .cast();
+        let writer = writer_address as *const crate::stream::TyrusWritableStream;
+        let write = unsafe {
+            crate::stream::tyrus_writable_stream_write(
+                writer,
+                payload,
+                bytes.len(),
+                Some(crate::async_payload::tyrus_drop_async_copy_array),
+            )
+        };
+        unsafe { crate::wait_until_settled(write) };
+        unsafe { crate::tyrus_promise_free(write) };
+        let close = unsafe { crate::stream::tyrus_writable_stream_close(writer) };
+        unsafe {
+            crate::tyrus_promise_free(close);
+            crate::stream::tyrus_writable_stream_free(writer);
+            tyrus_promise_fulfill(promise_address as *mut TyrusPromise, ptr::null_mut(), None);
+            tyrus_promise_free(promise_address as *mut TyrusPromise);
+        }
+    });
+    promise
+}
+
 #[tokio::test]
 async fn a_writable_reply_stream_transfers_bytes_without_buffering_the_response() {
     let mut response = HttpResponse::empty();
@@ -335,6 +383,116 @@ async fn a_writable_reply_stream_transfers_bytes_without_buffering_the_response(
         bytes
     );
     unsafe { crate::stream::tyrus_writable_stream_free(writer) };
+}
+
+#[tokio::test]
+async fn writable_reply_stream_sends_the_response_before_its_handler_settles() {
+    let router = tyrus_http_router_new();
+    let path = TyrusString::literal("/progressive");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                path.borrow(),
+                Some(delayed_writable_reply_handler),
+                -1,
+                -1,
+                -1,
+                0,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+    let response = tokio::time::timeout(
+        std::time::Duration::from_millis(25),
+        app.oneshot(
+            Request::builder()
+                .uri("/progressive")
+                .body(Body::empty())
+                .unwrap(),
+        ),
+    )
+    .await
+    .expect("opening the writable response must not wait for the handler")
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+        [0u8, 255, 10, 0, 66]
+    );
+    unsafe { tyrus_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn dropping_a_writable_http_response_rejects_a_blocked_writer() {
+    let mut response = HttpResponse::empty();
+    response.status = 200;
+    let mut writer = ptr::null();
+    unsafe {
+        assert_eq!(
+            tyrus_http_reply_writable_stream(&mut response, &mut writer),
+            0
+        );
+    }
+
+    let full_buffer = vec![7u8; 64 * 1024];
+    let data = unsafe { libc::malloc(full_buffer.len()) }.cast::<u8>();
+    assert!(!data.is_null());
+    unsafe { ptr::copy_nonoverlapping(full_buffer.as_ptr(), data, full_buffer.len()) };
+    let payload = Box::into_raw(Box::new(TyrusArray {
+        data,
+        length: full_buffer.len(),
+        capacity: full_buffer.len(),
+    }))
+    .cast();
+    let first = unsafe {
+        crate::stream::tyrus_writable_stream_write(
+            writer,
+            payload,
+            full_buffer.len(),
+            Some(crate::async_payload::tyrus_drop_async_copy_array),
+        )
+    };
+    unsafe { crate::wait_until_settled(first) };
+    unsafe { crate::tyrus_promise_free(first) };
+
+    let one_byte = unsafe { libc::malloc(1) }.cast::<u8>();
+    assert!(!one_byte.is_null());
+    unsafe { *one_byte = 9 };
+    let blocked_payload = Box::into_raw(Box::new(TyrusArray {
+        data: one_byte,
+        length: 1,
+        capacity: 1,
+    }))
+    .cast();
+    let blocked = unsafe {
+        crate::stream::tyrus_writable_stream_write(
+            writer,
+            blocked_payload,
+            1,
+            Some(crate::async_payload::tyrus_drop_async_copy_array),
+        )
+    };
+    assert_eq!(
+        unsafe { crate::tyrus_promise_state(blocked) },
+        crate::TYRUS_PROMISE_PENDING
+    );
+
+    let response =
+        crate::http::finalize_response(response, ptr::null(), false, false, None, None, None);
+    drop(response);
+    unsafe { crate::wait_until_settled(blocked) };
+    assert_eq!(
+        unsafe { crate::tyrus_promise_state(blocked) },
+        crate::TYRUS_PROMISE_REJECTED
+    );
+    unsafe {
+        crate::tyrus_promise_free(blocked);
+        crate::stream::tyrus_writable_stream_free(writer);
+    }
 }
 
 unsafe extern "C" fn invalid_response_handler(

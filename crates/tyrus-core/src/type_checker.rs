@@ -157,6 +157,7 @@ fn specialize_extension_receiver(params: &[Param], target: &Type) -> Vec<Param> 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct HttpReplyFlowPath {
     sent: bool,
+    streamed: bool,
     open: bool,
 }
 
@@ -15715,6 +15716,7 @@ impl TypeChecker {
             &reply_name,
             vec![HttpReplyFlowPath {
                 sent: false,
+                streamed: false,
                 open: true,
             }],
         );
@@ -16187,16 +16189,39 @@ impl TypeChecker {
                     let mut reported = false;
                     for path in paths.iter_mut().filter(|path| path.open) {
                         if (path.sent || send_count > 1) && !reported {
-                            self.error(
-                                "E3104",
-                                "HTTP response was already sent on this controller path"
-                                    .to_string(),
-                                Some("send"),
-                            );
+                            if path.streamed {
+                                self.error_at(
+                                    "E3119",
+                                    "`reply` cannot be used after `reply.stream()` transfers the response"
+                                        .to_string(),
+                                    http_reply_method_span(expr, reply_name).unwrap_or(expr.span),
+                                );
+                            } else {
+                                self.error(
+                                    "E3104",
+                                    "HTTP response was already sent on this controller path"
+                                        .to_string(),
+                                    Some("send"),
+                                );
+                            }
                             reported = true;
                         }
                         path.sent = true;
+                        path.streamed |= http_reply_chain_opens_writable_stream(expr, reply_name);
                     }
+                }
+                StmtKind::Expr(expr)
+                | StmtKind::VarDecl {
+                    value: Some(expr), ..
+                } if paths.iter().any(|path| path.open && path.streamed)
+                    && http_reply_chain_rooted_expr(expr, reply_name) =>
+                {
+                    self.error_at(
+                        "E3119",
+                        "`reply` cannot be used after `reply.stream()` transfers the response"
+                            .to_string(),
+                        http_reply_method_span(expr, reply_name).unwrap_or(expr.span),
+                    );
                 }
                 StmtKind::Expr(expr) if http_reply_status_without_send_expr(expr, reply_name) => {
                     self.error(
@@ -16237,15 +16262,27 @@ impl TypeChecker {
                         let mut reported = false;
                         for path in paths.iter_mut().filter(|path| path.open) {
                             if (path.sent || send_count > 1) && !reported {
-                                self.error(
-                                    "E3104",
-                                    "HTTP response was already sent on this controller path"
-                                        .to_string(),
-                                    Some("send"),
-                                );
+                                if path.streamed {
+                                    self.error_at(
+                                        "E3119",
+                                        "`reply` cannot be used after `reply.stream()` transfers the response"
+                                            .to_string(),
+                                        http_reply_method_span(expr, reply_name)
+                                            .unwrap_or(expr.span),
+                                    );
+                                } else {
+                                    self.error(
+                                        "E3104",
+                                        "HTTP response was already sent on this controller path"
+                                            .to_string(),
+                                        Some("send"),
+                                    );
+                                }
                                 reported = true;
                             }
                             path.sent = true;
+                            path.streamed |=
+                                http_reply_chain_opens_writable_stream(expr, reply_name);
                         }
                     }
                     for path in paths.iter_mut().filter(|path| path.open) {
@@ -20436,6 +20473,40 @@ fn http_reply_finalization_chain_count(expr: &Expr, reply_name: &str) -> usize {
             }
         }
         _ => 0,
+    }
+}
+
+/// Whether a finalization chain gives the response to a writable body. Unlike
+/// `send`, this hands the response slot to the transport before the handler
+/// promise resolves, so subsequent uses of `reply` would access released state.
+fn http_reply_chain_opens_writable_stream(expr: &Expr, reply_name: &str) -> bool {
+    match expr.kind() {
+        ExprKind::MethodCall { object, method, .. } if method == "stream" => {
+            http_reply_chain_rooted_expr(object, reply_name)
+                || http_reply_chain_opens_writable_stream(object, reply_name)
+        }
+        ExprKind::MethodCall { object, .. } | ExprKind::OptionalMethodCall { object, .. } => {
+            http_reply_chain_opens_writable_stream(object, reply_name)
+        }
+        _ => false,
+    }
+}
+
+/// The operation that touches the reply controller, rather than the whole
+/// statement containing it, so an editor marks the exact unsafe operation.
+fn http_reply_method_span(expr: &Expr, reply_name: &str) -> Option<Span> {
+    match expr.kind() {
+        ExprKind::MethodCall {
+            object,
+            method_span,
+            ..
+        } if http_reply_chain_rooted_expr(object, reply_name) && !method_span.is_dummy() => {
+            Some(*method_span)
+        }
+        ExprKind::MethodCall { object, .. } | ExprKind::OptionalMethodCall { object, .. } => {
+            http_reply_method_span(object, reply_name)
+        }
+        _ => None,
     }
 }
 

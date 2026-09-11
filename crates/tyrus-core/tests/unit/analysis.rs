@@ -332,6 +332,38 @@ fn missing_reply_status_diagnostic_uses_the_send_range() {
         .any(|help| help.contains(".status(HttpStatus.X)")));
 }
 
+/// A writable response starts leaving the handler immediately. Mark the later
+/// controller operation itself so the editor does not imply that the writer is
+/// invalid: only `reply` has been consumed by the transport hand-off.
+#[test]
+fn reply_use_after_writable_stream_marks_the_later_method_range() {
+    let source = concat!(
+        "enum HttpStatus { Ok = 200 }\n",
+        "interface StreamBody {}\n",
+        "const app: HttpRouter = __tyrus_http_createRouter();\n",
+        "app.get('/events', {\n",
+        "    response: { 200: StreamBody },\n",
+        "    handler: async (request, reply): Promise<void> => {\n",
+        "        const body = reply.status(HttpStatus.Ok).stream();\n",
+        "        reply.header('x-late', 'no');\n",
+        "        await body.close();\n",
+        "    },\n",
+        "});\n",
+    );
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3119")
+        .expect("expected a reply-after-stream diagnostic");
+    let start = source.find(".header(").unwrap() + 1;
+    assert_eq!(diagnostic.range, start..start + "header".len());
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("WritableStream<u8[]>")));
+}
+
 /// A rejected header is a header that never existed, and the generated program
 /// discards the runtime's rejection, so a name written in the source is caught
 /// where it was written.
