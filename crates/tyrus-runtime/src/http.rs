@@ -1370,6 +1370,16 @@ pub(crate) fn finalize_response(
     }
     let bodyless = http_status_forbids_body(status);
     let content_type = response_content_type(&headers, content_type, binary_body);
+    let stream_encoding = (streaming_body || writable_streaming_body)
+        .then(|| streaming_response_encoding(accept_encoding, content_type.as_deref(), &headers))
+        .flatten();
+    if let Some(encoding) = stream_encoding {
+        add_or_merge_vary_accept_encoding(&mut headers);
+        headers.push((
+            axum::http::header::CONTENT_ENCODING,
+            HeaderValue::from_static(encoding.header_value()),
+        ));
+    }
     // HEAD asks what a GET would answer, so the body is still built and still
     // negotiated: it is only left unsent. Skipping the work would change the
     // headers that describe it, starting with the length.
@@ -1391,42 +1401,56 @@ pub(crate) fn finalize_response(
     }
     let mut response = builder
         .body(match stream {
-            Some(stream) if !bodyless && !is_head => Body::from_stream(
-                futures_util::stream::unfold(Some(stream), |stream| async move {
-                    let stream = stream?;
-                    match crate::stream::read_owned_byte_stream(&stream).await {
-                        Ok(Some(bytes)) => Some((
-                            Ok::<Bytes, std::io::Error>(Bytes::from(bytes)),
-                            Some(stream),
-                        )),
-                        Ok(None) => None,
-                        Err(error) => Some((Err(std::io::Error::other(error.message)), None)),
-                    }
-                }),
-            ),
+            Some(stream) if !bodyless && !is_head => {
+                Body::from_stream(futures_util::stream::unfold(
+                    (Some(stream), stream_encoding),
+                    |(stream, encoding)| async move {
+                        let stream = stream?;
+                        match crate::stream::read_owned_byte_stream(&stream).await {
+                            Ok(Some(bytes)) => match compress_stream_chunk(bytes, encoding) {
+                                Ok(bytes) => Some((
+                                    Ok::<Bytes, std::io::Error>(Bytes::from(bytes)),
+                                    (Some(stream), encoding),
+                                )),
+                                Err(error) => Some((Err(error), (None, encoding))),
+                            },
+                            Ok(None) => None,
+                            Err(error) => {
+                                Some((Err(std::io::Error::other(error.message)), (None, encoding)))
+                            }
+                        }
+                    },
+                ))
+            }
             Some(stream) => {
                 drop(stream);
                 Body::empty()
             }
-            None if writable_streaming_body && !bodyless && !is_head => Body::from_stream(
-                futures_util::stream::unfold(writable, |writable| async move {
-                    let writable = writable?;
-                    match writable.read().await {
-                        Ok(Some(bytes)) => Some((
-                            Ok::<Bytes, std::io::Error>(Bytes::from(bytes)),
-                            Some(writable),
-                        )),
-                        Ok(None) => {
-                            writable.close();
-                            None
+            None if writable_streaming_body && !bodyless && !is_head => {
+                Body::from_stream(futures_util::stream::unfold(
+                    (writable, stream_encoding),
+                    |(writable, encoding)| async move {
+                        let writable = writable?;
+                        match writable.read().await {
+                            Ok(Some(bytes)) => match compress_stream_chunk(bytes, encoding) {
+                                Ok(bytes) => Some((
+                                    Ok::<Bytes, std::io::Error>(Bytes::from(bytes)),
+                                    (Some(writable), encoding),
+                                )),
+                                Err(error) => Some((Err(error), (None, encoding))),
+                            },
+                            Ok(None) => {
+                                writable.close();
+                                None
+                            }
+                            Err(error) => {
+                                writable.fail();
+                                Some((Err(std::io::Error::other(error.message)), (None, encoding)))
+                            }
                         }
-                        Err(error) => {
-                            writable.fail();
-                            Some((Err(std::io::Error::other(error.message)), None))
-                        }
-                    }
-                }),
-            ),
+                    },
+                ))
+            }
             None if writable_streaming_body => {
                 drop(writable);
                 Body::empty()
@@ -1506,6 +1530,48 @@ fn maybe_compress_response(
         HeaderValue::from_static(encoding.header_value()),
     ));
     compressed
+}
+
+/// Streaming bodies are compressed one bounded chunk at a time. Concatenated
+/// gzip members are a valid gzip content coding, which lets the transport keep
+/// its finite queue instead of collecting an unbounded response for one final
+/// encoder pass.
+fn compress_stream_chunk(
+    bytes: Vec<u8>,
+    encoding: Option<ResponseEncoding>,
+) -> Result<Vec<u8>, std::io::Error> {
+    match encoding {
+        Some(ResponseEncoding::Gzip) => gzip_compress(&bytes),
+        None => Ok(bytes),
+        Some(ResponseEncoding::Brotli) => unreachable!("streaming brotli is not selected"),
+    }
+}
+
+/// The streaming encoder uses gzip only for now because each emitted chunk is
+/// independently complete. Brotli remains available for buffered responses,
+/// where its encoder can decide the final representation from the whole body.
+fn streaming_response_encoding(
+    accept_encoding: Option<&str>,
+    content_type: Option<&str>,
+    headers: &[(HeaderName, HeaderValue)],
+) -> Option<ResponseEncoding> {
+    let Some(ResponseEncoding::Gzip) = preferred_response_encoding(accept_encoding) else {
+        return None;
+    };
+    if !content_type.is_some_and(is_compressible_content_type)
+        || headers
+            .iter()
+            .any(|(name, _)| *name == axum::http::header::CONTENT_ENCODING)
+        || headers.iter().any(|(name, value)| {
+            *name == axum::http::header::ETAG
+                && value
+                    .to_str()
+                    .is_ok_and(|etag| valid_entity_tag(etag) && !etag.starts_with("W/"))
+        })
+    {
+        return None;
+    }
+    Some(ResponseEncoding::Gzip)
 }
 
 fn compress_body(body: &[u8], encoding: ResponseEncoding) -> std::io::Result<Vec<u8>> {

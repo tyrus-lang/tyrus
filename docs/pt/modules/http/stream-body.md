@@ -28,7 +28,7 @@ app.post("/relay", {
 });
 ```
 
-Respostas `StreamBody` usam `application/octet-stream`, a menos que `reply.type(...)` forneça outro tipo de conteúdo. Elas não entram em buffer, não são comprimidas e não recebem um `Content-Length` sintético.
+Respostas `StreamBody` usam `application/octet-stream`, a menos que `reply.type(...)` forneça outro tipo de conteúdo. Elas nunca entram em buffer nem recebem um `Content-Length` sintético. Quando a resposta tem tipo de conteúdo compressível e o cliente negocia gzip, cada chunk limitado é comprimido em gzip ao sair da resposta.
 
 ## Escrevendo uma resposta progressivamente
 

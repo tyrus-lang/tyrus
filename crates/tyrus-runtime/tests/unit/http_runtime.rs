@@ -2618,3 +2618,34 @@ async fn serves_a_readable_stream_body_incrementally() {
         &[0u8, 255, 10, 0, 66]
     );
 }
+
+#[tokio::test]
+async fn gzip_compresses_a_readable_stream_without_collecting_its_body() {
+    use std::io::Read;
+
+    let (stream, producer) = crate::stream::byte_readable_stream(4096);
+    producer.write(vec![b'x'; 2048]).await.unwrap();
+    producer.write(vec![b'y'; 2048]).await.unwrap();
+    producer.close();
+
+    let mut source = HttpResponse::empty();
+    source.status = 200;
+    unsafe {
+        assert_eq!(
+            tyrus_http_reply_type(&mut source, TyrusString::literal("text/plain")),
+            0
+        );
+    }
+    source.body = HttpBody::from_stream(stream);
+    let source_key: *const HttpResponse = &source;
+    let response =
+        crate::http::finalize_response(source, source_key, false, false, None, None, Some("gzip"));
+    assert_eq!(response.headers().get("content-encoding").unwrap(), "gzip");
+    assert!(response.headers().get("content-length").is_none());
+    let compressed = to_bytes(response.into_body(), 8192).await.unwrap();
+    let mut text = Vec::new();
+    flate2::read::MultiGzDecoder::new(compressed.as_ref())
+        .read_to_end(&mut text)
+        .unwrap();
+    assert_eq!(text, [vec![b'x'; 2048], vec![b'y'; 2048]].concat());
+}
