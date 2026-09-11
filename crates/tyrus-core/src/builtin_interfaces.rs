@@ -1031,6 +1031,16 @@ pub fn http_request_abi_fields() -> Vec<Field> {
         Type::Named("MultipartPart".to_string()),
     ));
     fields.push(field("partsLength", Type::Usize));
+    // `StreamBody` receives an owned capability rather than a borrowed byte
+    // buffer. Generated handlers retain it before their call can outlive this
+    // request task, and the task drops its own reference immediately after.
+    fields.push(field(
+        "bodyStream",
+        Type::Apply {
+            name: "ReadableStream".to_string(),
+            args: vec![Type::Array(Box::new(Type::U8))],
+        },
+    ));
     fields
 }
 

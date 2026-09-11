@@ -10,7 +10,7 @@ description: APIs HTTP nativas para services tyrus y proyectos API generados.
 ## Imports
 
 ```tyrus
-import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, FetchPolicyOptions, HttpCacheOptions, HttpClientResponse, HttpError, HttpHeader, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions } from "tyrus:http";
+import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, FetchPolicyOptions, HttpCacheOptions, HttpClientResponse, HttpError, HttpHeader, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions, StreamBody } from "tyrus:http";
 ```
 
 ## Ítems exportados
@@ -20,6 +20,7 @@ import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, FetchPol
 | [`createRouter`](./create-router.md) | `() => HttpRouter` | Crea un router HTTP nativo. |
 | [`HttpStatus`](./http-status.md) | `enum HttpStatus` | Códigos HTTP nombrados. |
 | [`HttpReply`](./http-reply.md) | `type HttpReply<T>` | API de reply tipada para controllers. |
+| [`StreamBody`](./stream-body.md) | `type StreamBody` | Stream de bytes limitado y opt-in para un cuerpo o respuesta de ruta. |
 | `HttpRouter` | `type HttpRouter` | Router nativo devuelto por `createRouter`. |
 | `HttpRequest` | `interface HttpRequest` | Solicitud sin procesar disponible para pre-handlers y rutas sin procesar. |
 | [`HttpResponse`](./http-response.md) | `interface HttpResponse` | Respuesta sin procesar usada por pre-handlers y rutas sin procesar. |

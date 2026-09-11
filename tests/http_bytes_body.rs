@@ -100,7 +100,7 @@ fn a_bytes_body_is_sent_unchanged_and_the_other_paths_are_untouched() {
         root.join("src").join("main.tyr"),
         format!(
             r#"
-import {{ BytesBody, createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions, StreamBody }} from "tyrus:http";
+import {{ BytesBody, createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions, StreamBody, TextBody }} from "tyrus:http";
 import {{ ReadableStream }} from "tyrus:stream";
 
 interface Doc {{
@@ -134,6 +134,14 @@ const main = (): void => {{
         handler: (request, reply): void => {{
             const nothing: u8[] = [];
             reply.status(HttpStatus.Ok).send(nothing);
+        }},
+    }});
+    app.post("/stream", {{
+        body: StreamBody,
+        response: {{ 200: TextBody }},
+        handler: (request, reply): void => {{
+            const source: ReadableStream<u8[]> = request.body;
+            reply.status(HttpStatus.Ok).send("accepted");
         }},
     }});
     app.get("/json", {{

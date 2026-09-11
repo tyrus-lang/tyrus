@@ -1604,6 +1604,7 @@ impl<'ctx> Codegen<'ctx> {
             // to find the boundary.
             let route_flags = match body_schema {
                 Some(tyrus_core::http_body::MULTIPART_BODY) => 2i64,
+                Some(tyrus_core::http_body::STREAM_BODY) => 4i64,
                 Some(schema) if !tyrus_core::http_body::is_shapeless_body(schema) => 1i64,
                 _ => 0i64,
             };
@@ -2427,6 +2428,29 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         if matches!(ty, Type::Str) {
             return Ok(self.http_raw_request_source(raw_request, "body")?.into());
+        }
+        if matches!(ty, Type::Apply { name, args } if name == "ReadableStream" && args.as_slice() == [Type::Array(Box::new(Type::U8))])
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let stream = self
+                .builder
+                .build_extract_value(raw_request, 11, "http.request.body.stream.source")
+                .map_err(|error| error.to_string())?
+                .into_pointer_value();
+            let retain = self.declare_libc_fn(
+                "tyrus_readable_stream_retain",
+                &[pointer.into()],
+                Some(pointer.into()),
+            );
+            return self
+                .builder
+                .build_call(retain, &[stream.into()], "http.request.body.stream.retain")
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| {
+                    "internal: readable stream retain did not return a handle".to_string()
+                });
         }
         // Bytes and parts differ only in which borrowed pair of fields the
         // runtime filled and which copier turns it into a value the handler

@@ -243,6 +243,39 @@ unsafe extern "C" fn empty_binary_body_handler(
     ptr::null_mut()
 }
 
+/// Reads the request stream on the runtime executor, then returns the exact
+/// bytes it consumed. The route test below drives this through the real Axum
+/// request path rather than constructing an `HttpRequest` by hand.
+unsafe extern "C" fn streamed_request_handler(
+    request: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    let stream = crate::stream::tyrus_readable_stream_retain((*request).body_stream);
+    let promise = tyrus_promise_pending();
+    tyrus_promise_retain(promise);
+    let response = response as usize;
+    let promise_address = promise as usize;
+    let stream = crate::stream::take_owned_readable_stream(stream);
+    crate::executor::executor().spawn(async move {
+        let bytes = crate::stream::read_owned_byte_stream(&stream)
+            .await
+            .unwrap()
+            .unwrap();
+        let response = response as *mut HttpResponse;
+        let promise = promise_address as *mut TyrusPromise;
+        unsafe {
+            (*response).status = 200;
+            assert_eq!(
+                tyrus_http_reply_bytes(response, bytes.as_ptr(), bytes.len()),
+                0
+            );
+            tyrus_promise_fulfill(promise, ptr::null_mut(), None);
+            tyrus_promise_free(promise);
+        }
+    });
+    promise
+}
+
 unsafe extern "C" fn invalid_response_handler(
     _: *const HttpRequest,
     _: *mut HttpResponse,
@@ -575,6 +608,63 @@ async fn enforces_per_route_body_limit() {
     assert_eq!(response.status(), StatusCode::OK);
 
     unsafe { tyrus_http_router_free(router) };
+}
+
+/// `StreamBody` starts the handler before the full request has been collected.
+/// The handler receives a readable capability and the bounded pump transfers
+/// the original bytes without converting them through text.
+#[tokio::test]
+async fn exposes_a_streamed_request_body_to_the_handler() {
+    let router = tyrus_http_router_new();
+    let path = TyrusString::literal("/upload");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_post(
+                router,
+                path.borrow(),
+                Some(streamed_request_handler),
+                -1,
+                -1,
+                -1,
+                4,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/upload")
+                .body(Body::from(vec![0u8, 255, 10, 0, 66]))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+        &[0u8, 255, 10, 0, 66]
+    );
+    unsafe { tyrus_http_router_free(router) };
+}
+
+/// The route limit stays active after a StreamBody handler has begun. The
+/// producer fails the capability instead of accumulating bytes beyond it.
+#[tokio::test]
+async fn streamed_request_body_fails_when_it_exceeds_the_route_limit() {
+    let stream = crate::http::stream_request_body(Body::from(vec![1u8, 2, 3]), 2);
+    let stream = unsafe { crate::stream::take_owned_readable_stream(stream) };
+    assert_eq!(
+        crate::stream::read_owned_byte_stream(&stream)
+            .await
+            .unwrap_err()
+            .code,
+        "ERR_STREAM_SOURCE_FAILED"
+    );
 }
 
 #[tokio::test]

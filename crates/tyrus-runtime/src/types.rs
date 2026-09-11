@@ -32,6 +32,10 @@ pub struct HttpRequest {
     /// should not pay for them.
     pub parts: *const MultipartPart,
     pub parts_length: usize,
+    /// A bounded stream for a route declaring `StreamBody`. The request task
+    /// owns this reference until the generated handler has retained its own.
+    /// It is null for every buffered route.
+    pub body_stream: *const crate::stream::TyrusReadableStream,
 }
 
 /// One part of a `multipart/form-data` body, as generated code reads it.

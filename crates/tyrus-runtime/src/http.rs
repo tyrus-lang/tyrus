@@ -3,6 +3,7 @@
 use super::*;
 use crate::abi::TyrusArray;
 use crate::temporal::Instant;
+use futures_util::StreamExt;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -11,6 +12,7 @@ use tyrus_string::TyrusString;
 
 const MAX_RATE_LIMIT_BUCKETS: usize = 10_000;
 const MIN_COMPRESSIBLE_RESPONSE_BYTES: usize = 1024;
+const HTTP_STREAM_BUFFER_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ResponseEncoding {
@@ -795,6 +797,37 @@ fn effective_body_limit(body_limit: i64) -> usize {
     }
 }
 
+/// Pumps an incoming HTTP body into the bounded byte stream a `StreamBody`
+/// handler reads. A full queue pauses this task at `write`, which stops polling
+/// the socket body until the handler consumes a chunk.
+fn stream_request_body(body: Body, body_limit: usize) -> *const crate::stream::TyrusReadableStream {
+    let capacity = body_limit.min(HTTP_STREAM_BUFFER_BYTES).max(1);
+    let (readable, producer) = crate::stream::byte_readable_stream(capacity);
+    executor().spawn(async move {
+        let mut received = 0usize;
+        let mut source = body.into_data_stream();
+        while let Some(chunk) = source.next().await {
+            let Ok(chunk) = chunk else {
+                producer.fail();
+                return;
+            };
+            let next = match received.checked_add(chunk.len()) {
+                Some(next) if next <= body_limit => next,
+                _ => {
+                    producer.fail();
+                    return;
+                }
+            };
+            received = next;
+            if producer.write(chunk.to_vec()).await.is_err() {
+                return;
+            }
+        }
+        producer.close();
+    });
+    readable
+}
+
 /// Runs a request under the server's request clock.
 ///
 /// Abandoning the request when the clock runs out is the same shape as a client
@@ -952,18 +985,29 @@ async fn invoke(
             None => return omit_body_for_head(overloaded_response(), is_head),
         },
     };
-    let body = match to_bytes(request.into_body(), effective_body_limit(body_limit)).await {
-        Ok(body) => body,
-        // A read can fail because the body was too big or because it was not a
-        // body at all: chunked framing that does not parse, a connection that
-        // ended mid-transfer. Answering `413` to both told a client to send
-        // less when the problem was that what it sent could not be read.
-        Err(error) if exceeded_body_limit(&error) => {
-            return omit_body_for_head(payload_too_large_response(), is_head);
-        }
-        Err(_) => {
-            return omit_body_for_head(malformed_body_response(), is_head);
-        }
+    let stream_body = route_flags & ROUTE_EXPECTS_STREAM_BODY != 0;
+    let stream_limit = effective_body_limit(body_limit);
+    let request_body = request.into_body();
+    let (body, body_stream_address) = if stream_body {
+        (
+            Bytes::new(),
+            Some(stream_request_body(request_body, stream_limit) as usize),
+        )
+    } else {
+        let body = match to_bytes(request_body, stream_limit).await {
+            Ok(body) => body,
+            // A read can fail because the body was too big or because it was not a
+            // body at all: chunked framing that does not parse, a connection that
+            // ended mid-transfer. Answering `413` to both told a client to send
+            // less when the problem was that what it sent could not be read.
+            Err(error) if exceeded_body_limit(&error) => {
+                return omit_body_for_head(payload_too_large_response(), is_head);
+            }
+            Err(_) => {
+                return omit_body_for_head(malformed_body_response(), is_head);
+            }
+        };
+        (body, None)
     };
     // Parsed before the handler exists, beside the body limit and the content
     // type check: everything it can refuse is a policy of the route, not of the
@@ -1021,6 +1065,9 @@ async fn invoke(
             // vector below outlives the scope and is released after it.
             parts: multipart_parts.as_ptr(),
             parts_length: multipart_parts.len(),
+            body_stream: body_stream_address
+                .map(|stream| stream as *const crate::stream::TyrusReadableStream)
+                .unwrap_or(std::ptr::null()),
         };
         // Run the preHandler chain: the first one that produces a response
         // short-circuits and its response is served; the handler never runs.
@@ -1045,6 +1092,13 @@ async fn invoke(
         }
         (unsafe { handler(&request, slot.as_ptr()) }) as usize
     };
+    if let Some(stream) = body_stream_address {
+        unsafe {
+            crate::stream::tyrus_readable_stream_free(
+                stream as *const crate::stream::TyrusReadableStream,
+            )
+        };
+    }
     // The handler has returned, so nothing points into the parts any more. A
     // handler that kept them took its own copy, which is what the language
     // requires of it: reading a non-Copy value out of a borrowed one is refused
@@ -1647,6 +1701,9 @@ const ROUTE_EXPECTS_JSON_BODY: i64 = 1;
 /// above, this is a format the route names and the sender must match, so a body
 /// in some other format is `415` rather than a parse failure.
 const ROUTE_EXPECTS_MULTIPART_BODY: i64 = 2;
+
+/// A route reads an incremental `ReadableStream<u8[]>` body.
+const ROUTE_EXPECTS_STREAM_BODY: i64 = 4;
 
 #[allow(clippy::too_many_arguments)]
 unsafe fn add_route(
