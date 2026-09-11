@@ -1742,6 +1742,8 @@ try {
 
 `fetch.stream(url, options?)` is the explicit progressive alternative. It resolves with `HttpClientStreamResponse` after the status and headers arrive; `await response.stream()` returns a bounded `ReadableStream<u8[]>`, so a slow reader applies backpressure rather than collecting the transfer in memory. `fetch(...)` remains buffered and continues to return `HttpClientResponse`.
 
+`FetchOptions.bodyStream` sends a `ReadableStream<u8[]>` progressively. It remains separate from textual `body`, and the transport pulls its source only as the connection can accept each chunk, carrying backpressure to the original producer. Uploading this way does not change the response contract: `fetch(...)` and every verb still resolve to buffered `HttpClientResponse` values.
+
 ```typescript
 import { fetch, FetchOptions, HttpClientResponse, HttpError, HttpHeader } from "tyrus:http";
 

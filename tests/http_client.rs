@@ -85,7 +85,8 @@ fn wait_until_serving(port: u16) {
 }
 
 const SERVER: &str = r#"
-import { BytesBody, createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions, TextBody } from "tyrus:http";
+import { BytesBody, createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions, StreamBody, TextBody } from "tyrus:http";
+import { ReadableStream } from "tyrus:stream";
 
 interface Echo {
     got: string;
@@ -114,6 +115,13 @@ const main = (): void => {
         response: { 200: Echo },
         handler: (request, reply): void => {
             reply.status(HttpStatus.Ok).send({ got: request.body, size: request.body.length as i32 });
+        },
+    });
+    app.post("/relay", {
+        body: StreamBody,
+        response: { 200: StreamBody },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send(request.body);
         },
     });
     try {
@@ -280,6 +288,73 @@ async function main(): Promise<void> {{
         String::from_utf8_lossy(&output.stdout),
         "200 true\n16\nend\n"
     );
+}
+
+/// A streamed upload is read from its source only as the socket accepts it,
+/// and can be relayed by a streaming server without materializing the body.
+#[test]
+fn fetch_sends_a_readable_stream_body_without_buffering_it() {
+    let port = test_port();
+    let server_root = project_root("http-client-upload-server");
+    build(
+        &server_root,
+        "server",
+        &SERVER.replace("PORT", &port.to_string()),
+    );
+    let client_root = project_root("http-client-upload");
+    fs::write(client_root.join("upload-source.bin"), [0_u8, 255, 10]).unwrap();
+    build(
+        &client_root,
+        "client",
+        &format!(
+            r#"
+import {{ fetch, FetchOptions, HttpClientResponse, HttpError }} from "tyrus:http";
+import {{ FsError, readFileStream }} from "tyrus:fs";
+import {{ ReadableStream }} from "tyrus:stream";
+
+async function main(): Promise<void> {{
+    let source: ReadableStream<u8[]>;
+    try {{
+        source = readFileStream("upload-source.bin");
+    }} catch (error: FsError) {{
+        console.log(error.code);
+        return;
+    }}
+    try {{
+        const response: HttpClientResponse = await fetch.post("http://127.0.0.1:{port}/relay", {{ bodyStream: source }});
+        const body: u8[] = response.bytes();
+        console.log(body.length as i32, body[0] as i32, body[1] as i32, body[2] as i32);
+        response.close();
+    }} catch (error: HttpError) {{
+        console.log(error.code);
+    }}
+}}
+"#
+        ),
+    );
+    let server = ServerProcess(Some(
+        Command::new(server_root.join("target").join("http-client-upload-server"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+    wait_until_serving(port);
+
+    let output = Command::new(client_root.join("target").join("http-client-upload"))
+        .current_dir(&client_root)
+        .output()
+        .unwrap();
+    drop(server);
+    let _ = fs::remove_dir_all(&server_root);
+    let _ = fs::remove_dir_all(&client_root);
+
+    assert!(
+        output.status.success(),
+        "the streamed upload client failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "3 0 255 10\n");
 }
 
 /// A request that never reaches a server rejects, and says why.

@@ -1283,6 +1283,42 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| error.to_string())?
                 .into_struct_value();
         }
+        // A streamed upload has its own field instead of overloading `body`:
+        // text bodies remain the ordinary small-request path, while a handle
+        // makes the progressive contract visible at the call site. Retain one
+        // reference for the runtime before the local source can leave scope;
+        // the runtime consumes that reference when it begins the request.
+        let body_stream = match fields.iter().find(|(field, _)| field == "bodyStream") {
+            Some((_, source)) => {
+                let source = self
+                    .emit_expr_as(
+                        source,
+                        &Type::Apply {
+                            name: "ReadableStream".to_string(),
+                            args: vec![Type::Array(Box::new(Type::U8))],
+                        },
+                    )?
+                    .into_pointer_value();
+                let retain = self.declare_libc_fn(
+                    "tyrus_readable_stream_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(retain, &[source.into()], "http.fetch.body_stream.retain")
+                    .map_err(|error| error.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("internal: retaining fetch body stream returned nothing")?
+                    .into_pointer_value()
+            }
+            None => pointer.const_null(),
+        };
+        value = self
+            .builder
+            .build_insert_value(value, body_stream, 6, "http.fetch.body_stream")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
         let slot = self.entry_alloca(struct_type, "http.fetch.options")?;
         self.builder
             .build_store(slot, value)

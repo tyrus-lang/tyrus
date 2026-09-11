@@ -13,7 +13,8 @@
 
 use crate::abi::TyrusArray;
 use crate::promise::{PromiseReference, TyrusPromise};
-use crate::stream::{byte_readable_stream, TyrusReadableStream};
+use crate::stream::{byte_readable_stream, take_owned_readable_stream, TyrusReadableStream};
+use axum::body::Bytes;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::Mutex;
@@ -41,6 +42,12 @@ pub struct FetchOptions {
     pub timeout_millis: i64,
     pub max_body_bytes: i64,
     pub redirects: i64,
+    pub body_stream: *const TyrusReadableStream,
+}
+
+enum RequestBody {
+    Text(String),
+    Stream(std::sync::Arc<TyrusReadableStream>),
 }
 
 /// How much of a response body is kept when the caller does not say.
@@ -313,23 +320,30 @@ pub unsafe extern "C" fn tyrus_http_fetch(
             DEFAULT_MAX_BODY_BYTES,
             DEFAULT_REDIRECTS,
         ),
-        Some(options) => (
-            take_optional_string(options.method),
-            take_headers(options.headers),
-            take_optional_string(options.body),
-            (options.timeout_millis >= 0)
-                .then(|| Duration::from_millis(options.timeout_millis as u64)),
-            if options.max_body_bytes >= 0 {
-                options.max_body_bytes as u64
-            } else {
-                DEFAULT_MAX_BODY_BYTES
-            },
-            if options.redirects >= 0 {
-                options.redirects
-            } else {
-                DEFAULT_REDIRECTS
-            },
-        ),
+        Some(options) => {
+            let text = take_optional_string(options.body);
+            let stream = (!options.body_stream.is_null())
+                .then(|| take_owned_readable_stream(options.body_stream));
+            (
+                take_optional_string(options.method),
+                take_headers(options.headers),
+                stream
+                    .map(RequestBody::Stream)
+                    .or_else(|| text.map(RequestBody::Text)),
+                (options.timeout_millis >= 0)
+                    .then(|| Duration::from_millis(options.timeout_millis as u64)),
+                if options.max_body_bytes >= 0 {
+                    options.max_body_bytes as u64
+                } else {
+                    DEFAULT_MAX_BODY_BYTES
+                },
+                if options.redirects >= 0 {
+                    options.redirects
+                } else {
+                    DEFAULT_REDIRECTS
+                },
+            )
+        }
     };
     crate::tyrus_promise_retain(promise);
     // Held rather than released at the end of the body, because there may not
@@ -405,23 +419,30 @@ pub unsafe extern "C" fn tyrus_http_fetch_stream(
             DEFAULT_MAX_BODY_BYTES,
             DEFAULT_REDIRECTS,
         ),
-        Some(options) => (
-            take_optional_string(options.method),
-            take_headers(options.headers),
-            take_optional_string(options.body),
-            (options.timeout_millis >= 0)
-                .then(|| Duration::from_millis(options.timeout_millis as u64)),
-            if options.max_body_bytes >= 0 {
-                options.max_body_bytes as u64
-            } else {
-                DEFAULT_MAX_BODY_BYTES
-            },
-            if options.redirects >= 0 {
-                options.redirects
-            } else {
-                DEFAULT_REDIRECTS
-            },
-        ),
+        Some(options) => {
+            let text = take_optional_string(options.body);
+            let stream = (!options.body_stream.is_null())
+                .then(|| take_owned_readable_stream(options.body_stream));
+            (
+                take_optional_string(options.method),
+                take_headers(options.headers),
+                stream
+                    .map(RequestBody::Stream)
+                    .or_else(|| text.map(RequestBody::Text)),
+                (options.timeout_millis >= 0)
+                    .then(|| Duration::from_millis(options.timeout_millis as u64)),
+                if options.max_body_bytes >= 0 {
+                    options.max_body_bytes as u64
+                } else {
+                    DEFAULT_MAX_BODY_BYTES
+                },
+                if options.redirects >= 0 {
+                    options.redirects
+                } else {
+                    DEFAULT_REDIRECTS
+                },
+            )
+        }
     };
     crate::tyrus_promise_retain(promise);
     let held = PromiseReference(promise as usize);
@@ -459,12 +480,33 @@ unsafe extern "C" fn drop_abort_handle(context: *mut c_void) {
     drop(Box::from_raw(context.cast::<tokio::task::AbortHandle>()));
 }
 
+/// Converts an owned Tyrus request body into the transport body. The stream is
+/// pulled only when the transport has room for another chunk, so a slow peer
+/// propagates its backpressure through `read()` to the original producer.
+fn request_body(body: RequestBody) -> reqwest::Body {
+    match body {
+        RequestBody::Text(text) => reqwest::Body::from(text),
+        RequestBody::Stream(stream) => reqwest::Body::wrap_stream(
+            futures_util::stream::try_unfold(stream, |stream| async move {
+                match crate::stream::read_owned_byte_stream(&stream).await {
+                    Ok(Some(chunk)) => Ok(Some((Bytes::from(chunk), stream))),
+                    Ok(None) => Ok(None),
+                    Err(_) => Err(std::io::Error::new(
+                        std::io::ErrorKind::BrokenPipe,
+                        "the request body stream failed",
+                    )),
+                }
+            }),
+        ),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn perform(
     url: String,
     method: Option<String>,
     headers: Vec<(String, String)>,
-    body: Option<String>,
+    body: Option<RequestBody>,
     timeout: Option<Duration>,
     max_body_bytes: u64,
     redirects: i64,
@@ -483,7 +525,7 @@ async fn perform(
         request = request.header(name, value);
     }
     if let Some(body) = body {
-        request = request.body(body);
+        request = request.body(request_body(body));
     }
     if let Some(timeout) = timeout {
         request = request.timeout(timeout);
@@ -538,7 +580,7 @@ async fn perform_stream(
     url: String,
     method: Option<String>,
     headers: Vec<(String, String)>,
-    body: Option<String>,
+    body: Option<RequestBody>,
     timeout: Option<Duration>,
     max_body_bytes: u64,
     redirects: i64,
@@ -554,7 +596,7 @@ async fn perform_stream(
         request = request.header(name, value);
     }
     if let Some(body) = body {
-        request = request.body(body);
+        request = request.body(request_body(body));
     }
     if let Some(timeout) = timeout {
         request = request.timeout(timeout);

@@ -34,13 +34,33 @@ import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, FetchPol
 | `fetch` | `(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError` | Envía una petición y lee la respuesta. |
 | `HttpClientResponse` | `type HttpClientResponse` | La respuesta que recibió un `fetch`, con `status()`, `ok()`, `header(name)`, `text()`, `bytes()`, `json<T>()` y `close()`. |
 | [`HttpClientStreamResponse`](./http-client-stream-response.md) | `type HttpClientStreamResponse` | La cabecera de una respuesta `fetch.stream(...)`, con `stream()` para su cuerpo progresivo. |
-| `FetchOptions` | `interface FetchOptions` | Método, cabeceras, cuerpo, timeout, límite de cuerpo y número de redirecciones de un `fetch`. |
+| `FetchOptions` | `interface FetchOptions` | Cabeceras, cuerpo de texto o stream, timeout, límite de cuerpo y número de redirecciones de un `fetch`. |
 | `FetchPolicyOptions` | `interface FetchPolicyOptions` | Adónde puede ir `fetch`, pasado a `app.fetchPolicy(...)`. |
 | `HttpHeader` | `interface HttpHeader` | Una cabecera de petición, escrita como `{ name, value }`. |
 
 `fetch` es el cliente. Envía una petición y lee la respuesta, y un status no es un fallo: `404` y `500` llegan como una respuesta común con `ok` falso, porque la petición alcanzó un servidor y recibió una respuesta. Lo que rechaza es no recibir ninguna, como un `HttpError` cuyo `code` dice cuál: `ERR_HTTP_FETCH_DNS` cuando el nombre no resuelve, `ERR_HTTP_FETCH_CONNECT` cuando el host rechaza, `ERR_HTTP_FETCH_TLS` cuando falla el handshake, `ERR_HTTP_FETCH_TIMEOUT`, `ERR_HTTP_FETCH_REDIRECT`, `ERR_HTTP_FETCH_BODY_TOO_LARGE` y `ERR_HTTP_FETCH_URL`. Los tres primeros están separados porque piden cosas distintas: un nombre que no resuelve suele ser un error de escritura o una configuración vieja, una conexión rechazada a menudo es transitoria y vale reintentarla, y un handshake que falla no se arregla reintentando. Las conexiones se reutilizan entre peticiones al mismo host. El cuerpo se lee en memoria cuando la petición termina, acotado por `maxBodySize` (8 MB por defecto), así que `text()` y `bytes()` son dos vistas de un cuerpo y no dos copias de él; el streaming es un contrato aparte. `json<T>()` lee ese cuerpo con el decodificador que usa un `T.fromJson(text)`, así que una respuesta y una cadena que llevan el mismo documento no pueden discrepar sobre lo que dice, ni sobre qué campo está mal cuando lo está: el fallo es el mismo `Result<T, JsonError>`, con el mismo código y la misma ruta. Las opciones se escriben en la llamada, porque `timeout` y `maxBodySize` se leen en compilación, la misma regla que siguen las opciones del servidor.
 
 Usa `fetch.stream(url, options?)` cuando el cuerpo deba leerse progresivamente. Se resuelve con `HttpClientStreamResponse` después de que llega la cabecera de la respuesta, y `await response.stream()` devuelve su `ReadableStream<u8[]>` limitado; el contrato de `fetch(...)` normal sigue estando en búfer.
+
+Usa `bodyStream` para enviar un cuerpo de petición progresivo. Está separado del `body` textual, así que la transferencia es visible en el lugar de la llamada; el transporte toma cada chunk solo cuando puede aceptarlo, llevando el backpressure hasta la fuente. `fetch(...)` y cada verbo siguen resolviéndose en el `HttpClientResponse` normal en búfer.
+
+```tyrus
+import { fetch, HttpClientResponse, HttpError } from "tyrus:http";
+import { FsError, readFileStream } from "tyrus:fs";
+import { ReadableStream } from "tyrus:stream";
+
+async function upload(url: string): Promise<void> {
+    try {
+        const source: ReadableStream<u8[]> = readFileStream("media/recording-source.bin");
+        const response: HttpClientResponse = await fetch.post(url, { bodyStream: source });
+        response.close();
+    } catch (error: FsError) {
+        console.error(error.code);
+    } catch (error: HttpError) {
+        console.error(error.code);
+    }
+}
+```
 
 Los verbos cuelgan del propio `fetch`: `fetch.get(url)`, `fetch.post(url, options)`, y lo mismo para `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` y `trace`. No se exportan por su cuenta, porque `import { get, post }` pondría esos nombres en el ámbito de todo archivo que quisiera uno, y `get` es un nombre que un programa tiene sus propios usos para. El verbo es la única forma de nombrar un método: `FetchOptions` no tiene campo `method`, así que un `fetch(url, options)` simple envía `GET` y todo lo demás es verbo. Escribir `method` de todos modos se rechaza con un mensaje que nombra el verbo a usar. Un programa es libre de nombrar un valor suyo `fetch`, y entonces los métodos son suyos.
 

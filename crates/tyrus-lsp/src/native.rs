@@ -663,7 +663,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "HttpClientStreamResponse") => Some("type HttpClientStreamResponse"),
         ("tyrus:http", "HttpHeader") => Some("interface HttpHeader { name: string, value: string }"),
         ("tyrus:http", "FetchOptions") => Some(
-            "interface FetchOptions { method?: HttpMethod, headers?: HttpHeader[], body?: string, timeout?: string, maxBodySize?: string, redirects?: i32 }",
+            "interface FetchOptions { headers?: HttpHeader[], body?: string, bodyStream?: ReadableStream<u8[]>, timeout?: string, maxBodySize?: string, redirects?: i32 }",
         ),
         ("tyrus:http", "MultipartPart") => Some(
             "interface MultipartPart { name: string, fileName: string?, contentType: string?, bytes: u8[] }",

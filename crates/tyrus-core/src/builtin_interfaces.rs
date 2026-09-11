@@ -1202,6 +1202,13 @@ pub fn fetch_options_fields() -> Vec<Field> {
             Type::Array(Box::new(Type::Named("HttpHeader".to_string()))),
         ),
         optional_field("body", Type::Str),
+        optional_field(
+            "bodyStream",
+            Type::Apply {
+                name: "ReadableStream".to_string(),
+                args: vec![Type::Array(Box::new(Type::U8))],
+            },
+        ),
         optional_field("timeout", Type::Str),
         optional_field("maxBodySize", Type::Str),
         // Zero follows none. Absent is the default, which follows a few: a
@@ -1228,6 +1235,13 @@ pub fn fetch_options_abi_fields() -> Vec<Field> {
         field("timeoutMillis", Type::I64),
         field("maxBodyBytes", Type::I64),
         field("redirects", Type::I64),
+        optional_field(
+            "bodyStream",
+            Type::Apply {
+                name: "ReadableStream".to_string(),
+                args: vec![Type::Array(Box::new(Type::U8))],
+            },
+        ),
     ]
 }
 
