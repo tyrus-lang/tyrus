@@ -30,6 +30,17 @@ app.post("/relay", {
 
 Las respuestas `StreamBody` usan `application/octet-stream` salvo que `reply.type(...)` proporcione otro tipo de contenido. No se almacenan en búfer, no se comprimen y no reciben un `Content-Length` sintético.
 
+## Servir un archivo local
+
+Un backend puede pasar un stream de archivo directamente a una respuesta `StreamBody`.
+
+```tyrus
+const source: ReadableStream<u8[]> = readFileStream("media/recording-source.bin");
+reply.type("video/mp4").status(HttpStatus.Ok).send(source);
+```
+
+`media/recording-source.bin` es la ruta local del archivo. `video/mp4` es el tipo de medio HTTP enviado al cliente; los dos valores son independientes.
+
 ## Errores
 
 `ReadableStream.read()`, `pipeTo()` y `close()` pueden rechazar con `StreamError`. Una transferencia entrante que falla o excede el límite hace que el stream falle, así que maneja ese error cuando el handler lo lee de forma asíncrona.
