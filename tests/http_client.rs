@@ -216,6 +216,72 @@ fn fetch_reads_what_a_tyrus_server_wrote() {
     );
 }
 
+/// Streaming resolves once the response head exists, then yields the body
+/// through the ordinary byte-stream interface instead of first collecting it.
+#[test]
+fn fetch_stream_exposes_the_response_body_as_a_readable_stream() {
+    let port = test_port();
+    let server_root = project_root("http-client-stream-server");
+    build(
+        &server_root,
+        "server",
+        &SERVER.replace("PORT", &port.to_string()),
+    );
+    let client_root = project_root("http-client-stream");
+    build(
+        &client_root,
+        "client",
+        &format!(
+            r#"
+import {{ fetch, HttpClientStreamResponse, HttpError }} from "tyrus:http";
+import {{ ReadableStream }} from "tyrus:stream";
+
+async function main(): Promise<void> {{
+    try {{
+        const response: HttpClientStreamResponse = await fetch.stream("http://127.0.0.1:{port}/hello");
+        console.log(response.status(), response.ok());
+        const body: ReadableStream<u8[]> = await response.stream();
+        const first: u8[]? = await body.read();
+        if (first) {{
+            console.log(first.length as i32);
+        }}
+        const end: u8[]? = await body.read();
+        console.log(end ? "more" : "end");
+        response.close();
+    }} catch (error: HttpError) {{
+        console.log("unexpected", error.code);
+    }}
+}}
+"#
+        ),
+    );
+    let server = ServerProcess(Some(
+        Command::new(server_root.join("target").join("http-client-stream-server"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    ));
+    wait_until_serving(port);
+
+    let output = Command::new(client_root.join("target").join("http-client-stream"))
+        .output()
+        .unwrap();
+    drop(server);
+    let _ = fs::remove_dir_all(&server_root);
+    let _ = fs::remove_dir_all(&client_root);
+
+    assert!(
+        output.status.success(),
+        "the streamed client failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "200 true\n16\nend\n"
+    );
+}
+
 /// A request that never reaches a server rejects, and says why.
 ///
 /// The code is what the caller acts on: a connection refused is not a name that

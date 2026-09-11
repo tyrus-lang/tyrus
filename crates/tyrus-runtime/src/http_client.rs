@@ -867,11 +867,7 @@ pub unsafe extern "C" fn tyrus_http_client_stream_response_stream(
     };
     let stream = crate::stream::tyrus_readable_stream_retain(response.stream);
     let payload = Box::into_raw(Box::new(stream));
-    crate::tyrus_promise_fulfill_owned(
-        promise,
-        payload.cast(),
-        Some(drop_readable_stream_payload),
-    );
+    crate::tyrus_promise_fulfill_owned(promise, payload.cast(), Some(drop_readable_stream_payload));
     promise
 }
 

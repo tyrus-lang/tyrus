@@ -19885,14 +19885,23 @@ impl<'ctx> Codegen<'ctx> {
             // Without this arm, every response a program read and did not
             // explicitly close leaked, which is every response in the
             // documentation, since `close()` appears nowhere in it.
-            Type::Named(name) if name == "HttpClientResponse" => {
+            Type::Named(name)
+                if matches!(
+                    name.as_str(),
+                    "HttpClientResponse" | "HttpClientStreamResponse"
+                ) =>
+            {
                 let value = self
                     .builder
                     .build_load(pointer, slot, "async.payload.drop.http_response")
                     .map_err(|error| error.to_string())?
                     .into_pointer_value();
                 let free = self.declare_libc_fn(
-                    "tyrus_http_client_response_free",
+                    if name == "HttpClientResponse" {
+                        "tyrus_http_client_response_free"
+                    } else {
+                        "tyrus_http_client_stream_response_free"
+                    },
                     &[pointer.into()],
                     None,
                 );

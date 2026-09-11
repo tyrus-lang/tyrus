@@ -1278,6 +1278,34 @@ impl<'ctx> Codegen<'ctx> {
             // `fetch` with the symbol it resolves to. A local shadowing the
             // name never becomes this one.
             if name == "__tyrus_http_fetch" {
+                if method == "stream" {
+                    if args.is_empty() || args.len() > 2 {
+                        return Err(format!(
+                            "error: `fetch.stream` expects 1 to 2 argument(s), found {}",
+                            args.len()
+                        ));
+                    }
+                    let url = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                    let options = match args.get(1) {
+                        Some(options) => self.emit_fetch_options(Some(options), None)?,
+                        None => pointer.const_null(),
+                    };
+                    let fetch = self.declare_libc_fn(
+                        "tyrus_http_fetch_stream",
+                        &[self.string_abi_type(), pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    let promise = self
+                        .builder
+                        .build_call(fetch, &[url.into(), options.into()], "http.fetch.stream")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: `fetch.stream` did not return a promise")?;
+                    self.emit_native_string_argument_release(url, &args[0])?;
+                    return Ok(promise);
+                }
                 if let Some(verb_method) = tyrus_core::http_body::fetch_verb_method(method) {
                     if args.is_empty() || args.len() > 2 {
                         return Err(format!(
@@ -1463,6 +1491,97 @@ impl<'ctx> Codegen<'ctx> {
                     // time. Writing the null back also makes a second `close()`
                     // harmless, which is what a program that closes on more
                     // than one path ends up doing.
+                    if let ExprKind::Ident(name) = object.kind() {
+                        if let Some((slot, _)) = self.async_frame_slot(name) {
+                            self.builder
+                                .build_store(slot, pointer.const_null())
+                                .map_err(|error| error.to_string())?;
+                            self.mark_async_frame_value_initialized(name, false);
+                        }
+                    }
+                    return Ok(self.context.i32_type().const_zero().into());
+                }
+                _ => {}
+            }
+        }
+
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpClientStreamResponse")
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let response = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "status" if args.is_empty() => {
+                    let status = self.declare_libc_fn(
+                        "tyrus_http_client_stream_response_status",
+                        &[pointer.into()],
+                        Some(self.context.i32_type().into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(status, &[response.into()], "http.stream_response.status")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: streamed response status returned nothing")?);
+                }
+                "ok" if args.is_empty() => {
+                    let ok = self.declare_libc_fn(
+                        "tyrus_http_client_stream_response_ok",
+                        &[pointer.into()],
+                        Some(self.context.bool_type().into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(ok, &[response.into()], "http.stream_response.ok")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: streamed response ok returned nothing")?);
+                }
+                "header" if args.len() == 1 => {
+                    let name = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                    let header = self.declare_libc_fn(
+                        "tyrus_http_client_stream_response_header",
+                        &[pointer.into(), self.string_abi_type()],
+                        Some(pointer.into()),
+                    );
+                    let result = self
+                        .builder
+                        .build_call(
+                            header,
+                            &[response.into(), name.into()],
+                            "http.stream_response.header",
+                        )
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: streamed response header returned nothing")?;
+                    self.record_owned_native_result(result, Type::Optional(Box::new(Type::Str)));
+                    return Ok(result);
+                }
+                "stream" if args.is_empty() => {
+                    let stream = self.declare_libc_fn(
+                        "tyrus_http_client_stream_response_stream",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return self
+                        .builder
+                        .build_call(stream, &[response.into()], "http.stream_response.stream")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: streamed response body returned nothing".to_string());
+                }
+                "close" if args.is_empty() => {
+                    let free = self.declare_libc_fn(
+                        "tyrus_http_client_stream_response_free",
+                        &[pointer.into()],
+                        None,
+                    );
+                    self.builder
+                        .build_call(free, &[response.into()], "http.stream_response.close")
+                        .map_err(|error| error.to_string())?;
                     if let ExprKind::Ident(name) = object.kind() {
                         if let Some((slot, _)) = self.async_frame_slot(name) {
                             self.builder

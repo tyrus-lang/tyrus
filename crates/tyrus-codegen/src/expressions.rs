@@ -13689,6 +13689,34 @@ impl<'ctx> Codegen<'ctx> {
             {
                 return tyrus_core::module_loader::native_target_return_type("__tyrus_http_fetch");
             }
+            if matches!(object.kind(), ExprKind::Ident(name) if name == "__tyrus_http_fetch")
+                && method == "stream"
+            {
+                return Some(Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Named("HttpClientStreamResponse".to_string())],
+                });
+            }
+        }
+        if let ExprKind::MethodCall { object, method, .. } = expr.kind() {
+            if matches!(
+                self.declared_expr_type_hint(object),
+                Some(Type::Named(ref name)) if name == "HttpClientStreamResponse"
+            ) {
+                return match method.as_str() {
+                    "status" => Some(Type::I32),
+                    "ok" => Some(Type::Bool),
+                    "header" => Some(Type::Optional(Box::new(Type::Str))),
+                    "stream" => Some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Apply {
+                            name: "ReadableStream".to_string(),
+                            args: vec![Type::Array(Box::new(Type::U8))],
+                        }],
+                    }),
+                    _ => None,
+                };
+            }
         }
         // What a response answers with. Every consumer asks here: the renderer,
         // which printed `ok()` as `1` without it because an `i1` with no type

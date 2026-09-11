@@ -1,0 +1,42 @@
+---
+title: HttpClientStreamResponse
+description: HTTP client response whose body is read progressively.
+---
+
+# HttpClientStreamResponse
+
+`HttpClientStreamResponse` is the response returned by `await fetch.stream(url, options?)`. It resolves after the status and headers arrive, while its body remains in the connection until it is read.
+
+<SignatureBlock>HttpClientStreamResponse</SignatureBlock>
+
+## Methods
+
+| Method | Signature | Purpose |
+| --- | --- | --- |
+| `status` | `() => i32` | Returns the HTTP status code. |
+| `ok` | `() => boolean` | Returns whether the status is in the `2xx` range. |
+| `header` | `(name: string) => string?` | Returns a response header without regard to its case. |
+| `stream` | `() => Promise<ReadableStream<u8[]>>` | Returns the progressively readable body. |
+| `close` | `() => void` | Aborts an unread body and releases the response. |
+
+## Usage
+
+```tyrus
+import { fetch, HttpClientStreamResponse, HttpError } from "tyrus:http";
+import { ReadableStream, StreamError } from "tyrus:stream";
+
+async function download(url: string): Promise<void> {
+    try {
+        const response: HttpClientStreamResponse = await fetch.stream(url);
+        const body: ReadableStream<u8[]> = await response.stream();
+        const first: u8[]? = await body.read();
+        response.close();
+    } catch (error: HttpError) {
+        console.error(error.code);
+    } catch (error: StreamError) {
+        console.error(error.code);
+    }
+}
+```
+
+Use ordinary `fetch(...)` when the full body is needed as `text()`, `bytes()`, or `json<T>()`. `fetch.stream(...)` keeps at most a bounded transfer buffer in memory and applies backpressure while `ReadableStream.read()` is waiting. A transport failure before the headers arrive rejects `fetch.stream(...)` with `HttpError`; a failure after that point fails the readable stream with `StreamError`.

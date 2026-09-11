@@ -43,6 +43,9 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         ("tyrus:http", "MultipartBody") => Some(Type::Named("MultipartBody".to_string())),
         ("tyrus:http", "MultipartPart") => Some(Type::Named("MultipartPart".to_string())),
         ("tyrus:http", "HttpClientResponse") => Some(Type::Named("HttpClientResponse".to_string())),
+        ("tyrus:http", "HttpClientStreamResponse") => {
+            Some(Type::Named("HttpClientStreamResponse".to_string()))
+        }
         ("tyrus:http", "FetchOptions") => Some(Type::Named("FetchOptions".to_string())),
         ("tyrus:http", "HttpHeader") => Some(Type::Named("HttpHeader".to_string())),
         ("tyrus:http", "CorsOptions") => Some(Type::Named("CorsOptions".to_string())),
@@ -654,9 +657,10 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "StreamBody") => Some("type StreamBody"),
         ("tyrus:http", "MultipartBody") => Some("type MultipartBody"),
         ("tyrus:http", "fetch") => Some(
-            "(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError; verbs: fetch.get, fetch.post, fetch.put, fetch.patch, fetch.delete, fetch.head, fetch.options, fetch.connect, fetch.query, fetch.trace",
+            "(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError; streaming: fetch.stream(url, options?) => Promise<HttpClientStreamResponse> throws HttpError; verbs: fetch.get, fetch.post, fetch.put, fetch.patch, fetch.delete, fetch.head, fetch.options, fetch.connect, fetch.query, fetch.trace",
         ),
         ("tyrus:http", "HttpClientResponse") => Some("type HttpClientResponse"),
+        ("tyrus:http", "HttpClientStreamResponse") => Some("type HttpClientStreamResponse"),
         ("tyrus:http", "HttpHeader") => Some("interface HttpHeader { name: string, value: string }"),
         ("tyrus:http", "FetchOptions") => Some(
             "interface FetchOptions { method?: HttpMethod, headers?: HttpHeader[], body?: string, timeout?: string, maxBodySize?: string, redirects?: i32 }",
@@ -1299,10 +1303,26 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:http", "HttpRouter") => &[][..],
         (
             "tyrus:http",
-            "HttpRequest" | "HttpResponse" | "CorsOptions" | "CookieOptions" | "HttpCacheOptions"
-            | "HttpReplyOptions" | "ServerOptions" | "RateLimit" | "TlsOptions" | "TextBody"
-            | "BytesBody" | "StreamBody" | "MultipartBody" | "MultipartPart" | "HttpError"
-            | "HttpServer" | "HttpClientResponse" | "FetchOptions" | "FetchPolicyOptions"
+            "HttpRequest"
+            | "HttpResponse"
+            | "CorsOptions"
+            | "CookieOptions"
+            | "HttpCacheOptions"
+            | "HttpReplyOptions"
+            | "ServerOptions"
+            | "RateLimit"
+            | "TlsOptions"
+            | "TextBody"
+            | "BytesBody"
+            | "StreamBody"
+            | "MultipartBody"
+            | "MultipartPart"
+            | "HttpError"
+            | "HttpServer"
+            | "HttpClientResponse"
+            | "HttpClientStreamResponse"
+            | "FetchOptions"
+            | "FetchPolicyOptions"
             | "HttpHeader",
         ) => &[][..],
         ("tyrus:http", "fetch") => &["url", "options"][..],
@@ -1569,6 +1589,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:http", "HttpClientResponse") => Some(format!(
             "const answer: {local} = await fetch(\"https://example.com\");"
+        )),
+        ("tyrus:http", "HttpClientStreamResponse") => Some(format!(
+            "const answer: {local} = await fetch.stream(\"https://example.com/video\");"
         )),
         ("tyrus:http", "FetchOptions") => Some(format!(
             "const answer: HttpClientResponse = await fetch(url, {{ method: \"POST\", timeout: \"10s\" }}); // options: {local}"
@@ -2084,6 +2107,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:http", "MultipartPart"),
         ("tyrus:http", "fetch"),
         ("tyrus:http", "HttpClientResponse"),
+        ("tyrus:http", "HttpClientStreamResponse"),
         ("tyrus:http", "FetchOptions"),
         ("tyrus:http", "HttpHeader"),
         ("tyrus:http", "HttpCacheOptions"),
