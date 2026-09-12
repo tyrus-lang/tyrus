@@ -249,13 +249,15 @@ async function main(): Promise<void> {{
         const response: HttpClientStreamResponse = await fetch.stream("http://127.0.0.1:{port}/hello");
         console.log(response.status(), response.ok());
         const body: ReadableStream<u8[]> = await response.stream();
+        // The body owns the transfer after `stream()` resolves, so releasing
+        // the response head must not abort its still-readable body.
+        response.close();
         const first: u8[]? = await body.read();
         if (first) {{
             console.log(first.length as i32);
         }}
         const end: u8[]? = await body.read();
         console.log(end ? "more" : "end");
-        response.close();
     }} catch (error: HttpError) {{
         console.log("unexpected", error.code);
     }}

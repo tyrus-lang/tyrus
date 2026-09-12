@@ -8,7 +8,7 @@ description: Move bounded sequences of values between native Tyrus APIs with bac
 `tyrus:stream` defines capability-separated streams for moving values progressively. A readable capability cannot write, a writable capability cannot read, and duplex and transform streams expose their two sides explicitly.
 
 ::: warning Integration status
-The shared stream layer is complete: its types, methods, native ABI, bounded backpressure queue, lifecycle, and editor support are available. Filesystem adapters are public through `readFileStream` and `writeFileStream`, and process adapters are public through `ChildProcess`; HTTP, TCP, and WebSocket adapters do not return these handles publicly yet.
+The shared stream layer is complete: its types, methods, native ABI, bounded backpressure queue, lifecycle, and editor support are available. Filesystem adapters are public through `readFileStream` and `writeFileStream`, process adapters are public through `ChildProcess`, and HTTP exposes progressive request and response bodies through `StreamBody`, `fetch.stream(...)`, and `FetchOptions.bodyStream`. TCP and WebSocket adapters do not return these handles publicly yet.
 :::
 
 ## Imports
