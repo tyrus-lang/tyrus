@@ -5075,3 +5075,121 @@ fn test_framework_hover_describes_matchers_and_modifiers() {
     let plain = "const value = 1;\nvalue.toBe(2);\n";
     assert!(test_framework_hover_at(plain, plain.find("toBe").unwrap() + 1).is_none());
 }
+
+/// Applies `edits` to `source`, right to left so earlier offsets stay valid.
+fn apply_edits(source: &str, edits: &[tower_lsp::lsp_types::TextEdit]) -> String {
+    let mut text = source.to_string();
+    let mut ranges: Vec<_> = edits
+        .iter()
+        .map(|edit| {
+            (
+                crate::positions::position_to_byte_offset(source, edit.range.start),
+                crate::positions::position_to_byte_offset(source, edit.range.end),
+                edit.new_text.clone(),
+            )
+        })
+        .collect();
+    ranges.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
+    for (start, end, new_text) in ranges {
+        text.replace_range(start..end, &new_text);
+    }
+    text
+}
+
+/// The Quick Fixes for a promise modifier that contradicts what follows it.
+///
+/// The edits are applied here rather than only inspected: what matters is the
+/// source the user is left with, and an off-by-one in the range that keeps or
+/// eats a dot is invisible in the range alone.
+#[test]
+fn promise_modifier_quick_fixes_repair_the_chain() {
+    let uri = Url::parse("file:///suite.test.tyr").unwrap();
+    let diagnostic_for = |source: &str, member: &str, message: &str| {
+        let start = source.find(member).expect("member is present");
+        Diagnostic {
+            range: byte_range_to_lsp(source, start..start + member.len()),
+            severity: Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR),
+            code: Some(NumberOrString::String("E0599".to_string())),
+            message: message.to_string(),
+            ..Diagnostic::default()
+        }
+    };
+    let edits_of = |action: &CodeActionOrCommand, uri: &Url| match action {
+        CodeActionOrCommand::CodeAction(action) => (
+            action.title.clone(),
+            action
+                .edit
+                .as_ref()
+                .and_then(|edit| edit.changes.as_ref())
+                .and_then(|changes| changes.get(uri))
+                .cloned()
+                .expect("expected edits"),
+        ),
+        CodeActionOrCommand::Command(_) => panic!("expected a code action"),
+    };
+
+    // `toThrow` after `.resolves` has exactly one reading: the author meant to
+    // assert a failure, so the modifier is retyped and the matcher stays.
+    let source = "expect(load()).resolves.toThrow(\"boom\");\n";
+    let mut actions = Vec::new();
+    crate::server::push_promise_modifier_code_actions(
+        &mut actions,
+        &uri,
+        source,
+        &diagnostic_for(
+            source,
+            "toThrow",
+            "`.toThrow()` does not follow `.resolves`",
+        ),
+    );
+    assert_eq!(actions.len(), 1, "{actions:#?}");
+    let (title, edits) = edits_of(&actions[0], &uri);
+    assert_eq!(title, "Change `.resolves` to `.rejects`");
+    assert_eq!(
+        apply_edits(source, &edits),
+        "expect(load()).rejects.toThrow(\"boom\");\n"
+    );
+
+    // Both modifiers written: which one was meant is not in the code, so both
+    // outcomes are offered and each one drops the other, dot included.
+    let source = "expect(load()).resolves.rejects.toThrow();\n";
+    let mut actions = Vec::new();
+    crate::server::push_promise_modifier_code_actions(
+        &mut actions,
+        &uri,
+        source,
+        &diagnostic_for(
+            source,
+            "toThrow",
+            "`.resolves` and `.rejects` ask opposite questions of the same promise",
+        ),
+    );
+    assert_eq!(actions.len(), 2, "{actions:#?}");
+    let (first, first_edits) = edits_of(&actions[0], &uri);
+    assert_eq!(first, "Keep `.resolves` and drop `.rejects`");
+    assert_eq!(
+        apply_edits(source, &first_edits),
+        "expect(load()).resolves.toThrow();\n"
+    );
+    let (second, second_edits) = edits_of(&actions[1], &uri);
+    assert_eq!(second, "Keep `.rejects` and drop `.resolves`");
+    assert_eq!(
+        apply_edits(source, &second_edits),
+        "expect(load()).rejects.toThrow();\n"
+    );
+
+    // Nothing to repair when no modifier precedes the matcher.
+    let source = "expect(load()).toThrow();\n";
+    let mut actions = Vec::new();
+    crate::server::push_promise_modifier_code_actions(
+        &mut actions,
+        &uri,
+        source,
+        &diagnostic_for(
+            source,
+            "toThrow",
+            "`.toThrow()` does not follow `.resolves`",
+        ),
+    );
+    assert!(actions.is_empty(), "{actions:#?}");
+}

@@ -12042,13 +12042,19 @@ impl TypeChecker {
             return ValueType::Known(Type::Named(crate::test::ASSERTION_TYPE.to_string()));
         }
         let Some(def) = matcher_def(method) else {
-            let unimplemented = crate::test::UNIMPLEMENTED_MATCHERS.contains(&method);
-            let message = if unimplemented {
-                format!("test matcher `{method}` is not implemented yet")
-            } else {
-                format!("no test matcher named `{method}` on the value returned by `expect`")
+            let inapplicable = crate::test::inapplicable_matcher(method);
+            let message = match inapplicable {
+                Some((reason, _)) => format!("`{method}` does not apply in tyrus: {reason}"),
+                None => {
+                    format!("no test matcher named `{method}` on the value returned by `expect`")
+                }
             };
             self.error_at_member("E0599", message, method_span, method);
+            if let Some((_, help)) = inapplicable {
+                if let Some(last) = self.diagnostics.last_mut() {
+                    last.help = vec![help.to_string()];
+                }
+            }
             for arg in args {
                 self.check_expr(arg);
             }

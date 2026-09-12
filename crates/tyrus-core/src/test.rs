@@ -251,9 +251,38 @@ pub fn matcher_def(name: &str) -> Option<&'static MatcherDef> {
     MATCHERS.iter().find(|candidate| candidate.name == name)
 }
 
-/// Matchers the engine does not implement yet. Kept here so documents and
-/// diagnostics share one list instead of drifting into prose.
-pub const UNIMPLEMENTED_MATCHERS: &[&str] = &["toHaveProperty", "toBeInstanceOf"];
+/// Matchers other test frameworks have that tyrus deliberately does not, with
+/// the help text that names what to write instead. Kept here so documents and
+/// diagnostics share one list rather than drifting into prose.
+///
+/// Both ask a question that only a dynamically typed language can ask. Whether
+/// a value has a field is settled by the type checker, so the assertion is
+/// either always true or a type error before it ever runs; and there are no
+/// class instances to test for, `class` and `instanceof` being reserved for
+/// future use and not features of the language. Implementing them would mean
+/// adding runtime type and field lookup to a language that has neither, for
+/// name parity alone.
+pub const INAPPLICABLE_MATCHERS: &[(&str, &str, &str)] = &[
+    (
+        "toHaveProperty",
+        "a field is resolved at compile time, so this can only ever be true",
+        "assert the field itself, as in `expect(user.email).toBeDefined()`",
+    ),
+    (
+        "toBeInstanceOf",
+        "tyrus has no class instances to test for",
+        "narrow the value instead, with `match` or an optional check, and assert what the narrowed value holds",
+    ),
+];
+
+/// The reason and the suggestion for a matcher tyrus will not have, if `name`
+/// is one of them.
+pub fn inapplicable_matcher(name: &str) -> Option<(&'static str, &'static str)> {
+    INAPPLICABLE_MATCHERS
+        .iter()
+        .find(|(candidate, ..)| *candidate == name)
+        .map(|(_, reason, help)| (*reason, *help))
+}
 
 /// Whether `target` is the runtime symbol of a `tyrus:test` registration or
 /// assertion entry, which the code generator handles specially.

@@ -2305,6 +2305,55 @@ const main = (): void => {
     );
 }
 
+/// `toHaveProperty` and `toBeInstanceOf` ask what only a dynamically typed
+/// language can ask, so they are refused for good rather than deferred, and the
+/// diagnostic names what to write instead.
+#[test]
+fn rejects_matchers_that_do_not_apply_to_the_language() {
+    let source = r#"import { it, expect } from "tyrus:test";
+
+it("property", () => { expect(1).toHaveProperty("x"); });
+it("instance", () => { expect(1).toBeInstanceOf(2); });
+it("typo", () => { expect(1).toBeGreat(2); });
+"#;
+    let errors = test_module_errors(source);
+
+    let (_, _, start, text, help) = test_module_error(
+        &errors,
+        "E0599",
+        "`toHaveProperty` does not apply in tyrus: a field is resolved at compile time, so this can only ever be true",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "toHaveProperty", 0), "toHaveProperty")
+    );
+    assert_eq!(
+        help,
+        &["assert the field itself, as in `expect(user.email).toBeDefined()`"]
+    );
+
+    let (_, _, _, _, help) = test_module_error(
+        &errors,
+        "E0599",
+        "`toBeInstanceOf` does not apply in tyrus: tyrus has no class instances to test for",
+    );
+    assert_eq!(
+        help,
+        &["narrow the value instead, with `match` or an optional check, and assert what the narrowed value holds"]
+    );
+
+    // A plain typo keeps saying it is a typo, and offers no alternative.
+    let (_, _, _, _, help) = test_module_error(
+        &errors,
+        "E0599",
+        "no test matcher named `toBeGreat` on the value returned by `expect`",
+    );
+    assert!(
+        !help.iter().any(|line| line.contains("does not apply")),
+        "{help:?}"
+    );
+}
+
 /// Both promise modifiers need a promise, and `.resolves` needs one that
 /// produces a value. The code generator refused these too, but only after
 /// `tyrus check` had reported nothing, and with no span to point at.
