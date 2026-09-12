@@ -32,7 +32,7 @@ Usage:
    tyrus pgo-merge           Merge the profiles an instrumented run wrote into one file
    tyrus check               Type-check and borrow-check the project without generating code
       tyrus test [<path>] [--release] [--filter <text>] [--bail] [--ci] [--color <when>]
-                                                      [--jobs <n>] [--sequential] [--watch]
+                                                              [--jobs <n>] [--sequential]
                            Run every `*.test.tyr` file in the project and report pass/fail
                            <path> runs one test file, or every test file under a directory
                            --filter keeps only tests whose `suite > name` path contains <text>
@@ -41,7 +41,6 @@ Usage:
                                                       --color is `auto` (default), `always` or `never`
                            --jobs runs that many test files at once (default: CPUs)
                                                       --sequential is the same as --jobs 1
-                           --watch re-runs the tests when a `.tyr` file changes
    tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]
                            Compile and run `src/main.tyr`, or the specified file
                            arguments after `--` are passed to the program
@@ -1617,8 +1616,6 @@ struct TestOptions {
     forbid_only: bool,
     /// How many test files to compile and run at once. `None` asks the machine.
     jobs: Option<usize>,
-    /// Keep running, re-testing whenever a `.tyr` file changes.
-    watch: bool,
     /// `--ci`: one run, no color, stop at the first failure.
     ci: bool,
     /// `None` leaves the choice to the runner, which looks at the terminal.
@@ -1637,7 +1634,6 @@ fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
         match arg {
             "--release" => options.release = true,
             "--bail" => options.bail = true,
-            "--watch" => options.watch = true,
             "--sequential" => options.jobs = Some(1),
             "--jobs" => {
                 index += 1;
@@ -1697,11 +1693,6 @@ fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
             }
         }
         index += 1;
-    }
-    // A watch never ends, and `--ci` is one run whose status is the answer;
-    // asking for both is asking for two different things.
-    if options.ci && options.watch {
-        return Err("error: `--ci` and `--watch` cannot be combined: `--ci` is a single run that reports a status, while `--watch` never ends".to_string());
     }
     Ok(options)
 }
@@ -1778,10 +1769,6 @@ fn cmd_test(dir: &Path, args: &[String]) {
         eprintln!("{message}");
         process::exit(1);
     });
-
-    if options.watch {
-        cmd_test_watch(dir, args);
-    }
 
     // `tyrus.json` is checked here, before discovery, so a directory that is
     // not a project says so instead of "no tests found".
@@ -1952,128 +1939,6 @@ fn cmd_test(dir: &Path, args: &[String]) {
     if files_failed > 0 {
         process::exit(1);
     }
-}
-
-/// How many test files to compile and run at once.
-///
-/// `--bail` forces one: stopping at the first failure means little when other
-/// files are already running, and the report would depend on which of them
-/// happened to finish first.
-fn cmd_test_watch(dir: &Path, args: &[String]) -> ! {
-    let forwarded: Vec<String> = args
-        .iter()
-        .filter(|argument| argument.as_str() != "--watch")
-        .cloned()
-        .collect();
-
-    run_watched_tests(dir, &forwarded);
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let mut watcher = match notify::recommended_watcher(move |event| {
-        let _ = sender.send(event);
-    }) {
-        Ok(watcher) => watcher,
-        Err(error) => {
-            eprintln!("error: could not watch `{}`: {error}", dir.display());
-            process::exit(1);
-        }
-    };
-    if let Err(error) = notify::Watcher::watch(&mut watcher, dir, notify::RecursiveMode::Recursive)
-    {
-        eprintln!("error: could not watch `{}`: {error}", dir.display());
-        process::exit(1);
-    }
-
-    // Carried between rounds: a file saved while the tests were running, which
-    // the round that just finished did not see.
-    let mut pending: Option<PathBuf> = None;
-    loop {
-        let changed = match pending.take() {
-            Some(path) => Some(path),
-            None => {
-                let Ok(event) = receiver.recv() else {
-                    eprintln!("error: the file watcher stopped");
-                    process::exit(1);
-                };
-                let mut changed = watched_source(event);
-                // One save arrives as several events, and an editor may write a
-                // temporary file beside the real one. Collecting for a moment
-                // turns that burst into a single round.
-                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
-                while let Some(remaining) =
-                    deadline.checked_duration_since(std::time::Instant::now())
-                {
-                    match receiver.recv_timeout(remaining) {
-                        Ok(event) => changed = changed.or_else(|| watched_source(event)),
-                        Err(_) => break,
-                    }
-                }
-                changed
-            }
-        };
-        let Some(changed) = changed else {
-            continue;
-        };
-        if std::io::stdout().is_terminal() {
-            // Clear the screen and put the cursor home, so each round starts
-            // from a clean report instead of scrolling past the last one.
-            print!("\u{1b}[2J\u{1b}[H");
-        }
-        let display = changed.strip_prefix(dir).unwrap_or(&changed).display();
-        println!("change detected: {display}");
-        let started = std::time::SystemTime::now();
-        run_watched_tests(dir, &forwarded);
-        // Whatever arrived while the tests ran is examined rather than
-        // replayed: the rest of the burst that started this round is already
-        // accounted for, while a file saved *during* the round is not, so the
-        // file's own timestamp decides which it was.
-        while let Ok(event) = receiver.try_recv() {
-            if let Some(path) = watched_source(event) {
-                if changed_since(&path, started) {
-                    pending = Some(path);
-                }
-            }
-        }
-    }
-}
-
-/// Whether `path` was modified at or after `moment`.
-fn changed_since(path: &Path, moment: std::time::SystemTime) -> bool {
-    fs::metadata(path)
-        .and_then(|metadata| metadata.modified())
-        .is_ok_and(|modified| modified >= moment)
-}
-
-/// One watched round, reported without ending the watch.
-fn run_watched_tests(dir: &Path, forwarded: &[String]) {
-    let Ok(executable) = env::current_exe() else {
-        eprintln!("error: could not find this executable to re-run the tests");
-        process::exit(1);
-    };
-    if let Err(error) = process::Command::new(executable)
-        .arg("test")
-        .args(forwarded)
-        .current_dir(dir)
-        .status()
-    {
-        eprintln!("error: could not run the tests: {error}");
-    }
-    println!("\nwatching for changes; press Ctrl+C to stop");
-}
-
-/// The changed `.tyr` file an event refers to, or `None` for anything else.
-///
-/// Build output is ignored, and it has to be: a test run writes binaries and
-/// reports under `target/`, which would otherwise trigger the next round and
-/// leave the watcher chasing itself.
-fn watched_source(event: notify::Result<notify::Event>) -> Option<PathBuf> {
-    let event = event.ok()?;
-    event.paths.into_iter().find(|path| {
-        path.extension().is_some_and(|extension| extension == "tyr")
-            && !path.components().any(|component| {
-                let name = component.as_os_str().to_string_lossy();
-                name == "target" || name == "node_modules" || name.starts_with('.')
-            })
-    })
 }
 
 /// How many test files to compile and run at once.
@@ -2402,25 +2267,11 @@ mod tests {
                 bail: true,
                 forbid_only: false,
                 jobs: None,
-                watch: false,
                 ci: false,
                 color: Some(true),
                 entry: Some(std::path::PathBuf::from("tests/a.test.tyr")),
             }
         );
-    }
-
-    #[test]
-    fn test_options_refuse_watching_a_ci_run() {
-        for arguments in [["--ci", "--watch"], ["--watch", "--ci"]] {
-            let error = super::test_options_from(&strings(&arguments)).unwrap_err();
-            assert!(
-                error.contains("`--ci` and `--watch` cannot be combined"),
-                "{error}"
-            );
-        }
-        let watching = super::test_options_from(&strings(&["--watch"])).unwrap();
-        assert!(watching.watch && !watching.ci);
     }
 
     #[test]

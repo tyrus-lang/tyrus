@@ -113,8 +113,6 @@ figlet-rs.workspace = true
 inquire.workspace = true
 crossterm = "0.29"
 libc.workspace = true
-# The same watcher the runtime uses for `FSWatcher`, here for `tyrus test --watch`.
-notify = { version = "8", default-features = false, features = ["crossbeam-channel"] }
 reedline = "0.50"
 nu-ansi-term = "0.50"
 serde.workspace = true

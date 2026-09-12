@@ -4581,7 +4581,6 @@ dependencies = [
  "figlet-rs",
  "inquire",
  "libc",
- "notify",
  "nu-ansi-term",
  "reedline",
  "rexpect",

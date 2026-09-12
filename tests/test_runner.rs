@@ -1199,60 +1199,6 @@ test.each("two", [1], (left: i32, right: i32) => { expect(left).toBe(right); });
     fs::remove_dir_all(root).unwrap();
 }
 
-/// Waits until `log` contains `needle`, so the test follows the watcher's own
-/// progress instead of guessing how long a compile takes.
-fn wait_for(log: &Path, needle: &str, seconds: u64) -> String {
-    let deadline = SystemTime::now() + std::time::Duration::from_secs(seconds);
-    loop {
-        let text = fs::read_to_string(log).unwrap_or_default();
-        if text.contains(needle) {
-            return text;
-        }
-        if SystemTime::now() > deadline {
-            panic!("`{needle}` never appeared in:\n{text}");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
-}
-
-/// `--watch` runs the tests once, then again whenever a `.tyr` file changes,
-/// re-discovering the files so a test added while watching is picked up. One
-/// save is one round: the rest of its event burst must not queue more.
-#[test]
-fn watch_reruns_the_tests_when_a_file_changes() {
-    let root = project("test-runner-watch");
-    write(
-        &root,
-        "__tests__/a.test.tyr",
-        "import { it, expect } from \"tyrus:test\";\n\nit(\"first\", () => { expect(1).toBe(1); });\n",
-    );
-    // The log is not a `.tyr` file, so writing it never wakes the watcher.
-    let log = root.join("watch.log");
-    let output = fs::File::create(&log).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_tyrus"))
-        .args(["test", "--watch"])
-        .current_dir(&root)
-        .env("TYRUS_TEST_COLOR", "never")
-        .stdout(output.try_clone().unwrap())
-        .stderr(output)
-        .spawn()
-        .unwrap();
-
-    wait_for(&log, "watching for changes", 180);
-    write(
-        &root,
-        "__tests__/a.test.tyr",
-        "import { it, expect } from \"tyrus:test\";\n\nit(\"first\", () => { expect(1).toBe(1); });\nit(\"second\", () => { expect(2).toBe(2); });\n",
-    );
-    let text = wait_for(&log, "2 passed, 0 failed", 180);
-    let _ = child.kill();
-    let _ = child.wait();
-
-    assert_eq!(text.matches("change detected").count(), 1, "{text}");
-    assert!(text.contains("✓ second"), "{text}");
-    fs::remove_dir_all(root).unwrap();
-}
-
 /// Equality reaches all the way down: an array of objects compares its
 /// elements field by field, and an array of arrays compares its inner arrays,
 /// each stopping at the first difference.

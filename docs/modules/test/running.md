@@ -16,7 +16,7 @@ Only a test file may import `tyrus:test`. A module of shared test helpers that c
 - `--filter <text>` keeps only the tests whose full `suite > name` path contains `<text>`.
 - `--bail` stops at the first failure.
 - `--ci` turns color off, implies `--bail`, and refuses a file that focuses tests with `.only`.
-- `--color` accepts `auto` (the default, based on the terminal and `NO_COLOR`), `always` or `never`. `--jobs <n>` compiles and runs that many test files at once, defaulting to the number of processors; `--sequential` is `--jobs 1`, and `--bail` implies it, since stopping at the first failure means little when other files are already running. Output is grouped per file and printed in discovery order however the processes finished. `--watch` runs the tests, then runs them again whenever a `.tyr` file in the project changes, re-discovering the files so a test added while watching is picked up; build output is ignored, one save is one round, and `--ci` cannot be combined with it.
+- `--color` accepts `auto` (the default, based on the terminal and `NO_COLOR`), `always` or `never`. `--jobs <n>` compiles and runs that many test files at once, defaulting to the number of processors; `--sequential` is `--jobs 1`, and `--bail` implies it, since stopping at the first failure means little when other files are already running. Output is grouped per file and printed in discovery order however the processes finished.
 - `--release` builds the tests with optimizations.
 
 <!-- @include: ../../.fragments/tooling/cli/test-options.md -->
