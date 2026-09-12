@@ -61,7 +61,6 @@ impl ResponseObservation {
     fn complete(self) {
         let elapsed = self.started.elapsed();
         let duration_millis = elapsed.as_millis();
-        let duration = temporal_duration(elapsed);
         let status = self.status.as_u16();
         eprintln!(
             "{}",
@@ -74,6 +73,10 @@ impl ResponseObservation {
                 "durationMs": duration_millis,
             })
         );
+        if self.hooks.is_empty() {
+            return;
+        }
+        let duration = temporal_duration(elapsed);
         let lend =
             |text: &str| unsafe { TyrusString::lend(text) }.unwrap_or_else(TyrusString::null);
         let access = HttpAccessLog {
