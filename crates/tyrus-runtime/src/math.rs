@@ -509,41 +509,157 @@ pub extern "C" fn tyrus_math_combination(n: u128, k: u128) -> u128 {
     result
 }
 
-/// Returns `true` if `n` is prime, `false` otherwise.
-#[no_mangle]
-pub extern "C" fn tyrus_math_is_prime(n: u64) -> bool {
+const SMALL_PRIMES: [u64; 12] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37];
+const MILLER_RABIN_BASES: [u64; 7] = [2, 325, 9_375, 28_178, 450_775, 9_780_504, 1_795_265_022];
+
+#[inline]
+fn mul_mod(a: u64, b: u64, modulus: u64) -> u64 {
+    ((a as u128 * b as u128) % modulus as u128) as u64
+}
+
+fn pow_mod(mut base: u64, mut exponent: u64, modulus: u64) -> u64 {
+    let mut result = 1;
+    base %= modulus;
+    while exponent != 0 {
+        if exponent & 1 != 0 {
+            result = mul_mod(result, base, modulus);
+        }
+        base = mul_mod(base, base, modulus);
+        exponent >>= 1;
+    }
+    result
+}
+
+/// Deterministic Miller-Rabin primality test for the complete `u64` range.
+fn is_prime(n: u64) -> bool {
     if n < 2 {
         return false;
     }
-    if n == 2 {
-        return true;
+    for prime in SMALL_PRIMES {
+        if n.is_multiple_of(prime) {
+            return n == prime;
+        }
     }
-    if n.is_multiple_of(2) {
+
+    let mut d = n - 1;
+    let s = d.trailing_zeros();
+    d >>= s;
+
+    'witness: for base in MILLER_RABIN_BASES {
+        if base % n == 0 {
+            continue;
+        }
+        let mut x = pow_mod(base, d, n);
+        if x == 1 || x == n - 1 {
+            continue;
+        }
+        for _ in 1..s {
+            x = mul_mod(x, x, n);
+            if x == n - 1 {
+                continue 'witness;
+            }
+        }
         return false;
     }
-    let limit = (n as f64).sqrt() as u64;
-    let mut i = 3;
-    while i <= limit {
-        if n.is_multiple_of(i) {
-            return false;
-        }
-        i += 2;
-    }
     true
+}
+
+/// Returns `true` if `n` is prime, `false` otherwise.
+#[no_mangle]
+pub extern "C" fn tyrus_math_is_prime(n: u64) -> bool {
+    is_prime(n)
+}
+
+#[inline]
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+#[inline]
+fn add_mod(a: u64, b: u64, modulus: u64) -> u64 {
+    debug_assert!(a < modulus && b < modulus);
+    if a >= modulus - b {
+        a - (modulus - b)
+    } else {
+        a + b
+    }
+}
+
+#[inline]
+fn pollard_step(x: u64, increment: u64, modulus: u64) -> u64 {
+    add_mod(mul_mod(x, x, modulus), increment, modulus)
+}
+
+/// Finds a non-trivial factor of an odd composite `u64` with Pollard's rho.
+fn pollard_rho(n: u64) -> u64 {
+    debug_assert!(n > 1 && !n.is_multiple_of(2) && !is_prime(n));
+    let mut increment = 1;
+    loop {
+        let mut tortoise = 2;
+        let mut hare = 2;
+        let mut factor = 1;
+        while factor == 1 {
+            tortoise = pollard_step(tortoise, increment, n);
+            hare = pollard_step(pollard_step(hare, increment, n), increment, n);
+            factor = gcd(tortoise.abs_diff(hare), n);
+        }
+        if factor != n {
+            return factor;
+        }
+        increment += 1;
+    }
+}
+
+fn factorize(n: u64, factors: &mut Vec<u64>) {
+    if n == 1 {
+        return;
+    }
+    if is_prime(n) {
+        factors.push(n);
+        return;
+    }
+    let divisor = pollard_rho(n);
+    factorize(divisor, factors);
+    factorize(n / divisor, factors);
 }
 
 /// Returns the smallest prime strictly greater than `n`.
 #[no_mangle]
 pub extern "C" fn tyrus_math_next_prime(n: u64) -> u64 {
-    let mut candidate = n + 1;
-    if candidate <= 2 {
+    if n < 2 {
         return 2;
     }
-    if candidate.is_multiple_of(2) {
-        candidate += 1;
+    if n < 3 {
+        return 3;
     }
-    while !tyrus_math_is_prime(candidate) {
-        candidate += 2;
+    if n < 5 {
+        return 5;
+    }
+    let mut candidate = n
+        .checked_add(1)
+        .unwrap_or_else(|| unsafe { crate::tyrus_panic(c"nextPrime overflow".as_ptr()) });
+    if candidate.is_multiple_of(2) {
+        candidate = candidate
+            .checked_add(1)
+            .unwrap_or_else(|| unsafe { crate::tyrus_panic(c"nextPrime overflow".as_ptr()) });
+    }
+    while candidate.is_multiple_of(3) || candidate.is_multiple_of(5) {
+        candidate = candidate
+            .checked_add(2)
+            .unwrap_or_else(|| unsafe { crate::tyrus_panic(c"nextPrime overflow".as_ptr()) });
+    }
+    while !is_prime(candidate) {
+        let step = match candidate % 30 {
+            1 | 7 | 13 | 19 => 4,
+            11 | 17 | 23 | 29 => 2,
+            _ => unreachable!("candidate must be coprime to 30"),
+        };
+        candidate = candidate
+            .checked_add(step)
+            .unwrap_or_else(|| unsafe { crate::tyrus_panic(c"nextPrime overflow".as_ptr()) });
     }
     candidate
 }
@@ -576,21 +692,14 @@ pub unsafe extern "C" fn tyrus_math_prime_factors(n: u64, out_array: *mut TyrusA
     }
     let mut factors = Vec::new();
     let mut remainder = n;
-    while remainder.is_multiple_of(2) {
-        factors.push(2);
-        remainder /= 2;
-    }
-    let mut divisor = 3;
-    while divisor * divisor <= remainder {
-        while remainder.is_multiple_of(divisor) {
-            factors.push(divisor);
-            remainder /= divisor;
+    for prime in SMALL_PRIMES {
+        while remainder.is_multiple_of(prime) {
+            factors.push(prime);
+            remainder /= prime;
         }
-        divisor += 2;
     }
-    if remainder > 1 {
-        factors.push(remainder);
-    }
+    factorize(remainder, &mut factors);
+    factors.sort_unstable();
     let mut data = factors;
     let ptr = data.as_mut_ptr() as *mut u8;
     let len = data.len();
@@ -606,6 +715,9 @@ pub unsafe extern "C" fn tyrus_math_prime_factors(n: u64, out_array: *mut TyrusA
 /// Returns the `n`-th Fibonacci number. Panics on overflow.
 #[no_mangle]
 pub extern "C" fn tyrus_math_fibonacci(n: u64) -> u64 {
+    if n > 93 {
+        unsafe { crate::tyrus_panic(c"fibonacci overflow".as_ptr()) }
+    }
     if n == 0 {
         return 0;
     }
@@ -615,9 +727,8 @@ pub extern "C" fn tyrus_math_fibonacci(n: u64) -> u64 {
     let mut a: u64 = 0;
     let mut b: u64 = 1;
     for _ in 2..=n {
-        let c = a
-            .checked_add(b)
-            .unwrap_or_else(|| unsafe { crate::tyrus_panic(c"fibonacci overflow".as_ptr()) });
+        // `n <= 93` guarantees that every intermediate Fibonacci value fits in `u64`.
+        let c = a.wrapping_add(b);
         a = b;
         b = c;
     }
@@ -671,6 +782,57 @@ pub extern "C" fn tyrus_math_to_cartesian(r: f64, theta: f64) -> CartesianCoords
     CartesianCoords {
         x: r * theta.cos(),
         y: r * theta.sin(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_prime_handles_u64_boundary_cases() {
+        for prime in [2, 3, 5, 97, 1_000_000_007, 18_446_744_073_709_551_557] {
+            assert!(is_prime(prime), "{prime} must be prime");
+        }
+        for composite in [
+            0,
+            1,
+            4,
+            341_550_071_728_321,
+            3_825_123_056_546_413_051,
+            u64::MAX,
+        ] {
+            assert!(!is_prime(composite), "{composite} must be composite");
+        }
+    }
+
+    #[test]
+    fn next_prime_skips_non_wheel_candidates() {
+        assert_eq!(tyrus_math_next_prime(0), 2);
+        assert_eq!(tyrus_math_next_prime(2), 3);
+        assert_eq!(tyrus_math_next_prime(3), 5);
+        assert_eq!(tyrus_math_next_prime(5), 7);
+        assert_eq!(tyrus_math_next_prime(1_000_000_000), 1_000_000_007);
+    }
+
+    #[test]
+    fn prime_factors_factor_large_semiprimes_in_order() {
+        let mut factors = Vec::new();
+        factorize(1_000_000_007 * 1_000_000_009, &mut factors);
+        factors.sort_unstable();
+        assert_eq!(factors, [1_000_000_007, 1_000_000_009]);
+
+        let mut repeated_factors = Vec::new();
+        let mut remainder = 2_u64.pow(5) * 3_u64.pow(3) * 1_000_000_007;
+        for prime in SMALL_PRIMES {
+            while remainder.is_multiple_of(prime) {
+                repeated_factors.push(prime);
+                remainder /= prime;
+            }
+        }
+        factorize(remainder, &mut repeated_factors);
+        repeated_factors.sort_unstable();
+        assert_eq!(repeated_factors, [2, 2, 2, 2, 2, 3, 3, 3, 1_000_000_007]);
     }
 }
 
