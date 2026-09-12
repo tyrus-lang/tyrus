@@ -16,6 +16,8 @@ The Tyrus Language Server provides shared editor intelligence for VS Code, Neovi
 - Code actions
 - Semantic tokens
 
+Inside a test file, completion and hover cover the `tyrus:test` surface: the matchers after `expect(...)`, the `.not`, `.rejects` and `.resolves` modifiers, and the modifiers after `test.`, `it.` or `describe.`.
+
 ## Start the Server
 
 <!-- @include: ../.fragments/tooling/lsp-start-server.md -->

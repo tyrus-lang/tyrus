@@ -931,9 +931,8 @@ fn a_new_project_ships_a_passing_test() {
 
 /// `toEqual` compares arrays element by element, with the element equality the
 /// array methods already use: order and length matter, `-0.0` equals `0.0`,
-/// and `NaN` equals nothing. An array of arrays is refused when the program is
-/// compiled, because the runtime would compare buffer addresses there and call
-/// equal contents different.
+/// and `NaN` equals nothing. Arrays of objects and arrays of arrays take the
+/// structural path instead, covered by its own test.
 #[test]
 fn to_equal_compares_arrays_element_by_element() {
     let root = project("test-runner-array-equality");
@@ -975,30 +974,6 @@ describe("arrays", () => {
     );
     assert!(text.ends_with("7 passed, 1 failed"), "{text}");
 
-    // An array of arrays is refused, rather than compared by address.
-    write(
-        &root,
-        "__tests__/arrays.test.tyr",
-        r#"import { it, expect } from "tyrus:test";
-
-it("nested", () => {
-    const grid: i32[][] = [[1, 2], [3]];
-    expect(grid).toEqual([[1, 2], [3]]);
-});
-"#,
-    );
-    let nested = tyrus_test(&root, &[]);
-    assert_eq!(
-        nested.status.code(),
-        Some(1),
-        "{}",
-        describe_failure(&nested)
-    );
-    let stderr = String::from_utf8_lossy(&nested.stderr);
-    assert!(
-        stderr.contains("only arrays of numbers, `boolean`, `char` or `string` are compared"),
-        "{stderr}"
-    );
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -1275,5 +1250,198 @@ fn watch_reruns_the_tests_when_a_file_changes() {
 
     assert_eq!(text.matches("change detected").count(), 1, "{text}");
     assert!(text.contains("✓ second"), "{text}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// Equality reaches all the way down: an array of objects compares its
+/// elements field by field, and an array of arrays compares its inner arrays,
+/// each stopping at the first difference.
+#[test]
+fn to_equal_compares_arrays_of_objects_and_nested_arrays() {
+    let root = project("test-runner-deep-equality");
+    write(
+        &root,
+        "__tests__/suite.test.tyr",
+        r#"import { describe, it, expect } from "tyrus:test";
+
+interface Point {
+    x: i32;
+    y: i32;
+}
+
+describe("arrays of objects", () => {
+    it("equal", () => {
+        const left: Point[] = [{ x: 1, y: 2 }, { x: 3, y: 4 }];
+        const right: Point[] = [{ x: 1, y: 2 }, { x: 3, y: 4 }];
+        expect(left).toEqual(right);
+    });
+    it("a field differs", () => {
+        const left: Point[] = [{ x: 1, y: 2 }];
+        const right: Point[] = [{ x: 1, y: 9 }];
+        expect(left).not.toEqual(right);
+    });
+    it("the length differs", () => {
+        const left: Point[] = [{ x: 1, y: 2 }];
+        const right: Point[] = [{ x: 1, y: 2 }, { x: 3, y: 4 }];
+        expect(left).not.toEqual(right);
+    });
+});
+
+describe("nested arrays", () => {
+    it("equal", () => {
+        const left: i32[][] = [[1, 2], [3]];
+        const right: i32[][] = [[1, 2], [3]];
+        expect(left).toEqual(right);
+    });
+    it("an inner element differs", () => {
+        const left: i32[][] = [[1, 2], [3]];
+        const right: i32[][] = [[1, 2], [4]];
+        expect(left).not.toEqual(right);
+    });
+    it("empty inner arrays", () => {
+        const left: i32[][] = [[]];
+        const right: i32[][] = [[]];
+        expect(left).toEqual(right);
+    });
+    it("reports a difference", () => {
+        const left: i32[][] = [[1]];
+        const right: i32[][] = [[2]];
+        expect(left).toEqual(right);
+    });
+});
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&output)
+    );
+    let text = report(&output);
+    assert!(
+        text.contains("✗ reports a difference\n    expected the arrays to be equal"),
+        "{text}"
+    );
+    assert!(text.ends_with("6 passed, 1 failed"), "{text}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `.rejects` settles the promise and asserts that it failed, with an optional
+/// message and the `.not` form. It settles through the runtime rather than
+/// suspending, so it works in a synchronous test, and every failure names what
+/// the promise actually did.
+#[test]
+fn rejects_asserts_a_failed_promise() {
+    let root = project("test-runner-rejects");
+    write(
+        &root,
+        "__tests__/suite.test.tyr",
+        r#"import { describe, it, expect } from "tyrus:test";
+
+const boom = (): Promise<i32> => {
+    return Promise.reject<i32>({ message: "boom" });
+};
+
+const fine = (): Promise<i32> => {
+    return Promise.resolve<i32>(3);
+};
+
+describe("rejects", () => {
+    it("rejected", () => { expect(boom()).rejects.toThrow(); });
+    it("rejected with the message", () => { expect(boom()).rejects.toThrow("boom"); });
+    it("a resolved promise is not a rejection", () => { expect(fine()).not.rejects.toThrow(); });
+    it("fails when it resolves", () => { expect(fine()).rejects.toThrow(); });
+    it("fails on a different message", () => { expect(boom()).rejects.toThrow("other"); });
+    it("fails when it rejected", () => { expect(boom()).not.rejects.toThrow(); });
+});
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&output)
+    );
+    let text = report(&output);
+    for expected in [
+        "✗ fails when it resolves\n    expected the promise to reject, but it resolved",
+        "✗ fails on a different message\n    expected the promise to reject with \"other\", but it rejected with \"boom\"",
+        "✗ fails when it rejected\n    expected the promise not to reject, but it rejected with \"boom\"",
+    ] {
+        assert!(text.contains(expected), "missing:\n{expected}\nin:\n{text}");
+    }
+    assert!(text.ends_with("3 passed, 3 failed"), "{text}");
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `.resolves` settles the promise and hands the matcher the value it resolved
+/// to, so every matcher works after it and no `await` is needed. A promise that
+/// rejected fails the assertion instead, naming what it rejected with.
+#[test]
+fn resolves_asserts_the_value_a_promise_resolved_to() {
+    let root = project("test-runner-resolves");
+    write(
+        &root,
+        "__tests__/suite.test.tyr",
+        r##"import { describe, it, expect } from "tyrus:test";
+
+interface Point {
+    x: i32;
+    y: i32;
+}
+
+const count = (): Promise<i32> => {
+    return Promise.resolve<i32>(7);
+};
+
+const label = (): Promise<string> => {
+    return Promise.resolve<string>("hello");
+};
+
+const corner = (): Promise<Point> => {
+    return Promise.resolve<Point>({ x: 1, y: 2 });
+};
+
+const digits = (): Promise<i32[]> => {
+    return Promise.resolve<i32[]>([1, 2, 3]);
+};
+
+const boom = (): Promise<i32> => {
+    return Promise.reject<i32>({ message: "boom" });
+};
+
+describe("resolves", () => {
+    it("a number", () => { expect(count()).resolves.toBe(7); });
+    it("a string", () => { expect(label()).resolves.toBe("hello"); });
+    it("an object", () => { expect(corner()).resolves.toEqual({ x: 1, y: 2 }); });
+    it("an array", () => { expect(digits()).resolves.toEqual([1, 2, 3]); });
+    it("any matcher", () => { expect(count()).resolves.toBeGreaterThan(3); });
+    it("negated", () => { expect(count()).resolves.not.toBe(8); });
+    it("fails on the wrong value", () => { expect(count()).resolves.toBe(8); });
+    it("fails when it rejects", () => { expect(boom()).resolves.toBe(7); });
+});
+"##,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&output)
+    );
+    let text = report(&output);
+    for expected in [
+        "✗ fails on the wrong value\n    expected 7 to be 8",
+        "✗ fails when it rejects\n    expected the promise to resolve, but it rejected with \"boom\"",
+    ] {
+        assert!(text.contains(expected), "missing:\n{expected}\nin:\n{text}");
+    }
+    assert!(text.ends_with("6 passed, 2 failed"), "{text}");
     fs::remove_dir_all(root).unwrap();
 }

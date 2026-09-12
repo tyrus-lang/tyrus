@@ -10288,14 +10288,14 @@ impl TypeChecker {
                 ValueType::Known(Type::Named(name)) if name == crate::test::ASSERTION_TYPE
             )
         {
-            let actual = crate::test::expectation_actual(object, |callee| {
+            let expectation = crate::test::expectation_actual(object, |callee| {
                 self.import_targets
                     .get(callee)
                     .map(String::as_str)
                     .unwrap_or(callee)
                     == crate::test::EXPECT_TARGET
             });
-            return self.check_test_assertion_method(method, method_span, args, actual);
+            return self.check_test_assertion_method(method, method_span, args, expectation);
         }
         // Every variant of `"active" | "inactive" | "pending"` is a `string`,
         // so the union has every method a `string` has. Without this the
@@ -11903,8 +11903,126 @@ impl TypeChecker {
         method: &str,
         method_span: Option<Span>,
         args: &[Expr],
-        actual: Option<&Expr>,
+        expectation: Option<(&Expr, crate::test::Expectation)>,
     ) -> ValueType {
+        let (actual, chain) = match expectation {
+            Some((actual, chain)) => (Some(actual), chain),
+            None => (None, crate::test::Expectation::default()),
+        };
+        if chain.resolves && chain.rejects {
+            self.error_at_member(
+                "E0599",
+                "`.resolves` and `.rejects` ask opposite questions of the same promise".to_string(),
+                method_span,
+                method,
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        }
+        // After `.resolves` the matcher compares the value the promise resolved
+        // to. Failure is `.rejects`'s question, so `toThrow` has no meaning here.
+        if chain.resolves && method == "toThrow" {
+            self.error_at_member(
+                "E0599",
+                "`.toThrow()` does not follow `.resolves`".to_string(),
+                method_span,
+                method,
+            );
+            if let Some(last) = self.diagnostics.last_mut() {
+                last.help =
+                    vec!["assert that a promise failed with `.rejects.toThrow(...)`".to_string()];
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        }
+        // Both promise modifiers settle the value given to `expect`, so it has
+        // to be a promise, and `.resolves` needs one that produces a value.
+        // Reported here rather than left to the code generator, which sees the
+        // same mistake but has no span to point at and only speaks after
+        // `tyrus check` has said the file is fine.
+        if let Some((actual, modifier)) = actual.zip(match (chain.resolves, chain.rejects) {
+            (true, _) => Some(crate::test::RESOLVES_MODIFIER),
+            (_, true) => Some(crate::test::REJECTS_MODIFIER),
+            _ => None,
+        }) {
+            // The value was already checked as part of the `expect(...)` this
+            // chain hangs off, so re-checking it only to read its type would
+            // report everything it has to say a second time. Anything the
+            // second pass adds is therefore a duplicate, and is dropped.
+            let before = self.diagnostics.len();
+            let settled = value_type_to_type(&self.check_expr(actual)).unwrap_or(Type::Unknown);
+            self.diagnostics.truncate(before);
+            match promise_payload(&settled) {
+                Some(Type::Void) if chain.resolves => {
+                    self.error_on_expr(
+                        "E0277",
+                        "`.resolves` needs a promise that produces a value, and this one produces `void`".to_string(),
+                        actual,
+                    );
+                    if let Some(last) = self.diagnostics.last_mut() {
+                        last.help = vec![
+                            "assert that it did not fail with `.rejects` and `.not`, as in `expect(run()).not.rejects.toThrow()`"
+                                .to_string(),
+                        ];
+                    }
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return ValueType::Error;
+                }
+                Some(_) => {}
+                None if matches!(settled, Type::Unknown | Type::Never) => {}
+                None => {
+                    self.error_on_expr(
+                        "E0277",
+                        format!(
+                            "`.{modifier}` expects a promise, but `expect` was given `{settled}`"
+                        ),
+                        actual,
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return ValueType::Error;
+                }
+            }
+        }
+        // After `.rejects` the value is a promise, not a function, and the only
+        // question left is whether it failed.
+        if chain.rejects {
+            if method != "toThrow" {
+                self.error_at_member(
+                    "E0599",
+                    format!("`.{method}()` does not follow `.rejects`; only `toThrow` does"),
+                    method_span,
+                    method,
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+            if args.len() > 1 {
+                self.error_at_member(
+                    "E0061",
+                    format!(
+                        "`.{method}()` expects 0 or 1 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    method_span,
+                    method,
+                );
+            }
+            for arg in args {
+                let actual = self.check_expr(arg);
+                self.require_assignable(&Type::Str, &actual, method, "E0308");
+            }
+            return ValueType::Known(Type::Void);
+        }
         use crate::test::matcher_def;
         if method == "not" {
             if !args.is_empty() {
@@ -14321,7 +14439,7 @@ impl TypeChecker {
         // grammar spells it without parentheses, so the parser produces a field
         // access; resolve it as a pass-through that keeps returning the
         // assertion so `expect(x).not.toBe(y)` chains.
-        if field == "not"
+        if crate::test::is_chain_modifier(field)
             && matches!(
                 &object_ty,
                 ValueType::Known(Type::Named(name)) if name == crate::test::ASSERTION_TYPE

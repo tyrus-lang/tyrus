@@ -2305,6 +2305,118 @@ const main = (): void => {
     );
 }
 
+/// Both promise modifiers need a promise, and `.resolves` needs one that
+/// produces a value. The code generator refused these too, but only after
+/// `tyrus check` had reported nothing, and with no span to point at.
+#[test]
+fn rejects_promise_modifiers_on_a_value_that_is_not_a_promise() {
+    let source = r#"import { it, expect } from "tyrus:test";
+
+const nothing = (): Promise<void> => {
+    return Promise.resolve<void>();
+};
+
+it("not a promise", () => { expect(1).resolves.toBe(1); });
+it("nor for rejects", () => { expect(1).rejects.toThrow(); });
+it("no value to assert", () => { expect(nothing()).resolves.toBe(1); });
+it("but rejects is fine", () => { expect(nothing()).not.rejects.toThrow(); });
+"#;
+    let errors = test_module_errors(source);
+    assert_eq!(errors.len(), 3, "{errors:#?}");
+
+    let (_, _, start, text, _) = test_module_error(
+        &errors,
+        "E0277",
+        "`.resolves` expects a promise, but `expect` was given `i32`",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "expect(1).resolves", 7), "1")
+    );
+
+    let (_, _, start, text, _) = test_module_error(
+        &errors,
+        "E0277",
+        "`.rejects` expects a promise, but `expect` was given `i32`",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "expect(1).rejects", 7), "1")
+    );
+
+    let (_, _, start, text, help) = test_module_error(
+        &errors,
+        "E0277",
+        "`.resolves` needs a promise that produces a value, and this one produces `void`",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (
+            offset_in(source, "expect(nothing()).resolves", 7),
+            "nothing()"
+        )
+    );
+    assert_eq!(
+        help,
+        &["assert that it did not fail with `.rejects` and `.not`, as in `expect(run()).not.rejects.toThrow()`"]
+    );
+}
+
+/// A mistake inside `expect(...)` is reported once, even though reading the
+/// settled type walks the same expression a second time.
+#[test]
+fn promise_modifiers_do_not_double_report_the_value_under_test() {
+    let source = r#"import { it, expect } from "tyrus:test";
+
+it("undeclared", () => { expect(missing()).resolves.toBe(1); });
+"#;
+    let errors = test_module_errors(source);
+    let undeclared: Vec<_> = errors
+        .iter()
+        .filter(|(code, ..)| *code == "E0425")
+        .collect();
+    assert_eq!(undeclared.len(), 1, "{errors:#?}");
+}
+
+/// `.resolves` and `.rejects` ask opposite questions of the same promise, and
+/// `toThrow` belongs to the failing one: after `.resolves` the matcher is
+/// handed the value, so there is no failure left to assert.
+#[test]
+fn rejects_contradictory_promise_modifiers() {
+    let source = r#"import { it, expect } from "tyrus:test";
+
+const load = (): Promise<i32> => {
+    return Promise.resolve<i32>(1);
+};
+
+it("throws after resolves", () => { expect(load()).resolves.toThrow(); });
+it("both at once", () => { expect(load()).resolves.rejects.toThrow(); });
+"#;
+    let errors = test_module_errors(source);
+    assert_eq!(errors.len(), 2, "{errors:#?}");
+
+    let (_, _, start, text, help) =
+        test_module_error(&errors, "E0599", "`.toThrow()` does not follow `.resolves`");
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "resolves.toThrow()", 9), "toThrow")
+    );
+    assert_eq!(
+        help,
+        &["assert that a promise failed with `.rejects.toThrow(...)`"]
+    );
+
+    let (_, _, start, text, _) = test_module_error(
+        &errors,
+        "E0599",
+        "`.resolves` and `.rejects` ask opposite questions of the same promise",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "rejects.toThrow()", 8), "toThrow")
+    );
+}
+
 /// `equals` compares arrays of scalars. For an array of arrays the runtime
 /// would compare buffer addresses, so the element type is refused instead of
 /// answering that equal contents differ.

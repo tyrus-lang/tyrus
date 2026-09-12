@@ -266,6 +266,15 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, range)),
             }));
         }
+        if let Some((range, markdown)) = test_framework_hover_at(&source, offset) {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }),
+                range: Some(byte_range_to_lsp(&source, range)),
+            }));
+        }
         if let Some((range, markdown)) = automatic_data_hover_at(&source, &analysis, offset) {
             return Ok(Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {

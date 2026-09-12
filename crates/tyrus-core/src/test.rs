@@ -27,6 +27,18 @@ pub fn is_test_file(path: &std::path::Path) -> bool {
         .is_some_and(|name| name.ends_with(".test.tyr"))
 }
 
+/// Chain modifiers written without parentheses between `expect(...)` and the
+/// matcher: `.not` inverts, `.rejects` settles a promise and asserts that it
+/// failed, and `.resolves` settles one and asserts on the value it produced.
+pub const NOT_MODIFIER: &str = "not";
+pub const REJECTS_MODIFIER: &str = "rejects";
+pub const RESOLVES_MODIFIER: &str = "resolves";
+
+/// Whether `field` is one of the chain modifiers above.
+pub fn is_chain_modifier(field: &str) -> bool {
+    matches!(field, NOT_MODIFIER | REJECTS_MODIFIER | RESOLVES_MODIFIER)
+}
+
 /// The declared return type of `expect(...)`. Methods on it are the matchers;
 /// the type is compiler-controlled and is not a constructable interface.
 pub const ASSERTION_TYPE: &str = "TyrusTestAssertion";
@@ -241,12 +253,7 @@ pub fn matcher_def(name: &str) -> Option<&'static MatcherDef> {
 
 /// Matchers the engine does not implement yet. Kept here so documents and
 /// diagnostics share one list instead of drifting into prose.
-pub const UNIMPLEMENTED_MATCHERS: &[&str] = &[
-    "toHaveProperty",
-    "resolveState",
-    "rejectState",
-    "toBeInstanceOf",
-];
+pub const UNIMPLEMENTED_MATCHERS: &[&str] = &["toHaveProperty", "toBeInstanceOf"];
 
 /// Whether `target` is the runtime symbol of a `tyrus:test` registration or
 /// assertion entry, which the code generator handles specially.
@@ -328,8 +335,12 @@ pub const UNIMPLEMENTED_MODIFIERS: &[&str] =
 /// the names the source wrote, where the callee is still `expect` (or the
 /// alias it was imported under), while later passes see the renamed target,
 /// so each caller supplies the resolution it can make.
-pub fn expectation_actual(expr: &Expr, is_expect: impl Fn(&str) -> bool) -> Option<&Expr> {
+pub fn expectation_actual(
+    expr: &Expr,
+    is_expect: impl Fn(&str) -> bool,
+) -> Option<(&Expr, Expectation)> {
     let mut receiver = expr;
+    let mut expectation = Expectation::default();
     loop {
         match receiver.kind() {
             ExprKind::MethodCall {
@@ -340,7 +351,12 @@ pub fn expectation_actual(expr: &Expr, is_expect: impl Fn(&str) -> bool) -> Opti
             | ExprKind::FieldAccess {
                 object: inner_object,
                 field: inner_method,
-            } if inner_method == "not" => {
+            } if is_chain_modifier(inner_method) => {
+                match inner_method.as_str() {
+                    REJECTS_MODIFIER => expectation.rejects = true,
+                    RESOLVES_MODIFIER => expectation.resolves = true,
+                    _ => {}
+                }
                 receiver = inner_object;
             }
             _ => break,
@@ -348,10 +364,34 @@ pub fn expectation_actual(expr: &Expr, is_expect: impl Fn(&str) -> bool) -> Opti
     }
     match receiver.kind() {
         ExprKind::FnCall { callee, args, .. } if is_expect(callee) && args.len() == 1 => {
-            Some(&args[0])
+            Some((&args[0], expectation))
         }
         _ => None,
     }
+}
+
+/// What each chain modifier does, for hover and completion.
+pub fn chain_modifier_summary(modifier: &str) -> Option<&'static str> {
+    match modifier {
+        NOT_MODIFIER => Some("Inverts the matcher that follows."),
+        REJECTS_MODIFIER => Some(
+            "Settles the promise and asserts that it failed. Followed by `toThrow()`, or `toThrow(message)` to require the message as well.",
+        ),
+        RESOLVES_MODIFIER => Some(
+            "Settles the promise and hands the matcher that follows the value it resolved to. A promise that failed instead fails the assertion.",
+        ),
+        _ => None,
+    }
+}
+
+/// What the chain modifiers before a matcher asked for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Expectation {
+    /// `.rejects`: the value is a promise, and it must have failed.
+    pub rejects: bool,
+    /// `.resolves`: the value is a promise, and the matcher applies to what it
+    /// resolved to rather than to the promise.
+    pub resolves: bool,
 }
 
 /// Whether any expression in `program` calls into the `tyrus:test` framework.

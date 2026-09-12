@@ -67,7 +67,7 @@ Every matcher can be inverted with `.not`, as in `expect(value).not.toBe(0)`. Th
 
 | Matcher | Passes when |
 | --- | --- |
-| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | the values are equal: a scalar, an array of scalars element by element, or an object field by field |
+| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | the values are equal: a scalar, an object field by field, or an array element by element, all the way down |
 | `toBeTruthy()`, `toBeFalsy()` | the value is truthy or falsy |
 | `toBeNull()`, `toBeUndefined()`, `toBeDefined()` | an optional value is absent or present |
 | `toBeGreaterThan(n)`, `toBeGreaterThanOrEqual(n)` | the number is above `n` (or equal to it) |

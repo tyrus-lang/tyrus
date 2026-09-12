@@ -417,10 +417,34 @@ pub(super) fn member_completion_items_with_behaviors(
 /// Completion for the `tyrus:test` surface: the matchers after `expect(x).`
 /// and `expect(x).not.`, and the modifiers after `test.`, `it.` or
 /// `describe.`. Returns `None` when the position is neither, so the regular
+/// Peels the chain modifiers off the end of `prefix`, returning what precedes
+/// them and which ones were written, innermost last. `expect(load()).rejects`
+/// answers `("expect(load())", ["rejects"])`, so both hover and completion see
+/// the `expect(...)` call whatever was chained onto it.
+fn strip_chain_modifiers(prefix: &str) -> (&str, Vec<&'static str>) {
+    use tyrus_core::test::{NOT_MODIFIER, REJECTS_MODIFIER, RESOLVES_MODIFIER};
+    let mut rest = prefix.trim_end();
+    let mut used = Vec::new();
+    loop {
+        let Some(modifier) = [NOT_MODIFIER, REJECTS_MODIFIER, RESOLVES_MODIFIER]
+            .into_iter()
+            .find(|modifier| {
+                rest.strip_suffix(modifier)
+                    .is_some_and(|head| head.ends_with('.'))
+            })
+        else {
+            return (rest, used);
+        };
+        used.push(modifier);
+        rest = rest[..rest.len() - modifier.len() - 1].trim_end();
+    }
+}
+
 /// member completion runs.
 fn test_framework_completion_items(source: &str, offset: usize) -> Option<Vec<CompletionItem>> {
     use tyrus_core::test::{
-        matcher_signature, matcher_summary, modifier_help, TestModifier, MATCHERS, MODULE,
+        chain_modifier_summary, matcher_signature, matcher_summary, modifier_help, TestModifier,
+        MATCHERS, MODULE, NOT_MODIFIER, REJECTS_MODIFIER, RESOLVES_MODIFIER,
     };
     let prefix = source.get(..offset)?.trim_end();
     let before_dot = prefix.strip_suffix('.')?.trim_end();
@@ -439,10 +463,7 @@ fn test_framework_completion_items(source: &str, offset: usize) -> Option<Vec<Co
             .map(|(imported, _)| imported.clone())
     };
 
-    let (chain, negated) = match before_dot.strip_suffix(".not") {
-        Some(rest) => (rest.trim_end(), true),
-        None => (before_dot, false),
-    };
+    let (chain, used) = strip_chain_modifiers(before_dot);
     if chain.ends_with(')') {
         let open = final_call_open_paren(chain)?;
         let callee = trailing_identifier(&chain[..open]);
@@ -459,16 +480,23 @@ fn test_framework_completion_items(source: &str, offset: usize) -> Option<Vec<Co
                 ..CompletionItem::default()
             })
             .collect();
-        // `.not.not` is legal but never what anyone means, so it is not offered
-        // twice in a row.
-        if !negated {
+        // A modifier already written is not offered again: `.not.not` is legal
+        // but never what anyone means, and the other two are exclusive of each
+        // other, since a promise cannot be asserted to both fail and succeed.
+        let settled = used
+            .iter()
+            .any(|modifier| *modifier == REJECTS_MODIFIER || *modifier == RESOLVES_MODIFIER);
+        for modifier in [NOT_MODIFIER, REJECTS_MODIFIER, RESOLVES_MODIFIER] {
+            let already = used.contains(&modifier);
+            if already || (settled && modifier != NOT_MODIFIER) {
+                continue;
+            }
             items.push(CompletionItem {
-                label: "not".to_string(),
+                label: modifier.to_string(),
                 kind: Some(CompletionItemKind::PROPERTY),
-                detail: Some("(modifier) not".to_string()),
-                documentation: Some(Documentation::String(
-                    "Inverts the matcher that follows.".to_string(),
-                )),
+                detail: Some(format!("(modifier) {modifier}")),
+                documentation: chain_modifier_summary(modifier)
+                    .map(|summary| Documentation::String(summary.to_string())),
                 ..CompletionItem::default()
             });
         }
@@ -516,6 +544,99 @@ fn test_framework_completion_items(source: &str, offset: usize) -> Option<Vec<Co
             })
             .collect(),
     )
+}
+
+/// The identifier `offset` sits in, with its range.
+fn identifier_at(source: &str, offset: usize) -> Option<(std::ops::Range<usize>, &str)> {
+    let is_word = |character: char| character.is_ascii_alphanumeric() || character == '_';
+    if offset > source.len() {
+        return None;
+    }
+    let start = source[..offset]
+        .char_indices()
+        .rev()
+        .find(|(_, character)| !is_word(*character))
+        .map_or(0, |(index, character)| index + character.len_utf8());
+    let end = source[offset..]
+        .char_indices()
+        .find(|(_, character)| !is_word(*character))
+        .map_or(source.len(), |(index, _)| offset + index);
+    (start < end).then(|| (start..end, &source[start..end]))
+}
+
+/// Hover for the `tyrus:test` surface: a matcher after `expect(...)`, the
+/// `.not` modifier, and the registrar modifiers such as `test.skip`.
+///
+/// The signatures and summaries come from `tyrus_core::test`, the same source
+/// completion reads, so the two never describe a matcher differently.
+pub(super) fn test_framework_hover_at(
+    source: &str,
+    offset: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
+    use tyrus_core::test::{
+        chain_modifier_summary, matcher_def, matcher_signature, matcher_summary, modifier_help,
+        test_modifier, DESCRIBE_TARGET, IT_TARGET, MODULE, TEST_TARGET,
+    };
+    let (range, member) = identifier_at(source, offset)?;
+    let before = source[..range.start].trim_end();
+    let before = before.strip_suffix('.')?.trim_end();
+    let specifiers: Vec<(String, String)> = scan_imports(source)
+        .into_iter()
+        .filter(|import| import.source == MODULE)
+        .flat_map(|import| import.specifiers)
+        .collect();
+    if specifiers.is_empty() {
+        return None;
+    }
+    let imported_as = |local: &str| {
+        specifiers
+            .iter()
+            .find(|(_, candidate)| candidate == local)
+            .map(|(imported, _)| imported.clone())
+    };
+
+    // `test.skip`, `it.only`, `describe.each`: a modifier on a registrar.
+    let receiver = trailing_identifier(before);
+    if let Some(imported) = imported_as(receiver) {
+        let target = match imported.as_str() {
+            "describe" => DESCRIBE_TARGET,
+            "it" => IT_TARGET,
+            "test" => TEST_TARGET,
+            _ => "",
+        };
+        if let Some(modifier) = test_modifier(target, member) {
+            let (signature, summary) = modifier_help(&imported, modifier);
+            return Some((
+                range,
+                format!("```tyrus\n{signature}\n```\n\nTest modifier. {summary}"),
+            ));
+        }
+    }
+
+    // `expect(value).toBe`, and the modifiers that may precede a matcher.
+    let (chain, _) = strip_chain_modifiers(before);
+    if !chain.ends_with(')') {
+        return None;
+    }
+    let open = final_call_open_paren(chain)?;
+    if imported_as(trailing_identifier(&chain[..open])).as_deref() != Some("expect") {
+        return None;
+    }
+    if let Some(summary) = chain_modifier_summary(member) {
+        return Some((
+            range,
+            format!("```tyrus\n{member}\n```\n\nTest modifier. {summary}"),
+        ));
+    }
+    let matcher = matcher_def(member)?;
+    Some((
+        range,
+        format!(
+            "```tyrus\n{}\n```\n\nTest matcher. {}",
+            matcher_signature(matcher),
+            matcher_summary(matcher.name)
+        ),
+    ))
 }
 
 /// The byte index of the `(` that the final `)` of `text` closes, ignoring
@@ -3484,23 +3605,47 @@ mod tests {
             "import { expect } from \"tyrus:test\";\nexpect(sum(\")\", 2)).",
         )
         .unwrap();
+        // Every matcher, plus the three chain modifiers.
         assert_eq!(
             labels.len(),
-            tyrus_core::test::MATCHERS.len() + 1,
+            tyrus_core::test::MATCHERS.len() + 3,
             "{labels:?}"
         );
-        for expected in ["toBe", "toEqual", "toThrow", "toBeCloseTo", "not"] {
+        for expected in [
+            "toBe",
+            "toEqual",
+            "toThrow",
+            "toBeCloseTo",
+            "not",
+            "rejects",
+            "resolves",
+        ] {
             assert!(labels.iter().any(|label| label == expected), "{labels:?}");
         }
     }
 
     #[test]
-    fn member_completion_after_not_offers_matchers_without_not() {
+    fn member_completion_after_a_modifier_stops_offering_it() {
         let labels =
             test_completion_labels("import { expect } from \"tyrus:test\";\nexpect(1).not.")
                 .unwrap();
         assert!(labels.iter().any(|label| label == "toBe"), "{labels:?}");
         assert!(!labels.iter().any(|label| label == "not"), "{labels:?}");
+        // A promise is either asserted to fail or to succeed, so settling it one
+        // way stops offering the other, and `.not` still applies to both.
+        for chain in ["rejects", "resolves"] {
+            let labels = test_completion_labels(&format!(
+                "import {{ expect }} from \"tyrus:test\";\nexpect(load()).{chain}."
+            ))
+            .unwrap();
+            assert!(labels.iter().any(|label| label == "toThrow"), "{labels:?}");
+            assert!(labels.iter().any(|label| label == "not"), "{labels:?}");
+            assert!(!labels.iter().any(|label| label == "rejects"), "{labels:?}");
+            assert!(
+                !labels.iter().any(|label| label == "resolves"),
+                "{labels:?}"
+            );
+        }
     }
 
     #[test]

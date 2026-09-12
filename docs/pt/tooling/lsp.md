@@ -16,6 +16,8 @@ O Language Server do Tyrus fornece inteligência compartilhada de editor para in
 - Code actions
 - Semantic tokens
 
+Dentro de um arquivo de teste, completion e hover cobrem a superfície do `tyrus:test`: os matchers depois de `expect(...)`, os modificadores `.not`, `.rejects` e `.resolves`, e os modificadores depois de `test.`, `it.` ou `describe.`.
+
 ## Inicie o Server
 
 <!-- @include: ../../.fragments/tooling/lsp-start-server.md -->

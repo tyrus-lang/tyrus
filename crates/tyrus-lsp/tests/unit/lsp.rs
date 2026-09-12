@@ -5031,3 +5031,47 @@ fn test_modifier_diagnostic_publishes_the_member_range_and_help_to_lsp() {
         ["the available modifiers are `test.skip`, `test.only`, `test.todo` or `test.each`"]
     );
 }
+
+/// Hovering a matcher, a chain modifier, or a registrar modifier shows its
+/// signature and what it does, from the same catalog completion reads.
+#[test]
+fn test_framework_hover_describes_matchers_and_modifiers() {
+    let source = "import { describe, test, expect } from \"tyrus:test\";\n\ntest.skip(\"later\", () => {\n    expect(2).not.toBeCloseTo(3);\n});\n";
+    let at = |needle: &str| {
+        let start = source.find(needle).expect("fragment is present");
+        start + 1
+    };
+
+    let (range, markdown) = test_framework_hover_at(source, at("skip(")).expect("modifier hover");
+    assert_eq!(&source[range], "skip");
+    assert!(markdown.contains("test.skip(name, callback)"), "{markdown}");
+    assert!(markdown.contains("Test modifier."), "{markdown}");
+
+    let (range, markdown) =
+        test_framework_hover_at(source, at("toBeCloseTo(")).expect("matcher hover");
+    assert_eq!(&source[range], "toBeCloseTo");
+    assert!(markdown.contains("toBeCloseTo(expected)"), "{markdown}");
+    assert!(markdown.contains("within `0.005`"), "{markdown}");
+
+    let (range, markdown) = test_framework_hover_at(source, at("not.")).expect("not hover");
+    assert_eq!(&source[range], "not");
+    assert!(markdown.contains("Inverts the matcher"), "{markdown}");
+
+    // The two promise modifiers say which outcome they assert, so hovering one
+    // tells the reader whether the matcher sees the promise or its value.
+    let settling = "import { expect } from \"tyrus:test\";\n\nexpect(load()).rejects.toThrow();\nexpect(load()).resolves.toBe(1);\n";
+    let (range, markdown) =
+        test_framework_hover_at(settling, settling.find("rejects").unwrap() + 1)
+            .expect("rejects hover");
+    assert_eq!(&settling[range], "rejects");
+    assert!(markdown.contains("asserts that it failed"), "{markdown}");
+    let (range, markdown) =
+        test_framework_hover_at(settling, settling.find("resolves").unwrap() + 1)
+            .expect("resolves hover");
+    assert_eq!(&settling[range], "resolves");
+    assert!(markdown.contains("the value it resolved to"), "{markdown}");
+
+    // Without the import, none of it is the test framework.
+    let plain = "const value = 1;\nvalue.toBe(2);\n";
+    assert!(test_framework_hover_at(plain, plain.find("toBe").unwrap() + 1).is_none());
+}

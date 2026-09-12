@@ -826,6 +826,43 @@ fn has_any_registration(state: &TestState) -> bool {
         || !state.suites[0].after_each.is_empty()
 }
 
+/// Block until `promise` settles and report its state, the way the runner
+/// awaits a test's own promise.
+///
+/// This is what `expect(promise).rejects.toThrow(...)` waits with. The matcher
+/// is emitted as an ordinary expression, with no async state machine around
+/// it, so it waits here instead of suspending, which also lets a synchronous
+/// test assert a rejection.
+///
+/// The promise is left alive: its rejection message is borrowed from it, and
+/// the caller reads that message before releasing the promise itself.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_test_settle(promise: *mut TyrusPromise) -> i32 {
+    if promise.is_null() {
+        return -1;
+    }
+    unsafe { wait_until_settled(promise) }
+}
+
+/// The message a settled promise carries, or the empty string when it carries
+/// none, lent for as long as the promise lives.
+///
+/// `tyrus_promise_error_message` lends a null string for a promise that did not
+/// reject, and generated code would have to branch before reading it. Answering
+/// with an empty static string keeps the caller's job to one copy.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_test_rejection_message(promise: *const TyrusPromise) -> TyrusString {
+    if promise.is_null() {
+        return TyrusString::literal("");
+    }
+    let message = unsafe { crate::promise::tyrus_promise_error_message(promise) };
+    if message.is_null() {
+        TyrusString::literal("")
+    } else {
+        message
+    }
+}
+
 /// Register a `test.todo(name)` placeholder into the current suite frame.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_test_todo(name: TyrusString) {

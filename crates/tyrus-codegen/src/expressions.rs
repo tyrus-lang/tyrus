@@ -914,6 +914,17 @@ impl<'ctx> Codegen<'ctx> {
                         } else {
                             emitted
                         };
+                        // The box now owns the payload, and the drop function
+                        // below is what releases it. A `string` was cloned just
+                        // above, so the original stays with whoever produced it;
+                        // everything else is moved in as it stands, which means
+                        // the end-of-statement sweep must let go of it.
+                        // `Promise.resolve<i32[]>([1, 2, 3])` had the sweep free
+                        // the literal's buffer while the promise still pointed
+                        // at it, and awaiting it read freed memory.
+                        if !matches!(transparent_codegen_type(&ty), Type::Str) {
+                            self.forget_owned_native_result(emitted);
+                        }
                         let payload =
                             self.heap_alloc(self.llvm_type(&ty), "promise.resolve.payload")?;
                         self.builder.build_store(payload, emitted).unwrap();
@@ -11423,6 +11434,19 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
             }
+
+            // The body gets a scope of its own, above the one holding the
+            // captures and parameters, for the same reason a named function
+            // pushes one before its body: every cleanup walk stops at scope 1
+            // when the function being emitted is not `main`, since scope 0 is
+            // where the module globals live and only `main` may release those.
+            // A closure left its locals in scope 0 and so released none of
+            // them: `const held: string = "ab".toUpperCase();` inside an arrow
+            // leaked its buffer on every call, while the same line in a named
+            // function did not. The captures stay behind in scope 0, which is
+            // right: the environment's destructor owns those, and releasing
+            // them here as well would free them twice.
+            self.push_scope();
 
             for stmt in body {
                 if self.current_block_terminated() {

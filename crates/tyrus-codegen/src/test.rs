@@ -459,8 +459,8 @@ impl<'ctx> Codegen<'ctx> {
                 | ExprKind::FieldAccess {
                     object: inner_object,
                     field: inner_method,
-                } if inner_method == NOT_MATCHER => {
-                    matchers.push(NOT_MATCHER);
+                } if is_chain_modifier(inner_method) => {
+                    matchers.push(inner_method.as_str());
                     receiver = inner_object;
                 }
                 _ => break,
@@ -483,12 +483,33 @@ impl<'ctx> Codegen<'ctx> {
         };
 
         let matcher_name = matchers[0];
-        let negative = matchers.len().saturating_sub(1) % 2 == 1;
+        let negative = matchers
+            .iter()
+            .skip(1)
+            .filter(|modifier| **modifier == NOT_MATCHER)
+            .count()
+            % 2
+            == 1;
+        let rejects = matchers
+            .iter()
+            .skip(1)
+            .any(|modifier| *modifier == REJECTS_MODIFIER);
+        let resolves = matchers
+            .iter()
+            .skip(1)
+            .any(|modifier| *modifier == RESOLVES_MODIFIER);
 
         // `expect(x).not` as an effect only: keep the side effects of `x`.
         if matcher_name == NOT_MATCHER {
             self.emit_expr(actual)?;
             return Ok(Some(self.context.i8_type().const_zero().into()));
+        }
+
+        // `.rejects` awaits the promise instead of comparing a value.
+        if rejects {
+            return self
+                .emit_test_promise_rejects(actual, args.first(), negative)
+                .map(Some);
         }
 
         // `toThrow` calls the function instead of comparing its value, so the
@@ -499,11 +520,18 @@ impl<'ctx> Codegen<'ctx> {
                 .map(Some);
         }
 
-        let actual_value = self.emit_expr(actual)?;
-        let actual_ty = self
-            .expr_type_hint(actual)
-            .map(|ty| self.resolve_type(&ty))
-            .unwrap_or(Type::Unknown);
+        // `.resolves` settles the promise first: what the matcher compares is
+        // the value it resolved to, of the promise's payload type.
+        let (actual_value, actual_ty) = if resolves {
+            self.emit_test_promise_value(actual)?
+        } else {
+            let value = self.emit_expr(actual)?;
+            let ty = self
+                .expr_type_hint(actual)
+                .map(|ty| self.resolve_type(&ty))
+                .unwrap_or(Type::Unknown);
+            (value, ty)
+        };
 
         // Bind both operands to temporaries before comparing them, so the
         // failure message can name the values that actually took part without
@@ -754,6 +782,346 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.context.i8_type().const_zero().into())
     }
 
+    /// The value a promise resolved to, for `expect(promise).resolves.<matcher>`.
+    ///
+    /// Settling happens through the runtime, as it does for `.rejects`, so no
+    /// async state machine is needed and a synchronous test can assert on the
+    /// value too. A promise that failed instead fails the test right here,
+    /// naming what it rejected with.
+    ///
+    /// The payload is taken out of the promise, which transfers it: the box
+    /// itself is freed here, and a payload that owns memory (a `string`, an
+    /// array, an object) is recorded so the end of the statement releases it,
+    /// exactly as `await` does when it binds one.
+    fn emit_test_promise_value(
+        &mut self,
+        actual: &Expr,
+    ) -> Result<(BasicValueEnum<'ctx>, Type), String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "internal: `.resolves` outside a function".to_string())?;
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let promise_type = self
+            .expr_type_hint(actual)
+            .map(|ty| self.resolve_type(&ty))
+            .ok_or_else(|| {
+                "error: `.resolves` expects a promise, such as the result of an `async` function"
+                    .to_string()
+            })?;
+        let payload = crate::core::promise_payload_type(transparent_codegen_type(&promise_type))
+            .cloned()
+            .ok_or_else(|| {
+                format!("error: `.resolves` expects a promise, found `{promise_type}`")
+            })?;
+        let payload = self.resolve_type(&payload);
+        if matches!(payload, Type::Void) {
+            return Err(
+                "error: `.resolves` needs a promise that resolves to a value, and this one resolves to `void`"
+                    .to_string(),
+            );
+        }
+        let promise = self.emit_expr(actual)?;
+        let BasicValueEnum::PointerValue(promise) = promise else {
+            return Err(
+                "error: `.resolves` expects a promise, such as the result of an `async` function"
+                    .to_string(),
+            );
+        };
+        let settle = self.declare_libc_fn(
+            "tyrus_test_settle",
+            &[ptr_ty.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let state = self
+            .builder
+            .build_call(settle, &[promise.into()], "test.resolves.state")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| "internal: settling a promise returned no value".to_string())?
+            .into_int_value();
+        // 1 is the fulfilled state, the code the runtime reports.
+        let fulfilled = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                state,
+                self.context.i32_type().const_int(1, false),
+                "test.resolves.fulfilled",
+            )
+            .map_err(|error| error.to_string())?;
+
+        // Copied before the branch, for the same reason as in `.rejects`: the
+        // text is borrowed from the promise, and an allocation made inside the
+        // failure block would be out of reach of the statement-end cleanup.
+        let borrowed = self.declare_libc_fn(
+            "tyrus_test_rejection_message",
+            &[ptr_ty.into()],
+            Some(self.string_abi_type()),
+        );
+        let borrowed = self
+            .builder
+            .build_call(borrowed, &[promise.into()], "test.resolves.borrowed")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| "internal: the rejection message is missing".to_string())?;
+        self.bind_test_operand(REJECTION_TEMP, borrowed, &Type::Str)?;
+        let copied = self.emit_expr_as(
+            &Expr::synthetic(ExprKind::TemplateLit(vec![TemplatePart::Expr(
+                Expr::synthetic(ExprKind::Ident(REJECTION_TEMP.to_string())),
+                None,
+            )])),
+            &Type::Str,
+        )?;
+        self.bind_owned_test_string(REJECTION_TEMP, copied)?;
+
+        let promise_free = self.declare_libc_fn("tyrus_promise_free", &[ptr_ty.into()], None);
+        let take = self
+            .context
+            .append_basic_block(function, "test.resolves.take");
+        let failed = self
+            .context
+            .append_basic_block(function, "test.resolves.failed");
+        self.builder
+            .build_conditional_branch(fulfilled, take, failed)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(failed);
+        self.builder
+            .build_call(promise_free, &[promise.into()], "")
+            .map_err(|error| error.to_string())?;
+        self.emit_throw(
+            &Expr::synthetic(ExprKind::TemplateLit(vec![
+                TemplatePart::Text(
+                    "expected the promise to resolve, but it rejected with \"".to_string(),
+                ),
+                TemplatePart::Expr(
+                    Expr::synthetic(ExprKind::Ident(REJECTION_TEMP.to_string())),
+                    None,
+                ),
+                TemplatePart::Text("\"".to_string()),
+            ])),
+            function,
+        )?;
+
+        // The failure path throws, so the value below dominates everything the
+        // matcher emits after this point.
+        self.builder.position_at_end(take);
+        let take_value = self.declare_libc_fn(
+            "tyrus_promise_take_value",
+            &[ptr_ty.into()],
+            Some(ptr_ty.into()),
+        );
+        let boxed = self
+            .builder
+            .build_call(take_value, &[promise.into()], "test.resolves.boxed")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| "internal: the resolved value is missing".to_string())?
+            .into_pointer_value();
+        let value = self
+            .builder
+            .build_load(self.llvm_type(&payload), boxed, "test.resolves.value")
+            .map_err(|error| error.to_string())?;
+        let free = self.declare_libc_fn("free", &[ptr_ty.into()], None);
+        self.builder
+            .build_call(free, &[boxed.into()], "")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_call(promise_free, &[promise.into()], "")
+            .map_err(|error| error.to_string())?;
+        if !payload.is_copy() {
+            self.record_owned_native_result(value, payload.clone());
+        }
+        Ok((value, payload))
+    }
+
+    /// `expect(promise).rejects.toThrow()`, with an optional message and the
+    /// `.not` form.
+    ///
+    /// The promise is settled through the runtime, the way the runner settles a
+    /// test's own promise, so the assertion needs no async state machine around
+    /// it and works in a synchronous test too.
+    ///
+    /// The rejection message is borrowed from the promise, so every path builds
+    /// whatever text it needs *before* releasing it, and every path releases it
+    /// exactly once.
+    fn emit_test_promise_rejects(
+        &mut self,
+        actual: &Expr,
+        expected: Option<&Expr>,
+        negative: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "internal: `.rejects` outside a function".to_string())?;
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let promise = self.emit_expr(actual)?;
+        let BasicValueEnum::PointerValue(promise) = promise else {
+            return Err(
+                "error: `.rejects` expects a promise, such as the result of an `async` function"
+                    .to_string(),
+            );
+        };
+        let settle = self.declare_libc_fn(
+            "tyrus_test_settle",
+            &[ptr_ty.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let state = self
+            .builder
+            .build_call(settle, &[promise.into()], "test.rejects.state")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| "internal: settling a promise returned no value".to_string())?
+            .into_int_value();
+        // 2 is the rejected state, the same code the runner reads.
+        let rejected = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                state,
+                self.context.i32_type().const_int(2, false),
+                "test.rejects.rejected",
+            )
+            .map_err(|error| error.to_string())?;
+
+        // The message is borrowed from the promise, so it is copied here, while
+        // the promise is still alive and in a block that dominates every path
+        // below. Copying before branching also keeps the allocation out of the
+        // failure blocks, where the statement-end cleanup could not reach it.
+        let borrowed = self.declare_libc_fn(
+            "tyrus_test_rejection_message",
+            &[ptr_ty.into()],
+            Some(self.string_abi_type()),
+        );
+        let borrowed = self
+            .builder
+            .build_call(borrowed, &[promise.into()], "test.rejects.borrowed")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| "internal: the rejection message is missing".to_string())?;
+        self.bind_test_operand(REJECTION_TEMP, borrowed, &Type::Str)?;
+        let copied = self.emit_expr_as(
+            &Expr::synthetic(ExprKind::TemplateLit(vec![TemplatePart::Expr(
+                Expr::synthetic(ExprKind::Ident(REJECTION_TEMP.to_string())),
+                None,
+            )])),
+            &Type::Str,
+        )?;
+        self.bind_owned_test_string(REJECTION_TEMP, copied)?;
+        let free = self.declare_libc_fn("tyrus_promise_free", &[ptr_ty.into()], None);
+        self.builder
+            .build_call(free, &[promise.into()], "")
+            .map_err(|error| error.to_string())?;
+
+        let expected_matches = match expected {
+            Some(expected) => {
+                let value = self.emit_expr_as(expected, &Type::Str)?;
+                self.bind_test_operand(EXPECTED_TEMP, value, &Type::Str)?;
+                Some(self.emit_string_equals(
+                    copied.into_struct_value(),
+                    value.into_struct_value(),
+                    "test.rejects.same_message",
+                )?)
+            }
+            None => None,
+        };
+
+        let text = |value: &str| TemplatePart::Text(value.to_string());
+        let part = |binding: &str| {
+            TemplatePart::Expr(Expr::synthetic(ExprKind::Ident(binding.to_string())), None)
+        };
+        let cont = self
+            .context
+            .append_basic_block(function, "test.rejects.cont");
+
+        if negative {
+            // It fails when the promise rejected, and, with a message given,
+            // when that message is the one asked about.
+            let failed = match expected_matches {
+                Some(same) => self
+                    .builder
+                    .build_and(rejected, same, "test.rejects.failed")
+                    .map_err(|error| error.to_string())?,
+                None => rejected,
+            };
+            let fail = self
+                .context
+                .append_basic_block(function, "test.rejects.fail");
+            self.builder
+                .build_conditional_branch(failed, fail, cont)
+                .map_err(|error| error.to_string())?;
+            self.builder.position_at_end(fail);
+            let message = match expected {
+                Some(_) => Expr::synthetic(ExprKind::TemplateLit(vec![
+                    text("expected the promise not to reject with \""),
+                    part(EXPECTED_TEMP),
+                    text("\""),
+                ])),
+                None => Expr::synthetic(ExprKind::TemplateLit(vec![
+                    text("expected the promise not to reject, but it rejected with \""),
+                    part(REJECTION_TEMP),
+                    text("\""),
+                ])),
+            };
+            self.emit_throw(&message, function)?;
+        } else {
+            let resolved_fail = self
+                .context
+                .append_basic_block(function, "test.rejects.resolved");
+            let checked = self
+                .context
+                .append_basic_block(function, "test.rejects.checked");
+            self.builder
+                .build_conditional_branch(rejected, checked, resolved_fail)
+                .map_err(|error| error.to_string())?;
+            self.builder.position_at_end(resolved_fail);
+            self.emit_throw(
+                &Expr::synthetic(ExprKind::StrLit(
+                    "expected the promise to reject, but it resolved".to_string(),
+                )),
+                function,
+            )?;
+            self.builder.position_at_end(checked);
+            match expected_matches {
+                Some(same) => {
+                    let mismatch = self
+                        .context
+                        .append_basic_block(function, "test.rejects.mismatch");
+                    self.builder
+                        .build_conditional_branch(same, cont, mismatch)
+                        .map_err(|error| error.to_string())?;
+                    self.builder.position_at_end(mismatch);
+                    let message = Expr::synthetic(ExprKind::TemplateLit(vec![
+                        text("expected the promise to reject with \""),
+                        part(EXPECTED_TEMP),
+                        text("\", but it rejected with \""),
+                        part(REJECTION_TEMP),
+                        text("\""),
+                    ]));
+                    self.emit_throw(&message, function)?;
+                }
+                None => {
+                    self.builder
+                        .build_unconditional_branch(cont)
+                        .map_err(|error| error.to_string())?;
+                }
+            }
+        }
+
+        self.builder.position_at_end(cont);
+        Ok(self.context.i8_type().const_zero().into())
+    }
+
     /// `expect(fn).toThrow()`, `.toThrow(message)` and their `.not` forms.
     ///
     /// Lowered to the language's own `try`/`catch` around a call to `fn`, the
@@ -918,6 +1286,28 @@ impl<'ctx> Codegen<'ctx> {
         Ok(is_renderable(ty))
     }
 
+    /// Binds a freshly allocated `string` the assertion built for itself, and
+    /// records the binding as owning it.
+    ///
+    /// Ownership has to move from the pending-result list to the binding, or
+    /// the only thing that ever releases it is the sweep at the end of the
+    /// statement, which a failing assertion never reaches: it throws first, and
+    /// the throw releases scope bindings but leaves pending results alone. That
+    /// left one copied rejection message behind for every failing
+    /// `.rejects`/`.resolves` assertion. As a binding it is released on both
+    /// paths, and it is never the value thrown, so the handler cannot be handed
+    /// memory that was already freed.
+    fn bind_owned_test_string(
+        &mut self,
+        name: &str,
+        value: BasicValueEnum<'ctx>,
+    ) -> Result<(), String> {
+        self.bind_test_operand(name, value, &Type::Str)?;
+        self.forget_owned_native_result(value);
+        self.mark_owned_synchronous_value_with(name, ReleasePlan::Deep);
+        Ok(())
+    }
+
     // ── Individual matcher comparisons ───────────────────────────────────────
 
     fn emit_test_equal(
@@ -1024,10 +1414,19 @@ impl<'ctx> Codegen<'ctx> {
         element: &Type,
         matcher_name: &str,
     ) -> Result<IntValue<'ctx>, String> {
+        // An array of objects, or of arrays, is compared structurally: the
+        // runtime helper below dispatches on an element *kind*, and for a kind
+        // it does not know it falls back to raw bytes, which would compare
+        // buffer addresses. The structural comparison recurses instead.
         if matches!(resolve_scalar_kind(element), ScalarKind::Other) {
-            return Err(format!(
-                "error: `{matcher_name}` on a value of type `{actual_ty}` is not supported yet: only arrays of numbers, `boolean`, `char` or `string` are compared"
-            ));
+            let expected_value = self.emit_expr_as(expected, actual_ty)?;
+            return self
+                .emit_structural_equality(actual, expected_value, actual_ty)
+                .map_err(|_| {
+                    format!(
+                        "error: `{matcher_name}` on a value of type `{actual_ty}` is not supported yet"
+                    )
+                });
         }
         let expected_value = self.emit_expr_as(expected, actual_ty)?;
         let array_ty = self.llvm_type(actual_ty);
@@ -1453,6 +1852,9 @@ impl<'ctx> Codegen<'ctx> {
 /// prefix is not writable from source, so neither can shadow a user binding.
 const ACTUAL_TEMP: &str = "__tyrus_test_actual";
 const EXPECTED_TEMP: &str = "__tyrus_test_expected";
+/// The message a rejected promise carried, copied out of it before it is
+/// released so the failure text can quote what actually happened.
+const REJECTION_TEMP: &str = "__tyrus_test_rejection";
 
 /// The type a matcher's argument is evaluated at, or `None` for a matcher that
 /// takes no argument or whose actual value has no usable type.

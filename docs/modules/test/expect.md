@@ -11,7 +11,7 @@ description: Check a value with a matcher.
 
 | Matcher | Passes when |
 | --- | --- |
-| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | the values are equal: a scalar, an array of scalars element by element, or an object field by field |
+| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | the values are equal: a scalar, an object field by field, or an array element by element, all the way down |
 | `toBeTruthy()`, `toBeFalsy()` | the value is truthy or falsy |
 | `toBeNull()`, `toBeUndefined()`, `toBeDefined()` | an optional value is absent or present |
 | `toBeGreaterThan(n)`, `toBeGreaterThanOrEqual(n)` | the number is above `n` (or equal to it) |
@@ -22,6 +22,8 @@ description: Check a value with a matcher.
 | `toMatch(text)` | the string contains `text` |
 | `toThrow()`, `toThrow(message)` | calling the function throws (and the thrown `string` equals `message`); the function must declare `throws` and take no arguments |
 
-A failed matcher names the values that were compared, with strings in quotes: `expected "abc" to equal "abd"`. `toBe`, `toEqual` and `toStrictEqual` compare scalar values, arrays of them element by element (with the element equality `includes` and `indexOf` use), and objects field by field (the comparison the automatic `equals` performs). Arrays of arrays, and arrays of objects, are not supported yet and are reported when the program is compiled.
+A failed matcher names the values that were compared, with strings in quotes: `expected "abc" to equal "abd"`.
+
+`.rejects` before `toThrow` settles a promise and asserts that it failed: `expect(load()).rejects.toThrow("not found")`, with the message optional and `.not` available. It settles through the runtime instead of suspending, so it works in a synchronous test too. The promise must be one whose failure is a rejection, such as `Promise.reject(...)` or an `async` function that returns one; a function that declares `throws` has that effect handled where it is called, before the matcher sees it. `.resolves` settles a promise the same way and hands the matcher that follows the value it resolved to, so every matcher works after it: `expect(load()).resolves.toBe(42)`, `expect(load()).resolves.toEqual({ id: 1 })`. A promise that failed instead fails the assertion, naming what it rejected with. The two are exclusive, since a promise cannot be asserted to both fail and succeed, and `toThrow` belongs to `.rejects`: after `.resolves` the matcher already has the value, so there is no failure left to assert. `toBe`, `toEqual` and `toStrictEqual` compare scalar values, objects field by field (the comparison the automatic `equals` performs), and arrays element by element. An array of scalars uses the element equality `includes` and `indexOf` use; an array of objects, or of arrays, is compared all the way down, stopping at the first difference.
 
 <!-- @include: ../../.fragments/modules/test/expect.md -->

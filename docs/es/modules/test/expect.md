@@ -11,7 +11,7 @@ description: Comprueba un valor con un matcher.
 
 | Matcher | Pasa cuando |
 | --- | --- |
-| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | los valores son iguales: un escalar, un array de escalares elemento a elemento, o un objeto campo a campo |
+| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | los valores son iguales: un escalar, un objeto campo a campo, o un array elemento a elemento, hasta el final |
 | `toBeTruthy()`, `toBeFalsy()` | el valor es truthy o falsy |
 | `toBeNull()`, `toBeUndefined()`, `toBeDefined()` | un valor opcional está ausente o presente |
 | `toBeGreaterThan(n)`, `toBeGreaterThanOrEqual(n)` | el número es mayor que `n` (o igual a él) |
@@ -22,6 +22,8 @@ description: Comprueba un valor con un matcher.
 | `toMatch(text)` | la string contiene `text` |
 | `toThrow()`, `toThrow(message)` | llamar a la función lanza (y la `string` lanzada es igual a `message`); la función debe declarar `throws` y no recibir argumentos |
 
-Un matcher que falla nombra los valores comparados, con los strings entre comillas: `expected "abc" to equal "abd"`. `toBe`, `toEqual` y `toStrictEqual` comparan valores escalares, arrays de ellos elemento a elemento (con la misma igualdad de elemento que usan `includes` e `indexOf`) y objetos campo a campo (la misma comparación que hace el `equals` automático). Los arrays de arrays, y los arrays de objetos, aún no son compatibles y se informan al compilar el programa.
+Un matcher que falla nombra los valores comparados, con los strings entre comillas: `expected "abc" to equal "abd"`.
+
+`.rejects` antes de `toThrow` espera una promise y afirma que falló: `expect(load()).rejects.toThrow("not found")`, con el mensaje opcional y `.not` disponible. La espera ocurre por medio del runtime en lugar de suspender, así que también funciona en una prueba síncrona. La promise debe ser una cuya falla sea un rechazo, como `Promise.reject(...)` o una función `async` que devuelva una; una función que declara `throws` tiene ese efecto tratado donde se la llama, antes de que el matcher la vea. `.resolves` resuelve una promise de la misma manera y entrega al matcher siguiente el valor obtenido, así que todos los matchers funcionan después de él: `expect(load()).resolves.toBe(42)`, `expect(load()).resolves.toEqual({ id: 1 })`. Una promise que falló reprueba la aserción, indicando con qué fue rechazada. Los dos son exclusivos, porque una promise no puede afirmarse como falla y éxito a la vez, y `toThrow` pertenece a `.rejects`: después de `.resolves` el matcher ya tiene el valor, así que no queda falla alguna que afirmar. `toBe`, `toEqual` y `toStrictEqual` comparan valores escalares, objetos campo a campo (la misma comparación que hace el `equals` automático) y arrays elemento a elemento. Un array de escalares usa la misma igualdad de elemento que usan `includes` e `indexOf`; un array de objetos, o de arrays, se compara hasta el final, deteniéndose en la primera diferencia.
 
 <!-- @include: ../../../.fragments/modules/test/expect.md -->
