@@ -198,7 +198,7 @@ const main = (): void => {
             "unsupported-null-literal",
             r#"const main = (): void => {
     const value: i32? = null;
-    console.log(value ?? 0);
+        console.log(value ?? 0);
 };
 "#,
         ),

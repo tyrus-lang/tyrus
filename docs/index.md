@@ -127,7 +127,7 @@ features:
 <GlowCard size="md">
 <template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2M6.453 15h11.094M8.5 2h7"/></svg></template>
 <template #title>Built-in tests</template>
-<template #description><code>@test</code> attributes, <code>assert</code>, <code>assertEqual</code>, <code>assertThrows</code>, test your code without installing a framework.</template>
+<template #description><code>describe</code>, <code>it</code> and <code>expect</code> from <code>tyrus:test</code> in <code>*.test.tyr</code> files, test your code without installing a framework.</template>
 </GlowCard>
 </div>
 </section>

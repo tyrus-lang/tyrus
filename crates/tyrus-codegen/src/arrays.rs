@@ -1497,6 +1497,44 @@ impl<'ctx> Codegen<'ctx> {
                     .build_load(llvm_array_type, output, "array_splice_result")
                     .map_err(|error| error.to_string())
             }
+            // `a.equals(b)`: same length, same elements in the same order,
+            // through the runtime helper that answers `includes` and `indexOf`,
+            // so element equality means one thing across the language.
+            "equals" => {
+                let other = self.emit_expr_as(&args[0], &Type::Array(Box::new(element.clone())))?;
+                let other_slot = self.entry_alloca(llvm_array_type, "array_equals_other")?;
+                self.builder
+                    .build_store(other_slot, other)
+                    .map_err(|error| error.to_string())?;
+                let function = self.declare_libc_fn(
+                    "tyrus_array_equals",
+                    &[
+                        pointer.into(),
+                        pointer.into(),
+                        i64_type.into(),
+                        i32_type.into(),
+                    ],
+                    Some(self.context.bool_type().into()),
+                );
+                Ok(self
+                    .builder
+                    .build_call(
+                        function,
+                        &[
+                            array_slot.into(),
+                            other_slot.into(),
+                            element_size.into(),
+                            i32_type
+                                .const_int(self.array_element_kind(element), false)
+                                .into(),
+                        ],
+                        "array_equals",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap())
+            }
             "includes" | "indexOf" | "lastIndexOf" => {
                 let value = value_pointer(self, &args[0])?;
                 let function = self.declare_libc_fn(

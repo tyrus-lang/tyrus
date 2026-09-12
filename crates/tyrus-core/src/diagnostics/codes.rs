@@ -110,6 +110,7 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E0428", "Duplicate definition", Name),
     diagnostic!("E0432", "Unresolved import", Module),
     diagnostic!("E0433", "Unresolved module or type", Module),
+    diagnostic!("E0434", "Test framework outside a test file", Module),
     diagnostic!(
         "E0435",
         "Invalid value in a constant expression",

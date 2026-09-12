@@ -969,13 +969,13 @@ fn rejects_wrong_map_key_type() {
 
 #[test]
 fn rejects_assert_non_boolean() {
-    let codes = error_codes("@test\nconst t = (): void => { assert(42); };");
+    let codes = error_codes("const t = (): void => { assert(42); };");
     assert!(codes.contains(&"E0308"), "got {codes:?}");
 }
 
 #[test]
 fn rejects_assert_equal_type_mismatch() {
-    let codes = error_codes("@test\nconst t = (): void => { assertEqual(1, \"x\"); };");
+    let codes = error_codes("const t = (): void => { assertEqual(1, \"x\"); };");
     assert!(codes.contains(&"E0308"), "got {codes:?}");
 }
 
@@ -1292,7 +1292,7 @@ fn rejects_assert_throws_on_a_function_that_cannot_throw() {
     // would pass for a function that never throws.
     let codes = error_codes(
         "function quiet(): void { console.log(\"x\"); }\n\
-         @test\nconst t = (): void => { assertThrows(quiet); };",
+         const t = (): void => { assertThrows(quiet); };",
     );
     assert!(codes.contains(&"E0277"), "got: {codes:?}");
 }
@@ -1303,7 +1303,7 @@ fn rejects_assert_throws_on_a_function_that_requires_arguments() {
     // never be satisfied.
     let codes = error_codes(
         "function boom(value: i32): void throws string { throw \"x\"; }\n\
-         @test\nconst t = (): void => { assertThrows(boom); };",
+         const t = (): void => { assertThrows(boom); };",
     );
     assert!(codes.contains(&"E0061"), "got: {codes:?}");
 }
@@ -1313,7 +1313,7 @@ fn rejects_an_assert_throws_message_when_the_thrown_value_is_not_a_string() {
     let codes = error_codes(
         "interface Failure { code: i32 }\n\
          function boom(): void throws Failure { throw { code: 1 }; }\n\
-         @test\nconst t = (): void => { assertThrows(boom, \"x\"); };",
+         const t = (): void => { assertThrows(boom, \"x\"); };",
     );
     assert!(codes.contains(&"E0308"), "got: {codes:?}");
 }
@@ -2081,4 +2081,435 @@ fn flags_zip_without_array_argument() {
         .contains(&"E0277"),
         "must report E0277 for a non-array zip argument"
     );
+}
+
+/// One error reported against the `tyrus:test` surface: its code, message, the
+/// byte offset its span starts at, the source text the span covers, and help.
+type TestModuleError = (&'static str, String, usize, String, Vec<String>);
+
+/// Type-checks `source` against the `tyrus:test` surface, mapping the imported
+/// names to their native targets the way the module loader does.
+fn test_module_errors(source: &str) -> Vec<TestModuleError> {
+    use tyrus_core::test::{
+        describe_type, expect_type, test_type, DESCRIBE_TARGET, EXPECT_TARGET, IT_TARGET,
+        TEST_TARGET,
+    };
+    // `from_source` keeps the source spans on the AST; a bare token list does
+    // not, and the ranges are what these tests are about.
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let imports: std::collections::HashMap<String, tyrus_core::ast::Type> =
+        std::collections::HashMap::from([
+            ("describe".to_string(), describe_type()),
+            ("test".to_string(), test_type()),
+            ("it".to_string(), test_type()),
+            ("expect".to_string(), expect_type()),
+        ]);
+    let mut checker = TypeChecker::new();
+    checker.set_import_targets(std::collections::HashMap::from([
+        ("describe".to_string(), DESCRIBE_TARGET.to_string()),
+        ("test".to_string(), TEST_TARGET.to_string()),
+        ("it".to_string(), IT_TARGET.to_string()),
+        ("expect".to_string(), EXPECT_TARGET.to_string()),
+    ]));
+    checker
+        .check_program_with_imports(&program, &imports)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .map(|diagnostic| {
+            let span = diagnostic
+                .span
+                .unwrap_or_else(|| panic!("`{}` has no span", diagnostic.message));
+            (
+                diagnostic.code,
+                diagnostic.message,
+                span.start,
+                source[span.start..span.end].to_string(),
+                diagnostic.help,
+            )
+        })
+        .collect()
+}
+
+/// The one error with `code` whose message contains `fragment`.
+fn test_module_error<'a>(
+    errors: &'a [TestModuleError],
+    code: &str,
+    fragment: &str,
+) -> &'a TestModuleError {
+    errors
+        .iter()
+        .find(|(c, message, ..)| *c == code && message.contains(fragment))
+        .unwrap_or_else(|| panic!("no {code} containing `{fragment}` in {errors:#?}"))
+}
+
+/// Where `anchor` starts in `source`, plus `skip` bytes into it: the expected
+/// start of a span that covers part of that fragment.
+fn offset_in(source: &str, anchor: &str, skip: usize) -> usize {
+    source
+        .find(anchor)
+        .unwrap_or_else(|| panic!("`{anchor}` not in source"))
+        + skip
+}
+
+/// Registrar modifiers report at the member the author has to change, with a
+/// concrete `help:`; a non-string name reports at the argument itself.
+#[test]
+fn test_modifier_errors_anchor_at_the_member_and_carry_help() {
+    let source = r#"import { describe, test, it, expect } from "tyrus:test";
+
+test.concurrent("unsupported", () => {});
+test.wat("unknown", () => {});
+describe.todo("no todo on suites");
+it.skip("missing callback");
+test.todo(42);
+test.skip("fine", () => {});
+const main = (): void => {};
+"#;
+    let errors = test_module_errors(source);
+    assert_eq!(errors.len(), 5, "{errors:#?}");
+
+    let (_, _, start, text, help) =
+        test_module_error(&errors, "E0599", "`test.concurrent` is not implemented yet");
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "test.concurrent", 5), "concurrent")
+    );
+    assert_eq!(
+        help,
+        &["the available modifiers are `test.skip`, `test.only`, `test.todo` or `test.each`"]
+    );
+
+    let (_, _, start, text, _) =
+        test_module_error(&errors, "E0599", "no modifier named `wat` on `test`");
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "test.wat", 5), "wat")
+    );
+
+    let (_, _, start, text, help) =
+        test_module_error(&errors, "E0599", "no modifier named `todo` on `describe`");
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "describe.todo", 9), "todo")
+    );
+    assert_eq!(
+        help,
+        &["the available modifiers are `describe.skip` or `describe.only`"]
+    );
+
+    let (_, _, start, text, help) = test_module_error(
+        &errors,
+        "E0061",
+        "`it.skip` expects 2 arguments, but 1 were provided",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "it.skip(\"missing", 3), "skip")
+    );
+    assert_eq!(
+        help,
+        &["pass a name and a callback, as in `it.skip(\"name\", () => { ... })`"]
+    );
+
+    let (_, _, start, text, help) = test_module_error(
+        &errors,
+        "E0308",
+        "the name passed to `test.todo` must be a `string`, found `integer literal`",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "test.todo(42)", 10), "42")
+    );
+    assert_eq!(
+        help,
+        &["write the name as a string, as in `test.todo(\"name\")`"]
+    );
+}
+
+/// `toThrow` and `assertThrows` report at the function passed to them. Every
+/// function here is called again later, which is the occurrence a search for
+/// the name would land on; the span must stay on the argument.
+#[test]
+fn to_throw_and_assert_throws_errors_anchor_at_the_argument() {
+    let source = r#"import { it, expect } from "tyrus:test";
+
+const plain = (): void => {};
+const needsArg = (n: i32): void throws string => {
+    throw "x";
+};
+
+it("no throws", () => { expect(plain).toThrow(); });
+it("needs an argument", () => { expect(needsArg).toThrow(); });
+const direct = (): void => { assertThrows(plain); };
+it("too many", () => { expect(needsArg).toThrow("a", "b"); });
+
+const main = (): void => {
+    plain();
+    try {
+        needsArg(1);
+    } catch (error: string) {
+        console.log(error);
+    }
+};
+"#;
+    let errors = test_module_errors(source);
+    // `expect(needsArg)` appears twice, and each one is its own arity error.
+    assert_eq!(errors.len(), 5, "{errors:#?}");
+
+    let plain: Vec<(usize, &str)> = errors
+        .iter()
+        .filter(|(code, message, ..)| *code == "E0277" && message.contains("`plain`"))
+        .map(|(_, _, start, text, _)| (*start, text.as_str()))
+        .collect();
+    assert_eq!(
+        plain,
+        [
+            (offset_in(source, "expect(plain)", 7), "plain"),
+            (offset_in(source, "assertThrows(plain)", 13), "plain"),
+        ]
+    );
+
+    let needs_arg: Vec<(usize, &str)> = errors
+        .iter()
+        .filter(|(code, message, ..)| {
+            *code == "E0061"
+                && message == "`toThrow` calls `needsArg` with no arguments, but it requires 1"
+        })
+        .map(|(_, _, start, text, _)| (*start, text.as_str()))
+        .collect();
+    assert_eq!(
+        needs_arg,
+        [
+            (
+                offset_in(source, "expect(needsArg).toThrow()", 7),
+                "needsArg"
+            ),
+            (
+                offset_in(source, "expect(needsArg).toThrow(\"a\"", 7),
+                "needsArg"
+            ),
+        ]
+    );
+
+    let (_, _, start, text, _) = test_module_error(
+        &errors,
+        "E0061",
+        "`.toThrow()` expects 0 or 1 arguments, but 2 were provided",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "toThrow(\"a\"", 0), "toThrow")
+    );
+}
+
+/// `toHaveProperty` and `toBeInstanceOf` ask what only a dynamically typed
+/// language can ask, so they are refused for good rather than deferred, and the
+/// diagnostic names what to write instead.
+#[test]
+fn rejects_matchers_that_do_not_apply_to_the_language() {
+    let source = r#"import { it, expect } from "tyrus:test";
+
+it("property", () => { expect(1).toHaveProperty("x"); });
+it("instance", () => { expect(1).toBeInstanceOf(2); });
+it("typo", () => { expect(1).toBeGreat(2); });
+"#;
+    let errors = test_module_errors(source);
+
+    let (_, _, start, text, help) = test_module_error(
+        &errors,
+        "E0599",
+        "`toHaveProperty` does not apply in tyrus: a field is resolved at compile time, so this can only ever be true",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "toHaveProperty", 0), "toHaveProperty")
+    );
+    assert_eq!(
+        help,
+        &["assert the field itself, as in `expect(user.email).toBeDefined()`"]
+    );
+
+    let (_, _, _, _, help) = test_module_error(
+        &errors,
+        "E0599",
+        "`toBeInstanceOf` does not apply in tyrus: tyrus has no class instances to test for",
+    );
+    assert_eq!(
+        help,
+        &["narrow the value instead, with `match` or an optional check, and assert what the narrowed value holds"]
+    );
+
+    // A plain typo keeps saying it is a typo, and offers no alternative.
+    let (_, _, _, _, help) = test_module_error(
+        &errors,
+        "E0599",
+        "no test matcher named `toBeGreat` on the value returned by `expect`",
+    );
+    assert!(
+        !help.iter().any(|line| line.contains("does not apply")),
+        "{help:?}"
+    );
+}
+
+/// Both promise modifiers need a promise, and `.resolves` needs one that
+/// produces a value. The code generator refused these too, but only after
+/// `tyrus check` had reported nothing, and with no span to point at.
+#[test]
+fn rejects_promise_modifiers_on_a_value_that_is_not_a_promise() {
+    let source = r#"import { it, expect } from "tyrus:test";
+
+const nothing = (): Promise<void> => {
+    return Promise.resolve<void>();
+};
+
+it("not a promise", () => { expect(1).resolves.toBe(1); });
+it("nor for rejects", () => { expect(1).rejects.toThrow(); });
+it("no value to assert", () => { expect(nothing()).resolves.toBe(1); });
+it("but rejects is fine", () => { expect(nothing()).not.rejects.toThrow(); });
+"#;
+    let errors = test_module_errors(source);
+    assert_eq!(errors.len(), 3, "{errors:#?}");
+
+    let (_, _, start, text, _) = test_module_error(
+        &errors,
+        "E0277",
+        "`.resolves` expects a promise, but `expect` was given `i32`",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "expect(1).resolves", 7), "1")
+    );
+
+    let (_, _, start, text, _) = test_module_error(
+        &errors,
+        "E0277",
+        "`.rejects` expects a promise, but `expect` was given `i32`",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "expect(1).rejects", 7), "1")
+    );
+
+    let (_, _, start, text, help) = test_module_error(
+        &errors,
+        "E0277",
+        "`.resolves` needs a promise that produces a value, and this one produces `void`",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (
+            offset_in(source, "expect(nothing()).resolves", 7),
+            "nothing()"
+        )
+    );
+    assert_eq!(
+        help,
+        &["assert that it did not fail with `.rejects` and `.not`, as in `expect(run()).not.rejects.toThrow()`"]
+    );
+}
+
+/// A mistake inside `expect(...)` is reported once, even though reading the
+/// settled type walks the same expression a second time.
+#[test]
+fn promise_modifiers_do_not_double_report_the_value_under_test() {
+    let source = r#"import { it, expect } from "tyrus:test";
+
+it("undeclared", () => { expect(missing()).resolves.toBe(1); });
+"#;
+    let errors = test_module_errors(source);
+    let undeclared: Vec<_> = errors
+        .iter()
+        .filter(|(code, ..)| *code == "E0425")
+        .collect();
+    assert_eq!(undeclared.len(), 1, "{errors:#?}");
+}
+
+/// `.resolves` and `.rejects` ask opposite questions of the same promise, and
+/// `toThrow` belongs to the failing one: after `.resolves` the matcher is
+/// handed the value, so there is no failure left to assert.
+#[test]
+fn rejects_contradictory_promise_modifiers() {
+    let source = r#"import { it, expect } from "tyrus:test";
+
+const load = (): Promise<i32> => {
+    return Promise.resolve<i32>(1);
+};
+
+it("throws after resolves", () => { expect(load()).resolves.toThrow(); });
+it("both at once", () => { expect(load()).resolves.rejects.toThrow(); });
+"#;
+    let errors = test_module_errors(source);
+    assert_eq!(errors.len(), 2, "{errors:#?}");
+
+    let (_, _, start, text, help) =
+        test_module_error(&errors, "E0599", "`.toThrow()` does not follow `.resolves`");
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "resolves.toThrow()", 9), "toThrow")
+    );
+    assert_eq!(
+        help,
+        &["assert that a promise failed with `.rejects.toThrow(...)`"]
+    );
+
+    let (_, _, start, text, _) = test_module_error(
+        &errors,
+        "E0599",
+        "`.resolves` and `.rejects` ask opposite questions of the same promise",
+    );
+    assert_eq!(
+        (*start, text.as_str()),
+        (offset_in(source, "rejects.toThrow()", 8), "toThrow")
+    );
+}
+
+/// `equals` compares arrays of scalars. For an array of arrays the runtime
+/// would compare buffer addresses, so the element type is refused instead of
+/// answering that equal contents differ.
+#[test]
+fn rejects_array_equals_on_non_scalar_elements() {
+    let codes = error_codes(
+        "const main = (): void => { const grid: i32[][] = [[1], [2]]; console.log(grid.equals([[1], [2]])); };",
+    );
+    assert!(codes.contains(&"E0277"), "got: {codes:?}");
+    let scalar = error_codes(
+        "const main = (): void => { const left: i32[] = [1, 2]; console.log(left.equals([1, 2])); };",
+    );
+    assert!(scalar.is_empty(), "got: {scalar:?}");
+}
+
+/// `===` and `!==` have no meaning for arrays and objects: those are compared
+/// by their contents. The code generator used to abort with an `internal:`
+/// error at build time, after `tyrus check` had reported nothing.
+#[test]
+fn rejects_equality_on_arrays_and_objects() {
+    let source =
+        "const main = (): void => { const a: i32[] = [1]; const b: i32[] = [1]; console.log(a === b); };";
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let diagnostics = TypeChecker::new().check_program(&program);
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0369")
+        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
+    assert_eq!(
+        diagnostic.message,
+        "`===` cannot compare `i32[]` with `i32[]`, because arrays are compared by their contents"
+    );
+    assert_eq!(
+        diagnostic.help,
+        ["compare them with `left.equals(right)`, which compares arrays by their contents"]
+    );
+    let span = diagnostic.span.expect("the comparison has a span");
+    assert_eq!(&source[span.start..span.end], "a === b");
+
+    let objects = error_codes(
+        "interface Point { x: i32 }\nconst main = (): void => { const p: Point = { x: 1 }; const q: Point = { x: 1 }; console.log(p !== q); };",
+    );
+    assert!(objects.contains(&"E0369"), "got: {objects:?}");
 }

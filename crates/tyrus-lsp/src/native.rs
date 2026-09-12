@@ -9,6 +9,7 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         || module == "tyrus:encoding"
         || module == "tyrus:math"
         || module == "tyrus:net"
+        || module == "tyrus:test"
     {
         return tyrus_core::module_loader::native_export_info(module, name).map(|(ty, _, _)| ty);
     }

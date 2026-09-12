@@ -268,6 +268,12 @@ pub(super) fn member_completion_items_with_behaviors(
     analysis: &DocumentAnalysis,
     import_behaviors: &HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
 ) -> Option<Vec<CompletionItem>> {
+    // `expect(x).` and `test.` are resolved before the identifier receiver:
+    // the first ends in `)`, which the identifier scan does not accept, and
+    // both are recognized through the `tyrus:test` import, aliases included.
+    if let Some(items) = test_framework_completion_items(source, offset) {
+        return Some(items);
+    }
     let receiver = member_completion_receiver(source, offset)?;
     if receiver == "console" {
         return Some(console_completion_items());
@@ -406,6 +412,271 @@ pub(super) fn member_completion_items_with_behaviors(
         }
     }
     Some(items)
+}
+
+/// Completion for the `tyrus:test` surface: the matchers after `expect(x).`
+/// and `expect(x).not.`, and the modifiers after `test.`, `it.` or
+/// `describe.`. Returns `None` when the position is neither, so the regular
+/// Peels the chain modifiers off the end of `prefix`, returning what precedes
+/// them and which ones were written, innermost last. `expect(load()).rejects`
+/// answers `("expect(load())", ["rejects"])`, so both hover and completion see
+/// the `expect(...)` call whatever was chained onto it.
+fn strip_chain_modifiers(prefix: &str) -> (&str, Vec<&'static str>) {
+    use tyrus_core::test::{NOT_MODIFIER, REJECTS_MODIFIER, RESOLVES_MODIFIER};
+    let mut rest = prefix.trim_end();
+    let mut used = Vec::new();
+    loop {
+        let Some(modifier) = [NOT_MODIFIER, REJECTS_MODIFIER, RESOLVES_MODIFIER]
+            .into_iter()
+            .find(|modifier| {
+                rest.strip_suffix(modifier)
+                    .is_some_and(|head| head.ends_with('.'))
+            })
+        else {
+            return (rest, used);
+        };
+        used.push(modifier);
+        rest = rest[..rest.len() - modifier.len() - 1].trim_end();
+    }
+}
+
+/// member completion runs.
+fn test_framework_completion_items(source: &str, offset: usize) -> Option<Vec<CompletionItem>> {
+    use tyrus_core::test::{
+        chain_modifier_summary, matcher_signature, matcher_summary, modifier_help, TestModifier,
+        MATCHERS, MODULE, NOT_MODIFIER, REJECTS_MODIFIER, RESOLVES_MODIFIER,
+    };
+    let prefix = source.get(..offset)?.trim_end();
+    let before_dot = prefix.strip_suffix('.')?.trim_end();
+    let specifiers: Vec<(String, String)> = scan_imports(source)
+        .into_iter()
+        .filter(|import| import.source == MODULE)
+        .flat_map(|import| import.specifiers)
+        .collect();
+    if specifiers.is_empty() {
+        return None;
+    }
+    let imported_as = |local: &str| {
+        specifiers
+            .iter()
+            .find(|(_, candidate)| candidate == local)
+            .map(|(imported, _)| imported.clone())
+    };
+
+    let (chain, used) = strip_chain_modifiers(before_dot);
+    if chain.ends_with(')') {
+        let open = final_call_open_paren(chain)?;
+        let callee = trailing_identifier(&chain[..open]);
+        if imported_as(callee).as_deref() != Some("expect") {
+            return None;
+        }
+        let mut items: Vec<CompletionItem> = MATCHERS
+            .iter()
+            .map(|def| CompletionItem {
+                label: def.name.to_string(),
+                kind: Some(CompletionItemKind::METHOD),
+                detail: Some(format!("(matcher) {}", matcher_signature(def))),
+                documentation: Some(Documentation::String(matcher_summary(def.name).to_string())),
+                ..CompletionItem::default()
+            })
+            .collect();
+        // A modifier already written is not offered again: `.not.not` is legal
+        // but never what anyone means, and the other two are exclusive of each
+        // other, since a promise cannot be asserted to both fail and succeed.
+        let settled = used
+            .iter()
+            .any(|modifier| *modifier == REJECTS_MODIFIER || *modifier == RESOLVES_MODIFIER);
+        for modifier in [NOT_MODIFIER, REJECTS_MODIFIER, RESOLVES_MODIFIER] {
+            let already = used.contains(&modifier);
+            if already || (settled && modifier != NOT_MODIFIER) {
+                continue;
+            }
+            items.push(CompletionItem {
+                label: modifier.to_string(),
+                kind: Some(CompletionItemKind::PROPERTY),
+                detail: Some(format!("(modifier) {modifier}")),
+                documentation: chain_modifier_summary(modifier)
+                    .map(|summary| Documentation::String(summary.to_string())),
+                ..CompletionItem::default()
+            });
+        }
+        return Some(items);
+    }
+
+    let receiver = trailing_identifier(before_dot);
+    if receiver.is_empty()
+        || receiver.len()
+            != before_dot.len()
+                - before_dot
+                    .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                    .len()
+    {
+        return None;
+    }
+    let modifiers: &[TestModifier] = match imported_as(receiver).as_deref() {
+        Some("test") | Some("it") => &[
+            TestModifier::Skip,
+            TestModifier::Only,
+            TestModifier::Todo,
+            TestModifier::Each,
+        ],
+        Some("describe") => &[TestModifier::Skip, TestModifier::Only],
+        _ => return None,
+    };
+    Some(
+        modifiers
+            .iter()
+            .map(|modifier| {
+                let (signature, summary) = modifier_help(receiver, *modifier);
+                let label = signature
+                    .split('.')
+                    .nth(1)
+                    .and_then(|rest| rest.split('(').next())
+                    .unwrap_or_default()
+                    .to_string();
+                CompletionItem {
+                    label,
+                    kind: Some(CompletionItemKind::METHOD),
+                    detail: Some(format!("(modifier) {signature}")),
+                    documentation: Some(Documentation::String(summary.to_string())),
+                    ..CompletionItem::default()
+                }
+            })
+            .collect(),
+    )
+}
+
+/// The identifier `offset` sits in, with its range.
+fn identifier_at(source: &str, offset: usize) -> Option<(std::ops::Range<usize>, &str)> {
+    let is_word = |character: char| character.is_ascii_alphanumeric() || character == '_';
+    if offset > source.len() {
+        return None;
+    }
+    let start = source[..offset]
+        .char_indices()
+        .rev()
+        .find(|(_, character)| !is_word(*character))
+        .map_or(0, |(index, character)| index + character.len_utf8());
+    let end = source[offset..]
+        .char_indices()
+        .find(|(_, character)| !is_word(*character))
+        .map_or(source.len(), |(index, _)| offset + index);
+    (start < end).then(|| (start..end, &source[start..end]))
+}
+
+/// Hover for the `tyrus:test` surface: a matcher after `expect(...)`, the
+/// `.not` modifier, and the registrar modifiers such as `test.skip`.
+///
+/// The signatures and summaries come from `tyrus_core::test`, the same source
+/// completion reads, so the two never describe a matcher differently.
+pub(super) fn test_framework_hover_at(
+    source: &str,
+    offset: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
+    use tyrus_core::test::{
+        chain_modifier_summary, matcher_def, matcher_signature, matcher_summary, modifier_help,
+        test_modifier, DESCRIBE_TARGET, IT_TARGET, MODULE, TEST_TARGET,
+    };
+    let (range, member) = identifier_at(source, offset)?;
+    let before = source[..range.start].trim_end();
+    let before = before.strip_suffix('.')?.trim_end();
+    let specifiers: Vec<(String, String)> = scan_imports(source)
+        .into_iter()
+        .filter(|import| import.source == MODULE)
+        .flat_map(|import| import.specifiers)
+        .collect();
+    if specifiers.is_empty() {
+        return None;
+    }
+    let imported_as = |local: &str| {
+        specifiers
+            .iter()
+            .find(|(_, candidate)| candidate == local)
+            .map(|(imported, _)| imported.clone())
+    };
+
+    // `test.skip`, `it.only`, `describe.each`: a modifier on a registrar.
+    let receiver = trailing_identifier(before);
+    if let Some(imported) = imported_as(receiver) {
+        let target = match imported.as_str() {
+            "describe" => DESCRIBE_TARGET,
+            "it" => IT_TARGET,
+            "test" => TEST_TARGET,
+            _ => "",
+        };
+        if let Some(modifier) = test_modifier(target, member) {
+            let (signature, summary) = modifier_help(&imported, modifier);
+            return Some((
+                range,
+                format!("```tyrus\n{signature}\n```\n\nTest modifier. {summary}"),
+            ));
+        }
+    }
+
+    // `expect(value).toBe`, and the modifiers that may precede a matcher.
+    let (chain, _) = strip_chain_modifiers(before);
+    if !chain.ends_with(')') {
+        return None;
+    }
+    let open = final_call_open_paren(chain)?;
+    if imported_as(trailing_identifier(&chain[..open])).as_deref() != Some("expect") {
+        return None;
+    }
+    if let Some(summary) = chain_modifier_summary(member) {
+        return Some((
+            range,
+            format!("```tyrus\n{member}\n```\n\nTest modifier. {summary}"),
+        ));
+    }
+    let matcher = matcher_def(member)?;
+    Some((
+        range,
+        format!(
+            "```tyrus\n{}\n```\n\nTest matcher. {}",
+            matcher_signature(matcher),
+            matcher_summary(matcher.name)
+        ),
+    ))
+}
+
+/// The byte index of the `(` that the final `)` of `text` closes, ignoring
+/// parentheses inside string literals, so `expect(")").` still resolves to
+/// the `expect` call.
+fn final_call_open_paren(text: &str) -> Option<usize> {
+    let mut stack = Vec::new();
+    let mut last_open = None;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (index, character) in text.char_indices() {
+        if let Some(open_quote) = quote {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == open_quote {
+                quote = None;
+            }
+            continue;
+        }
+        match character {
+            '"' | '\'' | '`' => quote = Some(character),
+            '(' => stack.push(index),
+            ')' => last_open = stack.pop(),
+            _ => {}
+        }
+    }
+    last_open
+}
+
+/// The identifier `text` ends with, or an empty string.
+fn trailing_identifier(text: &str) -> &str {
+    let text = text.trim_end();
+    let start = text
+        .char_indices()
+        .rev()
+        .find(|(_, character)| !character.is_ascii_alphanumeric() && *character != '_')
+        .map_or(0, |(index, character)| index + character.len_utf8());
+    &text[start..]
 }
 
 fn automatic_data_static_completion_items(
@@ -2376,7 +2647,8 @@ pub(super) fn array_completion_items() -> Vec<CompletionItem> {
         ),
         ("unshift", "(...items: T[]) => usize", &["item"][..]),
         ("reverse", "() => T[]", &[][..]),
-        ("includes", "(value: T) => boolean", &["value"][..]),
+                ("includes", "(value: T) => boolean", &["value"][..]),
+        ("equals", "(other: T[]) => boolean", &["other"][..]),
         ("indexOf", "(value: T) => i64", &["value"][..]),
         ("lastIndexOf", "(value: T) => i64", &["value"][..]),
         (
@@ -3318,6 +3590,89 @@ mod tests {
         assert!(items
             .iter()
             .all(|item| item.kind == Some(CompletionItemKind::ENUM_MEMBER)));
+    }
+
+    fn test_completion_labels(source: &str) -> Option<Vec<String>> {
+        let offset = source.len();
+        let analysis = analyze(source);
+        member_completion_items(source, offset, &analysis)
+            .map(|items| items.into_iter().map(|item| item.label).collect())
+    }
+
+    #[test]
+    fn member_completion_offers_matchers_after_expect() {
+        let labels = test_completion_labels(
+            "import { expect } from \"tyrus:test\";\nexpect(sum(\")\", 2)).",
+        )
+        .unwrap();
+        // Every matcher, plus the three chain modifiers.
+        assert_eq!(
+            labels.len(),
+            tyrus_core::test::MATCHERS.len() + 3,
+            "{labels:?}"
+        );
+        for expected in [
+            "toBe",
+            "toEqual",
+            "toThrow",
+            "toBeCloseTo",
+            "not",
+            "rejects",
+            "resolves",
+        ] {
+            assert!(labels.iter().any(|label| label == expected), "{labels:?}");
+        }
+    }
+
+    #[test]
+    fn member_completion_after_a_modifier_stops_offering_it() {
+        let labels =
+            test_completion_labels("import { expect } from \"tyrus:test\";\nexpect(1).not.")
+                .unwrap();
+        assert!(labels.iter().any(|label| label == "toBe"), "{labels:?}");
+        assert!(!labels.iter().any(|label| label == "not"), "{labels:?}");
+        // A promise is either asserted to fail or to succeed, so settling it one
+        // way stops offering the other, and `.not` still applies to both.
+        for chain in ["rejects", "resolves"] {
+            let labels = test_completion_labels(&format!(
+                "import {{ expect }} from \"tyrus:test\";\nexpect(load()).{chain}."
+            ))
+            .unwrap();
+            assert!(labels.iter().any(|label| label == "toThrow"), "{labels:?}");
+            assert!(labels.iter().any(|label| label == "not"), "{labels:?}");
+            assert!(!labels.iter().any(|label| label == "rejects"), "{labels:?}");
+            assert!(
+                !labels.iter().any(|label| label == "resolves"),
+                "{labels:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn member_completion_offers_modifiers_through_import_aliases() {
+        let source = "import { describe, test as check } from \"tyrus:test\";\ncheck.";
+        assert_eq!(
+            test_completion_labels(source).unwrap(),
+            ["skip", "only", "todo", "each"]
+        );
+        let source = "import { describe, test as check } from \"tyrus:test\";\ndescribe.";
+        assert_eq!(test_completion_labels(source).unwrap(), ["skip", "only"]);
+        let items = member_completion_items(source, source.len(), &analyze(source)).unwrap();
+        assert_eq!(
+            items[0].detail.as_deref(),
+            Some("(modifier) describe.skip(name, callback)")
+        );
+    }
+
+    #[test]
+    fn member_completion_ignores_expect_without_the_test_import() {
+        let labels = test_completion_labels("const expect = (n: i32): i32 => n;\nexpect(1).");
+        assert!(
+            labels
+                .as_ref()
+                .is_none_or(|labels| !labels.iter().any(|label| label == "toBe")),
+            "{labels:?}"
+        );
     }
 
     #[test]

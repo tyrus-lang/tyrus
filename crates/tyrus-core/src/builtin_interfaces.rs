@@ -1155,6 +1155,12 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     for (name, fields) in crate::algorithm::algorithm_interface_fields() {
         interfaces.insert(name, fields);
     }
+    // The assertion value `expect` returns is opaque: every method on it is the
+    // type checker's special-cased matcher chain, never a real field access, so
+    // the interface carries zero fields. It still has to resolve in codegen so
+    // `const a = expect(x);` can store a value of this type. See
+    // `crates/tyrus-core/src/test.rs`.
+    interfaces.insert("TyrusTestAssertion".to_string(), Vec::new());
     interfaces
 }
 

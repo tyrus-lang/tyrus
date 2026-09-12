@@ -501,6 +501,33 @@ impl Backend {
                 .unwrap_or_else(|| import.declaration.clone());
             let imported = import.imported_name.as_deref().unwrap_or(&import.name);
             if source.starts_with("tyrus:") {
+                // Only a test file may import the test framework; the module
+                // arms a runner that executes when the program exits.
+                if source == tyrus_core::test::MODULE
+                    && !tyrus_core::test::is_test_file(&document_path)
+                {
+                    let name = document_path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("this file");
+                    let stem = document_path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or("example");
+                    analysis.diagnostics.push(AnalysisDiagnostic {
+                        code: "E0434".to_string(),
+                        range: import_range.clone(),
+                        severity: DiagnosticSeverity::Error,
+                        message: format!(
+                            "`{source}` can only be imported by a test file, and `{name}` is not one"
+                        ),
+                        related: Vec::new(),
+                        help: vec![format!(
+                            "rename it to `{stem}.test.tyr`, or move the import into a `*.test.tyr` file such as `__tests__/{stem}.test.tyr`"
+                        )],
+                    });
+                    continue;
+                }
                 if let Some(ty) = native_import_type(source, imported) {
                     let ty = if tyrus_core::module_loader::native_export_enum(source, imported)
                         .is_some()

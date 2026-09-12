@@ -2064,6 +2064,7 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
         "tyrus:http" => Some(http_builtins()),
         "tyrus:utils" => Some(utils_builtins()),
         "tyrus:cli" => Some(cli_builtins()),
+        "tyrus:test" => Some(crate::test::test_builtins()),
         "tyrus:task" => Some(HashMap::from([
             (
                 "cancel".to_string(),
@@ -2280,7 +2281,6 @@ pub fn load_program_sandboxed(
         imports: Vec::new(),
         exports: Vec::new(),
         items: loader.items,
-        tests: loader.tests,
     })
 }
 
@@ -2312,8 +2312,7 @@ struct ModuleLoader<'a> {
     visiting: Vec<PathBuf>,
     items: Vec<Item>,
     next_module_id: usize,
-    /// Renamed names of `@test` functions across every module, in load order.
-    tests: Vec<String>,
+
     /// Any module may read `process.env`, so the schema applies to all of them.
     env_schema: Option<&'a EnvSchema>,
     /// Reject imports of capability modules (see [`SANDBOX_FORBIDDEN_MODULES`]).
@@ -2415,6 +2414,33 @@ impl ModuleLoader<'_> {
         Ok(())
     }
 
+    /// Refuse `tyrus:test` outside a test file.
+    ///
+    /// The module arms a runner that executes when the program exits, so a
+    /// file that is not a test must not reach it: importing it anywhere else
+    /// would put the runner in a production binary. The file name is the whole
+    /// rule, which is why the diagnostic names the file and the rename.
+    fn reject_test_framework_outside_test_file(
+        importer: &Path,
+        source: &str,
+    ) -> Result<(), String> {
+        if source != crate::test::MODULE || crate::test::is_test_file(importer) {
+            return Ok(());
+        }
+        let name = importer
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("this file");
+        let stem = importer
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("example");
+        Err(format!(
+            "error[E0434]: `{source}` can only be imported by a test file, and `{name}` is not one\n\
+             help: rename it to `{stem}.test.tyr`, or move the import into a `*.test.tyr` file such as `__tests__/{stem}.test.tyr`"
+        ))
+    }
+
     /// Exports of the module a reexport clause points at, native or local.
     fn resolve_export_source(
         &mut self,
@@ -2423,6 +2449,7 @@ impl ModuleLoader<'_> {
     ) -> Result<HashMap<String, ExportInfo>, String> {
         if source.starts_with("tyrus:") {
             self.reject_if_sandboxed(source)?;
+            Self::reject_test_framework_outside_test_file(importer, source)?;
             return native_builtins(source)
                 .ok_or_else(|| format!("error: unsupported native module `{source}`"));
         }
@@ -2485,6 +2512,7 @@ impl ModuleLoader<'_> {
             let is_native = import.source.starts_with("tyrus:");
             let imported_symbols = if is_native {
                 self.reject_if_sandboxed(&import.source)?;
+                Self::reject_test_framework_outside_test_file(path, &import.source)?;
                 native_builtins(&import.source).ok_or_else(|| {
                     format!("error: unsupported native module `{}`", import.source)
                 })?
@@ -2758,11 +2786,6 @@ impl ModuleLoader<'_> {
             }
         }
 
-        // Record `@test` functions under their renamed (module-unique) names.
-        for test in &program.tests {
-            let renamed = symbols.get(test).cloned().unwrap_or_else(|| test.clone());
-            self.tests.push(renamed);
-        }
         for (local, enum_info) in &import_enums {
             let target = symbols.get(local).cloned().unwrap_or_else(|| local.clone());
             if self

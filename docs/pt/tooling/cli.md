@@ -17,6 +17,8 @@ Use `--target` quando você já sabe o formato do projeto.
 
 Execute `tyrus new` sem informação suficiente para usar o fluxo interativo. A CLI pergunta o nome do projeto e o target, depois escreve a estrutura do projeto.
 
+O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyrus test` reporta um resultado já na primeira execução.
+
 ::: tip Projetos API
 `tyrus new --target api` cria estrutura orientada a API e defaults de lint para camadas route, controller, service e repository.
 :::
@@ -36,7 +38,7 @@ Execute `tyrus new` sem informação suficiente para usar o fluxo interativo. A 
 | `tyrus build [--release] [--rotate-seal-key] [--pgo-generate\|--pgo-use]` | Compila o projeto. |
 | `tyrus pgo-merge` | Funde os perfis que uma execução instrumentada escreveu num arquivo só. |
 | `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compila e executa `src/main.tyr`, ou o arquivo especificado como entrada independente; argumentos depois de `--` são repassados ao programa. |
-| `tyrus test [--release]` | Executa funções marcadas para o test harness. |
+| `tyrus test [<path>]` | Executa todos os arquivos `*.test.tyr` e reporta os resultados. |
 
 Passe um caminho de fonte para `tyrus run` para executar um arquivo separado sem alterar `src/main.tyr`. Isso é útil para experimentos rápidos e exemplos que contêm statements de topo:
 
@@ -55,9 +57,46 @@ Sem um caminho, `tyrus run` continua compilando e executando `src/main.tyr`.
 | `tyrus lsp` | Inicia o Language Server por stdio. |
 | `tyrus repl` | Inicia o console interativo REPL. |
 
+## Suítes de teste
+
+Suítes são escritas com `describe`, `it` (ou seu alias `test`) e `expect` do módulo `tyrus:test`, em arquivos `*.test.tyr`. `beforeAll`, `afterAll`, `beforeEach` e `afterEach` registram hooks; `beforeEach` e `afterEach` também valem para todas as suítes aninhadas. Testes e suítes aninhadas executam na ordem em que foram escritos.
+
+<!-- @include: ../../.fragments/tooling/cli/test-suites.md -->
+
+Todo matcher pode ser invertido com `.not`, como em `expect(value).not.toBe(0)`. O valor passado a `expect` é avaliado exatamente uma vez. Um matcher que falha reprova o teste com uma mensagem que cita os valores comparados, como `expected 15 to be 10`.
+
+| Matcher | Passa quando |
+| --- | --- |
+| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | os valores são iguais: um escalar, um objeto campo a campo, ou um array elemento a elemento, até o fim |
+| `toBeTruthy()`, `toBeFalsy()` | o valor é truthy ou falsy |
+| `toBeNull()`, `toBeUndefined()`, `toBeDefined()` | um valor opcional está ausente ou presente |
+| `toBeGreaterThan(n)`, `toBeGreaterThanOrEqual(n)` | o número é maior que `n` (ou igual a ele) |
+| `toBeLessThan(n)`, `toBeLessThanOrEqual(n)` | o número é menor que `n` (ou igual a ele) |
+| `toBeCloseTo(n)` | o float está a no máximo `0.005` de `n` |
+| `toHaveLength(n)` | a string ou o array tem comprimento `n` |
+| `toContain(value)` | a string contém a substring, ou o array contém o elemento |
+| `toMatch(text)` | a string contém `text` |
+| `toThrow()`, `toThrow(message)` | chamar a função lança (e a `string` lançada é igual a `message`); a função precisa declarar `throws` e não receber argumentos |
+
+`test.skip` e `describe.skip` mantêm um teste ou uma suíte registrados e listados sem executá-los, então o corpo ainda precisa compilar. `test.only` e `describe.only` focam um arquivo: quando algum teste está focado, só os testes focados executam e os demais contam como ignorados, e `.skip` prevalece sobre `.only`. `test.todo(name)` lista um teste que ainda não foi escrito. `it` aceita os mesmos modificadores.
+
+<!-- @include: ../../.fragments/tooling/cli/test-modifiers.md -->
+
+Um arquivo de teste é qualquer arquivo cujo nome termina em `.test.tyr`, onde quer que esteja no projeto. `__tests__/` é a pasta convencional para eles, mas não obrigatória: um teste também pode ficar ao lado do código que cobre. `tyrus test` encontra todos os arquivos de teste, ignorando `target/` e diretórios ocultos, compila cada um em um binário próprio e o executa em um processo próprio, então um arquivo que cai não interrompe os outros, e uma execução com mais de um arquivo termina com um resumo combinado. Passe um arquivo para executar só esse arquivo, ou um diretório para executar os arquivos de teste dentro dele.
+
+Só um arquivo de teste pode importar `tyrus:test`. O import é recusado em qualquer outro lugar (`E0434`), inclusive em um módulo auxiliar que um teste importe, então o runner que o módulo arma nunca chega a um binário de produção.
+
+<!-- @include: ../../.fragments/tooling/cli/test-options.md -->
+
+Os arquivos de teste são compilados e executados em paralelo, tantos ao mesmo tempo quanto há processadores. A saída é agrupada por arquivo e impressa na ordem de descoberta, qualquer que tenha sido a ordem de término dos processos, e as cores seguem o terminal e `NO_COLOR`.
+
+Um teste que falha imprime sua mensagem abaixo do nome, e o processo encerra com status 1 quando qualquer teste falha.
+
+<!-- @include: ../../.fragments/tooling/cli/test-report.md -->
+
 ## Asserções
 
-Testes são funções marcadas com `@test`. Três asserções são nativas: `assert(condition, message?)`, `assertEqual(a, b)` para valores escalares e `assertThrows(fn)`, que falha o teste quando `fn` retorna sem lançar, com `assertThrows(fn, expectedMessage)` comparando também a `string` lançada.
+Três asserções são nativas da linguagem e funcionam em qualquer lugar, inclusive em arquivos de teste: `assert(condition, message?)`, `assertEqual(a, b)` para valores escalares e `assertThrows(fn)`, que lança quando `fn` retorna sem lançar, com `assertThrows(fn, expectedMessage)` comparando também a `string` lançada. Dentro de um teste, uma asserção que falha reprova o teste com a sua mensagem.
 
 <!-- @include: ../../.fragments/tooling/cli/assertions.md -->
 

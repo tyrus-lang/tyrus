@@ -914,6 +914,17 @@ impl<'ctx> Codegen<'ctx> {
                         } else {
                             emitted
                         };
+                        // The box now owns the payload, and the drop function
+                        // below is what releases it. A `string` was cloned just
+                        // above, so the original stays with whoever produced it;
+                        // everything else is moved in as it stands, which means
+                        // the end-of-statement sweep must let go of it.
+                        // `Promise.resolve<i32[]>([1, 2, 3])` had the sweep free
+                        // the literal's buffer while the promise still pointed
+                        // at it, and awaiting it read freed memory.
+                        if !matches!(transparent_codegen_type(&ty), Type::Str) {
+                            self.forget_owned_native_result(emitted);
+                        }
                         let payload =
                             self.heap_alloc(self.llvm_type(&ty), "promise.resolve.payload")?;
                         self.builder.build_store(payload, emitted).unwrap();
@@ -3049,6 +3060,16 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } => {
                 match callee.as_str() {
+                    // `tyrus:test` registration and `expect`: handled by the
+                    // test module. The guard never fires for other callees.
+                    callee_str if tyrus_core::test::is_test_target(callee_str) => {
+                        if let Some(result) = self.emit_test_fn_call(callee_str, args)? {
+                            return Ok(result);
+                        }
+                        return Err(format!(
+                            "internal: `{callee_str}` is a test target but generated nothing"
+                        ));
+                    }
                     tyrus_core::memory::ZEROIZE_TARGET => return self.emit_memory_zeroize(args),
                     tyrus_core::memory::DROP_TARGET => return self.emit_memory_drop(args),
                     tyrus_core::memory::SWAP_TARGET => return self.emit_memory_swap(args),
@@ -8327,6 +8348,12 @@ impl<'ctx> Codegen<'ctx> {
                         }
                     }
                 }
+                // `expect(actual).toBe(...)` and its `.not` chains: handled by
+                // the test module. Returns `None` when the receiver is not an
+                // expectation, so the normal method paths below still run.
+                if let Some(result) = self.emit_test_method_call(object, method, args)? {
+                    return Ok(result);
+                }
                 if let Some(result) = self.emit_array_static_method(object, method, args) {
                     return result;
                 }
@@ -11407,6 +11434,19 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
             }
+
+            // The body gets a scope of its own, above the one holding the
+            // captures and parameters, for the same reason a named function
+            // pushes one before its body: every cleanup walk stops at scope 1
+            // when the function being emitted is not `main`, since scope 0 is
+            // where the module globals live and only `main` may release those.
+            // A closure left its locals in scope 0 and so released none of
+            // them: `const held: string = "ab".toUpperCase();` inside an arrow
+            // leaked its buffer on every call, while the same line in a named
+            // function did not. The captures stay behind in scope 0, which is
+            // right: the environment's destructor owns those, and releasing
+            // them here as well would free them twice.
+            self.push_scope();
 
             for stmt in body {
                 if self.current_block_terminated() {
@@ -14762,7 +14802,7 @@ impl<'ctx> Codegen<'ctx> {
                     "pop" | "shift" => Some(Type::Optional(element)),
                     "splice" => Some(Type::Array(element)),
                     "indexOf" | "lastIndexOf" => Some(Type::I64),
-                    "includes" => Some(Type::Bool),
+                    "includes" | "equals" => Some(Type::Bool),
                     "count" => Some(Type::Usize),
                     "toggle" | "toggleAll" => Some(Type::Array(element)),
                     "reverse" | "slice" | "concat" | "fill" | "copyWithin" | "toReversed"

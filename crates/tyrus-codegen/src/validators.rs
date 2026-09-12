@@ -2006,6 +2006,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Tuple(elements) => {
                 self.emit_structural_field_equality(left, right, elements, "tuple")?
             }
+            Type::Array(element) => self.emit_array_structural_equality(left, right, element)?,
             Type::Object(fields) => {
                 let field_types = fields.iter().map(field_storage_type).collect::<Vec<_>>();
                 self.emit_structural_field_equality(left, right, &field_types, "object")?
@@ -2162,6 +2163,180 @@ impl<'ctx> Codegen<'ctx> {
             (&present_equal, present_block),
         ]);
         Ok(result.as_basic_value().into_int_value())
+    }
+
+    /// Two arrays are equal when they have the same length and every element
+    /// pair is, asked of [`Self::emit_structural_equality`] again so an array
+    /// of objects, or an array of arrays, compares all the way down.
+    ///
+    /// Emitted as a loop that stops at the first difference, rather than
+    /// comparing every element and combining the answers: a mismatch early in
+    /// a long array should cost one comparison, not all of them.
+    fn emit_array_structural_equality(
+        &self,
+        left: BasicValueEnum<'ctx>,
+        right: BasicValueEnum<'ctx>,
+        element: &Type,
+    ) -> Result<IntValue<'ctx>, String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: array equality outside a function")?;
+        let left = left.into_struct_value();
+        let right = right.into_struct_value();
+        let left_data = self
+            .builder
+            .build_extract_value(left, 0, "structural.array.left_data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let left_length = self
+            .builder
+            .build_extract_value(left, 1, "structural.array.left_length")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let right_data = self
+            .builder
+            .build_extract_value(right, 0, "structural.array.right_data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let right_length = self
+            .builder
+            .build_extract_value(right, 1, "structural.array.right_length")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+
+        let index_type = left_length.get_type();
+        let verdict = self
+            .builder
+            .build_alloca(self.context.bool_type(), "structural.array.verdict")
+            .map_err(|error| error.to_string())?;
+        let index_slot = self
+            .builder
+            .build_alloca(index_type, "structural.array.index")
+            .map_err(|error| error.to_string())?;
+        let same_length = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                left_length,
+                right_length,
+                "structural.array.same_length",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(verdict, same_length)
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(index_slot, index_type.const_zero())
+            .map_err(|error| error.to_string())?;
+
+        let check = self
+            .context
+            .append_basic_block(function, "structural.array.check");
+        let body = self
+            .context
+            .append_basic_block(function, "structural.array.body");
+        let next = self
+            .context
+            .append_basic_block(function, "structural.array.next");
+        let done = self
+            .context
+            .append_basic_block(function, "structural.array.done");
+        self.builder
+            .build_conditional_branch(same_length, check, done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(check);
+        let index = self
+            .builder
+            .build_load(index_type, index_slot, "structural.array.index_value")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let more = self
+            .builder
+            .build_int_compare(
+                IntPredicate::ULT,
+                index,
+                left_length,
+                "structural.array.more",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(more, body, done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(body);
+        let element_type = self.llvm_type(element);
+        let index = self
+            .builder
+            .build_load(index_type, index_slot, "structural.array.body_index")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let left_element = unsafe {
+            self.builder
+                .build_gep(
+                    element_type,
+                    left_data,
+                    &[index],
+                    "structural.array.left_element",
+                )
+                .map_err(|error| error.to_string())?
+        };
+        let right_element = unsafe {
+            self.builder
+                .build_gep(
+                    element_type,
+                    right_data,
+                    &[index],
+                    "structural.array.right_element",
+                )
+                .map_err(|error| error.to_string())?
+        };
+        let left_value = self
+            .builder
+            .build_load(element_type, left_element, "structural.array.left_value")
+            .map_err(|error| error.to_string())?;
+        let right_value = self
+            .builder
+            .build_load(element_type, right_element, "structural.array.right_value")
+            .map_err(|error| error.to_string())?;
+        let equal = self.emit_structural_equality(left_value, right_value, element)?;
+        // The element comparison may have opened blocks of its own, so the
+        // verdict is stored and branched from wherever it ended.
+        self.builder
+            .build_store(verdict, equal)
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(equal, next, done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(next);
+        let index = self
+            .builder
+            .build_load(index_type, index_slot, "structural.array.next_index")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let advanced = self
+            .builder
+            .build_int_add(
+                index,
+                index_type.const_int(1, false),
+                "structural.array.advance",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(index_slot, advanced)
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_unconditional_branch(check)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(done);
+        self.builder
+            .build_load(self.context.bool_type(), verdict, "structural.array.equal")
+            .map_err(|error| error.to_string())
+            .map(|value| value.into_int_value())
     }
 
     fn emit_structural_field_equality(

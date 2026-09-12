@@ -2961,7 +2961,7 @@ The check for `PRIMES[2]` is dropped, and an index past the end is a compile err
 
 Indexing with a `Range` is sugar for `.slice()`: `statuses[0..2]` is `statuses.slice(0, 2)`, `statuses[0..=1]` is inclusive of index `1`, and every open-ended form works too, `statuses[1..]`, `statuses[..1]`, `statuses[..=1]`, and the full-range `statuses[..]`. Like `.slice()` itself, this always copies into a new array, tyrus arrays have no zero-copy borrowed-slice representation yet.
 
-The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `first`, `last`, `random`, `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `rotate`, `shuffle`, `sample`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `splitAt`, `count`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `partition`, `windows`, `scan`, `cartesianProduct`, `transpose`, `unique`, `uniqueBy`, `groupBy`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sum`, `product`, `avg`, `sort`, `toSorted`, `sortBy`, `sortedBy`, `flat`, `flatMap`, `zip`, `toggle`, and `toggleAll`. Mutating methods require a `let` receiver. `zip(other)` interleaves the receiver and the argument into an array of pairs `(T, U)[]`; the sources must have the same length or a recoverable `ZipError` (code `ERR_ARRAY_ZIP_MISMATCH`) is thrown rather than aborting, so callers catch it with `try`/`catch` or propagate it with `throws ZipError`. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
+The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `first`, `last`, `random`, `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `rotate`, `shuffle`, `sample`, `includes`, `equals`, `indexOf`, `lastIndexOf`, `slice`, `splitAt`, `count`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `partition`, `windows`, `scan`, `cartesianProduct`, `transpose`, `unique`, `uniqueBy`, `groupBy`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sum`, `product`, `avg`, `sort`, `toSorted`, `sortBy`, `sortedBy`, `flat`, `flatMap`, `zip`, `toggle`, and `toggleAll`. Mutating methods require a `let` receiver. `zip(other)` interleaves the receiver and the argument into an array of pairs `(T, U)[]`; the sources must have the same length or a recoverable `ZipError` (code `ERR_ARRAY_ZIP_MISMATCH`) is thrown rather than aborting, so callers catch it with `try`/`catch` or propagate it with `throws ZipError`. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
 
 #### Array utility benchmarks
 
@@ -3025,7 +3025,7 @@ console.log(sum); // 10 -- 0..5 excludes 5
 | Access | `at`, indexing (bounds-checked), `length`, `capacity` | not planned |
 | Mutation | `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `fill`, `copyWithin`, `sort` (require `let`) | not planned |
 | Copying | `slice`, `splitAt`, `concat`, `toReversed`, `toSorted`, `with`, `Array.of`, `Array.from` | `splitAt` returns `[T[], T[]]`, never a fixed-size `[T; N]` pair |
-| Search | `includes`, `indexOf`, `lastIndexOf`, `find`, `findLast`, `findIndex`, `findLastIndex`, `count` | not planned |
+| Search | `includes`, `equals`, `indexOf`, `lastIndexOf`, `find`, `findLast`, `findIndex`, `findLastIndex`, `count` | not planned |
 | Toggle | `toggle`, `toggleAll` | non-mutating; `toggle(item, "key")` compares by a named field |
 | Iteration | `keys`, `values`, `entries`, `forEach`, `map`, `filter`, `some`, `every`, `reduce`, `reduceRight`, `flat`, `flatMap` | `flat` depth is a literal (static result type) |
 | Joining | `join` (string arrays) | not planned |
@@ -3162,39 +3162,71 @@ const main = (): void => {
 
 `tyrus run <path>` compiles and executes the specified source file as a standalone entry point. This is useful for quick experiments and examples with top-level statements; without a path, `tyrus run` continues to execute `src/main.tyr`.
 
-Tests are functions annotated with `@test`. `tyrus test` runs each one in isolation and reports `ok`/`FAIL` per test, exiting non-zero if any assertion fails (`tyrus run` runs `main` and ignores tests). The built-in `assert(condition, message?)` and `assertEqual(a, b)` (for scalar values) throw on failure, the message becomes the reported reason.
+Tests are files: any file named `*.test.tyr` is a test file, wherever it sits in the project. `__tests__/` is the conventional folder for them, but not a required one, so a test can also live next to the code it covers. `tyrus test` finds every test file, compiles each one into its own binary, runs it in its own process, and exits with status 1 when any test fails. Only a test file may import `tyrus:test`; the import is rejected anywhere else (`E0434`), including in a helper module a test imports, so the runner it arms never reaches a production binary.
+
+`describe`, `it` (alias `test`) and `expect` come from the `tyrus:test` module, together with the `beforeAll`, `afterAll`, `beforeEach` and `afterEach` hooks. `beforeEach`/`afterEach` also wrap every test of nested suites, and tests and nested suites run in the order they are written.
 
 ```typescript
-const double = (n: i32): i32 => n * 2;
+// __tests__/clamp.test.tyr
+import { describe, it, expect } from "tyrus:test";
 
-@test
-const testDouble = (): void => {
-    assert(double(0) === 0, "doubling zero stays zero");
-    assertEqual(double(21), 42);
-    assertEqual((255).toString(), "255");
+const clamp = (value: i32, low: i32, high: i32): i32 => {
+    if (value < low) {
+        return low;
+    }
+    if (value > high) {
+        return high;
+    }
+    return value;
 };
+
+describe("clamp", () => {
+    it("lowers a value above the range", () => {
+        expect(clamp(15, 0, 10)).toBe(10);
+        expect(clamp(15, 0, 10)).not.toBe(15);
+    });
+});
 ```
 
-`assertThrows(fn)` asserts the error path: it calls `fn` and fails the test if the call returns without throwing. `assertThrows(fn, expectedMessage)` additionally compares the thrown `string`.
+The matchers are `toBe`, `toEqual` and `toStrictEqual` (scalar values, objects field by field, and arrays element by element, including arrays of objects and arrays of arrays), `toBeTruthy`, `toBeFalsy`, `toBeNull`, `toBeUndefined`, `toBeDefined`, `toBeGreaterThan`, `toBeGreaterThanOrEqual`, `toBeLessThan`, `toBeLessThanOrEqual`, `toBeCloseTo` (within `0.005`), `toHaveLength` (strings and arrays), `toContain` (a substring of a string, or an element of an array), `toMatch` (substring of a string) and `toThrow()`/`toThrow(message)`, which calls a function that declares `throws` and takes no arguments; `.not` inverts any of them. The value given to `expect` is evaluated exactly once, and a failure names the compared values: `expected 15 to be 10`. `.rejects` before `toThrow` settles a promise and asserts that it failed, as in `expect(load()).rejects.toThrow("not found")`, and `.resolves` settles one and hands the matcher that follows the value it resolved to, as in `expect(load()).resolves.toBe(42)`, so every matcher works after it and no `await` is needed. A promise that failed fails a `.resolves` assertion, naming what it rejected with. The two are exclusive of each other, and `toThrow` belongs to `.rejects`.
+
+`test.skip` and `describe.skip` keep a test or suite listed without running it (its body still compiles), `test.only` and `describe.only` focus a file so only focused tests run (`.skip` wins over `.only`), `test.todo(name)` lists a test not written yet, and `test.each(name, cases, callback)` registers one test per case (named `name [0]`, `name [1]`, …, with the cases written inline); `it` accepts the same modifiers, and aliased imports work too. Test and hook callbacks can be `async`: each one is awaited before the next runs, and a failed assertion after an `await` fails its test.
+
+`tyrus test --filter <text>` keeps only tests whose `suite > name` path contains `<text>` (suites left empty do not run their hooks), `--bail` stops at the first failure (the running suite's `afterAll` still runs), `--ci` turns color off, implies `--bail` and refuses a file that focuses tests with `.only`, `--color auto|always|never` controls color (`auto` follows the terminal and `NO_COLOR`), `--jobs <n>` compiles and runs that many test files at once (default: processors; `--sequential` is `--jobs 1`). `tyrus test <path>` runs a single test file, or every test file under a directory.
+
+The built-in `assert(condition, message?)`, `assertEqual(a, b)` (for scalar values) and `assertThrows(fn)` are part of the language and work anywhere, including inside tests: they throw on failure, and the message becomes the reported reason. `assertThrows(fn)` fails when `fn` returns without throwing, and `assertThrows(fn, expectedMessage)` also compares the thrown `string`. `fn` must declare what it throws and take no arguments: a function without a `throws` clause is rejected at compile time (`E0277`), since there would be no type to catch and the assertion would pass for a function that can never throw. A message can only be compared when the value thrown is a `string`. Internally the assertion lowers to an ordinary `try`/`catch`, so it uses the same error path as the rest of the language rather than a second mechanism.
 
 ```typescript
+// __tests__/assertions.test.tyr
+import { it } from "tyrus:test";
+
+const double = (n: i32): i32 => n * 2;
+
 const alwaysRejects = (): void throws string => {
     throw "insufficient funds";
 };
 
-@test
-const testThrows = (): void => {
+it("doubles", () => {
+    assert(double(0) === 0, "doubling zero stays zero");
+    assertEqual(double(21), 42);
+});
+
+it("throws", () => {
     assertThrows(alwaysRejects);
     assertThrows(alwaysRejects, "insufficient funds");
-};
+});
 ```
-
-`fn` must declare what it throws and take no arguments. A function without a `throws` clause is rejected at compile time (`E0277`): there would be no type to catch, and the assertion would pass for a function that can never throw. A message can only be compared when the value thrown is a `string`, since no other type has a defined textual form. Internally the assertion lowers to an ordinary `try`/`catch`, so it uses the same error path as the rest of the language rather than a second mechanism.
 
 ```
 $ tyrus test
-ok testDouble
-failures: 0
+Running 3 tests...
+
+clamp
+  ✓ lowers a value above the range
+✓ doubles
+✓ throws
+
+3 passed, 0 failed (0.01s)
 ```
 
 ### Tuples

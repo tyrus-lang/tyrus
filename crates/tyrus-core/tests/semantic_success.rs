@@ -2033,10 +2033,9 @@ fn accepts_new_array_methods() {
 
 #[test]
 fn accepts_test_assertions() {
-    // `@test` marks a test; `assert`/`assertEqual` are built-in.
+    // `assert`/`assertEqual` are built into the language and usable anywhere.
     let source = r#"
-        @test
-        const testMath = (): void => {
+                const testMath = (): void => {
             assert(1 + 1 === 2);
             assert(2 > 1, "two beats one");
             assertEqual(2 + 3, 5);
@@ -2045,7 +2044,6 @@ fn accepts_test_assertions() {
     "#;
     let tokens = tyrus_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
-    assert_eq!(program.tests, vec!["testMath".to_string()]);
     let errors = TypeChecker::new()
         .check_program(&program)
         .into_iter()
@@ -2584,8 +2582,7 @@ fn accepts_assert_throws_on_a_function_that_declares_throws() {
                 throw "kaboom";
             }
 
-            @test
-            const detectsAThrow = (): void => {
+                        const detectsAThrow = (): void => {
                 assertThrows(boom);
                 assertThrows(boom, "kaboom");
             };

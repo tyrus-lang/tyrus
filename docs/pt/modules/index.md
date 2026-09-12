@@ -24,6 +24,7 @@ Módulos nativos expõem funcionalidades de runtime por caminhos de import está
 | [`tyrus:task`](./task/) | Gerenciamento cooperativo de async tasks: cancelamento e suspensão temporizada. |
 | [`tyrus:math`](./math/) | Constantes e funções matemáticas. |
 | [`tyrus:temporal`](./temporal/) | Instantes nativos, valores de calendário, durações e fusos horários IANA. |
+| [`tyrus:test`](./test/) | Suítes de teste, asserções, hooks e modificadores executados por `tyrus test`. |
 
 ## Estilo de import
 

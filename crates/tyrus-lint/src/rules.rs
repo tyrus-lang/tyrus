@@ -621,8 +621,6 @@ fn is_used_as_a_type(ctx: &LintContext, name: &str) -> bool {
 }
 
 fn no_unused_functions(ctx: &LintContext) -> Vec<RuleDiagnostic> {
-    // `@test` functions are run by `tyrus test`, not called directly.
-    let tests: HashSet<&str> = ctx.program.tests.iter().map(String::as_str).collect();
     ctx.analysis
         .symbols
         .iter()
@@ -631,7 +629,6 @@ fn no_unused_functions(ctx: &LintContext) -> Vec<RuleDiagnostic> {
                 && !symbol.exported
                 && symbol.name != "main"
                 && !symbol.name.starts_with('_')
-                && !tests.contains(symbol.name.as_str())
         })
         .filter(|symbol| !is_used(ctx, &symbol.declaration))
         .map(|symbol| RuleDiagnostic {

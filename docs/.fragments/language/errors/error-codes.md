@@ -31,6 +31,7 @@
 | `E0428` | Duplicate definition | Name resolution |
 | `E0432` | Unresolved import | Modules |
 | `E0433` | Unresolved module or type | Modules |
+| `E0434` | Test framework outside a test file | Modules |
 | `E0435` | Invalid value in a constant expression | Validation |
 | `E0436` | Functional array operation has no return value | Type checking |
 | `E0500` | Assignment to immutable captured value | Ownership |

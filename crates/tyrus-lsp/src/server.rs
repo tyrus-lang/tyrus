@@ -266,6 +266,15 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, range)),
             }));
         }
+        if let Some((range, markdown)) = test_framework_hover_at(&source, offset) {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }),
+                range: Some(byte_range_to_lsp(&source, range)),
+            }));
+        }
         if let Some((range, markdown)) = automatic_data_hover_at(&source, &analysis, offset) {
             return Ok(Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {
@@ -1119,6 +1128,10 @@ pub(super) fn quick_fixes_for_diagnostics(
         }
         if diagnostic_code_is(diagnostic, "async-await-outside-async") {
             push_add_async_code_action(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if is_promise_modifier_diagnostic(diagnostic) {
+            push_promise_modifier_code_actions(&mut actions, uri, source, diagnostic);
             continue;
         }
         if diagnostic_code_is(diagnostic, "tasks-await-spawn-immediately") {
@@ -2278,6 +2291,105 @@ pub(super) fn global_builtin_hover_at(
 /// argument written as a function literal is parenthesised before being
 /// called, which is what makes the result parse; a plain name reads better
 /// without.
+/// The two `tyrus:test` diagnostics about `.resolves` and `.rejects`, both
+/// reported as `E0599` on the matcher that follows them.
+pub(super) fn is_promise_modifier_diagnostic(diagnostic: &Diagnostic) -> bool {
+    diagnostic_code_is(diagnostic, "E0599")
+        && (diagnostic.message == "`.toThrow()` does not follow `.resolves`"
+            || diagnostic.message
+                == "`.resolves` and `.rejects` ask opposite questions of the same promise")
+}
+
+/// The chain modifier written immediately before `member_start`, as the byte
+/// range of its name and the byte range including the dot that joins it.
+///
+/// `expect(load()).resolves.toThrow` answers with `resolves`, so a fix can
+/// retype or drop exactly that word without reparsing the expression.
+fn preceding_chain_modifier(
+    source: &str,
+    member_start: usize,
+) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>, &'static str)> {
+    let head = source.get(..member_start)?.trim_end();
+    let head = head.strip_suffix('.')?;
+    let dot_end = head.len();
+    let head = head.trim_end();
+    let name_end = head.len();
+    let name_start = head
+        .rfind(|c: char| !c.is_alphanumeric() && c != '_')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let name = head.get(name_start..name_end)?;
+    let modifier = [
+        tyrus_core::test::NOT_MODIFIER,
+        tyrus_core::test::REJECTS_MODIFIER,
+        tyrus_core::test::RESOLVES_MODIFIER,
+    ]
+    .into_iter()
+    .find(|candidate| *candidate == name)?;
+    Some((name_start..name_end, name_start..dot_end + 1, modifier))
+}
+
+/// Quick fixes for a promise modifier that contradicts what follows it.
+///
+/// `toThrow` after `.resolves` has one correction, since the assertion the
+/// author wrote only makes sense as a rejection. Writing both modifiers has
+/// two, one per outcome, and which one is meant is not knowable from the code,
+/// so both are offered and neither is presented as the recommended one.
+pub(super) fn push_promise_modifier_code_actions(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let member_start = position_to_byte_offset(source, diagnostic.range.start);
+    let Some((name, with_dot, modifier)) = preceding_chain_modifier(source, member_start) else {
+        return;
+    };
+    let mut fix = |title: String, range: std::ops::Range<usize>, new_text: &str| {
+        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+            title,
+            kind: Some(CodeActionKind::QUICKFIX),
+            diagnostics: Some(vec![diagnostic.clone()]),
+            edit: Some(WorkspaceEdit {
+                changes: Some(HashMap::from([(
+                    uri.clone(),
+                    vec![TextEdit {
+                        range: byte_range_to_lsp(source, range),
+                        new_text: new_text.to_string(),
+                    }],
+                )])),
+                ..WorkspaceEdit::default()
+            }),
+            ..CodeAction::default()
+        }));
+    };
+    if diagnostic.message == "`.toThrow()` does not follow `.resolves`" {
+        if modifier == tyrus_core::test::RESOLVES_MODIFIER {
+            fix(
+                "Change `.resolves` to `.rejects`".to_string(),
+                name,
+                tyrus_core::test::REJECTS_MODIFIER,
+            );
+        }
+        return;
+    }
+    // Both were written. The one next to the matcher is `with_dot`; the other
+    // is the one before it, found by looking again from where this one starts.
+    let Some((_, outer_with_dot, outer)) = preceding_chain_modifier(source, name.start) else {
+        return;
+    };
+    fix(
+        format!("Keep `.{outer}` and drop `.{modifier}`"),
+        with_dot,
+        "",
+    );
+    fix(
+        format!("Keep `.{modifier}` and drop `.{outer}`"),
+        outer_with_dot,
+        "",
+    );
+}
+
 pub(super) fn push_call_task_directly_code_action(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,

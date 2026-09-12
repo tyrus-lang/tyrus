@@ -6529,6 +6529,34 @@ impl TypeChecker {
                         ),
                         expression_subject(right),
                     );
+                } else if let Some((kind, has_equals)) = self.compared_by_contents(&left_ty) {
+                    // The operator has no meaning for these: the code generator
+                    // used to abort with an `internal:` error at build time,
+                    // after `tyrus check` had reported nothing at all.
+                    let operator = if matches!(op, BinOp::Eq) {
+                        "==="
+                    } else {
+                        "!=="
+                    };
+                    let help = if has_equals {
+                        format!("compare them with `left.equals(right)`, which compares {kind} by their contents")
+                    } else {
+                        "compare the fields that matter, one by one".to_string()
+                    };
+                    let message = format!(
+                        "`{operator}` cannot compare `{}` with `{}`, because {kind} are compared by their contents",
+                        left_ty.display(),
+                        right_ty.display()
+                    );
+                    let span = left.span.join(right.span);
+                    if span.is_dummy() {
+                        self.error("E0369", message, expression_subject(right));
+                        if let Some(last) = self.diagnostics.last_mut() {
+                            last.help = vec![help];
+                        }
+                    } else {
+                        self.error_at_with_help("E0369", message, span, vec![help]);
+                    }
                 }
                 self.warn_validator_fact_condition(op, left, right);
                 ValueType::Known(Type::Bool)
@@ -10008,6 +10036,25 @@ impl TypeChecker {
         args: &[Expr],
         optional: bool,
     ) -> ValueType {
+        // `test.skip(...)`, `it.only(...)`, `describe.skip(...)`: a method on a
+        // `tyrus:test` registrar. The registrar is a function and has no other
+        // methods, so every member of it is decided here.
+        if !optional {
+            if let ExprKind::Ident(name) = object.kind() {
+                // Checking runs on the names the source wrote, before the
+                // loader renames imports to their targets, so an alias like
+                // `import { test as check }` is resolved through the imports.
+                let target = self
+                    .import_targets
+                    .get(name)
+                    .map(String::as_str)
+                    .unwrap_or(name);
+                if crate::test::is_registrar_target(target) {
+                    let target = target.to_string();
+                    return self.check_test_modifier_call(&target, method, method_span, args);
+                }
+            }
+        }
         if !optional {
             if let ExprKind::Ident(type_name) = object.kind() {
                 if self.data_interfaces.contains(type_name) {
@@ -10231,6 +10278,25 @@ impl TypeChecker {
         }
 
         let object_ty = self.check_expr(object);
+        // `expect(...)` returns a compiler-controlled assertion value whose
+        // methods are the `tyrus:test` matchers. Validate them against the
+        // catalog instead of resolving the type as an interface, which has no
+        // source (and no interface table entry) behind it.
+        if !optional
+            && matches!(
+                &object_ty,
+                ValueType::Known(Type::Named(name)) if name == crate::test::ASSERTION_TYPE
+            )
+        {
+            let expectation = crate::test::expectation_actual(object, |callee| {
+                self.import_targets
+                    .get(callee)
+                    .map(String::as_str)
+                    .unwrap_or(callee)
+                    == crate::test::EXPECT_TARGET
+            });
+            return self.check_test_assertion_method(method, method_span, args, expectation);
+        }
         // Every variant of `"active" | "inactive" | "pending"` is a `string`,
         // so the union has every method a `string` has. Without this the
         // receiver stayed the union and every method on it was `E0599`, which
@@ -10698,6 +10764,29 @@ impl TypeChecker {
                     false,
                 ),
                 "includes" => (1, 1, Type::Bool, false),
+                // `equals` compares two arrays by their elements, with the
+                // element equality `includes` and `indexOf` already use. It is
+                // restricted to scalar elements because the runtime compares
+                // an element kind it does not know byte by byte, which for an
+                // array of arrays or of objects would compare addresses and
+                // call equal contents different.
+                "equals" => {
+                    let scalar = is_numeric_type(element)
+                        || matches!(
+                            transparent_type(element),
+                            Type::Str | Type::Bool | Type::Char
+                        );
+                    if !scalar {
+                        self.error(
+                            "E0277",
+                            format!(
+                                "array method `equals` compares arrays of numbers, `boolean`, `char` or `string`, but the elements are `{element}`"
+                            ),
+                            Some(method),
+                        );
+                    }
+                    (1, 1, Type::Bool, false)
+                }
                 "indexOf" | "lastIndexOf" => (1, 1, Type::I64, false),
                 "slice" => (0, 2, Type::Array(Box::new(element.clone())), false),
                 "concat" => (1, 1, Type::Array(Box::new(element.clone())), false),
@@ -10776,6 +10865,8 @@ impl TypeChecker {
                     "includes" | "indexOf" | "lastIndexOf" | "fill" => {
                         (index == 0).then(|| element.clone())
                     }
+                    // `equals` takes the other array, not an element.
+                    "equals" => (index == 0).then(|| Type::Array(Box::new(element.clone()))),
                     "at" | "copyWithin" | "rotate" => Some(Type::I64),
                     "concat" => None,
                     "with" => (index == 1).then(|| element.clone()),
@@ -11629,6 +11720,518 @@ impl TypeChecker {
         ValueType::Error
     }
 
+    /// Whether `===` has no meaning for this type, and whether an `equals`
+    /// method exists to point at instead.
+    ///
+    /// Arrays and objects are compared by their contents, which the operator
+    /// does not do. Every array has `equals`; an object has one only when its
+    /// interface qualifies as a data interface, so the help says something
+    /// else when it does not.
+    fn compared_by_contents(&self, ty: &ValueType) -> Option<(&'static str, bool)> {
+        match ty {
+            ValueType::Known(Type::Array(_)) => Some(("arrays", true)),
+            ValueType::Known(Type::Named(name)) if self.interfaces.contains_key(name) => {
+                Some(("objects", self.data_interfaces.contains(name)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Validate `test.skip(name, fn)`, `test.only(name, fn)`, `test.todo(name)`,
+    /// `describe.skip(name, fn)` and `describe.only(name, fn)`, and their `it`
+    /// spellings. The name must be a `string`; the callback is analyzed like
+    /// the callback of the plain registrar, so a skipped test still has to
+    /// compile.
+    fn check_test_modifier_call(
+        &mut self,
+        target: &str,
+        method: &str,
+        method_span: Option<Span>,
+        args: &[Expr],
+    ) -> ValueType {
+        use crate::test::{
+            registrar_display, test_modifier, TestModifier, UNIMPLEMENTED_MODIFIERS,
+        };
+        let owner = registrar_display(target);
+        let available = if owner == "describe" {
+            "`describe.skip` or `describe.only`".to_string()
+        } else {
+            format!("`{owner}.skip`, `{owner}.only`, `{owner}.todo` or `{owner}.each`")
+        };
+        let Some(modifier) = test_modifier(target, method) else {
+            let message = if UNIMPLEMENTED_MODIFIERS.contains(&method) {
+                format!("`{owner}.{method}` is not implemented yet")
+            } else {
+                format!("no modifier named `{method}` on `{owner}`")
+            };
+            self.error_at_member_with_help(
+                "E0599",
+                message,
+                method_span,
+                method,
+                vec![format!("the available modifiers are {available}")],
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        };
+        let expected = match modifier {
+            TestModifier::Todo => 1,
+            TestModifier::Each => 3,
+            _ => 2,
+        };
+        if args.len() != expected {
+            let plural = if expected == 1 {
+                "argument"
+            } else {
+                "arguments"
+            };
+            let shape = if modifier == TestModifier::Todo {
+                format!("pass only the test name, as in `{owner}.{method}(\"name\")`")
+            } else {
+                format!("pass a name and a callback, as in `{owner}.{method}(\"name\", () => {{ ... }})`")
+            };
+            self.error_at_member_with_help(
+                "E0061",
+                format!(
+                    "`{owner}.{method}` expects {expected} {plural}, but {} were provided",
+                    args.len()
+                ),
+                method_span,
+                method,
+                vec![shape],
+            );
+        }
+        if let Some(name) = args.first() {
+            let actual = self.check_expr(name);
+            if !matches!(actual, ValueType::Unknown | ValueType::Error)
+                && !self.is_assignable(&Type::Str, &actual)
+            {
+                let message = format!(
+                    "the name passed to `{owner}.{method}` must be a `string`, found `{}`",
+                    actual.display()
+                );
+                let example = if modifier == TestModifier::Todo {
+                    format!("`{owner}.{method}(\"name\")`")
+                } else {
+                    format!("`{owner}.{method}(\"name\", () => {{ ... }})`")
+                };
+                let help = vec![format!("write the name as a string, as in {example}")];
+                if name.span.is_dummy() {
+                    self.error("E0308", message, expression_subject(name));
+                } else {
+                    self.error_at_with_help("E0308", message, name.span, help);
+                }
+            }
+        }
+        if modifier == TestModifier::Each {
+            // The callback takes one case, so it is checked against the element
+            // type of the cases: a parameter left unannotated is inferred from
+            // there rather than reported as needing an annotation.
+            // An array literal comes back as `ValueType::Array`, an annotated
+            // one as `Known(Type::Array)`; the conversion normalizes both, and
+            // answers `None` for a type the checker could not work out, where a
+            // second diagnostic would only repeat the first.
+            let cases = args.get(1).map(|cases| self.check_expr(cases));
+            let element = match cases.as_ref().and_then(value_type_to_type) {
+                Some(Type::Array(element)) => Some(element.as_ref().clone()),
+                Some(other) => {
+                    self.error_at_member(
+                        "E0308",
+                        format!("`{owner}.each` expects an array of cases, found `{other}`"),
+                        method_span,
+                        method,
+                    );
+                    None
+                }
+                None => None,
+            };
+            // The cases are unrolled when the program is compiled, so they have
+            // to be written out. Saying so here, on the argument itself, beats
+            // the code generator saying it later without a place to point at.
+            if let Some(cases) = args.get(1) {
+                if !matches!(cases.kind(), ExprKind::ArrayLit(_)) {
+                    self.error_on_expr(
+                        "E0658",
+                        format!(
+                            "`{owner}.each` needs its cases written inline, as an array literal"
+                        ),
+                        cases,
+                    );
+                    if let Some(last) = self.diagnostics.last_mut() {
+                        last.help = vec![format!(
+                            "write the cases in the call, as in `{owner}.each(\"name\", [1, 2, 3], callback)`"
+                        )];
+                    }
+                }
+            }
+            if let Some(callback) = args.get(2) {
+                if let ExprKind::ArrowFn { params, .. } = callback.kind() {
+                    if params.len() != 1 {
+                        self.error_on_expr(
+                            "E0057",
+                            format!(
+                                "the callback of `{owner}.each` takes exactly one case, but it declares {}",
+                                params.len()
+                            ),
+                            callback,
+                        );
+                    }
+                }
+                let expected_callback = element.map(|element| Type::Function {
+                    params: vec![element],
+                    ret: Box::new(Type::Void),
+                });
+                self.check_expr_with_expected(callback, expected_callback.as_ref());
+            }
+            return ValueType::Known(Type::Void);
+        }
+        for arg in args.iter().skip(1) {
+            self.check_expr(arg);
+        }
+        ValueType::Known(Type::Void)
+    }
+
+    /// Validate a `tyrus:test` matcher chain step. `expect` returns the
+    /// compiler-controlled `TyrusTestAssertion`; each method on it is a
+    /// matcher from the catalog, or `not` (which keeps returning the assertion
+    /// so `expect(x).not.toBe(y)` chains). Matchers other than `not` end the
+    /// chain with a `void` value.
+    fn check_test_assertion_method(
+        &mut self,
+        method: &str,
+        method_span: Option<Span>,
+        args: &[Expr],
+        expectation: Option<(&Expr, crate::test::Expectation)>,
+    ) -> ValueType {
+        let (actual, chain) = match expectation {
+            Some((actual, chain)) => (Some(actual), chain),
+            None => (None, crate::test::Expectation::default()),
+        };
+        if chain.resolves && chain.rejects {
+            self.error_at_member(
+                "E0599",
+                "`.resolves` and `.rejects` ask opposite questions of the same promise".to_string(),
+                method_span,
+                method,
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        }
+        // After `.resolves` the matcher compares the value the promise resolved
+        // to. Failure is `.rejects`'s question, so `toThrow` has no meaning here.
+        if chain.resolves && method == "toThrow" {
+            self.error_at_member(
+                "E0599",
+                "`.toThrow()` does not follow `.resolves`".to_string(),
+                method_span,
+                method,
+            );
+            if let Some(last) = self.diagnostics.last_mut() {
+                last.help =
+                    vec!["assert that a promise failed with `.rejects.toThrow(...)`".to_string()];
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        }
+        // Both promise modifiers settle the value given to `expect`, so it has
+        // to be a promise, and `.resolves` needs one that produces a value.
+        // Reported here rather than left to the code generator, which sees the
+        // same mistake but has no span to point at and only speaks after
+        // `tyrus check` has said the file is fine.
+        if let Some((actual, modifier)) = actual.zip(match (chain.resolves, chain.rejects) {
+            (true, _) => Some(crate::test::RESOLVES_MODIFIER),
+            (_, true) => Some(crate::test::REJECTS_MODIFIER),
+            _ => None,
+        }) {
+            // The value was already checked as part of the `expect(...)` this
+            // chain hangs off, so re-checking it only to read its type would
+            // report everything it has to say a second time. Anything the
+            // second pass adds is therefore a duplicate, and is dropped.
+            let before = self.diagnostics.len();
+            let settled = value_type_to_type(&self.check_expr(actual)).unwrap_or(Type::Unknown);
+            self.diagnostics.truncate(before);
+            match promise_payload(&settled) {
+                Some(Type::Void) if chain.resolves => {
+                    self.error_on_expr(
+                        "E0277",
+                        "`.resolves` needs a promise that produces a value, and this one produces `void`".to_string(),
+                        actual,
+                    );
+                    if let Some(last) = self.diagnostics.last_mut() {
+                        last.help = vec![
+                            "assert that it did not fail with `.rejects` and `.not`, as in `expect(run()).not.rejects.toThrow()`"
+                                .to_string(),
+                        ];
+                    }
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return ValueType::Error;
+                }
+                Some(_) => {}
+                None if matches!(settled, Type::Unknown | Type::Never) => {}
+                None => {
+                    self.error_on_expr(
+                        "E0277",
+                        format!(
+                            "`.{modifier}` expects a promise, but `expect` was given `{settled}`"
+                        ),
+                        actual,
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return ValueType::Error;
+                }
+            }
+        }
+        // After `.rejects` the value is a promise, not a function, and the only
+        // question left is whether it failed.
+        if chain.rejects {
+            if method != "toThrow" {
+                self.error_at_member(
+                    "E0599",
+                    format!("`.{method}()` does not follow `.rejects`; only `toThrow` does"),
+                    method_span,
+                    method,
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+            if args.len() > 1 {
+                self.error_at_member(
+                    "E0061",
+                    format!(
+                        "`.{method}()` expects 0 or 1 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    method_span,
+                    method,
+                );
+            }
+            for arg in args {
+                let actual = self.check_expr(arg);
+                self.require_assignable(&Type::Str, &actual, method, "E0308");
+            }
+            return ValueType::Known(Type::Void);
+        }
+        use crate::test::matcher_def;
+        if method == "not" {
+            if !args.is_empty() {
+                self.error_at_member(
+                    "E0061",
+                    format!(
+                        "`.not` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    method_span,
+                    method,
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+            }
+            return ValueType::Known(Type::Named(crate::test::ASSERTION_TYPE.to_string()));
+        }
+        let Some(def) = matcher_def(method) else {
+            let inapplicable = crate::test::inapplicable_matcher(method);
+            let message = match inapplicable {
+                Some((reason, _)) => format!("`{method}` does not apply in tyrus: {reason}"),
+                None => {
+                    format!("no test matcher named `{method}` on the value returned by `expect`")
+                }
+            };
+            self.error_at_member("E0599", message, method_span, method);
+            if let Some((_, help)) = inapplicable {
+                if let Some(last) = self.diagnostics.last_mut() {
+                    last.help = vec![help.to_string()];
+                }
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        };
+        match def.arg {
+            crate::test::MatcherArg::None => {
+                if !args.is_empty() {
+                    self.error_at_member(
+                        "E0061",
+                        format!(
+                            "`.{method}()` expects 0 arguments, but {} were provided",
+                            args.len()
+                        ),
+                        method_span,
+                        method,
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                }
+            }
+            crate::test::MatcherArg::Any => {
+                if args.len() != 1 {
+                    self.error_at_member(
+                        "E0061",
+                        format!(
+                            "`.{method}()` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        method_span,
+                        method,
+                    );
+                }
+                for arg in args {
+                    self.check_expr(arg);
+                }
+            }
+            crate::test::MatcherArg::Numeric => {
+                if args.len() != 1 {
+                    self.error_at_member(
+                        "E0061",
+                        format!(
+                            "`.{method}()` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        method_span,
+                        method,
+                    );
+                }
+                for arg in args {
+                    let actual = self.check_expr(arg);
+                    if !is_numeric(&actual) {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "`.{method}()` expects a numeric argument, found `{}`",
+                                actual.display()
+                            ),
+                            expression_subject(arg),
+                        );
+                    }
+                }
+            }
+            crate::test::MatcherArg::Length => {
+                if args.len() != 1 {
+                    self.error_at_member(
+                        "E0061",
+                        format!(
+                            "`.{method}()` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        method_span,
+                        method,
+                    );
+                }
+                for arg in args {
+                    let actual = self.check_expr(arg);
+                    if !is_integer_value(&actual) {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "`.{method}()` expects an integer length, found `{}`",
+                                actual.display()
+                            ),
+                            expression_subject(arg),
+                        );
+                    }
+                }
+            }
+            // `expect(fn).toThrow()` / `.toThrow(message)`: the same contract as
+            // `assertThrows`, for the same reason. Without a `throws` clause
+            // there is no type to catch, and the matcher would pass for a
+            // function that can never throw.
+            crate::test::MatcherArg::Throws => {
+                if args.len() > 1 {
+                    self.error_at_member(
+                        "E0061",
+                        format!(
+                            "`.{method}()` expects 0 or 1 arguments, but {} were provided",
+                            args.len()
+                        ),
+                        method_span,
+                        method,
+                    );
+                }
+                let thrown =
+                    actual.and_then(|actual| self.assert_throws_thrown_type(actual, method));
+                if let Some(expected) = args.first() {
+                    let expected_ty = self.check_expr(expected);
+                    match &thrown {
+                        Some(Type::Str) => {
+                            self.require_assignable(&Type::Str, &expected_ty, method, "E0308")
+                        }
+                        Some(other) => self.error_on_expr("E0308",
+                            format!(
+                                "`.{method}()` can only compare a message when the value thrown is a `string`, but `{other}` is thrown"
+                            ), expected),
+                        None => {}
+                    }
+                }
+                for arg in args.iter().skip(1) {
+                    self.check_expr(arg);
+                }
+            }
+            // `toContain` takes a substring of a `string` or an element of an
+            // array. Which one it is depends on the value under test, whose
+            // type is not available here, so the argument is checked on its own
+            // and the code generator reports a mismatch against the receiver.
+            crate::test::MatcherArg::Contained => {
+                if args.len() != 1 {
+                    self.error_at_member(
+                        "E0061",
+                        format!(
+                            "`.{method}()` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        method_span,
+                        method,
+                    );
+                }
+                for arg in args {
+                    self.check_expr(arg);
+                }
+            }
+            crate::test::MatcherArg::Text => {
+                if args.len() != 1 {
+                    self.error_at_member(
+                        "E0061",
+                        format!(
+                            "`.{method}()` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        method_span,
+                        method,
+                    );
+                }
+                for arg in args {
+                    let actual = self.check_expr(arg);
+                    let is_text = matches!(&actual, ValueType::Known(Type::Str))
+                        || matches!(actual, ValueType::Unknown | ValueType::Error);
+                    if !is_text {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "`.{method}()` expects a string argument, found `{}`",
+                                actual.display()
+                            ),
+                            expression_subject(arg),
+                        );
+                    }
+                }
+            }
+        }
+        ValueType::Known(Type::Void)
+    }
+
     fn check_jwt_claim_type(&mut self, claim_type: &Type, method: &str) {
         let fields = match claim_type {
             Type::Named(name) => self.interfaces.get(name).cloned().or_else(|| {
@@ -12024,7 +12627,7 @@ impl TypeChecker {
                     );
                     return Some(ValueType::Known(Type::Void));
                 }
-                let thrown = self.assert_throws_thrown_type(&args[0]);
+                let thrown = self.assert_throws_thrown_type(&args[0], "assertThrows");
                 if let (Some(expected), Some(thrown)) = (args.get(1), thrown.as_ref()) {
                     let actual = self.check_expr(expected);
                     // Only a thrown `string` can be compared to a literal
@@ -12139,12 +12742,12 @@ impl TypeChecker {
 
     /// The single type `expr` throws, for `assertThrows`. Reports the reason
     /// and returns `None` when the argument cannot be used.
-    fn assert_throws_thrown_type(&mut self, expr: &Expr) -> Option<Type> {
+    fn assert_throws_thrown_type(&mut self, expr: &Expr, subject: &str) -> Option<Type> {
         let ExprKind::Ident(name) = expr.kind() else {
-            self.error(
+            self.error_on_expr(
                 "E0277",
-                "`assertThrows` expects the name of a function that declares `throws`".to_string(),
-                expression_subject(expr),
+                format!("`{subject}` expects the name of a function that declares `throws`"),
+                expr,
             );
             return None;
         };
@@ -12154,13 +12757,13 @@ impl TypeChecker {
             .and_then(|symbol| value_type_to_type(&symbol.ty))
         {
             if !params.is_empty() {
-                self.error(
+                self.error_on_expr(
                     "E0061",
                     format!(
-                        "`assertThrows` calls `{name}` with no arguments, but it requires {}",
+                        "`{subject}` calls `{name}` with no arguments, but it requires {}",
                         params.len()
                     ),
-                    Some(name.as_str()),
+                    expr,
                 );
                 return None;
             }
@@ -12168,24 +12771,24 @@ impl TypeChecker {
         let effects = self.fn_throws.get(name).cloned().unwrap_or_default();
         match effects.len() {
             0 => {
-                self.error(
+                self.error_on_expr(
                     "E0277",
                     format!(
                         "`{name}` does not declare `throws`, so it cannot be asserted to throw"
                     ),
-                    Some(name.as_str()),
+                    expr,
                 );
                 None
             }
             1 => Some(effects[0].clone()),
             _ => {
-                self.error(
+                self.error_on_expr(
                     "E0277",
                     format!(
-                        "`assertThrows` needs a single thrown type, but `{name}` declares {}",
+                        "`{subject}` needs a single thrown type, but `{name}` declares {}",
                         effects.len()
                     ),
-                    Some(name.as_str()),
+                    expr,
                 );
                 None
             }
@@ -13837,6 +14440,18 @@ impl TypeChecker {
                 Some(field),
             );
             return ValueType::Error;
+        }
+        // `expect(x).not` — the modifier that inverts the next matcher. The
+        // grammar spells it without parentheses, so the parser produces a field
+        // access; resolve it as a pass-through that keeps returning the
+        // assertion so `expect(x).not.toBe(y)` chains.
+        if crate::test::is_chain_modifier(field)
+            && matches!(
+                &object_ty,
+                ValueType::Known(Type::Named(name)) if name == crate::test::ASSERTION_TYPE
+            )
+        {
+            return ValueType::Known(Type::Named(crate::test::ASSERTION_TYPE.to_string()));
         }
         let named = match &object_ty {
             ValueType::Known(Type::Named(name)) => Some(name.clone()),
@@ -16253,6 +16868,49 @@ impl TypeChecker {
         self.error_on_declaration(code, message, subject);
         if let Some(last) = self.diagnostics.last_mut() {
             last.help = help;
+        }
+    }
+
+    /// An error anchored at `expr` itself, falling back to the name search only
+    /// for a synthesized node that has no place in the source.
+    fn error_on_expr(&mut self, code: &'static str, message: String, expr: &Expr) {
+        if expr.span.is_dummy() {
+            self.error(code, message, expression_subject(expr));
+        } else {
+            self.error_at(code, message, expr.span);
+        }
+    }
+
+    /// An error anchored at a member name (`each` in `test.each(...)`), which is
+    /// what a reader has to change, instead of the whole call around it.
+    fn error_at_member(
+        &mut self,
+        code: &'static str,
+        message: String,
+        member_span: Option<Span>,
+        member: &str,
+    ) {
+        self.error_at_member_with_help(code, message, member_span, member, Vec::new());
+    }
+
+    fn error_at_member_with_help(
+        &mut self,
+        code: &'static str,
+        message: String,
+        member_span: Option<Span>,
+        member: &str,
+        help: Vec<String>,
+    ) {
+        match member_span.filter(|span| !span.is_dummy()) {
+            Some(span) => self.error_at_with_help(code, message, span, help),
+            None => {
+                self.error(code, message, Some(member));
+                if !help.is_empty() {
+                    if let Some(last) = self.diagnostics.last_mut() {
+                        last.help = help;
+                    }
+                }
+            }
         }
     }
 

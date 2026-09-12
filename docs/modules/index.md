@@ -24,6 +24,7 @@ Native modules expose runtime functionality through stable `tyrus:*` import path
 | [`tyrus:task`](./task/) | Cooperative async task management: cancellation and timed suspension. |
 | [`tyrus:math`](./math/) | Mathematical constants and functions. |
 | [`tyrus:temporal`](./temporal/) | Native instants, calendar values, durations, and IANA time zones. |
+| [`tyrus:test`](./test/) | Test suites, assertions, hooks, and modifiers run by `tyrus test`. |
 
 ## Import Style
 
