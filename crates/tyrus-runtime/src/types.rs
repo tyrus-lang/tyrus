@@ -275,9 +275,25 @@ pub type HttpHandler =
 /// let the next `preHandler` — or the handler — run.
 pub type HttpPreHandler = unsafe extern "C" fn(*const HttpRequest, *mut HttpResponse) -> i32;
 
+/// A server-wide callback invoked after an HTTP response body is finished or
+/// discarded. The event is borrowed for the duration of the callback only.
+pub type HttpResponseHook = unsafe extern "C" fn(*const HttpAccessLog);
+
+/// Immutable metadata about one completed HTTP response.
+#[repr(C)]
+pub struct HttpAccessLog {
+    pub request_id: TyrusString,
+    pub method: TyrusString,
+    pub path: TyrusString,
+    pub status: i32,
+    pub duration: crate::temporal::Duration,
+}
+
 pub struct HttpRouter {
     pub(super) router: Router,
     pub(super) cors: Option<CorsLayer>,
+    /// Callbacks registered with `app.onResponse(...)`.
+    pub(super) response_hooks: std::sync::Arc<std::sync::Mutex<Vec<HttpResponseHook>>>,
     /// Server-wide settings the routes read per request.
     ///
     /// Shared rather than copied into each route because a route is registered

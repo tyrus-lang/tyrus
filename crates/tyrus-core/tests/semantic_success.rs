@@ -625,6 +625,23 @@ fn accepts_http_route_pre_handlers() {
 }
 
 #[test]
+fn accepts_named_http_response_hooks() {
+    assert_well_typed(
+        r#"
+            interface HttpRouter {}
+            interface HttpAccessLog { readonly requestId: string; readonly method: string; readonly path: string; readonly status: HttpStatus; readonly duration: Duration; }
+            interface Duration { readonly milliseconds: i64; }
+            enum HttpStatus { Ok = 200 }
+            function recordAccess(access: HttpAccessLog): void {
+                console.log(access.requestId, access.duration.milliseconds);
+            }
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.onResponse(recordAccess);
+        "#,
+    );
+}
+
+#[test]
 fn accepts_named_and_inferred_inline_async_http_reply_handlers() {
     assert_well_typed(
         r#"

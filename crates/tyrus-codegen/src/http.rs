@@ -1375,6 +1375,34 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
         let router = self.emit_expr(object)?.into_pointer_value();
+        if method == "onResponse" {
+            let ExprKind::Ident(handler_name) = args[0].kind() else {
+                return Err("error: HTTP response hooks must be named functions".to_string());
+            };
+            let callback = self.emit_http_response_hook_wrapper(handler_name)?;
+            let function = self.declare_libc_fn(
+                "tyrus_http_router_on_response",
+                &[pointer.into(), pointer.into()],
+                Some(i32_type.into()),
+            );
+            let status = self
+                .builder
+                .build_call(
+                    function,
+                    &[
+                        router.into(),
+                        callback.as_global_value().as_pointer_value().into(),
+                    ],
+                    "http_on_response",
+                )
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or("internal: onResponse did not return a status")?
+                .into_int_value();
+            self.emit_http_exit_if_negative(status, "http.on_response")?;
+            return Ok(status.into());
+        }
         if method == "cors" {
             let options_type = Type::Named("CorsOptions".to_string());
             let options = self.emit_expr_as(&args[0], &options_type)?;
@@ -1891,6 +1919,59 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.position_at_end(passed);
             self.builder
                 .build_return(Some(&self.context.i32_type().const_zero()))
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        })();
+        if let Some(block) = previous_block {
+            self.builder.position_at_end(block);
+        }
+        result?;
+        Ok(wrapper)
+    }
+
+    /// Adapts a named `HttpAccessLog => void` function to the native response
+    /// hook ABI. The access event exists only for this call, so the wrapper
+    /// passes it by value and cannot let a borrowed runtime record escape.
+    fn emit_http_response_hook_wrapper(
+        &mut self,
+        handler_name: &str,
+    ) -> Result<FunctionValue<'ctx>, String> {
+        let wrapper_name = format!("__tyrus_http_response_hook_{handler_name}");
+        if let Some(wrapper) = self.module.get_function(&wrapper_name) {
+            return Ok(wrapper);
+        }
+        let handler =
+            self.fns.get(handler_name).copied().ok_or_else(|| {
+                format!("error: HTTP response hook `{handler_name}` was not found")
+            })?;
+        let (params, ret) = self
+            .fn_signatures
+            .get(handler_name)
+            .cloned()
+            .ok_or_else(|| format!("error: HTTP response hook `{handler_name}` was not found"))?;
+        if params != vec![Type::Named("HttpAccessLog".to_string())] || ret != Type::Void {
+            return Err(format!(
+                "error: HTTP response hook `{handler_name}` must accept `HttpAccessLog` and return `void`"
+            ));
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function_type = self.context.void_type().fn_type(&[pointer.into()], false);
+        let wrapper = self.module.add_function(&wrapper_name, function_type, None);
+        let previous_block = self.builder.get_insert_block();
+        let result = (|| -> Result<(), String> {
+            let entry = self.context.append_basic_block(wrapper, "entry");
+            self.builder.position_at_end(entry);
+            let access_pointer = wrapper.get_nth_param(0).unwrap().into_pointer_value();
+            let access_type = self.llvm_type(&Type::Named("HttpAccessLog".to_string()));
+            let access = self
+                .builder
+                .build_load(access_type, access_pointer, "access")
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_call(handler, &[access.into()], "response_hook")
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_return(None)
                 .map_err(|error| error.to_string())?;
             Ok(())
         })();

@@ -1009,6 +1009,17 @@ pub fn http_request_fields() -> Vec<Field> {
     ]
 }
 
+/// Immutable metadata passed to a server-wide HTTP response hook.
+pub fn http_access_log_fields() -> Vec<Field> {
+    vec![
+        readonly_field("requestId", Type::Str),
+        readonly_field("method", Type::Str),
+        readonly_field("path", Type::Str),
+        readonly_field("status", Type::Named("HttpStatus".to_string())),
+        readonly_field("duration", Type::Named("Duration".to_string())),
+    ]
+}
+
 /// What code generation lays an `HttpRequest` out from.
 ///
 /// Two fields more than the public interface: the body as it arrived, which a
@@ -1390,6 +1401,7 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
 pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     let mut interfaces = ambient_builtin_interfaces();
     interfaces.insert("HttpRequest".to_string(), http_request_abi_fields());
+    interfaces.insert("HttpAccessLog".to_string(), http_access_log_fields());
     interfaces.insert("HttpResponse".to_string(), http_response_fields());
     interfaces.insert("HttpCacheOptions".to_string(), http_cache_options_fields());
     interfaces.insert("HttpReplyOptions".to_string(), http_reply_options_fields());

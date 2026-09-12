@@ -80,6 +80,7 @@ hyper-util = { version = "0.1.20", features = ["server", "server-auto", "server-
 # Only for `LengthLimitError`: telling an over-limit body apart from a
 # malformed one decides between answering 413 and 400.
 http-body-util = "0.1.4"
+http-body = "1.1.0"
 # The multipart parser, which is the one axum itself uses. Boundary handling,
 # header folding and quoted filenames are where a hand-written one goes wrong,
 # and the same rule that keeps the HTTP/1 parser out of this repository keeps

@@ -1,11 +1,19 @@
 use super::*;
 use crate::temporal::Instant;
 use axum::body::to_bytes;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
 use tyrus_string::TyrusString;
 
 static HEALTH_BODY_TEXT: &str = "{ \"status\": \"ok\" }";
 static NOT_FOUND_BODY_TEXT: &str = "{ \"error\": \"not found\" }";
+static RESPONSE_HOOK_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "C" fn record_response(access: *const HttpAccessLog) {
+    assert_eq!((*access).status, 200);
+    assert!((*access).duration.seconds >= 0);
+    RESPONSE_HOOK_CALLS.fetch_add(1, Ordering::SeqCst);
+}
 
 unsafe extern "C" fn health_handler(
     _: *const HttpRequest,
@@ -2784,8 +2792,32 @@ fn observed_responses_replace_application_request_ids() {
         &Method::GET,
         "/health",
         std::time::Instant::now(),
+        Vec::new(),
     );
     let emitted = response.headers().get("x-request-id").unwrap();
     assert_eq!(emitted, request_id.0.as_str());
     assert!(emitted.as_bytes().starts_with(b"req-"));
+}
+
+#[tokio::test]
+async fn observed_responses_call_hooks_after_the_body_finishes() {
+    RESPONSE_HOOK_CALLS.store(0, Ordering::SeqCst);
+    let response = Response::builder()
+        .status(StatusCode::OK)
+        .body(Body::from("ok"))
+        .unwrap();
+    let response = crate::http::observe_response(
+        response,
+        &crate::http::next_request_id(),
+        &Method::GET,
+        "/health",
+        std::time::Instant::now(),
+        vec![record_response],
+    );
+    assert_eq!(RESPONSE_HOOK_CALLS.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        to_bytes(response.into_body(), usize::MAX).await.unwrap(),
+        "ok"
+    );
+    assert_eq!(RESPONSE_HOOK_CALLS.load(Ordering::SeqCst), 1);
 }

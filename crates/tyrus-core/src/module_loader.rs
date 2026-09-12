@@ -880,6 +880,18 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "HttpAccessLog".to_string(),
+            ExportInfo {
+                target: "HttpAccessLog".to_string(),
+                ty: Type::Named("HttpAccessLog".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::http_access_log_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "HttpResponse".to_string(),
             ExportInfo {
                 target: "HttpResponse".to_string(),

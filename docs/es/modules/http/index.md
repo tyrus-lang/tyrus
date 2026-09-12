@@ -10,7 +10,7 @@ description: APIs HTTP nativas para services tyrus y proyectos API generados.
 ## Imports
 
 ```tyrus
-import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, FetchPolicyOptions, HttpCacheOptions, HttpClientResponse, HttpClientStreamResponse, HttpError, HttpHeader, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions, StreamBody } from "tyrus:http";
+import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, FetchPolicyOptions, HttpAccessLog, HttpCacheOptions, HttpClientResponse, HttpClientStreamResponse, HttpError, HttpHeader, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions, StreamBody } from "tyrus:http";
 ```
 
 ## Ítems exportados
@@ -22,6 +22,8 @@ import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, FetchPol
 | [`HttpReply`](./http-reply.md) | `type HttpReply<T>` | API de reply tipada para controllers. |
 | [`StreamBody`](./stream-body.md) | `type StreamBody` | Stream de bytes limitado y opt-in para un cuerpo o respuesta de ruta. |
 | `HttpRouter` | `type HttpRouter` | Router nativo devuelto por `createRouter`. |
+| [`onResponse`](./on-response.md) | `(hook: (access: HttpAccessLog) => void) => void` | Registra un observador opcional de respuestas del servidor. |
+| [`HttpAccessLog`](./http-access-log.md) | `interface HttpAccessLog` | Metadatos inmutables de una respuesta terminada. |
 | `HttpRequest` | `interface HttpRequest` | Solicitud sin procesar disponible para pre-handlers y rutas sin procesar. |
 | [`HttpResponse`](./http-response.md) | `interface HttpResponse` | Respuesta sin procesar usada por pre-handlers y rutas sin procesar. |
 | `HttpCacheOptions` | `interface HttpCacheOptions` | Configuración de ETag pasada mediante `HttpReplyOptions`. |
@@ -63,6 +65,8 @@ async function upload(url: string): Promise<void> {
 ```
 
 Los verbos cuelgan del propio `fetch`: `fetch.get(url)`, `fetch.post(url, options)`, y lo mismo para `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` y `trace`. No se exportan por su cuenta, porque `import { get, post }` pondría esos nombres en el ámbito de todo archivo que quisiera uno, y `get` es un nombre que un programa tiene sus propios usos para. El verbo es la única forma de nombrar un método: `FetchOptions` no tiene campo `method`, así que un `fetch(url, options)` simple envía `GET` y todo lo demás es verbo. Escribir `method` de todos modos se rechaza con un mensaje que nombra el verbo a usar. Un programa es libre de nombrar un valor suyo `fetch`, y entonces los métodos son suyos.
+
+Cada respuesta del servidor recibe una cabecera `x-request-id`, y el runtime escribe un evento de acceso estructurado en stderr sin datos de la solicitud. Registre `app.onResponse(...)` solo cuando el código de la aplicación necesite sus propias métricas, registro de auditoría, integración de tracing u otro trabajo posterior a la respuesta. El callback se ejecuta una vez cuando el servidor termina de producir o descarta el cuerpo, incluso un cuerpo en stream, y no puede cambiar la respuesta. Importe `Duration` de `tyrus:temporal` al acceder a `access.duration`.
 
 ## Inicio rápido
 

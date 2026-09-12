@@ -36,6 +36,7 @@ hyper.workspace = true
 hyper-util.workspace = true
 tower.workspace = true
 http-body-util.workspace = true
+http-body.workspace = true
 multer.workspace = true
 brotli.workspace = true
 crossterm.workspace = true

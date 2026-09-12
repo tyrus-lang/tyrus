@@ -2,12 +2,16 @@
 
 use super::*;
 use crate::abi::TyrusArray;
-use crate::temporal::Instant;
+use crate::temporal::{Duration as TemporalDuration, Instant};
+use axum::body::HttpBody as AxumHttpBody;
 use futures_util::StreamExt;
+use http_body::{Frame, SizeHint};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::task::{Context, Poll};
 use std::time::{Instant as StdInstant, UNIX_EPOCH};
 use tyrus_string::TyrusString;
 
@@ -27,25 +31,106 @@ pub(crate) fn next_request_id() -> RequestId {
     ))
 }
 
-fn log_access(
-    request_id: &RequestId,
-    method: &Method,
-    path: &str,
+fn temporal_duration(elapsed: Duration) -> TemporalDuration {
+    let seconds = i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX);
+    let nanoseconds = elapsed.subsec_nanos();
+    TemporalDuration {
+        years: 0,
+        months: 0,
+        weeks: 0,
+        days: 0,
+        hours: 0,
+        minutes: 0,
+        seconds,
+        milliseconds: i64::from(nanoseconds / 1_000_000),
+        microseconds: i64::from((nanoseconds / 1_000) % 1_000),
+        nanoseconds: i64::from(nanoseconds % 1_000),
+    }
+}
+
+struct ResponseObservation {
+    request_id: RequestId,
+    method: Method,
+    path: String,
     status: StatusCode,
     started: StdInstant,
-) {
-    let duration_millis = started.elapsed().as_millis();
-    eprintln!(
-        "{}",
-        serde_json::json!({
-            "event": "http.access",
-            "requestId": request_id.0,
-            "method": method.as_str(),
-            "path": path,
-            "status": status.as_u16(),
-            "durationMs": duration_millis,
-        })
-    );
+    hooks: Vec<HttpResponseHook>,
+}
+
+impl ResponseObservation {
+    fn complete(self) {
+        let elapsed = self.started.elapsed();
+        let duration_millis = elapsed.as_millis();
+        let duration = temporal_duration(elapsed);
+        let status = self.status.as_u16();
+        eprintln!(
+            "{}",
+            serde_json::json!({
+                    "event": "http.access",
+                "requestId": self.request_id.0,
+                "method": self.method.as_str(),
+                "path": self.path,
+                "status": status,
+                "durationMs": duration_millis,
+            })
+        );
+        let lend =
+            |text: &str| unsafe { TyrusString::lend(text) }.unwrap_or_else(TyrusString::null);
+        let access = HttpAccessLog {
+            request_id: lend(&self.request_id.0),
+            method: lend(self.method.as_str()),
+            path: lend(&self.path),
+            status: i32::from(status),
+            duration,
+        };
+        for hook in self.hooks {
+            unsafe { hook(&access) };
+        }
+    }
+}
+
+struct ObservedBody {
+    body: Body,
+    observation: Option<ResponseObservation>,
+}
+
+impl ObservedBody {
+    fn complete(&mut self) {
+        if let Some(observation) = self.observation.take() {
+            observation.complete();
+        }
+    }
+}
+
+impl Drop for ObservedBody {
+    fn drop(&mut self) {
+        self.complete();
+    }
+}
+
+impl AxumHttpBody for ObservedBody {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        let this = self.get_mut();
+        let frame = Pin::new(&mut this.body).poll_frame(cx);
+        if matches!(frame, Poll::Ready(None) | Poll::Ready(Some(Err(_)))) {
+            this.complete();
+        }
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
+    }
 }
 
 pub(crate) fn observe_response(
@@ -54,12 +139,27 @@ pub(crate) fn observe_response(
     method: &Method,
     path: &str,
     started: StdInstant,
+    hooks: Vec<HttpResponseHook>,
 ) -> Response<Body> {
     if let Ok(value) = HeaderValue::from_str(&request_id.0) {
         response.headers_mut().insert("x-request-id", value);
     }
-    log_access(request_id, method, path, response.status(), started);
-    response
+    let status = response.status();
+    let (parts, body) = response.into_parts();
+    Response::from_parts(
+        parts,
+        Body::new(ObservedBody {
+            body,
+            observation: Some(ResponseObservation {
+                request_id: request_id.clone(),
+                method: method.clone(),
+                path: path.to_string(),
+                status,
+                started,
+                hooks,
+            }),
+        }),
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2025,6 +2125,7 @@ pub extern "C" fn tyrus_http_router_new() -> *mut HttpRouter {
     Box::into_raw(Box::new(HttpRouter {
         router: Router::new(),
         cors: None,
+        response_hooks: Arc::new(Mutex::new(Vec::new())),
         config: Arc::new(std::sync::RwLock::new(HttpServerConfig::default())),
     }))
 }
@@ -2034,6 +2135,23 @@ pub unsafe extern "C" fn tyrus_http_router_free(router: *mut HttpRouter) {
     if !router.is_null() {
         drop(Box::from_raw(router));
     }
+}
+
+/// Registers a server-wide callback that observes completed responses.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_router_on_response(
+    router: *mut HttpRouter,
+    hook: Option<HttpResponseHook>,
+) -> i32 {
+    let (Some(router), Some(hook)) = (router.as_mut(), hook) else {
+        return -1;
+    };
+    let mut hooks = match router.response_hooks.lock() {
+        Ok(hooks) => hooks,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    hooks.push(hook);
+    0
 }
 
 /// Reads the codegen-provided array of `preHandler` function pointers into an
@@ -2437,6 +2555,7 @@ pub(crate) struct ConnectionSettings {
 /// slot however the connection ends.
 async fn serve_http_connection(
     app: Router,
+    response_hooks: Arc<Mutex<Vec<HttpResponseHook>>>,
     stream: tokio::net::TcpStream,
     peer: SocketAddr,
     settings: ConnectionSettings,
@@ -2444,7 +2563,7 @@ async fn serve_http_connection(
     mut hard_stop: tokio::sync::watch::Receiver<bool>,
 ) {
     let _permit = permit;
-    let connection = serve_one_http_connection(app, stream, peer, settings);
+    let connection = serve_one_http_connection(app, response_hooks, stream, peer, settings);
     // The cut is deliberate and it truncates: a response half written stops
     // half written, and the client sees the connection close. That is the
     // point of a shutdown deadline. The alternative is not "a clean response"
@@ -2459,6 +2578,7 @@ async fn serve_http_connection(
 /// Serves the connection itself, with no shutdown handling around it.
 async fn serve_one_http_connection(
     app: Router,
+    response_hooks: Arc<Mutex<Vec<HttpResponseHook>>>,
     stream: tokio::net::TcpStream,
     peer: SocketAddr,
     settings: ConnectionSettings,
@@ -2475,9 +2595,9 @@ async fn serve_one_http_connection(
             let Ok(Ok(stream)) = handshake.await else {
                 return;
             };
-            serve_http_io(app, stream, peer, settings).await;
+            serve_http_io(app, response_hooks, stream, peer, settings).await;
         }
-        None => serve_http_io(app, stream, peer, settings).await,
+        None => serve_http_io(app, response_hooks, stream, peer, settings).await,
     }
 }
 
@@ -2486,8 +2606,13 @@ async fn serve_one_http_connection(
 /// Generic over the stream so the TLS and plaintext paths share every protocol
 /// setting: a limit that applied to only one of the two would be a limit that
 /// an attacker chooses to avoid by picking the other port.
-async fn serve_http_io<I>(app: Router, io: I, peer: SocketAddr, settings: ConnectionSettings)
-where
+async fn serve_http_io<I>(
+    app: Router,
+    response_hooks: Arc<Mutex<Vec<HttpResponseHook>>>,
+    io: I,
+    peer: SocketAddr,
+    settings: ConnectionSettings,
+) where
     I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     // The address the connection came from is what a rate limit counts against
@@ -2504,6 +2629,10 @@ where
             .insert(axum::extract::ConnectInfo(peer));
         request.extensions_mut().insert(request_id.clone());
         let app = app.clone();
+        let hooks = match response_hooks.lock() {
+            Ok(hooks) => hooks.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        };
         async move {
             let response = tower::Service::call(&mut app.clone(), request).await?;
             Ok::<_, std::convert::Infallible>(observe_response(
@@ -2512,6 +2641,7 @@ where
                 &method,
                 &path,
                 started,
+                hooks,
             ))
         }
     });
@@ -2568,6 +2698,7 @@ unsafe fn spawn_http_server(
             config.max_connections.clone(),
         )
     };
+    let response_hooks = Arc::clone(&router.response_hooks);
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let (stopped_tx, _) = tokio::sync::watch::channel(false);
     let (hard_stop_tx, hard_stop_rx) = tokio::sync::watch::channel(false);
@@ -2638,6 +2769,7 @@ unsafe fn spawn_http_server(
             };
             executor().spawn(serve_http_connection(
                 app.clone(),
+                Arc::clone(&response_hooks),
                 stream,
                 peer,
                 settings.clone(),

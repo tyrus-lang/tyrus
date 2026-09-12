@@ -8100,6 +8100,26 @@ fn emits_http_pre_handler_callback_table() {
 }
 
 #[test]
+fn emits_http_response_hook_callback() {
+    let ir = compile_to_ir(
+        r#"
+            enum HttpStatus { Ok = 200 }
+            function recordAccess(access: HttpAccessLog): void {
+                console.log(access.requestId, access.duration.milliseconds);
+            }
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.onResponse(recordAccess);
+        "#,
+        "http_response_hook",
+    );
+    assert!(ir.contains("@tyrus_http_router_on_response"), "{ir}");
+    assert!(
+        ir.contains("@__tyrus_http_response_hook_recordAccess"),
+        "{ir}"
+    );
+}
+
+#[test]
 fn emits_http_no_content_void_response_contract() {
     let ir = compile_to_ir(
         r#"

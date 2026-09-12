@@ -11568,6 +11568,54 @@ impl TypeChecker {
                 self.check_http_route_options(method, args);
                 return ValueType::Known(Type::Void);
             }
+            if method == "onResponse" {
+                if !self.interfaces.contains_key("HttpAccessLog") {
+                    self.error(
+                        "E0412",
+                        "cannot find type `HttpAccessLog` in this scope".to_string(),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return ValueType::Error;
+                }
+                if args.len() != 1 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`onResponse` expects 1 argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return ValueType::Known(Type::Void);
+                }
+                let actual = self.check_expr(&args[0]);
+                if !matches!(args[0].kind(), ExprKind::Ident(_)) {
+                    self.error(
+                        "E0308",
+                        "HTTP response hooks must be named functions".to_string(),
+                        Some("onResponse"),
+                    );
+                }
+                let expected = Type::Function {
+                    params: vec![Type::Named("HttpAccessLog".to_string())],
+                    ret: Box::new(Type::Void),
+                };
+                if !self.is_assignable(&expected, &actual) {
+                    self.error(
+                        "E0308",
+                        "HTTP response hooks must accept `HttpAccessLog` and return `void`"
+                            .to_string(),
+                        Some("onResponse"),
+                    );
+                }
+                return ValueType::Known(Type::Void);
+            }
             if method == "cors" && !self.interfaces.contains_key("CorsOptions") {
                 self.error(
                     "E0412",
