@@ -6,7 +6,7 @@ use crate::temporal::Instant;
 use futures_util::StreamExt;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Instant as StdInstant, UNIX_EPOCH};
 use tyrus_string::TyrusString;
@@ -14,6 +14,53 @@ use tyrus_string::TyrusString;
 const MAX_RATE_LIMIT_BUCKETS: usize = 10_000;
 const MIN_COMPRESSIBLE_RESPONSE_BYTES: usize = 1024;
 const HTTP_STREAM_BUFFER_BYTES: usize = 64 * 1024;
+
+static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone)]
+pub(crate) struct RequestId(pub(crate) String);
+
+pub(crate) fn next_request_id() -> RequestId {
+    RequestId(format!(
+        "req-{:016x}",
+        NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+fn log_access(
+    request_id: &RequestId,
+    method: &Method,
+    path: &str,
+    status: StatusCode,
+    started: StdInstant,
+) {
+    let duration_millis = started.elapsed().as_millis();
+    eprintln!(
+        "{}",
+        serde_json::json!({
+            "event": "http.access",
+            "requestId": request_id.0,
+            "method": method.as_str(),
+            "path": path,
+            "status": status.as_u16(),
+            "durationMs": duration_millis,
+        })
+    );
+}
+
+pub(crate) fn observe_response(
+    mut response: Response<Body>,
+    request_id: &RequestId,
+    method: &Method,
+    path: &str,
+    started: StdInstant,
+) -> Response<Body> {
+    if let Ok(value) = HeaderValue::from_str(&request_id.0) {
+        response.headers_mut().insert("x-request-id", value);
+    }
+    log_access(request_id, method, path, response.status(), started);
+    response
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ResponseEncoding {
@@ -935,6 +982,11 @@ async fn invoke(
     config: Arc<std::sync::RwLock<HttpServerConfig>>,
     request: Request,
 ) -> Response<Body> {
+    let request_id = request
+        .extensions()
+        .get::<RequestId>()
+        .map(|id| id.0.clone())
+        .unwrap_or_else(|| "req-unknown".to_string());
     let is_head = request.method() == Method::HEAD;
     let conditional_get = request.method() == Method::GET || request.method() == Method::HEAD;
     let if_none_match = request
@@ -1099,6 +1151,7 @@ async fn invoke(
         let lend =
             |text: &str| unsafe { TyrusString::lend(text) }.unwrap_or_else(TyrusString::null);
         let request = HttpRequest {
+            id: lend(&request_id),
             method: lend(&method),
             path: lend(&path),
             body: lend(&body),
@@ -2441,12 +2494,26 @@ where
     // and what `trustedProxies` is compared to, and it exists only here: by the
     // time a request reaches a route, the socket is out of scope.
     let service = hyper::service::service_fn(move |request: Request<hyper::body::Incoming>| {
+        let started = StdInstant::now();
+        let request_id = next_request_id();
+        let method = request.method().clone();
+        let path = request.uri().path().to_string();
         let mut request = request.map(Body::new);
         request
             .extensions_mut()
             .insert(axum::extract::ConnectInfo(peer));
+        request.extensions_mut().insert(request_id.clone());
         let app = app.clone();
-        async move { tower::Service::call(&mut app.clone(), request).await }
+        async move {
+            let response = tower::Service::call(&mut app.clone(), request).await?;
+            Ok::<_, std::convert::Infallible>(observe_response(
+                response,
+                &request_id,
+                &method,
+                &path,
+                started,
+            ))
+        }
     });
     let mut builder =
         hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());

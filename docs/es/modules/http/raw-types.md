@@ -7,7 +7,7 @@ description: Use los contratos sin procesar de solicitud, respuesta y CORS de ty
 
 `HttpRequest`, `HttpResponse`, `CorsOptions` y `CookieOptions` son interfaces explícitas exportadas por `tyrus:http`. Impórtelas solo al trabajar en el límite HTTP sin procesar. Los controllers normalmente deben usar la solicitud inferida por el schema de la ruta y enviar mediante `HttpReply`.
 
-`HttpRequest` expone el método de solicitud, la ruta y los canales string sin procesar `body`, `params`, `query`, `headers` y `cookies`. Consulte [HttpResponse](./http-response.md), [CorsOptions](./cors-options.md) y [CookieOptions](./cookie-options.md) para los contratos dedicados.
+`HttpRequest` expone un `id` inmutable, el método de solicitud, la ruta y los canales string sin procesar `body`, `params`, `query`, `headers` y `cookies`. El runtime asigna `id` una vez por solicitud, envía el mismo valor en el header de respuesta `x-request-id` y escribe un evento de acceso estructurado en stderr con el ID, método, ruta, estado y duración. El texto de query, headers, cookies, credenciales y cuerpos nunca aparecen en ese evento. Consulte [HttpResponse](./http-response.md), [CorsOptions](./cors-options.md) y [CookieOptions](./cookie-options.md) para los contratos dedicados.
 
 ```tyrus
 import { CorsOptions, createRouter, HttpError, HttpReply, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";

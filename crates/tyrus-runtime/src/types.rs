@@ -8,6 +8,7 @@ use tyrus_string::TyrusString;
 
 #[repr(C)]
 pub struct HttpRequest {
+    pub id: TyrusString,
     pub method: TyrusString,
     pub path: TyrusString,
     pub body: TyrusString,

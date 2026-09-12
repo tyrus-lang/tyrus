@@ -998,6 +998,7 @@ pub fn stream_body_fields() -> Vec<Field> {
 
 pub fn http_request_fields() -> Vec<Field> {
     vec![
+        readonly_field("id", Type::Str),
         field("method", Type::Str),
         field("path", Type::Str),
         field("body", Type::Str),

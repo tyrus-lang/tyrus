@@ -2769,3 +2769,23 @@ async fn gzip_compresses_a_writable_reply_stream_with_one_continuous_encoder() {
     assert_eq!(text, [vec![b'x'; 2048], vec![b'y'; 2048]].concat());
     unsafe { crate::stream::tyrus_writable_stream_free(writer) };
 }
+
+#[test]
+fn observed_responses_replace_application_request_ids() {
+    let request_id = crate::http::next_request_id();
+    let response = Response::builder()
+        .status(StatusCode::OK)
+        .header("x-request-id", "application-value")
+        .body(Body::empty())
+        .unwrap();
+    let response = crate::http::observe_response(
+        response,
+        &request_id,
+        &Method::GET,
+        "/health",
+        std::time::Instant::now(),
+    );
+    let emitted = response.headers().get("x-request-id").unwrap();
+    assert_eq!(emitted, request_id.0.as_str());
+    assert!(emitted.as_bytes().starts_with(b"req-"));
+}
