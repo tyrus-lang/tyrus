@@ -1379,6 +1379,58 @@ describe("rejects", () => {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// The substring matchers must pass the position to start searching from.
+///
+/// `tyrus_string_index_of` takes it as a third argument, and the matcher used
+/// to declare and call the function with two. The missing argument read
+/// whatever the register held: normally zero, so every test here passed, and
+/// under AddressSanitizer something else, so the search began past the end of
+/// the string and `toContain` answered false for a substring plainly present.
+///
+/// A behavioural test cannot catch that, since the wrong code behaves
+/// correctly by luck. The emitted IR can: the call has to carry three
+/// arguments, and the declaration has to agree with the runtime's signature.
+#[test]
+fn substring_matchers_search_from_the_start_of_the_string() {
+    let root = project("test-runner-substring-abi");
+    write(
+        &root,
+        "__tests__/suite.test.tyr",
+        r#"import { it, expect } from "tyrus:test";
+
+it("contains", () => { expect("hello").toContain("ell"); });
+it("matches", () => { expect("hello").toMatch("llo"); });
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        describe_failure(&output)
+    );
+
+    let ir = fs::read_to_string(root.join("target/test/__tests__/suite.ll"))
+        .expect("the compiler writes the module next to the test binary");
+    assert!(
+        ir.contains("declare i64 @tyrus_string_index_of({ ptr, i64 }, { ptr, i64 }, i64)"),
+        "the declaration must match the runtime's three-parameter signature:\n{ir}"
+    );
+    let calls: Vec<&str> = ir
+        .lines()
+        .filter(|line| line.contains("call i64 @tyrus_string_index_of("))
+        .collect();
+    assert_eq!(calls.len(), 2, "{calls:#?}");
+    for call in calls {
+        assert!(
+            call.trim_end().ends_with("i64 0)"),
+            "the search must start at zero, not at whatever the register held:\n{call}"
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
 /// `.resolves` settles the promise and hands the matcher the value it resolved
 /// to, so every matcher works after it and no `await` is needed. A promise that
 /// rejected fails the assertion instead, naming what it rejected with.

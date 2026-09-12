@@ -1801,16 +1801,32 @@ impl<'ctx> Codegen<'ctx> {
             ));
         }
         let needle = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+        // `tyrus_string_index_of` takes the position to start from as a third
+        // argument, and searching a whole string means starting at zero.
+        // Declaring it with two left that parameter reading whatever the
+        // register happened to hold: usually zero, so every test passed, and
+        // under AddressSanitizer something else, so the search started past the
+        // end and `toContain`/`toMatch` answered false for a substring that was
+        // right there.
         let index_of = self.declare_libc_fn(
             "tyrus_string_index_of",
-            &[self.string_abi_type(), self.string_abi_type()],
+            &[
+                self.string_abi_type(),
+                self.string_abi_type(),
+                self.context.i64_type().into(),
+            ],
             Some(self.context.i64_type().into()),
         );
+        let from_start = self.context.i64_type().const_zero();
         let index = self
             .builder
             .build_call(
                 index_of,
-                &[actual.into_struct_value().into(), needle.into()],
+                &[
+                    actual.into_struct_value().into(),
+                    needle.into(),
+                    from_start.into(),
+                ],
                 "test.substring",
             )
             .map_err(|error| error.to_string())?
