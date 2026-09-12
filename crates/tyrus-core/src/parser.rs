@@ -392,27 +392,6 @@ impl Parser {
         message
     }
 
-    /// Records a coded error with a span and a `help:` line, and hands back the
-    /// message the `String` error path carries; the wrapper publishes the
-    /// stashed diagnostic instead of a bare message.
-    fn stash_coded_error(
-        &mut self,
-        code: &'static str,
-        message: impl Into<String>,
-        span: Span,
-        help: impl Into<String>,
-    ) -> String {
-        let message = message.into();
-        self.pending_error = Some(ParseError {
-            message: message.clone(),
-            code: Some(code),
-            span: (!span.is_dummy()).then(|| span.to_range()),
-            help: vec![help.into()],
-            at_end_of_input: false,
-        });
-        message
-    }
-
     fn stash_array_pattern_error(
         &mut self,
         code: &'static str,
@@ -1351,23 +1330,6 @@ impl Parser {
             if matches!(self.peek(), Some(Token::Import)) {
                 imports.push(self.parse_import()?);
                 continue;
-            }
-            // `@test` used to mark a test function. A test is a `*.test.tyr`
-            // file now, so the attribute is reported where it stands, with the
-            // migration, instead of parsing into something nothing would run.
-            if matches!(self.peek(), Some(Token::AtSign))
-                && matches!(self.peek2(), Some(Token::Ident(name)) if name == "test")
-            {
-                let start = self.start_span();
-                self.advance();
-                self.advance();
-                let span = self.finish_span(start);
-                return Err(self.stash_coded_error(
-                    "E0005",
-                    "`@test` is no longer supported: a test is a file named `*.test.tyr`",
-                    span,
-                    "move this test into a `*.test.tyr` file, for example `__tests__/example.test.tyr`, and register it with `test(\"name\", () => { ... })` from `tyrus:test`",
-                ));
             }
             let mut exported = false;
             // `export default` names the reserved `default` key; any other

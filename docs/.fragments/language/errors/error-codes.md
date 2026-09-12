@@ -6,7 +6,6 @@
 | `E0002` | Invalid syntax | Parse |
 | `E0003` | Reserved keyword | Parse |
 | `E0004` | Non-exhaustive match | Patterns |
-| `E0005` | Removed test attribute | Parse |
 | `E0034` | Multiple applicable items | Name resolution |
 | `E0057` | Wrong callback parameter count | Type checking |
 | `E0061` | Wrong argument count | Type checking |

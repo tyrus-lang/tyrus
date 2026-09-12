@@ -30,7 +30,7 @@ pub(super) fn collect_tyrus_files(directory: &Path, files: &mut Vec<PathBuf>) {
             let ignored = path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| matches!(name, ".git" | "target" | "node_modules"));
+                .is_some_and(|name| matches!(name, ".git" | "target"));
             if !ignored {
                 collect_tyrus_files(&path, files);
             }

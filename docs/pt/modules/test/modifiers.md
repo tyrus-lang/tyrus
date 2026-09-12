@@ -25,7 +25,7 @@ description: Ignora, foca e planeja testes.
 
 ## Foco com `.only`
 
-Quando algum teste ou suíte de um programa está focado com `.only`, só os testes focados executam e os demais contam como ignorados. `.skip` prevalece sobre `.only`: focar nunca executa um teste que foi ignorado de propósito. `tyrus test --ci` se recusa a executar um arquivo que contém `.only`, porque a execução passaria sem o restante da suíte.
+Quando algum teste ou suíte de um programa está focado com `.only`, só os testes focados executam e os demais contam como ignorados. `.skip` prevalece sobre `.only`: focar nunca executa um teste que foi ignorado de propósito.
 
 <!-- @include: ../../../.fragments/modules/test/modifiers-only.md -->
 

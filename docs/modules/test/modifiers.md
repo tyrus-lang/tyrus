@@ -25,7 +25,7 @@ description: Skip, focus, and plan tests.
 
 ## Focus with `.only`
 
-When any test or suite in a program is focused with `.only`, only focused tests run and the others count as skipped. `.skip` wins over `.only`: focusing never runs a test that was skipped on purpose. `tyrus test --ci` refuses to run a file that contains `.only`, because the run would pass without the rest of the suite.
+When any test or suite in a program is focused with `.only`, only focused tests run and the others count as skipped. `.skip` wins over `.only`: focusing never runs a test that was skipped on purpose.
 
 <!-- @include: ../../.fragments/modules/test/modifiers-only.md -->
 

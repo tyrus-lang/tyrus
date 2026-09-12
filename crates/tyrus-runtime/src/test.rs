@@ -373,55 +373,20 @@ pub unsafe extern "C" fn tyrus_test_register(
 
 // ── Reporting ────────────────────────────────────────────────────────────────
 
-/// Runner options, read once from the environment the `tyrus test` CLI sets.
+/// Whether the report is painted, decided once per run.
 ///
-/// The test binary is a separate process from the CLI that launched it, so the
-/// environment is the channel between them. Keeping the options here rather
-/// than in the registration ABI means adding a flag never changes a signature
-/// that generated code has to agree on.
-struct Config {
-    /// Run only tests whose full `suite > name` path contains this substring.
-    filter: Option<String>,
-    /// Stop at the first failing test.
-    bail: bool,
-    /// Emit ANSI color.
-    color: bool,
-    /// Refuse to run a file that focuses tests with `.only` (`--ci`).
-    forbid_only: bool,
-}
-
-impl Config {
-    fn from_env() -> Self {
-        let filter = std::env::var("TYRUS_TEST_FILTER")
-            .ok()
-            .filter(|value| !value.is_empty());
-        let bail = env_flag("TYRUS_TEST_BAIL");
-        // `NO_COLOR` is honored without a value, per the no-color.org
-        // convention; `TYRUS_TEST_COLOR` overrides it in both directions so
-        // `--ci` and a forced-color pipe are both expressible.
-        let color = match std::env::var("TYRUS_TEST_COLOR").ok().as_deref() {
-            Some("always") => true,
-            Some("never") => false,
-            _ => {
-                std::env::var_os("NO_COLOR").is_none()
-                    && crate::print_lock::tyrus_stdout_is_terminal()
-            }
-        };
-        let forbid_only = env_flag("TYRUS_TEST_FORBID_ONLY");
-        Self {
-            filter,
-            bail,
-            color,
-            forbid_only,
+/// `NO_COLOR` is honored without a value, per the no-color.org convention.
+/// `TYRUS_TEST_COLOR` is not a user option: it is how `tyrus test` passes its
+/// own decision down to a file it runs in a child process, whose output goes
+/// to a pipe and would otherwise always come out plain.
+fn color_from_env() -> bool {
+    match std::env::var("TYRUS_TEST_COLOR").ok().as_deref() {
+        Some("always") => true,
+        Some("never") => false,
+        _ => {
+            std::env::var_os("NO_COLOR").is_none() && crate::print_lock::tyrus_stdout_is_terminal()
         }
     }
-}
-
-fn env_flag(name: &str) -> bool {
-    matches!(
-        std::env::var(name).ok().as_deref(),
-        Some("1") | Some("true")
-    )
 }
 
 /// ANSI wrappers that collapse to the bare text when color is off, so the
@@ -470,14 +435,11 @@ fn format_duration(elapsed: std::time::Duration) -> String {
 /// Everything the run mutates, kept in one place so the recursive walk carries
 /// a single `&mut` instead of a widening tuple of counters.
 struct Runner {
-    config: Config,
     palette: Palette,
     passed: u32,
     failed: u32,
     skipped: u32,
     todo: u32,
-    /// Set once `bail` has tripped, so the walk unwinds without running more.
-    stopped: bool,
     out: String,
 }
 
@@ -517,14 +479,14 @@ enum Status {
     /// Listed as skipped without running: `.skip` on the test or on a suite
     /// around it.
     Skip,
-    /// Neither run nor listed: excluded by `--filter`, or left out because
-    /// another test in the file is focused with `.only`. Counted as skipped.
+    /// Neither run nor listed: left out because another test in the file is
+    /// focused with `.only`. Counted as skipped.
     Hidden,
 }
 
 /// Which tests run, computed before anything executes.
 ///
-/// The pre-pass is what keeps a filtered or focused run honest: a suite with
+/// The pre-pass is what keeps a focused run honest: a suite with
 /// no test left to run must not run its `beforeAll`/`afterAll`, which may open
 /// resources no test will use, and prints no header when nothing under it is
 /// listed.
@@ -554,7 +516,7 @@ struct Inherited {
     focused: bool,
 }
 
-fn select(state: &TestState, filter: Option<&str>) -> Selection {
+fn select(state: &TestState) -> Selection {
     let has_only = state.suites.iter().any(|suite| {
         suite.mode == Mode::Only || suite.tests.iter().any(|test| test.mode == Mode::Only)
     });
@@ -568,50 +530,19 @@ fn select(state: &TestState, filter: Option<&str>) -> Selection {
         todo: 0,
         has_only,
     };
-    let mut path = String::new();
-    visit_selection(
-        state,
-        0,
-        &mut path,
-        filter,
-        Inherited::default(),
-        &mut selection,
-    );
+    visit_selection(state, 0, Inherited::default(), &mut selection);
     selection
 }
 
-/// Whether a test named `name` under the `suite > suite` prefix `path` passes
-/// `--filter`. Matching the full path lets a filter pick one suite's test out
-/// of several tests that share a name.
-fn matches_filter(path: &str, name: &str, filter: Option<&str>) -> bool {
-    let Some(filter) = filter else {
-        return true;
-    };
-    if path.is_empty() {
-        name.contains(filter)
-    } else {
-        format!("{path} > {name}").contains(filter)
-    }
-}
-
-/// Depth-first pass filling `Selection`, threading the path prefix and the
-/// inherited modifiers down. Returns whether the suite is `(visible, runnable)`.
+/// Depth-first pass filling `Selection`, threading the inherited modifiers
+/// down. Returns whether the suite is `(visible, runnable)`.
 fn visit_selection(
     state: &TestState,
     id: usize,
-    path: &mut String,
-    filter: Option<&str>,
     inherited: Inherited,
     selection: &mut Selection,
 ) -> (bool, bool) {
-    let restore = path.len();
     let suite = &state.suites[id];
-    if !suite.name.is_empty() {
-        if !path.is_empty() {
-            path.push_str(" > ");
-        }
-        path.push_str(&suite.name);
-    }
     let inherited = Inherited {
         skip: inherited.skip || suite.mode == Mode::Skip,
         focused: inherited.focused || suite.mode == Mode::Only,
@@ -621,13 +552,10 @@ fn visit_selection(
     let mut runnable = false;
     let mut statuses = Vec::with_capacity(suite.tests.len());
     for test in &suite.tests {
-        let name = test.name.as_deref().unwrap_or("unnamed");
         let focused = inherited.focused || test.mode == Mode::Only;
         // `.skip` wins over `.only`: focusing a test never brings back one
         // its author turned off on purpose.
-        let status = if !matches_filter(path.as_str(), name, filter) {
-            Status::Hidden
-        } else if inherited.skip || test.mode == Mode::Skip {
+        let status = if inherited.skip || test.mode == Mode::Skip {
             Status::Skip
         } else if selection.has_only && !focused {
             Status::Hidden
@@ -650,9 +578,8 @@ fn visit_selection(
     selection.tests[id] = statuses;
 
     let mut todos = Vec::with_capacity(suite.todos.len());
-    for name in &suite.todos {
-        let listed = matches_filter(path.as_str(), name, filter)
-            && (!selection.has_only || inherited.focused);
+    for _ in &suite.todos {
+        let listed = !selection.has_only || inherited.focused;
         if listed {
             visible = true;
             selection.todo += 1;
@@ -662,15 +589,13 @@ fn visit_selection(
     selection.todos[id] = todos;
 
     for child in &suite.children {
-        let (child_visible, child_runnable) =
-            visit_selection(state, *child, path, filter, inherited, selection);
+        let (child_visible, child_runnable) = visit_selection(state, *child, inherited, selection);
         visible |= child_visible;
         runnable |= child_runnable;
     }
 
     selection.visible[id] = visible;
     selection.runnable[id] = runnable;
-    path.truncate(restore);
     (visible, runnable)
 }
 
@@ -706,8 +631,7 @@ pub unsafe fn run_registered_suites() -> bool {
         return false;
     }
 
-    let config = Config::from_env();
-    let selection = select(&state, config.filter.as_deref());
+    let selection = select(&state);
     let total: usize = selection
         .tests
         .iter()
@@ -721,27 +645,14 @@ pub unsafe fn run_registered_suites() -> bool {
 
     let mut runner = Runner {
         palette: Palette {
-            color: config.color,
+            color: color_from_env(),
         },
-        config,
         passed: 0,
         failed: 0,
         skipped: 0,
         todo: 0,
-        stopped: false,
         out: String::new(),
     };
-
-    // A `.only` left in a file is a partial run that looks like a green one.
-    // CI refuses it rather than report a pass for tests that never ran.
-    if selection.has_only && runner.config.forbid_only {
-        eprintln!(
-            "error: tests are focused with `.only`, which `--ci` does not allow\nhelp: remove `.only` so the whole suite runs"
-        );
-        write_report(&runner);
-        drop(state);
-        return true;
-    }
 
     let plural = if total == 1 { "test" } else { "tests" };
     runner.line(0, &format!("Running {total} {plural}..."));
@@ -781,10 +692,6 @@ pub unsafe fn run_registered_suites() -> bool {
     // between runs, and `0ms` vs `1ms` is not that number.
     summary.push_str(&format!(" ({:.2}s)", elapsed.as_secs_f64()));
     runner.line(0, &summary);
-    if runner.stopped {
-        let note = runner.palette.dim("stopped at the first failure (--bail)");
-        runner.line(0, &note);
-    }
     runner.flush();
     write_report(&runner);
 
@@ -921,7 +828,7 @@ unsafe fn run_suite(
     selection: &Selection,
     runner: &mut Runner,
 ) {
-    if runner.stopped || !selection.visible[id] {
+    if !selection.visible[id] {
         return;
     }
 
@@ -946,9 +853,6 @@ unsafe fn run_suite(
         let detail = runner.palette.red(error);
         runner.line(inner + 1, &detail);
         runner.failed += running_here.max(1);
-        if runner.config.bail {
-            runner.stopped = true;
-        }
         return;
     }
 
@@ -956,25 +860,19 @@ unsafe fn run_suite(
     // before `beforeAll` runs, so whatever the hook prints lands under the
     // suite it belongs to instead of above the whole report.
     runner.flush();
-    // Hooks set up for tests that run; a suite whose tests are all skipped,
-    // filtered out or unfocused has nothing for them to set up.
+    // Hooks set up for tests that run; a suite whose tests are all skipped or
+    // unfocused has nothing for them to set up.
     let runnable = selection.runnable[id];
     if runnable {
         if let Err(message) = unsafe { run_hooks(&suite.before_all) } {
             report_suite_hook_failure(runner, inner, &suite.name, "beforeAll", &message);
             runner.failed += running_here;
-            if runner.config.bail {
-                runner.stopped = true;
-            }
             return;
         }
     }
 
     let hooks = each_hooks(state, id);
     for entry in &suite.entries {
-        if runner.stopped {
-            break;
-        }
         match *entry {
             Entry::Test(index) => match selection.tests[id][index] {
                 Status::Run => unsafe { run_one_test(&suite.tests[index], &hooks, inner, runner) },
@@ -997,8 +895,6 @@ unsafe fn run_suite(
         }
     }
 
-    // `afterAll` runs even after a bail, so a suite that opened a resource in
-    // `beforeAll` still gets to close it.
     if runnable {
         if let Err(message) = unsafe { run_hooks(&suite.after_all) } {
             report_suite_hook_failure(runner, inner, &suite.name, "afterAll", &message);
@@ -1078,9 +974,6 @@ unsafe fn run_one_test(
             runner.line(indent, &format!("{label} {display}"));
             let detail = runner.palette.red(&message);
             runner.line(indent + 1, &detail);
-            if runner.config.bail {
-                runner.stopped = true;
-            }
         }
         None => {
             runner.passed += 1;

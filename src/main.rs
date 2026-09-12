@@ -31,16 +31,8 @@ Usage:
                             --pgo-use builds against the merged profile (needs --release)
    tyrus pgo-merge           Merge the profiles an instrumented run wrote into one file
    tyrus check               Type-check and borrow-check the project without generating code
-      tyrus test [<path>] [--release] [--filter <text>] [--bail] [--ci] [--color <when>]
-                                                              [--jobs <n>] [--sequential]
-                           Run every `*.test.tyr` file in the project and report pass/fail
+   tyrus test [<path>]       Run every `*.test.tyr` file in the project and report pass/fail
                            <path> runs one test file, or every test file under a directory
-                           --filter keeps only tests whose `suite > name` path contains <text>
-                           --bail stops at the first failure
-                           --ci turns color off, implies --bail and refuses `.only`
-                                                      --color is `auto` (default), `always` or `never`
-                           --jobs runs that many test files at once (default: CPUs)
-                                                      --sequential is the same as --jobs 1
    tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]
                            Compile and run `src/main.tyr`, or the specified file
                            arguments after `--` are passed to the program
@@ -1608,18 +1600,6 @@ fn find_development_runtime_library(executable_dir: &Path) -> Option<PathBuf> {
 /// typo is reported in a second rather than after a full build.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct TestOptions {
-    release: bool,
-    /// Substring a test's `suite > name` path must contain to run.
-    filter: Option<String>,
-    bail: bool,
-    /// Refuse to run a file that focuses tests with `.only`.
-    forbid_only: bool,
-    /// How many test files to compile and run at once. `None` asks the machine.
-    jobs: Option<usize>,
-    /// `--ci`: one run, no color, stop at the first failure.
-    ci: bool,
-    /// `None` leaves the choice to the runner, which looks at the terminal.
-    color: Option<bool>,
     /// A single file to run instead of the project entry point.
     entry: Option<PathBuf>,
 }
@@ -1628,58 +1608,9 @@ struct TestOptions {
 /// rules are testable without compiling a program.
 fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
     let mut options = TestOptions::default();
-    let mut index = 0;
-    while index < args.len() {
-        let arg = args[index].as_str();
+    for arg in args {
+        let arg = arg.as_str();
         match arg {
-            "--release" => options.release = true,
-            "--bail" => options.bail = true,
-            "--sequential" => options.jobs = Some(1),
-            "--jobs" => {
-                index += 1;
-                let value = args
-                    .get(index)
-                    .ok_or_else(|| "error: `--jobs` needs a value, as in `--jobs 4`".to_string())?;
-                let parsed: usize =
-                    value.parse().ok().filter(|jobs| *jobs > 0).ok_or_else(|| {
-                        format!("error: `--jobs` expects a positive number, found `{value}`")
-                    })?;
-                options.jobs = Some(parsed);
-            }
-            // CI output is read from a log, where escape codes are noise, and
-            // a run that is going to fail should say so without burning the
-            // rest of the suite's time first.
-            "--ci" => {
-                options.ci = true;
-                options.bail = true;
-                options.color = Some(false);
-                // A forgotten `.only` would turn CI green on a fraction of
-                // the suite; refusing it keeps a pass meaning "all passed".
-                options.forbid_only = true;
-            }
-            "--filter" => {
-                index += 1;
-                let value = args.get(index).ok_or_else(|| {
-                    "error: `--filter` needs a value, as in `--filter \"UserService\"`".to_string()
-                })?;
-                options.filter = Some(value.clone());
-            }
-            "--color" => {
-                index += 1;
-                let value = args.get(index).ok_or_else(|| {
-                    "error: `--color` needs a value: `auto`, `always` or `never`".to_string()
-                })?;
-                options.color = match value.as_str() {
-                    "auto" => None,
-                    "always" => Some(true),
-                    "never" => Some(false),
-                    other => {
-                        return Err(format!(
-                            "error: unknown value `{other}` for `--color`\nhelp: use `auto`, `always` or `never`"
-                        ))
-                    }
-                };
-            }
             other if other.starts_with('-') => {
                 return Err(format!("error: unknown option `{other}` for `tyrus test`"))
             }
@@ -1692,7 +1623,6 @@ fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
                 options.entry = Some(PathBuf::from(path));
             }
         }
-        index += 1;
     }
     Ok(options)
 }
@@ -1701,9 +1631,8 @@ fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
 /// the run order (and therefore the report) is the same on every machine.
 ///
 /// Symbolic links are not followed, so a link pointing back up the tree cannot
-/// turn the walk into a loop, and `target/`, `node_modules/` and hidden
-/// directories are skipped: they hold build output and tooling state, never
-/// test sources.
+/// turn the walk into a loop, and `target/` and hidden directories are skipped:
+/// they hold build output and tooling state, never test sources.
 fn discover_test_files(dir: &Path) -> Vec<PathBuf> {
     fn walk(path: &Path, found: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(path) else {
@@ -1716,7 +1645,7 @@ fn discover_test_files(dir: &Path) -> Vec<PathBuf> {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if kind.is_dir() {
-                if name.starts_with('.') || name == "target" || name == "node_modules" {
+                if name.starts_with('.') || name == "target" {
                     continue;
                 }
                 walk(&entry.path(), found);
@@ -1756,10 +1685,6 @@ fn parse_test_report(text: &str) -> Option<TestCounts> {
 }
 
 /// Build the project in test mode and run the resulting binaries.
-///
-/// The options reach each test binary through the environment rather than
-/// through its argument list: the binary is a plain tyrus program whose `main`
-/// belongs to the program under test, so its arguments are the program's own.
 ///
 /// Every test file is its own binary and its own process. A file that crashes
 /// (a segfault, an abort from a runtime check) takes down only its own run,
@@ -1809,27 +1734,14 @@ fn cmd_test(dir: &Path, args: &[String]) {
     }
 
     let mut environment: Vec<(&str, String)> = Vec::new();
-    if let Some(filter) = &options.filter {
-        environment.push(("TYRUS_TEST_FILTER", filter.clone()));
-    }
-    if options.bail {
-        environment.push(("TYRUS_TEST_BAIL", "1".to_string()));
-    }
-    if options.forbid_only {
-        environment.push(("TYRUS_TEST_FORBID_ONLY", "1".to_string()));
-    }
-    if let Some(color) = options.color {
-        let value = if color { "always" } else { "never" };
-        environment.push(("TYRUS_TEST_COLOR", value.to_string()));
-    }
 
     // Running in parallel means one child process per test file, each one this
     // same binary running a single file. The compiler is the slow half, and a
     // child compiles as well as runs, so the work that actually parallelizes
     // is included.
-    let jobs = effective_jobs(&options, entries.len());
+    let jobs = effective_jobs(entries.len());
     if jobs > 1 {
-        run_test_files_in_parallel(dir, &options, &entries, jobs);
+        run_test_files_in_parallel(dir, &entries, jobs);
         return;
     }
 
@@ -1859,7 +1771,7 @@ fn cmd_test(dir: &Path, args: &[String]) {
             .unwrap_or(entry)
             .display()
             .to_string();
-        let binary = build_test_entry(dir, &options, entry);
+        let binary = build_test_entry(dir, entry);
         if !single {
             println!("\n{display}");
             // Flush before the child writes to the same terminal, so the header
@@ -1897,9 +1809,6 @@ fn cmd_test(dir: &Path, args: &[String]) {
             files_passed += 1;
         } else {
             files_failed += 1;
-            if options.bail {
-                break;
-            }
         }
     }
 
@@ -1941,21 +1850,13 @@ fn cmd_test(dir: &Path, args: &[String]) {
     }
 }
 
-/// How many test files to compile and run at once.
-///
-/// `--bail` forces one: stopping at the first failure means little when other
-/// files are already running, and the report would depend on which of them
-/// happened to finish first.
-fn effective_jobs(options: &TestOptions, files: usize) -> usize {
-    if options.bail || files <= 1 {
-        return 1;
-    }
-    let requested = options.jobs.unwrap_or_else(|| {
-        std::thread::available_parallelism()
-            .map(|parallelism| parallelism.get())
-            .unwrap_or(1)
-    });
-    requested.clamp(1, files)
+/// How many test files to compile and run at once: one per processor, and
+/// never more than there are files.
+fn effective_jobs(files: usize) -> usize {
+    std::thread::available_parallelism()
+        .map(|parallelism| parallelism.get())
+        .unwrap_or(1)
+        .clamp(1, files.max(1))
 }
 
 /// One test file's run, captured whole.
@@ -1970,10 +1871,8 @@ struct FileRun {
 
 /// Run every test file at `jobs` at a time, then report them in discovery
 /// order whatever order they finished in.
-fn run_test_files_in_parallel(dir: &Path, options: &TestOptions, entries: &[PathBuf], jobs: usize) {
-    let color = options
-        .color
-        .unwrap_or_else(|| std::io::stdout().is_terminal());
+fn run_test_files_in_parallel(dir: &Path, entries: &[PathBuf], jobs: usize) {
+    let color = std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let runs: Vec<std::sync::Mutex<Option<FileRun>>> = (0..entries.len())
         .map(|_| std::sync::Mutex::new(None))
@@ -1991,7 +1890,7 @@ fn run_test_files_in_parallel(dir: &Path, options: &TestOptions, entries: &[Path
                     .join("target")
                     .join(format!(".tyrus-test-report-{}-{index}", process::id()));
                 let _ = fs::remove_file(&report);
-                let output = run_test_file_child(dir, options, entry, &report, color);
+                let output = run_test_file_child(dir, entry, &report, color);
                 let counts = fs::read_to_string(&report)
                     .ok()
                     .as_deref()
@@ -2077,7 +1976,6 @@ fn run_test_files_in_parallel(dir: &Path, options: &TestOptions, entries: &[Path
 /// counts is decided here.
 fn run_test_file_child(
     dir: &Path,
-    options: &TestOptions,
     entry: &Path,
     report: &Path,
     color: bool,
@@ -2086,24 +1984,18 @@ fn run_test_file_child(
     let relative = entry.strip_prefix(dir).unwrap_or(entry);
     let mut command = process::Command::new(executable);
     command.arg("test").arg(relative).current_dir(dir);
-    if options.release {
-        command.arg("--release");
-    }
-    if let Some(filter) = &options.filter {
-        command.args(["--filter", filter]);
-    }
     // The child writes to a pipe, where it would turn color off on its own, so
-    // the parent's decision is passed down explicitly.
-    command.args(["--color", if color { "always" } else { "never" }]);
+    // the parent's decision is passed down to the test binary it runs.
+    command.env("TYRUS_TEST_COLOR", if color { "always" } else { "never" });
     command.env("TYRUS_TEST_CHILD", "1");
     command.env("TYRUS_TEST_REPORT", report);
     command.output().ok()
 }
 
-fn build_test_entry(dir: &Path, options: &TestOptions, entry: &Path) -> PathBuf {
+fn build_test_entry(dir: &Path, entry: &Path) -> PathBuf {
     cmd_build(
         dir,
-        options.release,
+        false,
         false,
         true,
         Some(entry),
@@ -2248,48 +2140,38 @@ mod tests {
     }
 
     #[test]
-    fn test_options_parse_every_flag() {
-        let options = super::test_options_from(&strings(&[
-            "tests/a.test.tyr",
-            "--release",
-            "--filter",
-            "UserService > creates",
-            "--bail",
-            "--color",
-            "always",
-        ]))
-        .unwrap();
+    fn test_options_take_one_path() {
+        let options = super::test_options_from(&strings(&["tests/a.test.tyr"])).unwrap();
         assert_eq!(
             options,
             super::TestOptions {
-                release: true,
-                filter: Some("UserService > creates".to_string()),
-                bail: true,
-                forbid_only: false,
-                jobs: None,
-                ci: false,
-                color: Some(true),
                 entry: Some(std::path::PathBuf::from("tests/a.test.tyr")),
             }
+        );
+        assert_eq!(
+            super::test_options_from(&[]).unwrap(),
+            super::TestOptions::default()
         );
     }
 
     #[test]
-    fn test_options_ci_turns_color_off_and_bails() {
-        let options = super::test_options_from(&strings(&["--ci"])).unwrap();
-        assert!(options.bail);
-        assert_eq!(options.color, Some(false));
-        assert!(options.forbid_only);
-    }
-
-    #[test]
     fn test_options_reject_malformed_input() {
-        let missing = super::test_options_from(&strings(&["--filter"])).unwrap_err();
-        assert!(missing.contains("`--filter` needs a value"), "{missing}");
-        let unknown = super::test_options_from(&strings(&["--nope"])).unwrap_err();
-        assert!(unknown.contains("unknown option `--nope`"), "{unknown}");
-        let color = super::test_options_from(&strings(&["--color", "sometimes"])).unwrap_err();
-        assert!(color.contains("unknown value `sometimes`"), "{color}");
+        // `tyrus test` takes no options, so every flag is an unknown one.
+        for flag in [
+            "--nope",
+            "--release",
+            "--filter",
+            "--bail",
+            "--ci",
+            "--color",
+            "--jobs",
+        ] {
+            let unknown = super::test_options_from(&strings(&[flag])).unwrap_err();
+            assert!(
+                unknown.contains(&format!("unknown option `{flag}`")),
+                "{unknown}"
+            );
+        }
         let two = super::test_options_from(&strings(&["a.test.tyr", "b.test.tyr"])).unwrap_err();
         assert!(two.contains("`b.test.tyr` is the second"), "{two}");
     }
@@ -2321,7 +2203,6 @@ mod tests {
             "lib/deep",
             "target/debug",
             ".cache",
-            "node_modules/pkg",
         ] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
@@ -2334,7 +2215,6 @@ mod tests {
             "lib/deep/d.test.tyr",
             "target/debug/skipped.test.tyr",
             ".cache/skipped.test.tyr",
-            "node_modules/pkg/skipped.test.tyr",
         ] {
             std::fs::write(root.join(file), "").unwrap();
         }

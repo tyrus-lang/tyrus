@@ -292,33 +292,6 @@ const main = (): void => {};
     fs::remove_dir_all(root).unwrap();
 }
 
-/// `@test` is not a way to declare tests: a test is a `*.test.tyr` file. The
-/// old attribute is rejected with a diagnostic that says where tests go.
-#[test]
-fn test_attribute_is_rejected_with_a_migration_error() {
-    let root = project("test-runner-attribute");
-    write(
-        &root,
-        "__tests__/legacy.test.tyr",
-        "@test\nconst testDouble = (): void => {\n    assertEqual(21 * 2, 42);\n};\n",
-    );
-
-    let output = tyrus_test(&root, &[]);
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "{}",
-        describe_failure(&output)
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("E0005"), "{stderr}");
-    assert!(
-        stderr.contains("`@test` is no longer supported"),
-        "{stderr}"
-    );
-    fs::remove_dir_all(root).unwrap();
-}
-
 /// The test framework never reaches a program: importing it outside a test
 /// file is `E0434`, and a test file, which may import it, is still refused as
 /// a program by `tyrus run`, since its runner executes when the process exits.
@@ -424,79 +397,6 @@ fn finds_test_files_by_name_and_narrows_by_path() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("No tests found."), "{stderr}");
     fs::remove_dir_all(empty).unwrap();
-}
-
-/// `--filter` keeps only tests whose `suite > name` path contains the text.
-/// A suite with no surviving test prints no header and runs no hooks, since a
-/// `beforeAll` there would set up for tests that never run.
-#[test]
-fn filter_selects_by_full_path_and_skips_empty_suites() {
-    let root = project("test-runner-filter");
-    write(
-        &root,
-        "__tests__/suite.test.tyr",
-        r#"import { describe, it, expect, beforeAll } from "tyrus:test";
-
-describe("UserService", () => {
-    beforeAll(() => { console.log("user setup"); });
-    it("creates", () => { expect(1).toBe(1); });
-});
-
-describe("MathService", () => {
-    beforeAll(() => { console.log("math setup"); });
-    it("creates", () => { expect(1).toBe(1); });
-    it("adds", () => { expect(1).toBe(1); });
-});
-
-const main = (): void => {};
-"#,
-    );
-
-    let output = tyrus_test(&root, &["--filter", "MathService > creates"]);
-    assert!(output.status.success(), "{}", describe_failure(&output));
-    assert_eq!(
-        report(&output),
-        "Running 1 test...\n\nMathService\nmath setup\n  ✓ creates\n\n1 passed, 0 failed, 2 skipped"
-    );
-    fs::remove_dir_all(root).unwrap();
-}
-
-/// `--bail` stops at the first failing test and says so; `afterAll` of the
-/// suite that was running still gets to release what `beforeAll` acquired.
-#[test]
-fn bail_stops_at_the_first_failure_but_runs_after_all() {
-    let root = project("test-runner-bail");
-    write(
-        &root,
-        "__tests__/suite.test.tyr",
-        r#"import { describe, it, expect, afterAll } from "tyrus:test";
-
-describe("suite", () => {
-    afterAll(() => { console.log("cleanup ran"); });
-    it("fails", () => { expect(1).toBe(2); });
-    it("never runs", () => { expect(1).toBe(1); });
-});
-
-const main = (): void => {};
-"#,
-    );
-
-    let output = tyrus_test(&root, &["--bail"]);
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "{}",
-        describe_failure(&output)
-    );
-    let text = report(&output);
-    assert!(!text.contains("never runs"), "{text}");
-    assert!(text.contains("cleanup ran"), "{text}");
-    assert!(text.contains("0 passed, 1 failed"), "{text}");
-    assert!(
-        text.ends_with("stopped at the first failure (--bail)"),
-        "{text}"
-    );
-    fs::remove_dir_all(root).unwrap();
 }
 
 /// `*.test.tyr` files are discovered wherever they are and each runs as its
@@ -619,10 +519,9 @@ const main = (): void => {};
 }
 
 /// With any test or suite focused by `.only`, only focused tests run and the
-/// rest count as skipped, while `.skip` still wins over `.only`. `--ci`
-/// refuses a focused file, since it would pass on a fraction of the suite.
+/// rest count as skipped, while `.skip` still wins over `.only`.
 #[test]
-fn only_focuses_the_file_and_ci_refuses_it() {
+fn only_focuses_the_file() {
     let root = project("test-runner-only");
     write(
         &root,
@@ -652,15 +551,6 @@ const main = (): void => {};
          \n\
          2 passed, 0 failed, 2 skipped"
     );
-
-    let ci = tyrus_test(&root, &["--ci"]);
-    assert_eq!(ci.status.code(), Some(1), "{}", describe_failure(&ci));
-    let stderr = String::from_utf8_lossy(&ci.stderr);
-    assert!(
-        stderr.contains("focused with `.only`, which `--ci` does not allow"),
-        "{stderr}"
-    );
-    assert!(!stdout(&ci).contains("✓"), "{}", describe_failure(&ci));
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -979,8 +869,7 @@ describe("arrays", () => {
 
 /// Test files run in parallel by default, one child process per file, and the
 /// report is grouped per file in discovery order however the processes
-/// finished. `--jobs 1` runs the same files one at a time, and both agree on
-/// the totals.
+/// finished.
 #[test]
 fn test_files_run_in_parallel_and_report_in_discovery_order() {
     let root = project("test-runner-parallel");
@@ -1009,26 +898,6 @@ fn test_files_run_in_parallel_and_report_in_discovery_order() {
     );
     assert!(text.contains("Test files: 4 passed, 0 failed"), "{text}");
     assert!(text.ends_with("Tests: 4 passed, 0 failed"), "{text}");
-
-    let sequential = tyrus_test(&root, &["--jobs", "1"]);
-    assert!(
-        sequential.status.success(),
-        "{}",
-        describe_failure(&sequential)
-    );
-    assert_eq!(
-        report(&sequential),
-        text,
-        "sequential and parallel disagree"
-    );
-
-    let invalid = tyrus_test(&root, &["--jobs", "0"]);
-    assert_eq!(invalid.status.code(), Some(1));
-    assert!(
-        String::from_utf8_lossy(&invalid.stderr).contains("`--jobs` expects a positive number"),
-        "{}",
-        describe_failure(&invalid)
-    );
     fs::remove_dir_all(root).unwrap();
 }
 

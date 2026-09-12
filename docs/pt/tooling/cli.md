@@ -38,7 +38,7 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 | `tyrus build [--release] [--rotate-seal-key] [--pgo-generate\|--pgo-use]` | Compila o projeto. |
 | `tyrus pgo-merge` | Funde os perfis que uma execução instrumentada escreveu num arquivo só. |
 | `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compila e executa `src/main.tyr`, ou o arquivo especificado como entrada independente; argumentos depois de `--` são repassados ao programa. |
-| `tyrus test [<path>] [--release] [--filter <text>] [--bail] [--ci] [--color <when>]` | Executa todos os arquivos `*.test.tyr` e reporta os resultados. |
+| `tyrus test [<path>]` | Executa todos os arquivos `*.test.tyr` e reporta os resultados. |
 
 Passe um caminho de fonte para `tyrus run` para executar um arquivo separado sem alterar `src/main.tyr`. Isso é útil para experimentos rápidos e exemplos que contêm statements de topo:
 
@@ -82,13 +82,13 @@ Todo matcher pode ser invertido com `.not`, como em `expect(value).not.toBe(0)`.
 
 <!-- @include: ../../.fragments/tooling/cli/test-modifiers.md -->
 
-Um arquivo de teste é qualquer arquivo cujo nome termina em `.test.tyr`, onde quer que esteja no projeto. `__tests__/` é a pasta convencional para eles, mas não obrigatória: um teste também pode ficar ao lado do código que cobre. `tyrus test` encontra todos os arquivos de teste, ignorando `target/`, `node_modules/` e diretórios ocultos, compila cada um em um binário próprio e o executa em um processo próprio, então um arquivo que cai não interrompe os outros, e uma execução com mais de um arquivo termina com um resumo combinado. Passe um arquivo para executar só esse arquivo, ou um diretório para executar os arquivos de teste dentro dele.
+Um arquivo de teste é qualquer arquivo cujo nome termina em `.test.tyr`, onde quer que esteja no projeto. `__tests__/` é a pasta convencional para eles, mas não obrigatória: um teste também pode ficar ao lado do código que cobre. `tyrus test` encontra todos os arquivos de teste, ignorando `target/` e diretórios ocultos, compila cada um em um binário próprio e o executa em um processo próprio, então um arquivo que cai não interrompe os outros, e uma execução com mais de um arquivo termina com um resumo combinado. Passe um arquivo para executar só esse arquivo, ou um diretório para executar os arquivos de teste dentro dele.
 
-Só um arquivo de teste pode importar `tyrus:test`. O import é recusado em qualquer outro lugar (`E0434`), inclusive em um módulo auxiliar que um teste importe, então o runner que o módulo arma nunca chega a um binário de produção. `@test` também não é uma forma de declarar testes, e é reportado como um erro que aponta para arquivos `*.test.tyr`.
+Só um arquivo de teste pode importar `tyrus:test`. O import é recusado em qualquer outro lugar (`E0434`), inclusive em um módulo auxiliar que um teste importe, então o runner que o módulo arma nunca chega a um binário de produção.
 
 <!-- @include: ../../.fragments/tooling/cli/test-options.md -->
 
-`--filter <text>` mantém apenas os testes cujo caminho completo `suite > name` contém `<text>`; suítes que ficam sem testes não executam seus hooks. `--bail` para na primeira falha, embora os hooks `afterAll` da suíte em execução ainda rodem. `--ci` desliga as cores, implica `--bail` e se recusa a executar um arquivo que foca testes com `.only`. `--color` aceita `auto` (o padrão, baseado no terminal e em `NO_COLOR`), `always` ou `never`. `--jobs <n>` compila e executa essa quantidade de arquivos de teste ao mesmo tempo, com padrão igual ao número de processadores; `--sequential` é `--jobs 1`, e `--bail` o implica, já que parar na primeira falha significa pouco quando outros arquivos já estão rodando. A saída é agrupada por arquivo e impressa na ordem de descoberta, qualquer que tenha sido a ordem de término dos processos.
+Os arquivos de teste são compilados e executados em paralelo, tantos ao mesmo tempo quanto há processadores. A saída é agrupada por arquivo e impressa na ordem de descoberta, qualquer que tenha sido a ordem de término dos processos, e as cores seguem o terminal e `NO_COLOR`.
 
 Um teste que falha imprime sua mensagem abaixo do nome, e o processo encerra com status 1 quando qualquer teste falha.
 

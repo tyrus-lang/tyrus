@@ -25,7 +25,7 @@ description: Omite, enfoca y planifica pruebas.
 
 ## Enfoque con `.only`
 
-Cuando alguna prueba o suite de un programa está enfocada con `.only`, solo se ejecutan las pruebas enfocadas y las demás cuentan como omitidas. `.skip` prevalece sobre `.only`: enfocar nunca ejecuta una prueba que se omitió a propósito. `tyrus test --ci` se niega a ejecutar un archivo que contiene `.only`, porque la ejecución pasaría sin el resto de la suite.
+Cuando alguna prueba o suite de un programa está enfocada con `.only`, solo se ejecutan las pruebas enfocadas y las demás cuentan como omitidas. `.skip` prevalece sobre `.only`: enfocar nunca ejecuta una prueba que se omitió a propósito.
 
 <!-- @include: ../../../.fragments/modules/test/modifiers-only.md -->
 

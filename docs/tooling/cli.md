@@ -38,7 +38,7 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus build [--release] [--rotate-seal-key] [--pgo-generate\|--pgo-use]` | Compiles the project. |
 | `tyrus pgo-merge` | Fuses the profiles an instrumented run wrote into one file. |
 | `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compiles and runs `src/main.tyr`, or the specified file as a standalone entry; arguments after `--` are passed to the program. |
-| `tyrus test [<path>] [--release] [--filter <text>] [--bail] [--ci] [--color <when>]` | Runs every `*.test.tyr` file and reports the results. |
+| `tyrus test [<path>]` | Runs every `*.test.tyr` file and reports the results. |
 
 Pass a source path to `tyrus run` to execute a separate file without changing `src/main.tyr`. This is useful for quick experiments and examples that contain top-level statements:
 
@@ -82,13 +82,13 @@ Every matcher can be inverted with `.not`, as in `expect(value).not.toBe(0)`. Th
 
 <!-- @include: ../.fragments/tooling/cli/test-modifiers.md -->
 
-A test file is any file whose name ends in `.test.tyr`, wherever it is in the project. `__tests__/` is the conventional folder for them, but not a required one: a test can also sit next to the code it covers. `tyrus test` finds every test file, skipping `target/`, `node_modules/` and hidden directories, compiles each one into its own binary and runs it in its own process, so a file that crashes does not stop the others, and a run with more than one file ends with a combined summary. Pass a file to run only that file, or a directory to run the test files under it.
+A test file is any file whose name ends in `.test.tyr`, wherever it is in the project. `__tests__/` is the conventional folder for them, but not a required one: a test can also sit next to the code it covers. `tyrus test` finds every test file, skipping `target/` and hidden directories, compiles each one into its own binary and runs it in its own process, so a file that crashes does not stop the others, and a run with more than one file ends with a combined summary. Pass a file to run only that file, or a directory to run the test files under it.
 
-Only a test file may import `tyrus:test`. The import is rejected anywhere else (`E0434`), including in a helper module a test imports, so the runner the module arms never reaches a production binary. `@test` is not a way to declare tests either, and is reported as an error that points to `*.test.tyr` files.
+Only a test file may import `tyrus:test`. The import is rejected anywhere else (`E0434`), including in a helper module a test imports, so the runner the module arms never reaches a production binary.
 
 <!-- @include: ../.fragments/tooling/cli/test-options.md -->
 
-`--filter <text>` keeps only the tests whose full `suite > name` path contains `<text>`; suites left without tests do not run their hooks. `--bail` stops at the first failure, although the `afterAll` hooks of the running suite still run. `--ci` turns color off, implies `--bail` and refuses to run a file that focuses tests with `.only`. `--color` accepts `auto` (the default, based on the terminal and `NO_COLOR`), `always` or `never`. `--jobs <n>` compiles and runs that many test files at once, defaulting to the number of processors; `--sequential` is `--jobs 1`, and `--bail` implies it, since stopping at the first failure means little when other files are already running. Output is grouped per file and printed in discovery order however the processes finished.
+Test files compile and run in parallel, as many at once as there are processors. Output is grouped per file and printed in discovery order however the processes finished, and color follows the terminal and `NO_COLOR`.
 
 A failed test prints its message under its name, and the process exits with status 1 when any test fails.
 

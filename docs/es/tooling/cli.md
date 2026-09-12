@@ -38,7 +38,7 @@ Ejecuta `tyrus new` sin información suficiente para usar el flujo interactivo. 
 | `tyrus build [--release] [--rotate-seal-key] [--pgo-generate\|--pgo-use]` | Compila el proyecto. |
 | `tyrus pgo-merge` | Fusiona los perfiles que una ejecución instrumentada escribió en un archivo. |
 | `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compila y ejecuta `src/main.tyr`, o el archivo especificado como entrada independiente; los argumentos después de `--` se pasan al programa. |
-| `tyrus test [<path>] [--release] [--filter <text>] [--bail] [--ci] [--color <when>]` | Ejecuta todos los archivos `*.test.tyr` e informa los resultados. |
+| `tyrus test [<path>]` | Ejecuta todos los archivos `*.test.tyr` e informa los resultados. |
 
 Pasa una ruta de fuente a `tyrus run` para ejecutar un archivo separado sin cambiar `src/main.tyr`. Esto es útil para experimentos rápidos y ejemplos que contienen statements de nivel superior:
 
@@ -82,13 +82,13 @@ Todo matcher se puede invertir con `.not`, como en `expect(value).not.toBe(0)`. 
 
 <!-- @include: ../../.fragments/tooling/cli/test-modifiers.md -->
 
-Un archivo de prueba es cualquier archivo cuyo nombre termina en `.test.tyr`, esté donde esté en el proyecto. `__tests__/` es la carpeta convencional para ellos, pero no obligatoria: una prueba también puede estar junto al código que cubre. `tyrus test` encuentra todos los archivos de prueba, omitiendo `target/`, `node_modules/` y los directorios ocultos, compila cada uno en su propio binario y lo ejecuta en su propio proceso, así que un archivo que falla de forma abrupta no detiene a los demás, y una ejecución con más de un archivo termina con un resumen combinado. Pasa un archivo para ejecutar solo ese archivo, o un directorio para ejecutar los archivos de prueba que contiene.
+Un archivo de prueba es cualquier archivo cuyo nombre termina en `.test.tyr`, esté donde esté en el proyecto. `__tests__/` es la carpeta convencional para ellos, pero no obligatoria: una prueba también puede estar junto al código que cubre. `tyrus test` encuentra todos los archivos de prueba, omitiendo `target/` y los directorios ocultos, compila cada uno en su propio binario y lo ejecuta en su propio proceso, así que un archivo que falla de forma abrupta no detiene a los demás, y una ejecución con más de un archivo termina con un resumen combinado. Pasa un archivo para ejecutar solo ese archivo, o un directorio para ejecutar los archivos de prueba que contiene.
 
-Solo un archivo de prueba puede importar `tyrus:test`. El import se rechaza en cualquier otro lugar (`E0434`), incluso en un módulo auxiliar que una prueba importe, así que el runner que el módulo arma nunca llega a un binario de producción. `@test` tampoco es una forma de declarar pruebas, y se informa como un error que remite a los archivos `*.test.tyr`.
+Solo un archivo de prueba puede importar `tyrus:test`. El import se rechaza en cualquier otro lugar (`E0434`), incluso en un módulo auxiliar que una prueba importe, así que el runner que el módulo arma nunca llega a un binario de producción.
 
 <!-- @include: ../../.fragments/tooling/cli/test-options.md -->
 
-`--filter <text>` conserva solo las pruebas cuya ruta completa `suite > name` contiene `<text>`; las suites que quedan sin pruebas no ejecutan sus hooks. `--bail` se detiene en el primer fallo, aunque los hooks `afterAll` de la suite en ejecución siguen ejecutándose. `--ci` desactiva los colores, implica `--bail` y se niega a ejecutar un archivo que enfoca pruebas con `.only`. `--color` acepta `auto` (el valor predeterminado, según la terminal y `NO_COLOR`), `always` o `never`. `--jobs <n>` compila y ejecuta esa cantidad de archivos de prueba a la vez, con un valor predeterminado igual al número de procesadores; `--sequential` es `--jobs 1`, y `--bail` lo implica, ya que detenerse en el primer fallo significa poco cuando otros archivos ya se están ejecutando. La salida se agrupa por archivo y se imprime en orden de descubrimiento, sin importar en qué orden terminaron los procesos.
+Los archivos de prueba se compilan y ejecutan en paralelo, tantos a la vez como procesadores haya. La salida se agrupa por archivo y se imprime en orden de descubrimiento, sin importar en qué orden terminaron los procesos, y los colores siguen la terminal y `NO_COLOR`.
 
 Una prueba que falla imprime su mensaje debajo de su nombre, y el proceso termina con estado 1 cuando alguna prueba falla.
 

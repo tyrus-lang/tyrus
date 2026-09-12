@@ -234,7 +234,7 @@ pub fn modifier_help(owner: &str, modifier: TestModifier) -> (String, &'static s
         ),
         TestModifier::Only => (
             format!("{owner}.only(name, callback)"),
-            "Focuses the file: when anything is focused, only focused tests run. `--ci` refuses it.",
+            "Focuses the file: when anything is focused, only focused tests run.",
         ),
                 TestModifier::Todo => (
             format!("{owner}.todo(name)"),
