@@ -67,14 +67,15 @@ Every matcher can be inverted with `.not`, as in `expect(value).not.toBe(0)`. Th
 
 | Matcher | Passes when |
 | --- | --- |
-| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | the values are equal: a scalar, or an array of scalars compared element by element |
+| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | the values are equal: a scalar, an array of scalars element by element, or an object field by field |
 | `toBeTruthy()`, `toBeFalsy()` | the value is truthy or falsy |
 | `toBeNull()`, `toBeUndefined()`, `toBeDefined()` | an optional value is absent or present |
 | `toBeGreaterThan(n)`, `toBeGreaterThanOrEqual(n)` | the number is above `n` (or equal to it) |
 | `toBeLessThan(n)`, `toBeLessThanOrEqual(n)` | the number is below `n` (or equal to it) |
 | `toBeCloseTo(n)` | the float is within `0.005` of `n` |
 | `toHaveLength(n)` | the string or array has length `n` |
-| `toContain(text)`, `toMatch(text)` | the string contains `text` |
+| `toContain(value)` | the string contains the substring, or the array contains the element |
+| `toMatch(text)` | the string contains `text` |
 | `toThrow()`, `toThrow(message)` | calling the function throws (and the thrown `string` equals `message`); the function must declare `throws` and take no arguments |
 
 `test.skip` and `describe.skip` keep a test or a suite registered and listed without running it, so its body still has to compile. `test.only` and `describe.only` focus a file: when any test is focused, only focused tests run and the rest count as skipped, and `.skip` wins over `.only`. `test.todo(name)` lists a test that has not been written yet. `it` accepts the same modifiers.
@@ -87,7 +88,7 @@ Only a test file may import `tyrus:test`. The import is rejected anywhere else (
 
 <!-- @include: ../.fragments/tooling/cli/test-options.md -->
 
-`--filter <text>` keeps only the tests whose full `suite > name` path contains `<text>`; suites left without tests do not run their hooks. `--bail` stops at the first failure, although the `afterAll` hooks of the running suite still run. `--ci` turns color off, implies `--bail` and refuses to run a file that focuses tests with `.only`. `--color` accepts `auto` (the default, based on the terminal and `NO_COLOR`), `always` or `never`.
+`--filter <text>` keeps only the tests whose full `suite > name` path contains `<text>`; suites left without tests do not run their hooks. `--bail` stops at the first failure, although the `afterAll` hooks of the running suite still run. `--ci` turns color off, implies `--bail` and refuses to run a file that focuses tests with `.only`. `--color` accepts `auto` (the default, based on the terminal and `NO_COLOR`), `always` or `never`. `--jobs <n>` compiles and runs that many test files at once, defaulting to the number of processors; `--sequential` is `--jobs 1`, and `--bail` implies it, since stopping at the first failure means little when other files are already running. Output is grouped per file and printed in discovery order however the processes finished. `--watch` runs the tests, then runs them again whenever a `.tyr` file in the project changes, re-discovering the files so a test added while watching is picked up; build output is ignored, one save is one round, and `--ci` cannot be combined with it.
 
 A failed test prints its message under its name, and the process exits with status 1 when any test fails.
 

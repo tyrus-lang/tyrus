@@ -1001,3 +1001,279 @@ it("nested", () => {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+/// Test files run in parallel by default, one child process per file, and the
+/// report is grouped per file in discovery order however the processes
+/// finished. `--jobs 1` runs the same files one at a time, and both agree on
+/// the totals.
+#[test]
+fn test_files_run_in_parallel_and_report_in_discovery_order() {
+    let root = project("test-runner-parallel");
+    for index in 1..=4 {
+        write(
+            &root,
+            &format!("__tests__/f{index}.test.tyr"),
+            &format!(
+                "import {{ describe, it, expect }} from \"tyrus:test\";\n\ndescribe(\"file {index}\", () => {{\n    it(\"passes {index}\", () => {{ expect({index}).toBe({index}); }});\n}});\n"
+            ),
+        );
+    }
+
+    let parallel = tyrus_test(&root, &[]);
+    assert!(parallel.status.success(), "{}", describe_failure(&parallel));
+    let text = report(&parallel);
+    let positions: Vec<usize> = (1..=4)
+        .map(|index| {
+            text.find(&format!("__tests__/f{index}.test.tyr"))
+                .unwrap_or_else(|| panic!("file {index} missing in:\n{text}"))
+        })
+        .collect();
+    assert!(
+        positions.windows(2).all(|pair| pair[0] < pair[1]),
+        "files out of discovery order:\n{text}"
+    );
+    assert!(text.contains("Test files: 4 passed, 0 failed"), "{text}");
+    assert!(text.ends_with("Tests: 4 passed, 0 failed"), "{text}");
+
+    let sequential = tyrus_test(&root, &["--jobs", "1"]);
+    assert!(
+        sequential.status.success(),
+        "{}",
+        describe_failure(&sequential)
+    );
+    assert_eq!(
+        report(&sequential),
+        text,
+        "sequential and parallel disagree"
+    );
+
+    let invalid = tyrus_test(&root, &["--jobs", "0"]);
+    assert_eq!(invalid.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr).contains("`--jobs` expects a positive number"),
+        "{}",
+        describe_failure(&invalid)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `toEqual` compares objects field by field, the comparison the automatic
+/// `equals` performs, and `toContain` searches an array with the search
+/// `includes` answers. Neither an object nor an array can be interpolated into
+/// a message, so a failure names what was compared instead.
+#[test]
+fn matchers_compare_objects_and_search_arrays() {
+    let root = project("test-runner-structural");
+    write(
+        &root,
+        "__tests__/suite.test.tyr",
+        r#"import { describe, it, expect } from "tyrus:test";
+
+interface Point {
+    x: i32;
+    y: i32;
+}
+
+describe("objects", () => {
+    it("equal", () => {
+        const left: Point = { x: 1, y: 2 };
+        const right: Point = { x: 1, y: 2 };
+        expect(left).toEqual(right);
+    });
+    it("differ", () => {
+        const left: Point = { x: 1, y: 2 };
+        const right: Point = { x: 1, y: 3 };
+        expect(left).toEqual(right);
+    });
+    it("negated", () => {
+        const left: Point = { x: 1, y: 2 };
+        const right: Point = { x: 9, y: 9 };
+        expect(left).not.toEqual(right);
+    });
+});
+
+describe("contains", () => {
+    it("numbers", () => { expect([1, 2, 3]).toContain(2); });
+    it("strings", () => { expect(["ada", "grace"]).toContain("ada"); });
+    it("substring", () => { expect("hello").toContain("ell"); });
+    it("missing", () => { expect([1, 2, 3]).toContain(9); });
+    it("negated", () => { expect([1, 2]).not.toContain(5); });
+});
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&output)
+    );
+    let text = report(&output);
+    assert!(
+        text.contains("✗ differ\n    expected the objects to be equal"),
+        "{text}"
+    );
+    assert!(
+        text.contains("✗ missing\n    expected the array to contain 9"),
+        "{text}"
+    );
+    for passing in [
+        "✓ equal",
+        "✓ negated",
+        "✓ numbers",
+        "✓ strings",
+        "✓ substring",
+    ] {
+        assert!(text.contains(passing), "missing `{passing}` in:\n{text}");
+    }
+    assert!(text.ends_with("6 passed, 2 failed"), "{text}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `test.each` registers one test per case, named `name [index]`. The callback
+/// may be written inline, with its parameter type inferred from the cases, or
+/// named and called with each case. The cases are unrolled when the program is
+/// compiled, so a list built at run time and a callback that takes more than
+/// one case are both refused with a place to point at.
+#[test]
+fn test_each_registers_one_test_per_case() {
+    let root = project("test-runner-each");
+    write(
+        &root,
+        "__tests__/suite.test.tyr",
+        r#"import { describe, test, it, expect } from "tyrus:test";
+
+const double = (value: i32): i32 => {
+    return value * 2;
+};
+
+const checkCase = (value: i32): void => {
+    expect(double(value)).toBeGreaterThan(value);
+};
+
+describe("double", () => {
+    test.each("doubles", [1, 2, 3], (value: i32) => {
+        expect(double(value)).toBe(value * 2);
+    });
+
+    it.each("named callback", [4, 5], checkCase);
+
+    test.each("infers the parameter", ["ada", "grace"], (name) => {
+        expect(name).toHaveLength(3);
+    });
+});
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&output)
+    );
+    let text = report(&output);
+    for passing in [
+        "✓ doubles [0]",
+        "✓ doubles [1]",
+        "✓ doubles [2]",
+        "✓ named callback [0]",
+        "✓ named callback [1]",
+        "✓ infers the parameter [0]",
+    ] {
+        assert!(text.contains(passing), "missing `{passing}` in:\n{text}");
+    }
+    // The inferred parameter is a `string`, so the failure renders the case.
+    assert!(
+        text.contains("✗ infers the parameter [1]\n    expected \"grace\" to have length 3"),
+        "{text}"
+    );
+    assert!(text.ends_with("6 passed, 1 failed"), "{text}");
+
+    // Cases built at run time, and a callback of the wrong shape, are refused.
+    write(
+        &root,
+        "__tests__/suite.test.tyr",
+        r#"import { test, expect } from "tyrus:test";
+
+const cases: i32[] = [1, 2];
+
+test.each("runtime", cases, (value: i32) => { expect(value).toBe(value); });
+test.each("two", [1], (left: i32, right: i32) => { expect(left).toBe(right); });
+"#,
+    );
+    let refused = tyrus_test(&root, &[]);
+    assert_eq!(
+        refused.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&refused)
+    );
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("E0658"), "{stderr}");
+    assert!(
+        stderr.contains("`test.each` needs its cases written inline, as an array literal"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("E0057"), "{stderr}");
+    assert!(
+        stderr.contains("takes exactly one case, but it declares 2"),
+        "{stderr}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// Waits until `log` contains `needle`, so the test follows the watcher's own
+/// progress instead of guessing how long a compile takes.
+fn wait_for(log: &Path, needle: &str, seconds: u64) -> String {
+    let deadline = SystemTime::now() + std::time::Duration::from_secs(seconds);
+    loop {
+        let text = fs::read_to_string(log).unwrap_or_default();
+        if text.contains(needle) {
+            return text;
+        }
+        if SystemTime::now() > deadline {
+            panic!("`{needle}` never appeared in:\n{text}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
+/// `--watch` runs the tests once, then again whenever a `.tyr` file changes,
+/// re-discovering the files so a test added while watching is picked up. One
+/// save is one round: the rest of its event burst must not queue more.
+#[test]
+fn watch_reruns_the_tests_when_a_file_changes() {
+    let root = project("test-runner-watch");
+    write(
+        &root,
+        "__tests__/a.test.tyr",
+        "import { it, expect } from \"tyrus:test\";\n\nit(\"first\", () => { expect(1).toBe(1); });\n",
+    );
+    // The log is not a `.tyr` file, so writing it never wakes the watcher.
+    let log = root.join("watch.log");
+    let output = fs::File::create(&log).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .args(["test", "--watch"])
+        .current_dir(&root)
+        .env("TYRUS_TEST_COLOR", "never")
+        .stdout(output.try_clone().unwrap())
+        .stderr(output)
+        .spawn()
+        .unwrap();
+
+    wait_for(&log, "watching for changes", 180);
+    write(
+        &root,
+        "__tests__/a.test.tyr",
+        "import { it, expect } from \"tyrus:test\";\n\nit(\"first\", () => { expect(1).toBe(1); });\nit(\"second\", () => { expect(2).toBe(2); });\n",
+    );
+    let text = wait_for(&log, "2 passed, 0 failed", 180);
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert_eq!(text.matches("change detected").count(), 1, "{text}");
+    assert!(text.contains("✓ second"), "{text}");
+    fs::remove_dir_all(root).unwrap();
+}

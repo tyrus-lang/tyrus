@@ -67,14 +67,15 @@ Todo matcher se puede invertir con `.not`, como en `expect(value).not.toBe(0)`. 
 
 | Matcher | Pasa cuando |
 | --- | --- |
-| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | los valores son iguales: un escalar, o un array de escalares comparado elemento a elemento |
+| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | los valores son iguales: un escalar, un array de escalares elemento a elemento, o un objeto campo a campo |
 | `toBeTruthy()`, `toBeFalsy()` | el valor es truthy o falsy |
 | `toBeNull()`, `toBeUndefined()`, `toBeDefined()` | un valor opcional está ausente o presente |
 | `toBeGreaterThan(n)`, `toBeGreaterThanOrEqual(n)` | el número es mayor que `n` (o igual a él) |
 | `toBeLessThan(n)`, `toBeLessThanOrEqual(n)` | el número es menor que `n` (o igual a él) |
 | `toBeCloseTo(n)` | el float está a lo sumo a `0.005` de `n` |
 | `toHaveLength(n)` | la string o el array tiene longitud `n` |
-| `toContain(text)`, `toMatch(text)` | la string contiene `text` |
+| `toContain(value)` | la string contiene la substring, o el array contiene el elemento |
+| `toMatch(text)` | la string contiene `text` |
 | `toThrow()`, `toThrow(message)` | llamar a la función lanza (y la `string` lanzada es igual a `message`); la función debe declarar `throws` y no recibir argumentos |
 
 `test.skip` y `describe.skip` mantienen una prueba o una suite registradas y listadas sin ejecutarlas, así que su cuerpo aún debe compilar. `test.only` y `describe.only` enfocan un archivo: cuando alguna prueba está enfocada, solo se ejecutan las pruebas enfocadas y el resto cuenta como omitidas, y `.skip` prevalece sobre `.only`. `test.todo(name)` lista una prueba que aún no se ha escrito. `it` acepta los mismos modificadores.
@@ -87,7 +88,7 @@ Solo un archivo de prueba puede importar `tyrus:test`. El import se rechaza en c
 
 <!-- @include: ../../.fragments/tooling/cli/test-options.md -->
 
-`--filter <text>` conserva solo las pruebas cuya ruta completa `suite > name` contiene `<text>`; las suites que quedan sin pruebas no ejecutan sus hooks. `--bail` se detiene en el primer fallo, aunque los hooks `afterAll` de la suite en ejecución siguen ejecutándose. `--ci` desactiva los colores, implica `--bail` y se niega a ejecutar un archivo que enfoca pruebas con `.only`. `--color` acepta `auto` (el valor predeterminado, según la terminal y `NO_COLOR`), `always` o `never`.
+`--filter <text>` conserva solo las pruebas cuya ruta completa `suite > name` contiene `<text>`; las suites que quedan sin pruebas no ejecutan sus hooks. `--bail` se detiene en el primer fallo, aunque los hooks `afterAll` de la suite en ejecución siguen ejecutándose. `--ci` desactiva los colores, implica `--bail` y se niega a ejecutar un archivo que enfoca pruebas con `.only`. `--color` acepta `auto` (el valor predeterminado, según la terminal y `NO_COLOR`), `always` o `never`. `--jobs <n>` compila y ejecuta esa cantidad de archivos de prueba a la vez, con un valor predeterminado igual al número de procesadores; `--sequential` es `--jobs 1`, y `--bail` lo implica, ya que detenerse en el primer fallo significa poco cuando otros archivos ya se están ejecutando. La salida se agrupa por archivo y se imprime en orden de descubrimiento, sin importar en qué orden terminaron los procesos. `--watch` ejecuta las pruebas y vuelve a ejecutarlas cada vez que cambia un archivo `.tyr` del proyecto, redescubriendo los archivos, de modo que una prueba creada durante la observación se incluye; la salida de compilación se ignora, un guardado es una ronda, y `--ci` no puede combinarse con él.
 
 Una prueba que falla imprime su mensaje debajo de su nombre, y el proceso termina con estado 1 cuando alguna prueba falla.
 

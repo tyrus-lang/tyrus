@@ -32,7 +32,7 @@ Usage:
    tyrus pgo-merge           Merge the profiles an instrumented run wrote into one file
    tyrus check               Type-check and borrow-check the project without generating code
       tyrus test [<path>] [--release] [--filter <text>] [--bail] [--ci] [--color <when>]
-                           [--jobs <n>] [--sequential]
+                                                      [--jobs <n>] [--sequential] [--watch]
                            Run every `*.test.tyr` file in the project and report pass/fail
                            <path> runs one test file, or every test file under a directory
                            --filter keeps only tests whose `suite > name` path contains <text>
@@ -40,7 +40,8 @@ Usage:
                            --ci turns color off, implies --bail and refuses `.only`
                                                       --color is `auto` (default), `always` or `never`
                            --jobs runs that many test files at once (default: CPUs)
-                           --sequential is the same as --jobs 1
+                                                      --sequential is the same as --jobs 1
+                           --watch re-runs the tests when a `.tyr` file changes
    tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]
                            Compile and run `src/main.tyr`, or the specified file
                            arguments after `--` are passed to the program
@@ -1277,12 +1278,12 @@ fn cmd_build(
     // writes `target/<project>`, while a test file compiles to
     // `target/test/<file stem>`. Sharing the path meant a `tyrus test` run
     // silently replaced the artifact that profiling and leak checks measure.
-        let (artifact_dir, artifact_stem) = if test_mode {
+    let (artifact_dir, artifact_stem) = if test_mode {
         // The path mirrors where the file sits, so two test files that share a
         // name in different folders get different binaries. Sequentially that
         // was only an overwrite; run in parallel, it would be two processes
         // writing one path.
-        let relative = entry.strip_prefix(dir).unwrap_or(entry);
+        let relative = entry.strip_prefix(dir).unwrap_or(entry.as_path());
         let stem = relative
             .file_name()
             .and_then(|name| name.to_str())
@@ -1612,10 +1613,14 @@ struct TestOptions {
     /// Substring a test's `suite > name` path must contain to run.
     filter: Option<String>,
     bail: bool,
-        /// Refuse to run a file that focuses tests with `.only`.
+    /// Refuse to run a file that focuses tests with `.only`.
     forbid_only: bool,
     /// How many test files to compile and run at once. `None` asks the machine.
     jobs: Option<usize>,
+    /// Keep running, re-testing whenever a `.tyr` file changes.
+    watch: bool,
+    /// `--ci`: one run, no color, stop at the first failure.
+    ci: bool,
     /// `None` leaves the choice to the runner, which looks at the terminal.
     color: Option<bool>,
     /// A single file to run instead of the project entry point.
@@ -1631,18 +1636,16 @@ fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
         let arg = args[index].as_str();
         match arg {
             "--release" => options.release = true,
-                        "--bail" => options.bail = true,
+            "--bail" => options.bail = true,
+            "--watch" => options.watch = true,
             "--sequential" => options.jobs = Some(1),
             "--jobs" => {
                 index += 1;
                 let value = args
                     .get(index)
                     .ok_or_else(|| "error: `--jobs` needs a value, as in `--jobs 4`".to_string())?;
-                let parsed: usize = value
-                    .parse()
-                    .ok()
-                    .filter(|jobs| *jobs > 0)
-                    .ok_or_else(|| {
+                let parsed: usize =
+                    value.parse().ok().filter(|jobs| *jobs > 0).ok_or_else(|| {
                         format!("error: `--jobs` expects a positive number, found `{value}`")
                     })?;
                 options.jobs = Some(parsed);
@@ -1651,6 +1654,7 @@ fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
             // a run that is going to fail should say so without burning the
             // rest of the suite's time first.
             "--ci" => {
+                options.ci = true;
                 options.bail = true;
                 options.color = Some(false);
                 // A forgotten `.only` would turn CI green on a fraction of
@@ -1693,6 +1697,11 @@ fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
             }
         }
         index += 1;
+    }
+    // A watch never ends, and `--ci` is one run whose status is the answer;
+    // asking for both is asking for two different things.
+    if options.ci && options.watch {
+        return Err("error: `--ci` and `--watch` cannot be combined: `--ci` is a single run that reports a status, while `--watch` never ends".to_string());
     }
     Ok(options)
 }
@@ -1770,6 +1779,10 @@ fn cmd_test(dir: &Path, args: &[String]) {
         process::exit(1);
     });
 
+    if options.watch {
+        cmd_test_watch(dir, args);
+    }
+
     // `tyrus.json` is checked here, before discovery, so a directory that is
     // not a project says so instead of "no tests found".
     if !dir.join("tyrus.json").exists() {
@@ -1823,9 +1836,24 @@ fn cmd_test(dir: &Path, args: &[String]) {
         environment.push(("TYRUS_TEST_COLOR", value.to_string()));
     }
 
-    let report_path = dir
-        .join("target")
-        .join(format!(".tyrus-test-report-{}", process::id()));
+    // Running in parallel means one child process per test file, each one this
+    // same binary running a single file. The compiler is the slow half, and a
+    // child compiles as well as runs, so the work that actually parallelizes
+    // is included.
+    let jobs = effective_jobs(&options, entries.len());
+    if jobs > 1 {
+        run_test_files_in_parallel(dir, &options, &entries, jobs);
+        return;
+    }
+
+    // A child is told where to leave its report, and its parent reads and
+    // removes it; a run of its own owns the file from end to end.
+    let inherited_report = env::var_os("TYRUS_TEST_REPORT").map(PathBuf::from);
+    let is_child = env::var_os("TYRUS_TEST_CHILD").is_some();
+    let report_path = inherited_report.clone().unwrap_or_else(|| {
+        dir.join("target")
+            .join(format!(".tyrus-test-report-{}", process::id()))
+    });
     environment.push((
         "TYRUS_TEST_REPORT",
         report_path.to_string_lossy().into_owned(),
@@ -1858,7 +1886,9 @@ fn cmd_test(dir: &Path, args: &[String]) {
             .ok()
             .as_deref()
             .and_then(parse_test_report);
-        let _ = fs::remove_file(&report_path);
+        if inherited_report.is_none() {
+            let _ = fs::remove_file(&report_path);
+        }
 
         let succeeded = status.is_some_and(|status| status.success());
         match counts {
@@ -1889,7 +1919,12 @@ fn cmd_test(dir: &Path, args: &[String]) {
     let elapsed = started.elapsed();
     // Files may exist and still register nothing, so "no tests" is a property
     // of the run, not of the discovery.
-    if total.passed + total.failed + total.skipped + total.todo == 0 && files_failed == 0 {
+    // A child reports its counts to the parent, which decides whether the run
+    // as a whole found anything; a file of test helpers alone is not an error.
+    if total.passed + total.failed + total.skipped + total.todo == 0
+        && files_failed == 0
+        && !is_child
+    {
         eprintln!(
             "No tests found.\nhelp: register tests with `test(\"name\", () => {{ ... }})` from `tyrus:test` in a `*.test.tyr` file"
         );
@@ -1917,6 +1952,287 @@ fn cmd_test(dir: &Path, args: &[String]) {
     if files_failed > 0 {
         process::exit(1);
     }
+}
+
+/// How many test files to compile and run at once.
+///
+/// `--bail` forces one: stopping at the first failure means little when other
+/// files are already running, and the report would depend on which of them
+/// happened to finish first.
+fn cmd_test_watch(dir: &Path, args: &[String]) -> ! {
+    let forwarded: Vec<String> = args
+        .iter()
+        .filter(|argument| argument.as_str() != "--watch")
+        .cloned()
+        .collect();
+
+    run_watched_tests(dir, &forwarded);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let mut watcher = match notify::recommended_watcher(move |event| {
+        let _ = sender.send(event);
+    }) {
+        Ok(watcher) => watcher,
+        Err(error) => {
+            eprintln!("error: could not watch `{}`: {error}", dir.display());
+            process::exit(1);
+        }
+    };
+    if let Err(error) = notify::Watcher::watch(&mut watcher, dir, notify::RecursiveMode::Recursive)
+    {
+        eprintln!("error: could not watch `{}`: {error}", dir.display());
+        process::exit(1);
+    }
+
+    // Carried between rounds: a file saved while the tests were running, which
+    // the round that just finished did not see.
+    let mut pending: Option<PathBuf> = None;
+    loop {
+        let changed = match pending.take() {
+            Some(path) => Some(path),
+            None => {
+                let Ok(event) = receiver.recv() else {
+                    eprintln!("error: the file watcher stopped");
+                    process::exit(1);
+                };
+                let mut changed = watched_source(event);
+                // One save arrives as several events, and an editor may write a
+                // temporary file beside the real one. Collecting for a moment
+                // turns that burst into a single round.
+                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+                while let Some(remaining) =
+                    deadline.checked_duration_since(std::time::Instant::now())
+                {
+                    match receiver.recv_timeout(remaining) {
+                        Ok(event) => changed = changed.or_else(|| watched_source(event)),
+                        Err(_) => break,
+                    }
+                }
+                changed
+            }
+        };
+        let Some(changed) = changed else {
+            continue;
+        };
+        if std::io::stdout().is_terminal() {
+            // Clear the screen and put the cursor home, so each round starts
+            // from a clean report instead of scrolling past the last one.
+            print!("\u{1b}[2J\u{1b}[H");
+        }
+        let display = changed.strip_prefix(dir).unwrap_or(&changed).display();
+        println!("change detected: {display}");
+        let started = std::time::SystemTime::now();
+        run_watched_tests(dir, &forwarded);
+        // Whatever arrived while the tests ran is examined rather than
+        // replayed: the rest of the burst that started this round is already
+        // accounted for, while a file saved *during* the round is not, so the
+        // file's own timestamp decides which it was.
+        while let Ok(event) = receiver.try_recv() {
+            if let Some(path) = watched_source(event) {
+                if changed_since(&path, started) {
+                    pending = Some(path);
+                }
+            }
+        }
+    }
+}
+
+/// Whether `path` was modified at or after `moment`.
+fn changed_since(path: &Path, moment: std::time::SystemTime) -> bool {
+    fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .is_ok_and(|modified| modified >= moment)
+}
+
+/// One watched round, reported without ending the watch.
+fn run_watched_tests(dir: &Path, forwarded: &[String]) {
+    let Ok(executable) = env::current_exe() else {
+        eprintln!("error: could not find this executable to re-run the tests");
+        process::exit(1);
+    };
+    if let Err(error) = process::Command::new(executable)
+        .arg("test")
+        .args(forwarded)
+        .current_dir(dir)
+        .status()
+    {
+        eprintln!("error: could not run the tests: {error}");
+    }
+    println!("\nwatching for changes; press Ctrl+C to stop");
+}
+
+/// The changed `.tyr` file an event refers to, or `None` for anything else.
+///
+/// Build output is ignored, and it has to be: a test run writes binaries and
+/// reports under `target/`, which would otherwise trigger the next round and
+/// leave the watcher chasing itself.
+fn watched_source(event: notify::Result<notify::Event>) -> Option<PathBuf> {
+    let event = event.ok()?;
+    event.paths.into_iter().find(|path| {
+        path.extension().is_some_and(|extension| extension == "tyr")
+            && !path.components().any(|component| {
+                let name = component.as_os_str().to_string_lossy();
+                name == "target" || name == "node_modules" || name.starts_with('.')
+            })
+    })
+}
+
+/// How many test files to compile and run at once.
+///
+/// `--bail` forces one: stopping at the first failure means little when other
+/// files are already running, and the report would depend on which of them
+/// happened to finish first.
+fn effective_jobs(options: &TestOptions, files: usize) -> usize {
+    if options.bail || files <= 1 {
+        return 1;
+    }
+    let requested = options.jobs.unwrap_or_else(|| {
+        std::thread::available_parallelism()
+            .map(|parallelism| parallelism.get())
+            .unwrap_or(1)
+    });
+    requested.clamp(1, files)
+}
+
+/// One test file's run, captured whole.
+///
+/// Output is buffered per file rather than streamed: two compilers writing to
+/// one terminal would interleave mid-line, and a report that reads like the
+/// sequential one is worth more than seeing it a second earlier.
+struct FileRun {
+    output: Option<process::Output>,
+    counts: Option<TestCounts>,
+}
+
+/// Run every test file at `jobs` at a time, then report them in discovery
+/// order whatever order they finished in.
+fn run_test_files_in_parallel(dir: &Path, options: &TestOptions, entries: &[PathBuf], jobs: usize) {
+    let color = options
+        .color
+        .unwrap_or_else(|| std::io::stdout().is_terminal());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let runs: Vec<std::sync::Mutex<Option<FileRun>>> = (0..entries.len())
+        .map(|_| std::sync::Mutex::new(None))
+        .collect();
+    let started = std::time::Instant::now();
+
+    std::thread::scope(|scope| {
+        for _ in 0..jobs {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let Some(entry) = entries.get(index) else {
+                    break;
+                };
+                let report = dir
+                    .join("target")
+                    .join(format!(".tyrus-test-report-{}-{index}", process::id()));
+                let _ = fs::remove_file(&report);
+                let output = run_test_file_child(dir, options, entry, &report, color);
+                let counts = fs::read_to_string(&report)
+                    .ok()
+                    .as_deref()
+                    .and_then(parse_test_report);
+                let _ = fs::remove_file(&report);
+                *runs[index].lock().unwrap() = Some(FileRun { output, counts });
+            });
+        }
+    });
+
+    let mut total = TestCounts::default();
+    let mut files_passed = 0u64;
+    let mut files_failed = 0u64;
+    for (entry, run) in entries.iter().zip(runs) {
+        let display = entry
+            .strip_prefix(dir)
+            .unwrap_or(entry)
+            .display()
+            .to_string();
+        println!("\n{display}");
+        let Some(run) = run.into_inner().unwrap() else {
+            eprintln!("error: `{display}` was never run");
+            files_failed += 1;
+            continue;
+        };
+        let succeeded = match &run.output {
+            Some(output) => {
+                print!("{}", String::from_utf8_lossy(&output.stdout));
+                eprint!("{}", String::from_utf8_lossy(&output.stderr));
+                output.status.success()
+            }
+            None => {
+                eprintln!("error: could not run `{display}`");
+                false
+            }
+        };
+        match run.counts {
+            Some(counts) => {
+                total.passed += counts.passed;
+                total.failed += counts.failed;
+                total.skipped += counts.skipped;
+                total.todo += counts.todo;
+            }
+            None if succeeded => {}
+            None => eprintln!("error: `{display}` exited before reporting its results"),
+        }
+        if succeeded {
+            files_passed += 1;
+        } else {
+            files_failed += 1;
+        }
+    }
+
+    let elapsed = started.elapsed();
+    if total.passed + total.failed + total.skipped + total.todo == 0 && files_failed == 0 {
+        eprintln!(
+            "No tests found.\nhelp: register tests with `test(\"name\", () => {{ ... }})` from `tyrus:test` in a `*.test.tyr` file"
+        );
+        process::exit(1);
+    }
+    println!();
+    println!(
+        "Test files: {files_passed} passed, {files_failed} failed ({})",
+        entries.len()
+    );
+    let mut tests = format!("Tests: {} passed, {} failed", total.passed, total.failed);
+    if total.skipped > 0 {
+        tests.push_str(&format!(", {} skipped", total.skipped));
+    }
+    if total.todo > 0 {
+        tests.push_str(&format!(", {} todo", total.todo));
+    }
+    println!("{tests} ({:.2}s)", elapsed.as_secs_f64());
+    if files_failed > 0 {
+        process::exit(1);
+    }
+}
+
+/// Run one test file as a child of this same binary.
+///
+/// The child is an ordinary `tyrus test <file>` run, so it compiles and reports
+/// exactly as it would on its own; only where it leaves its machine-readable
+/// counts is decided here.
+fn run_test_file_child(
+    dir: &Path,
+    options: &TestOptions,
+    entry: &Path,
+    report: &Path,
+    color: bool,
+) -> Option<process::Output> {
+    let executable = env::current_exe().ok()?;
+    let relative = entry.strip_prefix(dir).unwrap_or(entry);
+    let mut command = process::Command::new(executable);
+    command.arg("test").arg(relative).current_dir(dir);
+    if options.release {
+        command.arg("--release");
+    }
+    if let Some(filter) = &options.filter {
+        command.args(["--filter", filter]);
+    }
+    // The child writes to a pipe, where it would turn color off on its own, so
+    // the parent's decision is passed down explicitly.
+    command.args(["--color", if color { "always" } else { "never" }]);
+    command.env("TYRUS_TEST_CHILD", "1");
+    command.env("TYRUS_TEST_REPORT", report);
+    command.output().ok()
 }
 
 fn build_test_entry(dir: &Path, options: &TestOptions, entry: &Path) -> PathBuf {
@@ -2085,10 +2401,26 @@ mod tests {
                 filter: Some("UserService > creates".to_string()),
                 bail: true,
                 forbid_only: false,
+                jobs: None,
+                watch: false,
+                ci: false,
                 color: Some(true),
                 entry: Some(std::path::PathBuf::from("tests/a.test.tyr")),
             }
         );
+    }
+
+    #[test]
+    fn test_options_refuse_watching_a_ci_run() {
+        for arguments in [["--ci", "--watch"], ["--watch", "--ci"]] {
+            let error = super::test_options_from(&strings(&arguments)).unwrap_err();
+            assert!(
+                error.contains("`--ci` and `--watch` cannot be combined"),
+                "{error}"
+            );
+        }
+        let watching = super::test_options_from(&strings(&["--watch"])).unwrap();
+        assert!(watching.watch && !watching.ci);
     }
 
     #[test]
@@ -2103,8 +2435,8 @@ mod tests {
     fn test_options_reject_malformed_input() {
         let missing = super::test_options_from(&strings(&["--filter"])).unwrap_err();
         assert!(missing.contains("`--filter` needs a value"), "{missing}");
-        let unknown = super::test_options_from(&strings(&["--watch"])).unwrap_err();
-        assert!(unknown.contains("unknown option `--watch`"), "{unknown}");
+        let unknown = super::test_options_from(&strings(&["--nope"])).unwrap_err();
+        assert!(unknown.contains("unknown option `--nope`"), "{unknown}");
         let color = super::test_options_from(&strings(&["--color", "sometimes"])).unwrap_err();
         assert!(color.contains("unknown value `sometimes`"), "{color}");
         let two = super::test_options_from(&strings(&["a.test.tyr", "b.test.tyr"])).unwrap_err();

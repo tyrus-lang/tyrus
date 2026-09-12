@@ -486,7 +486,12 @@ fn test_framework_completion_items(source: &str, offset: usize) -> Option<Vec<Co
         return None;
     }
     let modifiers: &[TestModifier] = match imported_as(receiver).as_deref() {
-        Some("test") | Some("it") => &[TestModifier::Skip, TestModifier::Only, TestModifier::Todo],
+        Some("test") | Some("it") => &[
+            TestModifier::Skip,
+            TestModifier::Only,
+            TestModifier::Todo,
+            TestModifier::Each,
+        ],
         Some("describe") => &[TestModifier::Skip, TestModifier::Only],
         _ => return None,
     };
@@ -2521,7 +2526,8 @@ pub(super) fn array_completion_items() -> Vec<CompletionItem> {
         ),
         ("unshift", "(...items: T[]) => usize", &["item"][..]),
         ("reverse", "() => T[]", &[][..]),
-        ("includes", "(value: T) => boolean", &["value"][..]),
+                ("includes", "(value: T) => boolean", &["value"][..]),
+        ("equals", "(other: T[]) => boolean", &["other"][..]),
         ("indexOf", "(value: T) => i64", &["value"][..]),
         ("lastIndexOf", "(value: T) => i64", &["value"][..]),
         (
@@ -3502,7 +3508,7 @@ mod tests {
         let source = "import { describe, test as check } from \"tyrus:test\";\ncheck.";
         assert_eq!(
             test_completion_labels(source).unwrap(),
-            ["skip", "only", "todo"]
+            ["skip", "only", "todo", "each"]
         );
         let source = "import { describe, test as check } from \"tyrus:test\";\ndescribe.";
         assert_eq!(test_completion_labels(source).unwrap(), ["skip", "only"]);

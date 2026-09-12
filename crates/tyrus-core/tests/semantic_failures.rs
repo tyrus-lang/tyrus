@@ -2160,7 +2160,7 @@ fn offset_in(source: &str, anchor: &str, skip: usize) -> usize {
 fn test_modifier_errors_anchor_at_the_member_and_carry_help() {
     let source = r#"import { describe, test, it, expect } from "tyrus:test";
 
-test.each("unsupported", () => {});
+test.concurrent("unsupported", () => {});
 test.wat("unknown", () => {});
 describe.todo("no todo on suites");
 it.skip("missing callback");
@@ -2172,14 +2172,14 @@ const main = (): void => {};
     assert_eq!(errors.len(), 5, "{errors:#?}");
 
     let (_, _, start, text, help) =
-        test_module_error(&errors, "E0599", "`test.each` is not implemented yet");
+        test_module_error(&errors, "E0599", "`test.concurrent` is not implemented yet");
     assert_eq!(
         (*start, text.as_str()),
-        (offset_in(source, "test.each", 5), "each")
+        (offset_in(source, "test.concurrent", 5), "concurrent")
     );
     assert_eq!(
         help,
-        &["the available modifiers are `test.skip`, `test.only` or `test.todo`"]
+        &["the available modifiers are `test.skip`, `test.only`, `test.todo` or `test.each`"]
     );
 
     let (_, _, start, text, _) =
@@ -2303,4 +2303,52 @@ const main = (): void => {
         (*start, text.as_str()),
         (offset_in(source, "toThrow(\"a\"", 0), "toThrow")
     );
+}
+
+/// `equals` compares arrays of scalars. For an array of arrays the runtime
+/// would compare buffer addresses, so the element type is refused instead of
+/// answering that equal contents differ.
+#[test]
+fn rejects_array_equals_on_non_scalar_elements() {
+    let codes = error_codes(
+        "const main = (): void => { const grid: i32[][] = [[1], [2]]; console.log(grid.equals([[1], [2]])); };",
+    );
+    assert!(codes.contains(&"E0277"), "got: {codes:?}");
+    let scalar = error_codes(
+        "const main = (): void => { const left: i32[] = [1, 2]; console.log(left.equals([1, 2])); };",
+    );
+    assert!(scalar.is_empty(), "got: {scalar:?}");
+}
+
+/// `===` and `!==` have no meaning for arrays and objects: those are compared
+/// by their contents. The code generator used to abort with an `internal:`
+/// error at build time, after `tyrus check` had reported nothing.
+#[test]
+fn rejects_equality_on_arrays_and_objects() {
+    let source =
+        "const main = (): void => { const a: i32[] = [1]; const b: i32[] = [1]; console.log(a === b); };";
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let diagnostics = TypeChecker::new().check_program(&program);
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0369")
+        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
+    assert_eq!(
+        diagnostic.message,
+        "`===` cannot compare `i32[]` with `i32[]`, because arrays are compared by their contents"
+    );
+    assert_eq!(
+        diagnostic.help,
+        ["compare them with `left.equals(right)`, which compares arrays by their contents"]
+    );
+    let span = diagnostic.span.expect("the comparison has a span");
+    assert_eq!(&source[span.start..span.end], "a === b");
+
+    let objects = error_codes(
+        "interface Point { x: i32 }\nconst main = (): void => { const p: Point = { x: 1 }; const q: Point = { x: 1 }; console.log(p !== q); };",
+    );
+    assert!(objects.contains(&"E0369"), "got: {objects:?}");
 }

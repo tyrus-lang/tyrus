@@ -67,14 +67,15 @@ Todo matcher pode ser invertido com `.not`, como em `expect(value).not.toBe(0)`.
 
 | Matcher | Passa quando |
 | --- | --- |
-| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | os valores são iguais: um escalar, ou um array de escalares comparado elemento a elemento |
+| `toBe(expected)`, `toEqual(expected)`, `toStrictEqual(expected)` | os valores são iguais: um escalar, um array de escalares elemento a elemento, ou um objeto campo a campo |
 | `toBeTruthy()`, `toBeFalsy()` | o valor é truthy ou falsy |
 | `toBeNull()`, `toBeUndefined()`, `toBeDefined()` | um valor opcional está ausente ou presente |
 | `toBeGreaterThan(n)`, `toBeGreaterThanOrEqual(n)` | o número é maior que `n` (ou igual a ele) |
 | `toBeLessThan(n)`, `toBeLessThanOrEqual(n)` | o número é menor que `n` (ou igual a ele) |
 | `toBeCloseTo(n)` | o float está a no máximo `0.005` de `n` |
 | `toHaveLength(n)` | a string ou o array tem comprimento `n` |
-| `toContain(text)`, `toMatch(text)` | a string contém `text` |
+| `toContain(value)` | a string contém a substring, ou o array contém o elemento |
+| `toMatch(text)` | a string contém `text` |
 | `toThrow()`, `toThrow(message)` | chamar a função lança (e a `string` lançada é igual a `message`); a função precisa declarar `throws` e não receber argumentos |
 
 `test.skip` e `describe.skip` mantêm um teste ou uma suíte registrados e listados sem executá-los, então o corpo ainda precisa compilar. `test.only` e `describe.only` focam um arquivo: quando algum teste está focado, só os testes focados executam e os demais contam como ignorados, e `.skip` prevalece sobre `.only`. `test.todo(name)` lista um teste que ainda não foi escrito. `it` aceita os mesmos modificadores.
@@ -87,7 +88,7 @@ Só um arquivo de teste pode importar `tyrus:test`. O import é recusado em qual
 
 <!-- @include: ../../.fragments/tooling/cli/test-options.md -->
 
-`--filter <text>` mantém apenas os testes cujo caminho completo `suite > name` contém `<text>`; suítes que ficam sem testes não executam seus hooks. `--bail` para na primeira falha, embora os hooks `afterAll` da suíte em execução ainda rodem. `--ci` desliga as cores, implica `--bail` e se recusa a executar um arquivo que foca testes com `.only`. `--color` aceita `auto` (o padrão, baseado no terminal e em `NO_COLOR`), `always` ou `never`.
+`--filter <text>` mantém apenas os testes cujo caminho completo `suite > name` contém `<text>`; suítes que ficam sem testes não executam seus hooks. `--bail` para na primeira falha, embora os hooks `afterAll` da suíte em execução ainda rodem. `--ci` desliga as cores, implica `--bail` e se recusa a executar um arquivo que foca testes com `.only`. `--color` aceita `auto` (o padrão, baseado no terminal e em `NO_COLOR`), `always` ou `never`. `--jobs <n>` compila e executa essa quantidade de arquivos de teste ao mesmo tempo, com padrão igual ao número de processadores; `--sequential` é `--jobs 1`, e `--bail` o implica, já que parar na primeira falha significa pouco quando outros arquivos já estão rodando. A saída é agrupada por arquivo e impressa na ordem de descoberta, qualquer que tenha sido a ordem de término dos processos. `--watch` executa os testes e volta a executá-los sempre que um arquivo `.tyr` do projeto muda, redescobrindo os arquivos, de modo que um teste criado durante a observação é incluído; a saída de build é ignorada, um save é uma rodada, e `--ci` não pode ser combinado com ele.
 
 Um teste que falha imprime sua mensagem abaixo do nome, e o processo encerra com status 1 quando qualquer teste falha.
 

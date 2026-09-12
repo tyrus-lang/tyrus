@@ -585,19 +585,33 @@ impl<'ctx> Codegen<'ctx> {
         // Arrays cannot be interpolated into a string, so an equality failure
         // over them names the comparison instead of promising values the
         // message cannot show.
-        let compares_arrays = matches!(transparent_codegen_type(&actual_ty), Type::Array(_))
-            && matches!(matcher_name, "toBe" | "toEqual" | "toStrictEqual");
-        let message = if compares_arrays {
+        let structural = matches!(matcher_name, "toBe" | "toEqual" | "toStrictEqual")
+            .then(|| match transparent_codegen_type(&actual_ty) {
+                Type::Array(_) => Some("arrays"),
+                Type::Named(_) | Type::Object(_) => Some("objects"),
+                _ => None,
+            })
+            .flatten();
+        let message = if let Some(kind) = structural {
             let negation = if negative { "not " } else { "" };
             Expr::synthetic(ExprKind::StrLit(format!(
-                "expected the arrays {negation}to be equal"
+                "expected the {kind} {negation}to be equal"
             )))
         } else {
+            // A value the message cannot render is named by what it is, so the
+            // sentence reads "expected the array to contain 9" rather than
+            // "expected value to contain 9".
+            let subject = match transparent_codegen_type(&actual_ty) {
+                Type::Array(_) => "the array",
+                Type::Named(_) | Type::Object(_) => "the object",
+                _ => "value",
+            };
             assertion_message(
                 matcher_name,
                 negative,
                 shows_actual.then_some(actual_is_text),
                 has_expected.then_some(expected_is_text),
+                subject,
             )
         };
         self.emit_throw(&message, function)?;
@@ -617,6 +631,9 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
         use tyrus_core::test::{TestModifier, DESCRIBE_TARGET};
+        if modifier == TestModifier::Each {
+            return self.emit_test_each(args);
+        }
         if modifier == TestModifier::Todo {
             let name = args
                 .first()
@@ -641,6 +658,100 @@ impl<'ctx> Codegen<'ctx> {
             ("tyrus_test_register", if skip { 5 } else { 6 })
         };
         self.emit_test_registration(runtime_name, Some(kind), Some(&args[0]), &args[1])
+    }
+
+    /// `test.each(name, cases, callback)`: one registered test per case.
+    ///
+    /// The cases are unrolled here, which is why they must be an array literal:
+    /// a length known only at run time would mean registering inside a loop,
+    /// with a heap closure context per iteration, for a list that is written
+    /// out in the test file anyway.
+    ///
+    /// No closure captures the callback either. A named callback is called
+    /// directly, and an inline one is inlined with its parameter bound to the
+    /// case, so each case is an ordinary zero-argument test body.
+    fn emit_test_each(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
+        use tyrus_core::ast::{Param, ParamPattern, Stmt, StmtKind};
+        if args.len() != 3 {
+            return Err(format!(
+                "error: `test.each` expects 3 arguments, found {}",
+                args.len()
+            ));
+        }
+        let ExprKind::ArrayLit(cases) = args[1].kind() else {
+            return Err(
+                "error: the cases of `test.each` must be an array literal, so one test can be registered per case"
+                    .to_string(),
+            );
+        };
+        let element = self
+            .expr_type_hint(&args[1])
+            .map(|ty| self.resolve_type(&ty))
+            .and_then(|ty| match transparent_codegen_type(&ty) {
+                Type::Array(element) => Some(element.as_ref().clone()),
+                _ => None,
+            });
+
+        for (index, case) in cases.iter().enumerate() {
+            let name = Expr::synthetic(ExprKind::TemplateLit(vec![
+                TemplatePart::Expr(args[0].clone(), None),
+                TemplatePart::Text(format!(" [{index}]")),
+            ]));
+            let body = match args[2].kind() {
+                // `test.each(name, cases, runCase)`: call it with the case.
+                ExprKind::Ident(_) => vec![Stmt::synthetic(StmtKind::Expr(Expr::synthetic(
+                    ExprKind::CallValue {
+                        callee: Box::new(args[2].clone()),
+                        type_args: Vec::new(),
+                        args: vec![case.clone()],
+                    },
+                )))],
+                // An inline callback is inlined, its parameter bound to the case.
+                ExprKind::ArrowFn { params, body, .. } => {
+                    let [parameter] = params.as_slice() else {
+                        return Err(format!(
+                            "error: the callback of `test.each` takes exactly one case, but it declares {}",
+                            params.len()
+                        ));
+                    };
+                    let ParamPattern::Name(name) = &parameter.pattern else {
+                        return Err(
+                            "error: the callback of `test.each` must name its case parameter"
+                                .to_string(),
+                        );
+                    };
+                    let declared = match (&parameter.ty, &element) {
+                        (Type::Infer, Some(element)) => element.clone(),
+                        (declared, _) => declared.clone(),
+                    };
+                    let mut statements = vec![Stmt::synthetic(StmtKind::VarDecl {
+                        mutable: false,
+                        name: name.clone(),
+                        ty: declared,
+                        value: Some(case.clone()),
+                        onfail: None,
+                    })];
+                    statements.extend(body.iter().cloned());
+                    statements
+                }
+                _ => {
+                    return Err(
+                        "error: the callback of `test.each` must be written inline or named"
+                            .to_string(),
+                    )
+                }
+            };
+            let case_test = Expr::synthetic(ExprKind::ArrowFn {
+                is_async: false,
+                type_params: Vec::new(),
+                params: Vec::<Param>::new(),
+                ret_type: Type::Void,
+                throws: Vec::new(),
+                body,
+            });
+            self.emit_test_registration("tyrus_test_register", Some(0), Some(&name), &case_test)?;
+        }
+        Ok(self.context.i8_type().const_zero().into())
     }
 
     /// `expect(fn).toThrow()`, `.toThrow(message)` and their `.not` forms.
@@ -868,6 +979,22 @@ impl<'ctx> Codegen<'ctx> {
                         &element,
                         matcher_name,
                     );
+                }
+                // An object is compared field by field, through the same
+                // structural comparison the automatic `equals` uses, so the
+                // matcher and the method never disagree about two values.
+                if matches!(
+                    transparent_codegen_type(actual_ty),
+                    Type::Named(_) | Type::Object(_)
+                ) {
+                    let expected_value = self.emit_expr_as(expected, actual_ty)?;
+                    return self
+                        .emit_structural_equality(actual, expected_value, actual_ty)
+                        .map_err(|_| {
+                            format!(
+                                "error: `{matcher_name}` on a value of type `{actual_ty}` is not supported yet"
+                            )
+                        });
                 }
                 Err(format!(
                     "error: `{matcher_name}` on a value of type `{actual_ty}` is not supported yet"
@@ -1164,7 +1291,89 @@ impl<'ctx> Codegen<'ctx> {
         actual_ty: &Type,
         matcher_name: &str,
     ) -> Result<IntValue<'ctx>, String> {
+        if let Type::Array(element) = transparent_codegen_type(actual_ty) {
+            return self.emit_test_array_contains(
+                actual,
+                &args[0],
+                actual_ty,
+                &element,
+                matcher_name,
+            );
+        }
         self.emit_test_substring(actual, args, actual_ty, matcher_name)
+    }
+
+    /// `expect(array).toContain(value)`: the element search `includes` and
+    /// `indexOf` answer, so "contains" means one thing for arrays whether it
+    /// is asked as a method or as a matcher.
+    fn emit_test_array_contains(
+        &mut self,
+        actual: BasicValueEnum<'ctx>,
+        expected: &Expr,
+        actual_ty: &Type,
+        element: &Type,
+        matcher_name: &str,
+    ) -> Result<IntValue<'ctx>, String> {
+        if matches!(resolve_scalar_kind(element), ScalarKind::Other) {
+            return Err(format!(
+                "error: `{matcher_name}` on a value of type `{actual_ty}` is not supported yet: only arrays of numbers, `boolean`, `char` or `string` are searched"
+            ));
+        }
+        let array_ty = self.llvm_type(actual_ty);
+        let array_slot = self.entry_alloca(array_ty, "test.contains.array")?;
+        self.builder
+            .build_store(array_slot, actual)
+            .map_err(|error| error.to_string())?;
+        let needle = self.emit_expr_as(expected, element)?;
+        let needle_slot = self.entry_alloca(self.llvm_type(element), "test.contains.value")?;
+        self.builder
+            .build_store(needle_slot, needle)
+            .map_err(|error| error.to_string())?;
+        let element_size = self
+            .llvm_type(element)
+            .size_of()
+            .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let index_of = self.declare_libc_fn(
+            "tyrus_array_index_of",
+            &[
+                ptr_ty.into(),
+                ptr_ty.into(),
+                self.context.i64_type().into(),
+                self.context.i32_type().into(),
+                self.context.bool_type().into(),
+            ],
+            Some(self.context.i64_type().into()),
+        );
+        let index = self
+            .builder
+            .build_call(
+                index_of,
+                &[
+                    array_slot.into(),
+                    needle_slot.into(),
+                    element_size.into(),
+                    self.context
+                        .i32_type()
+                        .const_int(self.array_element_kind(element), false)
+                        .into(),
+                    self.context.bool_type().const_zero().into(),
+                ],
+                "test.contains.index",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| "internal: array search returned no value".to_string())?
+            .into_int_value();
+        self.builder
+            .build_int_compare(
+                IntPredicate::NE,
+                index,
+                self.context.i64_type().const_all_ones(),
+                "test.contains.found",
+            )
+            .map_err(|error| error.to_string())
     }
 
     fn emit_test_matches(
@@ -1267,7 +1476,13 @@ fn expected_operand_type(matcher_name: &str, actual_ty: &Type) -> Option<Type> {
         },
         // A length is compared as an integer whatever the container is.
         "toHaveLength" => Some(Type::I64),
-        "toContain" | "toMatch" => Some(Type::Str),
+        // `toContain` looks for a substring of a `string` or an element of an
+        // array, so the argument takes the shape the receiver asks for.
+        "toContain" => match transparent_codegen_type(actual_ty) {
+            Type::Array(element) => Some(element.as_ref().clone()),
+            _ => Some(Type::Str),
+        },
+        "toMatch" => Some(Type::Str),
         _ => None,
     }
 }
@@ -1294,6 +1509,8 @@ fn assertion_message(
     // `None` when it does not.
     shows_actual: Option<bool>,
     has_expected: Option<bool>,
+    // What to call the value under test when it is not rendered.
+    subject: &str,
 ) -> Expr {
     let relation = match matcher_name {
         "toBe" => "to be",
@@ -1331,7 +1548,7 @@ fn assertion_message(
             operand(&mut parts, ACTUAL_TEMP, quoted);
             parts.push(TemplatePart::Text(" ".to_string()));
         }
-        None => parts.push(TemplatePart::Text("value ".to_string())),
+        None => parts.push(TemplatePart::Text(format!("{subject} "))),
     }
     if negative {
         parts.push(TemplatePart::Text("not ".to_string()));

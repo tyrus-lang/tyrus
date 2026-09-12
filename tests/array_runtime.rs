@@ -1003,3 +1003,33 @@ fn zip_of_mismatched_lengths_throws_a_recoverable_zip_error() {
         "ERR_ARRAY_ZIP_MISMATCH\nzip: arrays passed to zip must have the same length\n3\n2\ndone\n"
     );
 }
+
+/// `equals` compares two arrays by their elements: the same length, the same
+/// elements, in the same order. Element equality is the one `includes` and
+/// `indexOf` already use, so `-0.0` equals `0.0` and `NaN` equals nothing.
+#[test]
+fn array_equals_compares_elements_in_order() {
+    let output = run_program(
+        "array-equals",
+        r#"const main = (): void => {
+    const left: i32[] = [1, 2, 3];
+    console.log(left.equals([1, 2, 3]));
+    console.log(left.equals([3, 2, 1]));
+    console.log(left.equals([1, 2]));
+    const names: string[] = ["ada", "grace"];
+    console.log(names.equals(["ada", "grace"]));
+    console.log(names.equals(["ada", "hopper"]));
+    const empty: i32[] = [];
+    console.log(empty.equals([]));
+    const zero: f64[] = [0.0];
+    console.log(zero.equals([-0.0]));
+    const nan: f64[] = [0.0 / 0.0];
+    console.log(nan.equals(nan));
+};
+"#,
+    );
+    assert_eq!(
+        output, "true\nfalse\nfalse\ntrue\nfalse\ntrue\ntrue\nfalse\n",
+        "unexpected equality results"
+    );
+}

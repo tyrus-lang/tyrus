@@ -86,8 +86,14 @@ pub enum MatcherArg {
     Numeric,
     /// An integer length: `toHaveLength`.
     Length,
-    /// A string needle: `toContain` and `toMatch`.
+    /// A string needle: `toMatch`.
     Text,
+    /// A value looked for inside the actual one: `toContain`, whose argument
+    /// is a substring of a `string` or an element of an array. Which one it is
+    /// depends on the type of the value under test, which this phase does not
+    /// know, so the argument is checked on its own and the code generator
+    /// reports a mismatch against the receiver it can see.
+    Contained,
     /// An optional expected message: `toThrow`. The actual value must name a
     /// function that declares `throws`, which the matcher calls.
     Throws,
@@ -158,7 +164,7 @@ pub const MATCHERS: &[MatcherDef] = &[
     },
     MatcherDef {
         name: "toContain",
-        arg: MatcherArg::Text,
+        arg: MatcherArg::Contained,
     },
     MatcherDef {
         name: "toMatch",
@@ -177,6 +183,7 @@ pub fn matcher_signature(def: &MatcherDef) -> String {
         MatcherArg::Any | MatcherArg::Numeric => "expected",
         MatcherArg::Length => "length",
         MatcherArg::Text => "text",
+        MatcherArg::Contained => "value",
         MatcherArg::Throws => "message?",
     };
     format!("{}({params})", def.name)
@@ -217,9 +224,13 @@ pub fn modifier_help(owner: &str, modifier: TestModifier) -> (String, &'static s
             format!("{owner}.only(name, callback)"),
             "Focuses the file: when anything is focused, only focused tests run. `--ci` refuses it.",
         ),
-        TestModifier::Todo => (
+                TestModifier::Todo => (
             format!("{owner}.todo(name)"),
             "Lists a test that has not been written yet.",
+        ),
+        TestModifier::Each => (
+            format!("{owner}.each(name, cases, callback)"),
+            "Registers one test per case, named `name [0]`, `name [1]`, and so on. The cases must be an array literal.",
         ),
     }
 }
@@ -282,6 +293,8 @@ pub enum TestModifier {
     Only,
     /// A placeholder with a name and no body.
     Todo,
+    /// One test per case: `test.each(name, cases, callback)`.
+    Each,
 }
 
 /// The modifier `target.method` names, or `None` when there is no such one.
@@ -291,25 +304,22 @@ pub fn test_modifier(target: &str, method: &str) -> Option<TestModifier> {
         "skip" => TestModifier::Skip,
         "only" => TestModifier::Only,
         "todo" => TestModifier::Todo,
+        "each" => TestModifier::Each,
         _ => return None,
     };
     match target {
         TEST_TARGET | IT_TARGET => Some(modifier),
-        DESCRIBE_TARGET if modifier != TestModifier::Todo => Some(modifier),
+        DESCRIBE_TARGET if !matches!(modifier, TestModifier::Todo | TestModifier::Each) => {
+            Some(modifier)
+        }
         _ => None,
     }
 }
 
 /// Modifiers of the documented surface the engine does not implement yet, so
 /// the diagnostic can say "not implemented" instead of "no such modifier".
-pub const UNIMPLEMENTED_MODIFIERS: &[&str] = &[
-    "each",
-    "concurrent",
-    "fails",
-    "sequential",
-    "skipIf",
-    "runIf",
-];
+pub const UNIMPLEMENTED_MODIFIERS: &[&str] =
+    &["concurrent", "fails", "sequential", "skipIf", "runIf"];
 
 /// The expression passed to `expect(...)` at the root of a matcher chain,
 /// looking through any number of `.not` modifiers.

@@ -60,7 +60,7 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 | Ventanas y Matrices | [`windows()`](#windows), [`scan()`](#scan), [`cartesianProduct()`](#cartesianproduct), [`zip()`](#zip), [`transpose()`](#transpose) |
 | Deduplicación y Agrupación | [`unique()`](#unique), [`uniqueBy()`](#uniqueby), [`groupBy()`](#groupby) |
 | Toggle | [`toggle()`](#toggle), [`toggleAll()`](#toggleall) |
-| Búsqueda & Test | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
+| Búsqueda & Test | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`equals()`](#equals), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
 | Flatten & Reordenación | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`sortBy()`](#sortby), [`sortedBy()`](#sortedby), [`reverse()`](#reverse), [`rotate()`](#rotate), [`toReversed()`](#toreversed), [`random()`](#random), [`shuffle()`](#shuffle), [`sample()`](#sample) |
 | Corte | [`slice()`](#slice), [`splitAt()`](#splitat) |
 | Agregación | [`sum()`](#sum), [`product()`](#product), [`avg()`](#avg), [`sumBy()`](#sumby), [`avgBy()`](#avgby), [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
@@ -211,6 +211,14 @@ Comprueba si un valor específico existe en el array.
 <SignatureBlock>includes(value: T): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-includes.md -->
+
+#### `equals()`
+
+Compara dos arrays elemento a elemento: la misma longitud, los mismos elementos, en el mismo orden. `===` y `!==` no comparan arrays; el compilador informa `E0369` y remite aquí.
+
+<SignatureBlock>equals(other: T[]): boolean</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/collections/functional-equals.md -->
 
 #### `indexOf()`
 

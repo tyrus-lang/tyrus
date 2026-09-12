@@ -2563,7 +2563,10 @@ fn completes_console_methods_as_statement_snippets() {
 #[test]
 fn completes_array_methods() {
     let items = array_completion_items();
-    assert_eq!(items.len(), 45);
+    assert_eq!(items.len(), 46);
+    let equals = items.iter().find(|item| item.label == "equals").unwrap();
+    assert_eq!(equals.detail.as_deref(), Some("(other: T[]) => boolean"));
+    assert_eq!(equals.insert_text.as_deref(), Some("equals(${1:other})"));
     let push = items.iter().find(|item| item.label == "push").unwrap();
     assert_eq!(push.kind, Some(CompletionItemKind::METHOD));
     assert_eq!(push.insert_text.as_deref(), Some("push(${1:item})"));
@@ -5025,6 +5028,6 @@ fn test_modifier_diagnostic_publishes_the_member_range_and_help_to_lsp() {
     );
     assert_eq!(
         diagnostic.help,
-        ["the available modifiers are `test.skip`, `test.only` or `test.todo`"]
+        ["the available modifiers are `test.skip`, `test.only`, `test.todo` or `test.each`"]
     );
 }

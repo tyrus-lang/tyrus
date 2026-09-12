@@ -6529,6 +6529,34 @@ impl TypeChecker {
                         ),
                         expression_subject(right),
                     );
+                } else if let Some((kind, has_equals)) = self.compared_by_contents(&left_ty) {
+                    // The operator has no meaning for these: the code generator
+                    // used to abort with an `internal:` error at build time,
+                    // after `tyrus check` had reported nothing at all.
+                    let operator = if matches!(op, BinOp::Eq) {
+                        "==="
+                    } else {
+                        "!=="
+                    };
+                    let help = if has_equals {
+                        format!("compare them with `left.equals(right)`, which compares {kind} by their contents")
+                    } else {
+                        "compare the fields that matter, one by one".to_string()
+                    };
+                    let message = format!(
+                        "`{operator}` cannot compare `{}` with `{}`, because {kind} are compared by their contents",
+                        left_ty.display(),
+                        right_ty.display()
+                    );
+                    let span = left.span.join(right.span);
+                    if span.is_dummy() {
+                        self.error("E0369", message, expression_subject(right));
+                        if let Some(last) = self.diagnostics.last_mut() {
+                            last.help = vec![help];
+                        }
+                    } else {
+                        self.error_at_with_help("E0369", message, span, vec![help]);
+                    }
                 }
                 self.warn_validator_fact_condition(op, left, right);
                 ValueType::Known(Type::Bool)
@@ -10736,6 +10764,29 @@ impl TypeChecker {
                     false,
                 ),
                 "includes" => (1, 1, Type::Bool, false),
+                // `equals` compares two arrays by their elements, with the
+                // element equality `includes` and `indexOf` already use. It is
+                // restricted to scalar elements because the runtime compares
+                // an element kind it does not know byte by byte, which for an
+                // array of arrays or of objects would compare addresses and
+                // call equal contents different.
+                "equals" => {
+                    let scalar = is_numeric_type(element)
+                        || matches!(
+                            transparent_type(element),
+                            Type::Str | Type::Bool | Type::Char
+                        );
+                    if !scalar {
+                        self.error(
+                            "E0277",
+                            format!(
+                                "array method `equals` compares arrays of numbers, `boolean`, `char` or `string`, but the elements are `{element}`"
+                            ),
+                            Some(method),
+                        );
+                    }
+                    (1, 1, Type::Bool, false)
+                }
                 "indexOf" | "lastIndexOf" => (1, 1, Type::I64, false),
                 "slice" => (0, 2, Type::Array(Box::new(element.clone())), false),
                 "concat" => (1, 1, Type::Array(Box::new(element.clone())), false),
@@ -10814,6 +10865,8 @@ impl TypeChecker {
                     "includes" | "indexOf" | "lastIndexOf" | "fill" => {
                         (index == 0).then(|| element.clone())
                     }
+                    // `equals` takes the other array, not an element.
+                    "equals" => (index == 0).then(|| Type::Array(Box::new(element.clone()))),
                     "at" | "copyWithin" | "rotate" => Some(Type::I64),
                     "concat" => None,
                     "with" => (index == 1).then(|| element.clone()),
@@ -11667,6 +11720,23 @@ impl TypeChecker {
         ValueType::Error
     }
 
+    /// Whether `===` has no meaning for this type, and whether an `equals`
+    /// method exists to point at instead.
+    ///
+    /// Arrays and objects are compared by their contents, which the operator
+    /// does not do. Every array has `equals`; an object has one only when its
+    /// interface qualifies as a data interface, so the help says something
+    /// else when it does not.
+    fn compared_by_contents(&self, ty: &ValueType) -> Option<(&'static str, bool)> {
+        match ty {
+            ValueType::Known(Type::Array(_)) => Some(("arrays", true)),
+            ValueType::Known(Type::Named(name)) if self.interfaces.contains_key(name) => {
+                Some(("objects", self.data_interfaces.contains(name)))
+            }
+            _ => None,
+        }
+    }
+
     /// Validate `test.skip(name, fn)`, `test.only(name, fn)`, `test.todo(name)`,
     /// `describe.skip(name, fn)` and `describe.only(name, fn)`, and their `it`
     /// spellings. The name must be a `string`; the callback is analyzed like
@@ -11686,7 +11756,7 @@ impl TypeChecker {
         let available = if owner == "describe" {
             "`describe.skip` or `describe.only`".to_string()
         } else {
-            format!("`{owner}.skip`, `{owner}.only` or `{owner}.todo`")
+            format!("`{owner}.skip`, `{owner}.only`, `{owner}.todo` or `{owner}.each`")
         };
         let Some(modifier) = test_modifier(target, method) else {
             let message = if UNIMPLEMENTED_MODIFIERS.contains(&method) {
@@ -11706,7 +11776,11 @@ impl TypeChecker {
             }
             return ValueType::Error;
         };
-        let expected = if modifier == TestModifier::Todo { 1 } else { 2 };
+        let expected = match modifier {
+            TestModifier::Todo => 1,
+            TestModifier::Each => 3,
+            _ => 2,
+        };
         if args.len() != expected {
             let plural = if expected == 1 {
                 "argument"
@@ -11750,6 +11824,68 @@ impl TypeChecker {
                     self.error_at_with_help("E0308", message, name.span, help);
                 }
             }
+        }
+        if modifier == TestModifier::Each {
+            // The callback takes one case, so it is checked against the element
+            // type of the cases: a parameter left unannotated is inferred from
+            // there rather than reported as needing an annotation.
+            // An array literal comes back as `ValueType::Array`, an annotated
+            // one as `Known(Type::Array)`; the conversion normalizes both, and
+            // answers `None` for a type the checker could not work out, where a
+            // second diagnostic would only repeat the first.
+            let cases = args.get(1).map(|cases| self.check_expr(cases));
+            let element = match cases.as_ref().and_then(value_type_to_type) {
+                Some(Type::Array(element)) => Some(element.as_ref().clone()),
+                Some(other) => {
+                    self.error_at_member(
+                        "E0308",
+                        format!("`{owner}.each` expects an array of cases, found `{other}`"),
+                        method_span,
+                        method,
+                    );
+                    None
+                }
+                None => None,
+            };
+            // The cases are unrolled when the program is compiled, so they have
+            // to be written out. Saying so here, on the argument itself, beats
+            // the code generator saying it later without a place to point at.
+            if let Some(cases) = args.get(1) {
+                if !matches!(cases.kind(), ExprKind::ArrayLit(_)) {
+                    self.error_on_expr(
+                        "E0658",
+                        format!(
+                            "`{owner}.each` needs its cases written inline, as an array literal"
+                        ),
+                        cases,
+                    );
+                    if let Some(last) = self.diagnostics.last_mut() {
+                        last.help = vec![format!(
+                            "write the cases in the call, as in `{owner}.each(\"name\", [1, 2, 3], callback)`"
+                        )];
+                    }
+                }
+            }
+            if let Some(callback) = args.get(2) {
+                if let ExprKind::ArrowFn { params, .. } = callback.kind() {
+                    if params.len() != 1 {
+                        self.error_on_expr(
+                            "E0057",
+                            format!(
+                                "the callback of `{owner}.each` takes exactly one case, but it declares {}",
+                                params.len()
+                            ),
+                            callback,
+                        );
+                    }
+                }
+                let expected_callback = element.map(|element| Type::Function {
+                    params: vec![element],
+                    ret: Box::new(Type::Void),
+                });
+                self.check_expr_with_expected(callback, expected_callback.as_ref());
+            }
+            return ValueType::Known(Type::Void);
         }
         for arg in args.iter().skip(1) {
             self.check_expr(arg);
@@ -11917,6 +12053,26 @@ impl TypeChecker {
                     }
                 }
                 for arg in args.iter().skip(1) {
+                    self.check_expr(arg);
+                }
+            }
+            // `toContain` takes a substring of a `string` or an element of an
+            // array. Which one it is depends on the value under test, whose
+            // type is not available here, so the argument is checked on its own
+            // and the code generator reports a mismatch against the receiver.
+            crate::test::MatcherArg::Contained => {
+                if args.len() != 1 {
+                    self.error_at_member(
+                        "E0061",
+                        format!(
+                            "`.{method}()` expects 1 argument, but {} were provided",
+                            args.len()
+                        ),
+                        method_span,
+                        method,
+                    );
+                }
+                for arg in args {
                     self.check_expr(arg);
                 }
             }

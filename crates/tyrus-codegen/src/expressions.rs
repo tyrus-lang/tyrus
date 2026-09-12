@@ -14778,7 +14778,7 @@ impl<'ctx> Codegen<'ctx> {
                     "pop" | "shift" => Some(Type::Optional(element)),
                     "splice" => Some(Type::Array(element)),
                     "indexOf" | "lastIndexOf" => Some(Type::I64),
-                    "includes" => Some(Type::Bool),
+                    "includes" | "equals" => Some(Type::Bool),
                     "count" => Some(Type::Usize),
                     "toggle" | "toggleAll" => Some(Type::Array(element)),
                     "reverse" | "slice" | "concat" | "fill" | "copyWithin" | "toReversed"

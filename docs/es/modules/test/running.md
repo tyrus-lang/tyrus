@@ -16,7 +16,7 @@ Solo un archivo de prueba puede importar `tyrus:test`. Un módulo de helpers de 
 - `--filter <text>` conserva solo las pruebas cuya ruta completa `suite > name` contiene `<text>`.
 - `--bail` se detiene en el primer fallo.
 - `--ci` desactiva los colores, implica `--bail` y rechaza un archivo que enfoca pruebas con `.only`.
-- `--color` acepta `auto` (el valor predeterminado, según la terminal y `NO_COLOR`), `always` o `never`.
+- `--color` acepta `auto` (el valor predeterminado, según la terminal y `NO_COLOR`), `always` o `never`. `--jobs <n>` compila y ejecuta esa cantidad de archivos de prueba a la vez, con un valor predeterminado igual al número de procesadores; `--sequential` es `--jobs 1`, y `--bail` lo implica, ya que detenerse en el primer fallo significa poco cuando otros archivos ya se están ejecutando. La salida se agrupa por archivo y se imprime en orden de descubrimiento, sin importar en qué orden terminaron los procesos. `--watch` ejecuta las pruebas y vuelve a ejecutarlas cada vez que cambia un archivo `.tyr` del proyecto, redescubriendo los archivos, de modo que una prueba creada durante la observación se incluye; la salida de compilación se ignora, un guardado es una ronda, y `--ci` no puede combinarse con él.
 - `--release` compila las pruebas con optimizaciones.
 
 <!-- @include: ../../../.fragments/tooling/cli/test-options.md -->
