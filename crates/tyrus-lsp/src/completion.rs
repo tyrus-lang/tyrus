@@ -1002,6 +1002,7 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
             Some(rwlock_write_guard_completion_items(&args[0]))
         }
         Type::Named(name) if name == "Semaphore" => Some(semaphore_completion_items()),
+        Type::Named(name) if name == "WebSocket" => Some(websocket_completion_items()),
         Type::Lit(expr) if matches!(expr.kind(), tyrus_core::ast::ExprKind::StrLit(_)) => {
             Some(string_completion_items())
         }
@@ -1499,6 +1500,53 @@ pub(super) fn semaphore_completion_items() -> Vec<CompletionItem> {
         insert_text: Some(insert_text.to_string()),
         insert_text_format: Some(InsertTextFormat::SNIPPET),
         sort_text: Some(format!("0_semaphore_instance_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
+}
+
+pub(super) fn websocket_completion_items() -> Vec<CompletionItem> {
+    [
+        (
+            "receive",
+            "() => Promise<WebSocketMessage?>",
+            "receive()",
+            "Waits for the next whole message. Resolves with no message once the peer has closed the connection; rejects with `HttpError` when a message exceeds the size limit or the connection fails.",
+        ),
+        (
+            "sendText",
+            "(text: string) => Promise<void>",
+            "sendText(${1:text})",
+            "Sends one text message and resolves once it has been written, so a fast sender waits for a slow peer.",
+        ),
+        (
+            "sendBytes",
+            "(data: u8[]) => Promise<void>",
+            "sendBytes(${1:data})",
+            "Sends one binary message and resolves once it has been written.",
+        ),
+        (
+            "close",
+            "() => Promise<void>",
+            "close()",
+            "Sends a normal close frame and ends the connection. Closing twice, or after the peer left, is not an error.",
+        ),
+        (
+            "protocol",
+            "() => string",
+            "protocol()",
+            "The subprotocol both ends agreed on, or an empty string when none was negotiated.",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text, documentation)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail.to_string()),
+        documentation: Some(Documentation::String(documentation.to_string())),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_websocket_instance_{label}")),
         ..CompletionItem::default()
     })
     .collect()

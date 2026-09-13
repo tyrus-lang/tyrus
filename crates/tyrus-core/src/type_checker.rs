@@ -2855,6 +2855,7 @@ impl TypeChecker {
             // `Type::Apply` — otherwise the same reasoning as the channel
             // endpoint/lock types below.
             Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit") => true,
+            Type::Named(name) if name == "WebSocket" => true,
             Type::Apply { name, args }
                 if matches!(
                     name.as_str(),
@@ -11596,6 +11597,74 @@ impl TypeChecker {
             }
             return ValueType::Known(return_type);
         }
+        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "WebSocket") {
+            let promise_of = |payload: Type| Type::Apply {
+                name: "Promise".to_string(),
+                args: vec![payload],
+            };
+            let (expected, result, rejects) = match method {
+                "receive" => (
+                    Vec::new(),
+                    promise_of(Type::Optional(Box::new(Type::Named(
+                        "WebSocketMessage".to_string(),
+                    )))),
+                    true,
+                ),
+                "sendText" => (vec![Type::Str], promise_of(Type::Void), true),
+                "sendBytes" => (
+                    vec![Type::Array(Box::new(Type::U8))],
+                    promise_of(Type::Void),
+                    true,
+                ),
+                // Closing never fails: a peer that already left has closed it.
+                "close" => (Vec::new(), promise_of(Type::Void), false),
+                "protocol" => (Vec::new(), Type::Str, false),
+                _ => {
+                    self.error(
+                        "E0599",
+                        format!("no method named `{method}` for type `WebSocket`"),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return ValueType::Error;
+                }
+            };
+            if method == "receive" && !self.interfaces.contains_key("WebSocketMessage") {
+                self.error(
+                    "E0412",
+                    "cannot find type `WebSocketMessage` in this scope".to_string(),
+                    Some(method),
+                );
+            }
+            if args.len() != expected.len() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`{method}` expects {} argument(s), but {} were provided",
+                        expected.len(),
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for (index, arg) in args.iter().enumerate() {
+                let actual = self.check_expr(arg);
+                if let Some(expected) = expected.get(index) {
+                    self.require_assignable(expected, &actual, method, "E0308");
+                }
+            }
+            if rejects {
+                self.check_unhandled_effect(
+                    &Type::Named("HttpError".to_string()),
+                    &format!("call to `{method}`"),
+                    method_span.unwrap_or(object.span),
+                    true,
+                );
+            }
+            return optional_value_type(ValueType::Known(result), optional_receiver);
+        }
         if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "ChildProcess") {
             let return_type = match method {
                 "wait" => Type::Apply {
@@ -11649,6 +11718,10 @@ impl TypeChecker {
             );
             if is_route {
                 self.check_http_route_options(method, args);
+                return ValueType::Known(Type::Void);
+            }
+            if method == "ws" {
+                self.check_http_websocket_route(args);
                 return ValueType::Known(Type::Void);
             }
             if method == "onResponse" {
@@ -14986,6 +15059,102 @@ impl TypeChecker {
                     .iter()
                     .any(|field| field.name == *actual_name)
             })
+    }
+
+    /// `app.ws(path, { handler, origins?, subprotocols?, maxMessageBytes? })`.
+    ///
+    /// A WebSocket route reads no request schema and sends no reply: it hands
+    /// the upgraded socket to its handler, and the connection is over when the
+    /// handler's Promise settles. So the handler has exactly one shape,
+    /// `(socket: WebSocket) => Promise<void>`.
+    fn check_http_websocket_route(&mut self, args: &[Expr]) {
+        if !self.interfaces.contains_key("WebSocket") {
+            self.error(
+                "E0412",
+                "cannot find type `WebSocket` in this scope".to_string(),
+                Some("ws"),
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return;
+        }
+        if args.len() != 2 {
+            self.error(
+                "E0061",
+                format!(
+                    "method `ws` expects 2 argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some("ws"),
+            );
+        }
+        if let Some(path) = args.first() {
+            let actual = self.check_expr(path);
+            self.require_assignable(&Type::Str, &actual, "ws", "E0308");
+        }
+        let Some(options) = args.get(1) else {
+            return;
+        };
+        let ExprKind::ObjectLit(fields) = options.kind() else {
+            self.check_expr(options);
+            self.error(
+                "E0308",
+                "WebSocket routes expect an options object with a `handler` field".to_string(),
+                Some("ws"),
+            );
+            return;
+        };
+        let mut has_handler = false;
+        for (field, value) in fields {
+            match field.as_str() {
+                "handler" => {
+                    has_handler = true;
+                    let actual = self.check_expr(value);
+                    let expected = Type::Function {
+                        params: vec![Type::Named("WebSocket".to_string())],
+                        ret: Box::new(Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![Type::Void],
+                        }),
+                    };
+                    if !matches!(actual, ValueType::Error)
+                        && !self.is_assignable(&expected, &actual)
+                    {
+                        self.error(
+                            "E0308",
+                            "a WebSocket route handler must be `(socket: WebSocket) => Promise<void>`"
+                                .to_string(),
+                            Some("handler"),
+                        );
+                    }
+                }
+                "origins" | "subprotocols" => {
+                    let expected = Type::Array(Box::new(Type::Str));
+                    let actual = self.check_expr_as(value, &expected);
+                    self.require_assignable(&expected, &actual, field, "E0308");
+                }
+                "maxMessageBytes" => {
+                    let actual = self.check_expr_as(value, &Type::I64);
+                    self.require_assignable(&Type::I64, &actual, field, "E0308");
+                }
+                _ => {
+                    self.check_expr(value);
+                    self.error(
+                        "E0609",
+                        format!("unknown WebSocket route option `{field}`"),
+                        Some(field),
+                    );
+                }
+            }
+        }
+        if !has_handler {
+            self.error(
+                "E2741",
+                "WebSocket route options object is missing required field `handler`".to_string(),
+                Some("ws"),
+            );
+        }
     }
 
     fn check_http_route_options(&mut self, method: &str, args: &[Expr]) {
@@ -19830,6 +19999,7 @@ fn native_function_type(name: &str) -> Option<Type> {
 fn native_optional_trailing_param_count(callee: &str) -> usize {
     match callee {
         "fetch" | "__tyrus_http_fetch" => 1,
+        "connectWebSocket" | "__tyrus_http_connectWebSocket" => 1,
         "exec" | "__tyrus_process_exec" => 1,
         "cpuTemp" => 1,
         "notify" => 1,

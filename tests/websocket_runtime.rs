@@ -1,0 +1,168 @@
+//! End-to-end coverage for WebSocket routes and clients in `tyrus:http`.
+
+#![cfg(unix)]
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn build_and_run(name_prefix: &str, source: &str) -> String {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let name = format!("{name_prefix}-{suffix}");
+    let root: PathBuf = std::env::temp_dir().join(&name);
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        format!(
+            r#"{{
+  "project": {{
+    "name": "{name}",
+    "version": "0.1.0",
+    "authors": [],
+    "description": "WebSocket integration test"
+  }},
+  "dependencies": {{}}
+}}
+"#,
+        ),
+    )
+    .unwrap();
+    fs::write(root.join("src/main.tyr"), source).unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = Command::new(root.join("target").join(&name))
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "run failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let _ = fs::remove_dir_all(&root);
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+#[test]
+fn a_websocket_route_and_client_exchange_text_and_binary_messages() {
+    let stdout = build_and_run(
+        "websocket-echo",
+        r#"import { connectWebSocket, createRouter, HttpError, HttpRouter, HttpServer, WebSocket, WebSocketMessage } from "tyrus:http";
+
+async function echoMessages(socket: WebSocket): Promise<void> throws HttpError {
+    let open: boolean = true;
+    while (open) {
+        const message: WebSocketMessage? = await socket.receive();
+        if (message) {
+            if (message.binary) {
+                await socket.sendBytes(message.bytes);
+            } else {
+                await socket.sendText(`echo ${message.text}`);
+            }
+        } else {
+            open = false;
+        }
+    }
+}
+
+async function echo(socket: WebSocket): Promise<void> {
+    try {
+        await echoMessages(socket);
+    } catch (error: HttpError) {
+        console.error("server", error.code);
+    }
+}
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.ws("/echo", { handler: echo, subprotocols: ["chat"] });
+    try {
+        const server: HttpServer = app.start(0);
+        const port: i32 = server.port();
+        const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${port}/echo`, ["chat"]);
+        console.log("protocol", socket.protocol());
+        await socket.sendText("hello");
+        const reply: WebSocketMessage? = await socket.receive();
+        if (reply) {
+            console.log("text", reply.text, reply.binary);
+        }
+        await socket.sendBytes([1, 2, 3]);
+        const bytes: WebSocketMessage? = await socket.receive();
+        if (bytes) {
+            console.log("bytes", bytes.bytes.length, bytes.binary);
+        }
+        await socket.close();
+        await server.close();
+        console.log("done");
+    } catch (error: HttpError) {
+        console.error("client", error.code);
+    }
+}
+"#,
+    );
+    assert_eq!(
+        stdout,
+        "protocol chat\ntext echo hello false\nbytes 3 true\ndone\n"
+    );
+}
+
+#[test]
+fn an_inline_websocket_handler_that_closes_ends_the_client_receive() {
+    let stdout = build_and_run(
+        "websocket-inline-close",
+        r#"import { connectWebSocket, createRouter, HttpError, HttpRouter, HttpServer, WebSocket, WebSocketMessage } from "tyrus:http";
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.ws("/bye", {
+        handler: async (socket: WebSocket): Promise<void> => {
+            await socket.close();
+        },
+    });
+    try {
+        const server: HttpServer = app.start(0);
+        const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/bye`);
+        const message: WebSocketMessage? = await socket.receive();
+        console.log("closed", message ? false : true);
+        await server.close();
+    } catch (error: HttpError) {
+        console.error("client", error.code);
+    }
+}
+"#,
+    );
+    assert_eq!(stdout, "closed true\n");
+}
+
+#[test]
+fn a_websocket_connection_refused_rejects_with_a_stable_code() {
+    let stdout = build_and_run(
+        "websocket-refused",
+        r#"import { connectWebSocket, HttpError, WebSocket } from "tyrus:http";
+
+async function main(): Promise<void> {
+    try {
+        const socket: WebSocket = await connectWebSocket("http://127.0.0.1:1/");
+        await socket.close();
+    } catch (error: HttpError) {
+        console.log(error.code);
+    }
+}
+"#,
+    );
+    assert_eq!(stdout, "ERR_HTTP_WS_URL\n");
+}

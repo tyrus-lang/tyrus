@@ -4139,3 +4139,72 @@ fn a_throw_the_innermost_catch_does_not_accept_is_refused() {
         "expected the throw to be compared with the innermost catch"
     );
 }
+
+const WEBSOCKET_PRELUDE: &str = "interface WebSocket {}\ninterface WebSocketMessage { binary: boolean; text: string; bytes: u8[]; }\ninterface HttpError { code: string; message: string; }\n";
+
+#[test]
+fn a_websocket_route_handler_must_take_the_socket_and_return_a_void_promise() {
+    let source = format!(
+        "{WEBSOCKET_PRELUDE}function wrong(value: i32): void {{}}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", {{ handler: wrong }});"
+    );
+    assert_error(&source, "E0308");
+}
+
+#[test]
+fn a_websocket_route_without_a_handler_is_refused() {
+    let source = format!(
+        "{WEBSOCKET_PRELUDE}const app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", {{ origins: [\"https://example.com\"] }});"
+    );
+    assert_error(&source, "E2741");
+}
+
+#[test]
+fn a_websocket_route_option_it_does_not_know_is_refused() {
+    let source = format!(
+        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> {{}}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", {{ handler: chat, body: 1 }});"
+    );
+    assert_error(&source, "E0609");
+}
+
+#[test]
+fn a_websocket_route_is_refused_without_the_socket_type_in_scope() {
+    let source = "async function chat(socket: i32): Promise<void> {}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", { handler: chat });";
+    assert_error(source, "E0412");
+}
+
+#[test]
+fn a_websocket_receive_that_can_fail_must_be_handled() {
+    let source = format!(
+        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> {{\n    const message: WebSocketMessage? = await socket.receive();\n}}"
+    );
+    assert_error(&source, "E3011");
+}
+
+#[test]
+fn a_websocket_method_that_does_not_exist_is_refused() {
+    let source = format!(
+        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> {{\n    socket.broadcast(\"hello\");\n}}"
+    );
+    assert_error(&source, "E0599");
+}
+
+#[test]
+fn a_well_formed_websocket_route_and_handler_are_accepted() {
+    let source = format!(
+        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> throws HttpError {{\n    const message: WebSocketMessage? = await socket.receive();\n    await socket.sendText(socket.protocol());\n    await socket.close();\n}}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", {{ handler: chat, origins: [\"https://example.com\"], subprotocols: [\"chat\"], maxMessageBytes: 65536 }});"
+    );
+    let found = diagnostics(&source);
+    assert!(
+        // `HttpRouter` itself is not declared by this harness, which the other
+        // router tests here tolerate as well; everything about the socket must
+        // be accepted.
+        found.iter().all(|diagnostic| {
+            (diagnostic.code == "E0412" && diagnostic.message.contains("HttpRouter"))
+                || !matches!(
+                    diagnostic.code.as_ref(),
+                    "E0308" | "E0412" | "E0599" | "E0609" | "E2741" | "E3011"
+                )
+        }),
+        "unexpected diagnostics: {found:#?}"
+    );
+}

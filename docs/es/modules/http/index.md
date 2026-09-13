@@ -10,7 +10,7 @@ description: APIs HTTP nativas para services tyrus y proyectos API generados.
 ## Imports
 
 ```tyrus
-import { CookieOptions, CorsOptions, CsrfOptions, createRouter, fetch, FetchOptions, FetchPolicyOptions, HttpAccessLog, HttpCacheOptions, HttpClientResponse, HttpClientStreamResponse, HttpError, HttpHeader, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions, StreamBody } from "tyrus:http";
+import { connectWebSocket, CookieOptions, CorsOptions, CsrfOptions, createRouter, fetch, FetchOptions, FetchPolicyOptions, HttpAccessLog, HttpCacheOptions, HttpClientResponse, HttpClientStreamResponse, HttpError, HttpHeader, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions, StreamBody, WebSocket, WebSocketMessage } from "tyrus:http";
 ```
 
 ## Ítems exportados
@@ -34,6 +34,9 @@ import { CookieOptions, CorsOptions, CsrfOptions, createRouter, fetch, FetchOpti
 | `ServerOptions` | `interface ServerOptions` | Host, límites, configuración de ciclo de vida y logging opcional pasados a `app.listen(...)`. |
 | `HttpError` | `interface HttpError` | Fallo recuperable lanzado por `app.listen(...)`, con un `code` estable y un `message` legible. |
 | `HttpServer` | `type HttpServer` | Servidor en ejecución devuelto por `app.start(...)`, con `port()`, `close()` y `closed()`. |
+| [`WebSocket`](./websocket.md) | `type WebSocket` | Una conexión WebSocket abierta, con `receive()`, `sendText(text)`, `sendBytes(data)`, `close()` y `protocol()`. |
+| `WebSocketMessage` | `interface WebSocketMessage` | Un mensaje WebSocket completo: `binary`, y su `text` o sus `bytes`. |
+| [`connectWebSocket`](./websocket.md) | `(url: string, protocols?: string[]) => Promise<WebSocket> throws HttpError` | Abre una conexión WebSocket hacia una URL `ws://` o `wss://`. |
 | `fetch` | `(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError` | Envía una petición y lee la respuesta. |
 | `HttpClientResponse` | `type HttpClientResponse` | La respuesta que recibió un `fetch`, con `status()`, `ok()`, `header(name)`, `text()`, `bytes()`, `json<T>()` y `close()`. |
 | [`HttpClientStreamResponse`](./http-client-stream-response.md) | `type HttpClientStreamResponse` | La cabecera de una respuesta `fetch.stream(...)`, con `stream()` para su cuerpo progresivo. |

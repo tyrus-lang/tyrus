@@ -137,7 +137,7 @@ pub fn supports_drop(ty: &Type) -> bool {
             | Type::Graph(_, _)
     ) || matches!(
         ty,
-        Type::Named(name) if matches!(name.as_str(), "DigestStream" | "Semaphore" | "ChildProcess")
+        Type::Named(name) if matches!(name.as_str(), "DigestStream" | "Semaphore" | "ChildProcess" | "WebSocket")
     ) || matches!(
         ty,
         // Calls borrow these handles, so an explicit `drop` is the way to end a

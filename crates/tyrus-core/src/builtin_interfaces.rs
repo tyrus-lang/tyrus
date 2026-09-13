@@ -784,6 +784,17 @@ pub fn udp_packet_fields() -> Vec<Field> {
     ]
 }
 
+/// One whole WebSocket message. `binary` says which payload carries it: `text`
+/// for a text message (and `bytes` empty), `bytes` for a binary one (and `text`
+/// empty). A message is never split across two of these.
+pub fn websocket_message_fields() -> Vec<Field> {
+    vec![
+        readonly_field("binary", Type::Bool),
+        readonly_field("text", Type::Str),
+        readonly_field("bytes", Type::Array(Box::new(Type::U8))),
+    ]
+}
+
 pub fn temporal_error_fields() -> Vec<Field> {
     vec![
         readonly_field("code", Type::Str),
@@ -1536,6 +1547,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("IpAddress".to_string(), ip_address_fields());
     interfaces.insert("SocketAddress".to_string(), socket_address_fields());
     interfaces.insert("UdpPacket".to_string(), udp_packet_fields());
+    interfaces.insert("WebSocketMessage".to_string(), websocket_message_fields());
     interfaces.insert("TemporalError".to_string(), temporal_error_fields());
     interfaces.insert("Instant".to_string(), instant_fields());
     interfaces.insert("ZonedDateTime".to_string(), zoned_date_time_fields());

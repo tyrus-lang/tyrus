@@ -25,6 +25,7 @@ const OPAQUE_HANDLE_NAMES: &[&str] = &[
     "TcpListener",
     "TcpStream",
     "UdpSocket",
+    "WebSocket",
 ];
 
 /// Handles written with a payload type, as in `Sender<i32>`.

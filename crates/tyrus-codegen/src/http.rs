@@ -1380,6 +1380,9 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
         let router = self.emit_expr(object)?.into_pointer_value();
+        if method == "ws" {
+            return self.emit_http_websocket_route(router, args);
+        }
         if method == "onResponse" {
             let ExprKind::Ident(handler_name) = args[0].kind() else {
                 return Err("error: HTTP response hooks must be named functions".to_string());
@@ -1963,6 +1966,239 @@ impl<'ctx> Codegen<'ctx> {
     /// Adapts a named `HttpAccessLog => void` function to the native response
     /// hook ABI. The access event exists only for this call, so the wrapper
     /// passes it by value and cannot let a borrowed runtime record escape.
+    /// `app.ws(path, { handler, origins?, subprotocols?, maxMessageBytes? })`.
+    fn emit_http_websocket_route(
+        &mut self,
+        router: PointerValue<'ctx>,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let i64_type = self.context.i64_type();
+        let [path, options] = args else {
+            return Err(format!(
+                "error: `ws` expects 2 argument(s), found {}",
+                args.len()
+            ));
+        };
+        let ExprKind::ObjectLit(fields) = options.kind() else {
+            return Err("error: `ws` route options must be an object literal".to_string());
+        };
+        let field = |name: &str| {
+            fields
+                .iter()
+                .find(|(field, _)| field == name)
+                .map(|(_, value)| value)
+        };
+        let handler =
+            field("handler").ok_or("error: `ws` route options must include a `handler` field")?;
+        let handler = match handler.kind() {
+            ExprKind::Ident(handler_name) => self.http_websocket_named_handler(handler_name)?,
+            ExprKind::ArrowFn {
+                is_async,
+                params,
+                ret_type,
+                body,
+                ..
+            } => self.emit_http_websocket_inline_handler(*is_async, params, ret_type, body)?,
+            _ => {
+                return Err(
+                    "error: a WebSocket route handler must be a function identifier or inline arrow function"
+                        .to_string(),
+                )
+            }
+        };
+        let callback = self.emit_http_websocket_callback(handler)?;
+        let path = self.emit_expr_as(path, &Type::Str)?.into_struct_value();
+        let string_array = Type::Array(Box::new(Type::Str));
+        type ListArgument<'ctx> = (PointerValue<'ctx>, Option<BasicValueEnum<'ctx>>);
+        let list_slot = |this: &mut Self, name: &str| -> Result<ListArgument<'ctx>, String> {
+            let Some(value) = field(name) else {
+                return Ok((pointer.const_null(), None));
+            };
+            let value = this.emit_expr_as(value, &string_array)?;
+            let slot = this
+                .builder
+                .build_alloca(this.llvm_type(&string_array), &format!("http.ws.{name}"))
+                .map_err(|error| error.to_string())?;
+            this.builder
+                .build_store(slot, value)
+                .map_err(|error| error.to_string())?;
+            Ok((slot, Some(value)))
+        };
+        let (origins, origins_value) = list_slot(self, "origins")?;
+        let (protocols, protocols_value) = list_slot(self, "subprotocols")?;
+        let max_message_bytes = match field("maxMessageBytes") {
+            Some(value) => self.emit_expr_as(value, &Type::I64)?.into_int_value(),
+            None => i64_type.const_int((-1_i64) as u64, true),
+        };
+        let function = self.declare_libc_fn(
+            "tyrus_http_router_ws",
+            &[
+                pointer.into(),
+                self.string_abi_type(),
+                pointer.into(),
+                pointer.into(),
+                pointer.into(),
+                i64_type.into(),
+            ],
+            Some(i32_type.into()),
+        );
+        let status = self
+            .builder
+            .build_call(
+                function,
+                &[
+                    router.into(),
+                    path.into(),
+                    callback.as_global_value().as_pointer_value().into(),
+                    origins.into(),
+                    protocols.into(),
+                    max_message_bytes.into(),
+                ],
+                "http_ws",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: ws did not return a status")?
+            .into_int_value();
+        self.emit_http_exit_if_negative(status, "http.ws")?;
+        // The runtime copied both lists into the route, so a list written at
+        // the call has no reader left once the route is registered.
+        for (name, value) in [
+            ("origins", origins_value),
+            ("subprotocols", protocols_value),
+        ] {
+            if let (Some(value), Some(expression)) = (value, field(name)) {
+                self.emit_async_cleanup_source_expression(value, &string_array, expression)?;
+            }
+        }
+        Ok(status.into())
+    }
+
+    fn http_websocket_named_handler(
+        &self,
+        handler_name: &str,
+    ) -> Result<FunctionValue<'ctx>, String> {
+        let handler =
+            self.fns.get(handler_name).copied().ok_or_else(|| {
+                format!("error: WebSocket handler `{handler_name}` was not found")
+            })?;
+        let (params, ret) = self
+            .fn_signatures
+            .get(handler_name)
+            .cloned()
+            .ok_or_else(|| format!("error: WebSocket handler `{handler_name}` was not found"))?;
+        let takes_socket = matches!(
+            params.as_slice(),
+            [parameter] if matches!(transparent_codegen_type(parameter), Type::Named(name) if name == "WebSocket")
+        );
+        let returns_void_promise = promise_payload_type(&ret)
+            .is_some_and(|payload| matches!(transparent_codegen_type(payload), Type::Void));
+        if !takes_socket || !returns_void_promise || !self.async_functions.contains(handler_name) {
+            return Err(format!(
+                "error: WebSocket handler `{handler_name}` must be `async` and accept `(socket: WebSocket)`, returning `Promise<void>`"
+            ));
+        }
+        Ok(handler)
+    }
+
+    /// Lifts an inline `async (socket: WebSocket): Promise<void> => { ... }` into
+    /// a function of its own, exactly as an inline HTTP handler is lifted.
+    fn emit_http_websocket_inline_handler(
+        &mut self,
+        is_async: bool,
+        params: &[Param],
+        ret_type: &Type,
+        body: &[Stmt],
+    ) -> Result<FunctionValue<'ctx>, String> {
+        if !is_async || params.len() != 1 {
+            return Err(
+                "error: an inline WebSocket handler must be `async (socket: WebSocket): Promise<void> => { ... }`"
+                    .to_string(),
+            );
+        }
+        let symbol = format!("__tyrus_http_websocket_handler_{}", self.arrow_fn_count);
+        self.arrow_fn_count += 1;
+        let response_ty = if matches!(ret_type, Type::Infer) {
+            Type::Apply {
+                name: "Promise".to_string(),
+                args: vec![Type::Void],
+            }
+        } else {
+            self.resolve_type(ret_type)
+        };
+        let mut resolved_params = params.to_vec();
+        resolved_params[0].ty = Type::Named("WebSocket".to_string());
+        self.forward_declare_fn(&symbol, &resolved_params, &response_ty);
+        self.async_functions.insert(symbol.clone());
+        // The same stacks an inline HTTP handler swaps, for the same reason: the
+        // route is registered from inside another function, whose blocks and
+        // owned values must not leak into this body.
+        let previous_block = self.builder.get_insert_block();
+        let previous_owned_native =
+            std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
+        let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
+        let previous_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
+        let emitted = self.emit_async_function(&symbol, &resolved_params, &response_ty, body);
+        self.owned_native_vars = previous_owned_native;
+        self.pending_owned_native_results = previous_native_results;
+        self.for_of_iterable_cleanups = previous_for_of_iterables;
+        if let Some(block) = previous_block {
+            self.builder.position_at_end(block);
+        }
+        emitted?;
+        self.fns
+            .get(&symbol)
+            .copied()
+            .ok_or_else(|| "internal: inline WebSocket handler was not emitted".to_string())
+    }
+
+    /// The C callback the runtime calls with a borrowed socket. The handler's
+    /// async frame retains the socket it stores, so the runtime's reference can
+    /// be released once the returned Promise settles.
+    fn emit_http_websocket_callback(
+        &mut self,
+        handler: FunctionValue<'ctx>,
+    ) -> Result<FunctionValue<'ctx>, String> {
+        let handler_name = handler.get_name().to_string_lossy().into_owned();
+        let wrapper_name = format!("__tyrus_http_websocket_callback_{handler_name}");
+        if let Some(wrapper) = self.module.get_function(&wrapper_name) {
+            return Ok(wrapper);
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let wrapper = self.module.add_function(
+            &wrapper_name,
+            pointer.fn_type(&[pointer.into()], false),
+            None,
+        );
+        let previous_block = self.builder.get_insert_block();
+        let result = (|| -> Result<(), String> {
+            let entry = self.context.append_basic_block(wrapper, "entry");
+            self.builder.position_at_end(entry);
+            let socket = wrapper
+                .get_nth_param(0)
+                .ok_or("internal: WebSocket callback has no socket")?;
+            let promise = self
+                .builder
+                .build_call(handler, &[socket.into()], "websocket_handler")
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or("internal: WebSocket handler did not return a Promise")?;
+            self.builder
+                .build_return(Some(&promise))
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        })();
+        if let Some(block) = previous_block {
+            self.builder.position_at_end(block);
+        }
+        result?;
+        Ok(wrapper)
+    }
+
     fn emit_http_response_hook_wrapper(
         &mut self,
         handler_name: &str,

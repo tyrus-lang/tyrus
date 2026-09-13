@@ -77,6 +77,7 @@ mod http;
 mod http_client;
 mod http_multipart;
 mod http_tls;
+mod http_websocket;
 mod json;
 mod lca;
 mod linked_list;

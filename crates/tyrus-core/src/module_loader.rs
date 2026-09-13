@@ -928,6 +928,54 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "WebSocket".to_string(),
+            ExportInfo {
+                target: "WebSocket".to_string(),
+                ty: Type::Named("WebSocket".to_string()),
+                interface_fields: Some(Vec::new()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "WebSocketMessage".to_string(),
+            ExportInfo {
+                target: "WebSocketMessage".to_string(),
+                ty: Type::Named("WebSocketMessage".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::websocket_message_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "connectWebSocket".to_string(),
+            ExportInfo {
+                target: "__tyrus_http_connectWebSocket".to_string(),
+                ty: Type::Function {
+                    params: vec![
+                        Type::Str,
+                        Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),
+                    ],
+                    ret: Box::new(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Named("WebSocket".to_string())],
+                    }),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                // A connection that never opens rejects; one the server refuses
+                // during the upgrade does too. Once open, a failed send or
+                // receive rejects that operation, not this one.
+                throws: vec![Type::Named("HttpError".to_string())],
+            },
+        ),
+        (
             "HttpServer".to_string(),
             ExportInfo {
                 target: "HttpServer".to_string(),

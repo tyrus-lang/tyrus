@@ -1,0 +1,39 @@
+---
+title: WebSocket
+description: Rotas e clientes WebSocket com mensagens inteiras e backpressure.
+---
+
+# WebSocket
+
+Um WebSocket é uma conexão bidirecional de longa duração. `app.ws(path, options)` transforma uma rota em uma, e `connectWebSocket(url, protocols?)` abre uma para um servidor. As duas pontas recebem o mesmo valor `WebSocket`, então ler e escrever é igual dos dois lados.
+
+## Opções da rota
+
+| Opção | Tipo | Finalidade |
+| --- | --- | --- |
+| `handler` | `(socket: WebSocket) => Promise<void>` | Obrigatório. Roda uma vez por conexão; a conexão fecha quando sua Promise termina. |
+| `origins` | `string[]` | Origens de navegador que podem conectar. Sem ela só a própria origem do servidor é aceita; uma requisição sem header `Origin`, que não vem de uma página de navegador, é sempre aceita. |
+| `subprotocols` | `string[]` | Subprotocolos que a rota fala, em ordem de preferência. |
+| `maxMessageBytes` | `i64` | Maior mensagem aceita, 1 MB por padrão. Uma mensagem maior faz falhar o `receive` que a lê. |
+
+## Métodos
+
+| Método | Assinatura | Finalidade |
+| --- | --- | --- |
+| `receive` | `() => Promise<WebSocketMessage?>` | Espera a próxima mensagem inteira; resolve sem mensagem quando o outro lado fechou a conexão. |
+| `sendText` | `(text: string) => Promise<void>` | Envia uma mensagem de texto e resolve quando ela foi escrita. |
+| `sendBytes` | `(data: u8[]) => Promise<void>` | Envia uma mensagem binária e resolve quando ela foi escrita. |
+| `close` | `() => Promise<void>` | Envia um fechamento normal e encerra a conexão; fechar duas vezes não é erro. |
+| `protocol` | `() => string` | O subprotocolo combinado, ou uma string vazia. |
+
+`WebSocketMessage` carrega uma mensagem inteira, nunca um pedaço dela: `binary` diz qual campo a contém, `text` para uma mensagem de texto e `bytes` para uma binária. Pings são respondidos automaticamente e nunca chegam ao programa.
+
+Um envio espera a conexão aceitar a mensagem, então um remetente rápido desacelera até o ritmo de um destinatário lento em vez de enfileirar sem limite. Só um `receive` pode ficar pendente por vez.
+
+## Erros
+
+Falhas rejeitam com `HttpError`: `ERR_HTTP_WS_CLOSED` depois de `close()`, `ERR_HTTP_WS_BUSY` para um segundo `receive` pendente, `ERR_HTTP_WS_MESSAGE_TOO_LARGE`, `ERR_HTTP_WS_RECEIVE`, `ERR_HTTP_WS_SEND`. `connectWebSocket` acrescenta `ERR_HTTP_WS_URL`, `ERR_HTTP_WS_DNS`, `ERR_HTTP_WS_CONNECT`, `ERR_HTTP_WS_TLS`, `ERR_HTTP_WS_HANDSHAKE` e `ERR_HTTP_FETCH_BLOCKED` quando `app.fetchPolicy(...)` recusa o destino, que ela julga do mesmo jeito que julga `fetch`.
+
+## Uso
+
+<!-- @include: ../../../.fragments/modules/http/websocket/usage.md -->

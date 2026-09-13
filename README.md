@@ -1744,6 +1744,8 @@ try {
 
 `FetchOptions.bodyStream` sends a `ReadableStream<u8[]>` progressively. It remains separate from textual `body`, and the transport pulls its source only as the connection can accept each chunk, carrying backpressure to the original producer. Uploading this way does not change the response contract: `fetch(...)` and every verb still resolve to buffered `HttpClientResponse` values.
 
+`app.ws(path, { handler, origins?, subprotocols?, maxMessageBytes? })` turns a route into a WebSocket, and `connectWebSocket(url, protocols?)` opens one to a `ws://` or `wss://` server. Both ends get the same `WebSocket`: `receive()` resolves with one whole `WebSocketMessage` (its `binary` flag and its `text` or `bytes`) or with no message once the peer closed, `sendText(text)` and `sendBytes(data)` resolve once the connection took the message, so a fast sender waits for a slow peer, and `close()` ends the connection. The handler is `(socket: WebSocket) => Promise<void>` and the connection closes when its Promise settles. Without `origins` only the server's own browser origin may connect, pings are answered automatically, a message above `maxMessageBytes` (1 MB by default) fails its `receive`, failures reject with `HttpError` codes such as `ERR_HTTP_WS_CLOSED` and `ERR_HTTP_WS_MESSAGE_TOO_LARGE`, and the client resolves destinations through `app.fetchPolicy(...)` exactly as `fetch` does.
+
 ```typescript
 import { fetch, FetchOptions, HttpClientResponse, HttpError, HttpHeader } from "tyrus:http";
 

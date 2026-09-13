@@ -1807,3 +1807,81 @@ pub unsafe extern "C" fn tyrus_semaphore_permit_release(_permit: *mut TyrusSemap
         )
     }
 }
+
+unsafe fn websocket_unavailable() -> ! {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `WebSocket` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_router_ws(
+    router: *mut HttpRouter,
+    path: TyrusString,
+    handler: Option<unsafe extern "C" fn(*const c_void) -> *mut c_void>,
+    origins: *const TyrusStringArray,
+    protocols: *const TyrusStringArray,
+    max_message_bytes: i64,
+) -> i32 {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_websocket_connect(
+    url: TyrusString,
+    protocols: *const TyrusStringArray,
+) -> *mut c_void {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_receive(handle: *const c_void) -> *mut c_void {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_send_text(
+    handle: *const c_void,
+    message: TyrusString,
+) -> *mut c_void {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_send_bytes(
+    handle: *const c_void,
+    data: *const TyrusArray,
+) -> *mut c_void {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_close(handle: *const c_void) -> *mut c_void {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_protocol(handle: *const c_void) -> TyrusString {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_retain(handle: *const c_void) -> *const c_void {
+    handle
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_free(handle: *const c_void) {}

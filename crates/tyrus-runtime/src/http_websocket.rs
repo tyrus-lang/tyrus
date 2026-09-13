@@ -1,0 +1,1021 @@
+//! WebSocket routes and clients for `tyrus:http`.
+//!
+//! One handle type serves both ends of a connection. A route accepts the
+//! upgrade and hands its handler a `WebSocket`; `connectWebSocket` opens one to
+//! a server. Both are adapted to the same frame sink and source, so `receive`,
+//! `sendText`, `sendBytes` and `close` behave identically whichever side the
+//! program is on.
+//!
+//! Three properties shape the implementation:
+//!
+//! **Messages keep their boundaries.** A `receive` resolves with one whole text
+//! or binary message, never with a chunk of one, and control frames never reach
+//! the program: pings are answered by the protocol layer while it reads.
+//!
+//! **Sending waits for the transport.** A send resolves once the frame has been
+//! written and flushed, so a producer faster than its peer is slowed down
+//! instead of queueing without bound.
+//!
+//! **Size is bounded before memory is spent.** Every connection has a maximum
+//! message size, enforced while the frame is read, and a message above it fails
+//! the receive with `ERR_HTTP_WS_MESSAGE_TOO_LARGE`.
+
+use crate::abi::{TyrusArray, TyrusStringArray};
+use crate::executor::executor;
+use crate::promise::TyrusPromise;
+use crate::types::{text, HttpRouter};
+use axum::extract::ws::{self as axum_ws, WebSocketUpgrade};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
+use std::ffi::c_void;
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tokio::sync::{watch, Mutex};
+use tokio_tungstenite::tungstenite;
+use tyrus_string::TyrusString;
+
+/// The largest message a connection accepts when its route or client does not
+/// name one.
+const DEFAULT_MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WebSocketError {
+    pub code: &'static str,
+    pub message: &'static str,
+}
+
+impl WebSocketError {
+    const CLOSED: Self = Self {
+        code: "ERR_HTTP_WS_CLOSED",
+        message: "the WebSocket is closed",
+    };
+    const BUSY: Self = Self {
+        code: "ERR_HTTP_WS_BUSY",
+        message: "another receive is already pending on this WebSocket",
+    };
+    const MESSAGE_TOO_LARGE: Self = Self {
+        code: "ERR_HTTP_WS_MESSAGE_TOO_LARGE",
+        message: "the WebSocket message exceeds the size limit",
+    };
+    const RECEIVE: Self = Self {
+        code: "ERR_HTTP_WS_RECEIVE",
+        message: "the WebSocket message could not be received",
+    };
+    const SEND: Self = Self {
+        code: "ERR_HTTP_WS_SEND",
+        message: "the WebSocket message could not be sent",
+    };
+    const ALLOCATION: Self = Self {
+        code: "ERR_HTTP_WS_ALLOCATION",
+        message: "WebSocket memory allocation failed",
+    };
+    const URL: Self = Self {
+        code: "ERR_HTTP_WS_URL",
+        message: "the WebSocket URL is not a valid ws:// or wss:// URL",
+    };
+    const DNS: Self = Self {
+        code: "ERR_HTTP_WS_DNS",
+        message: "the host name could not be resolved",
+    };
+    const CONNECT: Self = Self {
+        code: "ERR_HTTP_WS_CONNECT",
+        message: "the WebSocket connection failed",
+    };
+    const TLS: Self = Self {
+        code: "ERR_HTTP_WS_TLS",
+        message: "the secure connection could not be established",
+    };
+    const HANDSHAKE: Self = Self {
+        code: "ERR_HTTP_WS_HANDSHAKE",
+        message: "the server did not accept the WebSocket upgrade",
+    };
+    const BLOCKED: Self = Self {
+        code: crate::fetch_policy::BLOCKED.0,
+        message: crate::fetch_policy::BLOCKED.1,
+    };
+}
+
+pub(crate) enum Outgoing {
+    Text(String),
+    Binary(Vec<u8>),
+    Close,
+}
+
+pub(crate) enum Incoming {
+    Text(String),
+    Binary(Vec<u8>),
+    /// The peer closed the connection, by a close frame or by ending it.
+    Closed,
+    /// A ping or pong, already answered by the protocol layer.
+    Control,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Failure {
+    TooLarge,
+    Closed,
+    Transport,
+}
+
+type FrameSink = Pin<Box<dyn Sink<Outgoing, Error = Failure> + Send>>;
+type FrameSource = Pin<Box<dyn Stream<Item = Result<Incoming, Failure>> + Send>>;
+
+pub struct WebSocketHandle {
+    sink: Mutex<FrameSink>,
+    source: Mutex<FrameSource>,
+    /// The subprotocol both ends agreed on, empty when none was negotiated.
+    protocol: String,
+    closed: AtomicBool,
+    /// Holds `true` once `close` ran. A `watch` rather than a bare notification
+    /// because a waiter that subscribes after the close still sees it.
+    close_signal: watch::Sender<bool>,
+}
+
+fn tungstenite_failure(error: &tungstenite::Error) -> Failure {
+    match error {
+        tungstenite::Error::Capacity(_) => Failure::TooLarge,
+        tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed => Failure::Closed,
+        _ => Failure::Transport,
+    }
+}
+
+fn axum_failure(error: axum::Error) -> Failure {
+    let inner = error.into_inner();
+    match inner.downcast_ref::<tungstenite::Error>() {
+        Some(error) => tungstenite_failure(error),
+        None => Failure::Transport,
+    }
+}
+
+impl WebSocketHandle {
+    fn new(sink: FrameSink, source: FrameSource, protocol: String) -> Arc<Self> {
+        let (close_signal, _) = watch::channel(false);
+        Arc::new(Self {
+            sink: Mutex::new(sink),
+            source: Mutex::new(source),
+            protocol,
+            closed: AtomicBool::new(false),
+            close_signal,
+        })
+    }
+
+    fn from_axum(socket: axum_ws::WebSocket, protocol: String) -> Arc<Self> {
+        let (sink, source) = socket.split();
+        let sink = sink
+            .with(|frame: Outgoing| async move {
+                Ok::<_, axum::Error>(match frame {
+                    Outgoing::Text(text) => axum_ws::Message::Text(text.into()),
+                    Outgoing::Binary(bytes) => axum_ws::Message::Binary(bytes.into()),
+                    Outgoing::Close => axum_ws::Message::Close(Some(axum_ws::CloseFrame {
+                        code: 1000,
+                        reason: axum_ws::Utf8Bytes::from_static(""),
+                    })),
+                })
+            })
+            .sink_map_err(axum_failure);
+        let source = source.map(|item| match item {
+            Ok(axum_ws::Message::Text(text)) => Ok(Incoming::Text(text.as_str().to_owned())),
+            Ok(axum_ws::Message::Binary(bytes)) => Ok(Incoming::Binary(bytes.to_vec())),
+            Ok(axum_ws::Message::Close(_)) => Ok(Incoming::Closed),
+            Ok(_) => Ok(Incoming::Control),
+            Err(error) => Err(axum_failure(error)),
+        });
+        Self::new(Box::pin(sink), Box::pin(source), protocol)
+    }
+
+    fn from_tungstenite<S>(
+        socket: tokio_tungstenite::WebSocketStream<S>,
+        protocol: String,
+    ) -> Arc<Self>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        use tungstenite::protocol::frame::coding::CloseCode;
+
+        let (sink, source) = socket.split();
+        let sink = sink
+            .with(|frame: Outgoing| async move {
+                Ok::<_, tungstenite::Error>(match frame {
+                    Outgoing::Text(text) => tungstenite::Message::Text(text.into()),
+                    Outgoing::Binary(bytes) => tungstenite::Message::Binary(bytes.into()),
+                    Outgoing::Close => {
+                        tungstenite::Message::Close(Some(tungstenite::protocol::CloseFrame {
+                            code: CloseCode::Normal,
+                            reason: tungstenite::Utf8Bytes::from_static(""),
+                        }))
+                    }
+                })
+            })
+            .sink_map_err(|error| tungstenite_failure(&error));
+        let source = source.map(|item| match item {
+            Ok(tungstenite::Message::Text(text)) => Ok(Incoming::Text(text.as_str().to_owned())),
+            Ok(tungstenite::Message::Binary(bytes)) => Ok(Incoming::Binary(bytes.to_vec())),
+            Ok(tungstenite::Message::Close(_)) => Ok(Incoming::Closed),
+            Ok(_) => Ok(Incoming::Control),
+            Err(error) => Err(tungstenite_failure(&error)),
+        });
+        Self::new(Box::pin(sink), Box::pin(source), protocol)
+    }
+
+    /// Resolves with the next whole message, or with `None` once the peer has
+    /// closed the connection.
+    pub(crate) async fn receive(&self) -> Result<Option<Incoming>, WebSocketError> {
+        let mut closed = self.close_signal.subscribe();
+        if self.closed.load(Ordering::Acquire) {
+            return Err(WebSocketError::CLOSED);
+        }
+        // Two concurrent receives would race for the same frames and hand each
+        // a message the other expected, so the second one is refused.
+        let Ok(mut source) = self.source.try_lock() else {
+            return Err(WebSocketError::BUSY);
+        };
+        let read = async {
+            loop {
+                match source.next().await {
+                    Some(Ok(Incoming::Control)) => continue,
+                    Some(Ok(Incoming::Closed)) | None | Some(Err(Failure::Closed)) => {
+                        return Ok(None)
+                    }
+                    Some(Ok(message)) => return Ok(Some(message)),
+                    Some(Err(Failure::TooLarge)) => return Err(WebSocketError::MESSAGE_TOO_LARGE),
+                    Some(Err(Failure::Transport)) => return Err(WebSocketError::RECEIVE),
+                }
+            }
+        };
+        tokio::select! {
+            result = read => result,
+            _ = closed.wait_for(|closed| *closed) => Err(WebSocketError::CLOSED),
+        }
+    }
+
+    /// Resolves once the frame has been written and flushed.
+    pub(crate) async fn send(&self, frame: Outgoing) -> Result<(), WebSocketError> {
+        let mut closed = self.close_signal.subscribe();
+        if self.closed.load(Ordering::Acquire) {
+            return Err(WebSocketError::CLOSED);
+        }
+        tokio::select! {
+            result = async {
+                let mut sink = self.sink.lock().await;
+                sink.send(frame).await
+            } => result.map_err(|failure| match failure {
+                Failure::Closed => WebSocketError::CLOSED,
+                _ => WebSocketError::SEND,
+            }),
+            _ = closed.wait_for(|closed| *closed) => Err(WebSocketError::CLOSED),
+        }
+    }
+
+    /// Sends a normal close frame and ends the connection. Closing twice is not
+    /// an error, and a peer that already left does not make it one either: the
+    /// program asked for the connection to end, and it has.
+    pub(crate) async fn close(&self) {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // Cancels a pending receive or send first, so the close below is not
+        // left waiting for the sink a blocked send is holding.
+        self.close_signal.send_replace(true);
+        let mut sink = self.sink.lock().await;
+        let _ = sink.send(Outgoing::Close).await;
+        let _ = sink.close().await;
+    }
+}
+
+unsafe fn retained(handle: *const WebSocketHandle) -> Option<Arc<WebSocketHandle>> {
+    if handle.is_null() {
+        return None;
+    }
+    let handle = std::mem::ManuallyDrop::new(unsafe { Arc::from_raw(handle) });
+    Some(Arc::clone(&handle))
+}
+
+fn reject(promise: *mut TyrusPromise, error: WebSocketError) {
+    unsafe {
+        crate::tyrus_promise_reject_pending_structured(
+            promise,
+            TyrusString::literal(error.code),
+            TyrusString::literal(error.message),
+        );
+    }
+}
+
+/// The ABI shape of the `WebSocketMessage` interface, in its field order.
+#[repr(C)]
+pub struct TyrusWebSocketMessage {
+    pub binary: bool,
+    pub text: TyrusString,
+    pub bytes: TyrusArray,
+}
+
+/// A `WebSocketMessage?` payload: a pointer to the boxed message, null when the
+/// peer closed the connection.
+#[repr(C)]
+struct OptionalMessagePayload {
+    message: *mut TyrusWebSocketMessage,
+}
+
+unsafe extern "C" fn drop_optional_message_payload(value: *mut c_void) {
+    if value.is_null() {
+        return;
+    }
+    let optional = unsafe { Box::from_raw(value.cast::<OptionalMessagePayload>()) };
+    if optional.message.is_null() {
+        return;
+    }
+    let message = unsafe { Box::from_raw(optional.message) };
+    unsafe { message.text.release() };
+    if !message.bytes.data.is_null() {
+        unsafe { libc::free(message.bytes.data.cast()) };
+    }
+}
+
+fn empty_array() -> TyrusArray {
+    TyrusArray {
+        data: std::ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    }
+}
+
+unsafe fn fulfill_message(promise: *mut TyrusPromise, message: Option<Incoming>) {
+    let message = match message {
+        Some(Incoming::Text(text)) => {
+            let text = if text.is_empty() {
+                TyrusString::literal("")
+            } else {
+                let allocated = crate::strings::alloc_string(&text);
+                if allocated.is_null() {
+                    reject(promise, WebSocketError::ALLOCATION);
+                    return;
+                }
+                allocated
+            };
+            Box::into_raw(Box::new(TyrusWebSocketMessage {
+                binary: false,
+                text,
+                bytes: empty_array(),
+            }))
+        }
+        Some(Incoming::Binary(bytes)) => {
+            let data = if bytes.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                let allocation = unsafe { libc::malloc(bytes.len()) }.cast::<u8>();
+                if allocation.is_null() {
+                    reject(promise, WebSocketError::ALLOCATION);
+                    return;
+                }
+                unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), allocation, bytes.len()) };
+                allocation
+            };
+            Box::into_raw(Box::new(TyrusWebSocketMessage {
+                binary: true,
+                text: TyrusString::literal(""),
+                bytes: TyrusArray {
+                    data,
+                    length: bytes.len(),
+                    capacity: bytes.len(),
+                },
+            }))
+        }
+        _ => std::ptr::null_mut(),
+    };
+    let payload = Box::into_raw(Box::new(OptionalMessagePayload { message })).cast();
+    unsafe {
+        crate::tyrus_promise_fulfill_owned(promise, payload, Some(drop_optional_message_payload))
+    };
+}
+
+/// Runs `operation` on the executor and settles the returned Promise with its
+/// outcome through `settle`.
+unsafe fn spawn_operation<F, T>(
+    operation: F,
+    settle: unsafe fn(*mut TyrusPromise, T),
+) -> *mut TyrusPromise
+where
+    F: std::future::Future<Output = Result<T, WebSocketError>> + Send + 'static,
+    T: Send + 'static,
+{
+    let promise = crate::tyrus_promise_pending();
+    unsafe { crate::tyrus_promise_retain(promise) };
+    let promise_address = promise as usize;
+    executor().spawn(async move {
+        let result = operation.await;
+        let promise = promise_address as *mut TyrusPromise;
+        match result {
+            Ok(value) => unsafe { settle(promise, value) },
+            Err(error) => reject(promise, error),
+        }
+        unsafe { crate::tyrus_promise_free(promise) };
+    });
+    promise
+}
+
+unsafe fn fulfill_void(promise: *mut TyrusPromise, (): ()) {
+    unsafe { crate::tyrus_promise_fulfill(promise, std::ptr::null_mut(), None) };
+}
+
+fn closed_promise() -> *mut TyrusPromise {
+    let promise = crate::tyrus_promise_pending();
+    reject(promise, WebSocketError::CLOSED);
+    promise
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_receive(
+    handle: *const WebSocketHandle,
+) -> *mut TyrusPromise {
+    let Some(socket) = (unsafe { retained(handle) }) else {
+        return closed_promise();
+    };
+    unsafe { spawn_operation(async move { socket.receive().await }, fulfill_message) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_send_text(
+    handle: *const WebSocketHandle,
+    message: TyrusString,
+) -> *mut TyrusPromise {
+    let Some(socket) = (unsafe { retained(handle) }) else {
+        return closed_promise();
+    };
+    // Copied before the call returns: the argument is borrowed from the caller.
+    let message = if message.is_null() {
+        String::new()
+    } else {
+        unsafe { message.as_str() }.to_owned()
+    };
+    unsafe {
+        spawn_operation(
+            async move { socket.send(Outgoing::Text(message)).await },
+            fulfill_void,
+        )
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_send_bytes(
+    handle: *const WebSocketHandle,
+    data: *const TyrusArray,
+) -> *mut TyrusPromise {
+    let Some(socket) = (unsafe { retained(handle) }) else {
+        return closed_promise();
+    };
+    let bytes = match unsafe { data.as_ref() } {
+        Some(array) if array.length > 0 && !array.data.is_null() => {
+            unsafe { std::slice::from_raw_parts(array.data, array.length) }.to_vec()
+        }
+        _ => Vec::new(),
+    };
+    unsafe {
+        spawn_operation(
+            async move { socket.send(Outgoing::Binary(bytes)).await },
+            fulfill_void,
+        )
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_close(
+    handle: *const WebSocketHandle,
+) -> *mut TyrusPromise {
+    let Some(socket) = (unsafe { retained(handle) }) else {
+        let promise = crate::tyrus_promise_pending();
+        unsafe { crate::tyrus_promise_fulfill(promise, std::ptr::null_mut(), None) };
+        return promise;
+    };
+    unsafe {
+        spawn_operation(
+            async move {
+                socket.close().await;
+                Ok(())
+            },
+            fulfill_void,
+        )
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_protocol(handle: *const WebSocketHandle) -> TyrusString {
+    match unsafe { handle.as_ref() } {
+        Some(socket) if !socket.protocol.is_empty() => {
+            let protocol = crate::strings::alloc_string(&socket.protocol);
+            if protocol.is_null() {
+                TyrusString::literal("")
+            } else {
+                protocol
+            }
+        }
+        _ => TyrusString::literal(""),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_retain(
+    handle: *const WebSocketHandle,
+) -> *const WebSocketHandle {
+    if !handle.is_null() {
+        unsafe { Arc::increment_strong_count(handle) };
+    }
+    handle
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_free(handle: *const WebSocketHandle) {
+    if !handle.is_null() {
+        drop(unsafe { Arc::from_raw(handle) });
+    }
+}
+
+/// A route handler: receives a borrowed socket and returns its Promise.
+pub type WebSocketHandler = unsafe extern "C" fn(*const WebSocketHandle) -> *mut TyrusPromise;
+
+struct WebSocketRoute {
+    handler: WebSocketHandler,
+    origins: Vec<String>,
+    protocols: Vec<String>,
+    max_message_bytes: usize,
+}
+
+unsafe fn string_list(values: *const TyrusStringArray, field: &str) -> Option<Vec<String>> {
+    let Some(values) = (unsafe { values.as_ref() }) else {
+        return Some(Vec::new());
+    };
+    if values.length > values.capacity || (values.length > 0 && values.data.is_null()) {
+        eprintln!("error: WebSocket `{field}` has an invalid native layout");
+        return None;
+    }
+    if values.length == 0 {
+        return Some(Vec::new());
+    }
+    let items = unsafe { std::slice::from_raw_parts(values.data, values.length) };
+    let mut list = Vec::with_capacity(items.len());
+    for item in items {
+        let Ok(item) = text(item) else {
+            eprintln!("error: WebSocket `{field}` contains invalid UTF-8");
+            return None;
+        };
+        list.push(item);
+    }
+    Some(list)
+}
+
+/// Whether a browser page at the request's `Origin` may open this socket.
+///
+/// A WebSocket upgrade carries the user's cookies but, unlike `fetch`, is not
+/// covered by CORS, so without this check any site the user visits could open a
+/// socket that acts as them. With no `origins` configured only the server's own
+/// origin is accepted; a request with no `Origin` header did not come from a
+/// browser page and has no page to impersonate.
+fn origin_allowed(allowed: &[String], headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return true;
+    };
+    let Ok(origin) = origin.to_str() else {
+        return false;
+    };
+    if !allowed.is_empty() {
+        return allowed
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(origin));
+    }
+    let Some(host) = headers
+        .get(header::HOST)
+        .and_then(|host| host.to_str().ok())
+    else {
+        return false;
+    };
+    origin
+        .split_once("://")
+        .is_some_and(|(_, authority)| authority.eq_ignore_ascii_case(host))
+}
+
+fn accept(route: Arc<WebSocketRoute>, upgrade: WebSocketUpgrade, headers: HeaderMap) -> Response {
+    if !origin_allowed(&route.origins, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let upgrade = upgrade
+        .protocols(route.protocols.clone())
+        .max_message_size(route.max_message_bytes)
+        .max_frame_size(route.max_message_bytes);
+    let protocol = upgrade
+        .selected_protocol()
+        .and_then(|protocol| protocol.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let handler = route.handler;
+    upgrade.on_upgrade(move |socket| serve(handler, socket, protocol))
+}
+
+async fn serve(handler: WebSocketHandler, socket: axum_ws::WebSocket, protocol: String) {
+    let socket = WebSocketHandle::from_axum(socket, protocol);
+    // The handler borrows this reference for as long as its Promise is pending;
+    // it is released only after the Promise settles.
+    let borrowed = Arc::into_raw(Arc::clone(&socket)) as usize;
+    let promise = unsafe { handler(borrowed as *const WebSocketHandle) };
+    if !promise.is_null() {
+        let held = crate::promise::PromiseReference(promise as usize);
+        let waiting =
+            crate::promise::PromiseReference(
+                unsafe { crate::tyrus_promise_retain(promise) } as usize
+            );
+        let state = tokio::task::spawn_blocking(move || {
+            let state = unsafe { crate::wait_until_settled(waiting.0 as *mut TyrusPromise) };
+            drop(waiting);
+            state
+        })
+        .await;
+        if !matches!(state, Ok(state) if state == crate::TYRUS_PROMISE_FULFILLED) {
+            let reason = unsafe {
+                let message = crate::tyrus_promise_error_message(held.0 as *mut TyrusPromise);
+                if message.is_null() {
+                    "the handler did not complete".to_owned()
+                } else {
+                    message.as_str().to_owned()
+                }
+            };
+            eprintln!("error: WebSocket handler failed: {reason}");
+        }
+        drop(held);
+    }
+    // A handler that returned without closing still ends the connection: the
+    // route's work for this socket is over.
+    socket.close().await;
+    unsafe { drop(Arc::from_raw(borrowed as *const WebSocketHandle)) };
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_router_ws(
+    router: *mut HttpRouter,
+    path: TyrusString,
+    handler: Option<WebSocketHandler>,
+    origins: *const TyrusStringArray,
+    protocols: *const TyrusStringArray,
+    max_message_bytes: i64,
+) -> i32 {
+    let (Some(router), Some(handler), Ok(path)) =
+        (unsafe { router.as_mut() }, handler, text(&path))
+    else {
+        return -1;
+    };
+    if !path.starts_with('/') {
+        eprintln!("error: WebSocket route `{path}` must start with `/`");
+        return -1;
+    }
+    let (Some(origins), Some(protocols)) = (unsafe { string_list(origins, "origins") }, unsafe {
+        string_list(protocols, "subprotocols")
+    }) else {
+        return -1;
+    };
+    let route = Arc::new(WebSocketRoute {
+        handler,
+        origins,
+        protocols,
+        max_message_bytes: usize::try_from(max_message_bytes)
+            .ok()
+            .filter(|bytes| *bytes > 0)
+            .unwrap_or(DEFAULT_MAX_MESSAGE_BYTES),
+    });
+    let current = std::mem::take(&mut router.router);
+    router.router = current.route(
+        &crate::http::axum_route_path(&path),
+        axum::routing::get(move |upgrade: WebSocketUpgrade, headers: HeaderMap| {
+            let route = Arc::clone(&route);
+            async move { accept(route, upgrade, headers) }
+        }),
+    );
+    0
+}
+
+fn client_tls_config() -> Result<Arc<rustls::ClientConfig>, WebSocketError> {
+    static CONFIG: std::sync::OnceLock<Option<Arc<rustls::ClientConfig>>> =
+        std::sync::OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            use rustls_platform_verifier::BuilderVerifierExt;
+
+            let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+            rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .ok()?
+                .with_platform_verifier()
+                .ok()
+                .map(|builder| Arc::new(builder.with_no_client_auth()))
+        })
+        .clone()
+        .ok_or(WebSocketError::TLS)
+}
+
+async fn connect(
+    url: String,
+    protocols: Vec<String>,
+) -> Result<Arc<WebSocketHandle>, WebSocketError> {
+    use tungstenite::client::IntoClientRequest;
+
+    let mut request = url
+        .as_str()
+        .into_client_request()
+        .map_err(|_| WebSocketError::URL)?;
+    let secure = match request.uri().scheme_str() {
+        Some(scheme) if scheme.eq_ignore_ascii_case("wss") => true,
+        Some(scheme) if scheme.eq_ignore_ascii_case("ws") => false,
+        _ => return Err(WebSocketError::URL),
+    };
+    let host = request
+        .uri()
+        .host()
+        .ok_or(WebSocketError::URL)?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_owned();
+    let port = request
+        .uri()
+        .port_u16()
+        .unwrap_or(if secure { 443 } else { 80 });
+    if !protocols.is_empty() {
+        let value =
+            HeaderValue::from_str(&protocols.join(", ")).map_err(|_| WebSocketError::URL)?;
+        request
+            .headers_mut()
+            .insert(header::SEC_WEBSOCKET_PROTOCOL, value);
+    }
+    // Resolved here rather than by the connector so the `fetchPolicy` sees the
+    // address that is actually connected to, the same gate `fetch` passes.
+    let resolved = tokio::net::lookup_host((host.as_str(), port))
+        .await
+        .map_err(|_| WebSocketError::DNS)?
+        .collect::<Vec<SocketAddr>>();
+    if resolved.is_empty() {
+        return Err(WebSocketError::DNS);
+    }
+    let permitted = match crate::fetch_policy::current_policy() {
+        Some(policy) => resolved
+            .into_iter()
+            .filter(|address| policy.permits(&host, address.ip()))
+            .collect::<Vec<_>>(),
+        None => resolved,
+    };
+    if permitted.is_empty() {
+        return Err(WebSocketError::BLOCKED);
+    }
+    let stream = tokio::net::TcpStream::connect(permitted.as_slice())
+        .await
+        .map_err(|_| WebSocketError::CONNECT)?;
+    let connector = if secure {
+        tokio_tungstenite::Connector::Rustls(client_tls_config()?)
+    } else {
+        tokio_tungstenite::Connector::Plain
+    };
+    let config = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(DEFAULT_MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(DEFAULT_MAX_MESSAGE_BYTES));
+    let (socket, response) = tokio_tungstenite::client_async_tls_with_config(
+        request,
+        stream,
+        Some(config),
+        Some(connector),
+    )
+    .await
+    .map_err(|error| match error {
+        tungstenite::Error::Tls(_) => WebSocketError::TLS,
+        tungstenite::Error::Io(_) if secure => WebSocketError::TLS,
+        tungstenite::Error::Io(_) => WebSocketError::CONNECT,
+        _ => WebSocketError::HANDSHAKE,
+    })?;
+    let protocol = response
+        .headers()
+        .get(header::SEC_WEBSOCKET_PROTOCOL)
+        .and_then(|protocol| protocol.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    Ok(WebSocketHandle::from_tungstenite(socket, protocol))
+}
+
+unsafe extern "C" fn drop_websocket_payload(value: *mut c_void) {
+    if value.is_null() {
+        return;
+    }
+    let slot = unsafe { Box::from_raw(value.cast::<*const WebSocketHandle>()) };
+    unsafe { tyrus_websocket_free(*slot) };
+}
+
+unsafe fn fulfill_websocket(promise: *mut TyrusPromise, socket: Arc<WebSocketHandle>) {
+    let payload = Box::into_raw(Box::new(Arc::into_raw(socket))).cast();
+    unsafe { crate::tyrus_promise_fulfill_owned(promise, payload, Some(drop_websocket_payload)) };
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_websocket_connect(
+    url: TyrusString,
+    protocols: *const TyrusStringArray,
+) -> *mut TyrusPromise {
+    let (Ok(url), Some(protocols)) = (text(&url), unsafe { string_list(protocols, "protocols") })
+    else {
+        let promise = crate::tyrus_promise_pending();
+        reject(promise, WebSocketError::URL);
+        return promise;
+    };
+    unsafe { spawn_operation(connect(url, protocols), fulfill_websocket) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// Echoes every message back, then resolves once the peer closes.
+    unsafe extern "C" fn echo_handler(handle: *const WebSocketHandle) -> *mut TyrusPromise {
+        let socket = unsafe { retained(handle) }.expect("the route passes a live socket");
+        unsafe {
+            spawn_operation(
+                async move {
+                    while let Some(message) = socket.receive().await? {
+                        let reply = match message {
+                            Incoming::Text(text) => Outgoing::Text(format!("echo {text}")),
+                            Incoming::Binary(mut bytes) => {
+                                bytes.reverse();
+                                Outgoing::Binary(bytes)
+                            }
+                            _ => continue,
+                        };
+                        socket.send(reply).await?;
+                    }
+                    Ok(())
+                },
+                fulfill_void,
+            )
+        }
+    }
+
+    async fn serve_router(router: axum::Router) -> SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        address
+    }
+
+    fn echo_route(origins: Vec<String>, protocols: Vec<String>, max: usize) -> axum::Router {
+        let route = Arc::new(WebSocketRoute {
+            handler: echo_handler,
+            origins,
+            protocols,
+            max_message_bytes: max,
+        });
+        axum::Router::new().route(
+            "/echo",
+            axum::routing::get(move |upgrade: WebSocketUpgrade, headers: HeaderMap| {
+                let route = Arc::clone(&route);
+                async move { accept(route, upgrade, headers) }
+            }),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_route_and_a_client_exchange_whole_text_and_binary_messages() {
+        let address = serve_router(echo_route(Vec::new(), vec!["chat".into()], 1024)).await;
+        let socket = connect(format!("ws://{address}/echo"), vec!["chat".into()])
+            .await
+            .unwrap();
+        assert_eq!(socket.protocol, "chat");
+
+        socket.send(Outgoing::Text("hello".into())).await.unwrap();
+        match socket.receive().await.unwrap() {
+            Some(Incoming::Text(text)) => assert_eq!(text, "echo hello"),
+            _ => panic!("expected a text message"),
+        }
+        socket.send(Outgoing::Binary(vec![0, 1, 2])).await.unwrap();
+        match socket.receive().await.unwrap() {
+            Some(Incoming::Binary(bytes)) => assert_eq!(bytes, vec![2, 1, 0]),
+            _ => panic!("expected a binary message"),
+        }
+
+        socket.close().await;
+        assert_eq!(
+            socket.send(Outgoing::Text("late".into())).await,
+            Err(WebSocketError::CLOSED)
+        );
+        assert_eq!(socket.receive().await.err(), Some(WebSocketError::CLOSED));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_closes_resolves_the_client_receive_with_no_message() {
+        unsafe extern "C" fn closing_handler(_handle: *const WebSocketHandle) -> *mut TyrusPromise {
+            let promise = crate::tyrus_promise_pending();
+            unsafe { crate::tyrus_promise_fulfill(promise, std::ptr::null_mut(), None) };
+            promise
+        }
+        let route = Arc::new(WebSocketRoute {
+            handler: closing_handler,
+            origins: Vec::new(),
+            protocols: Vec::new(),
+            max_message_bytes: 1024,
+        });
+        let router = axum::Router::new().route(
+            "/bye",
+            axum::routing::get(move |upgrade: WebSocketUpgrade, headers: HeaderMap| {
+                let route = Arc::clone(&route);
+                async move { accept(route, upgrade, headers) }
+            }),
+        );
+        let address = serve_router(router).await;
+        let socket = connect(format!("ws://{address}/bye"), Vec::new())
+            .await
+            .unwrap();
+        let received = tokio::time::timeout(Duration::from_secs(5), socket.receive())
+            .await
+            .expect("the close reaches the client");
+        assert!(matches!(received, Ok(None)));
+    }
+
+    #[tokio::test]
+    async fn a_message_above_the_route_limit_fails_the_server_receive() {
+        let address = serve_router(echo_route(Vec::new(), Vec::new(), 8)).await;
+        let socket = connect(format!("ws://{address}/echo"), Vec::new())
+            .await
+            .unwrap();
+        socket.send(Outgoing::Binary(vec![7; 64])).await.unwrap();
+        // The server's receive fails, its handler ends, and the route closes the
+        // connection, so no echo ever arrives.
+        let received = tokio::time::timeout(Duration::from_secs(5), socket.receive())
+            .await
+            .expect("the connection ends");
+        assert!(!matches!(received, Ok(Some(_))));
+    }
+
+    #[test]
+    fn a_cross_site_origin_is_refused_unless_it_is_listed() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("app.example:8080"));
+        assert!(origin_allowed(&[], &headers));
+
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("http://app.example:8080"),
+        );
+        assert!(origin_allowed(&[], &headers));
+
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://evil.example"),
+        );
+        assert!(!origin_allowed(&[], &headers));
+        assert!(origin_allowed(
+            &["https://evil.example".to_owned()],
+            &headers
+        ));
+        assert!(!origin_allowed(
+            &["https://other.example".to_owned()],
+            &headers
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_cross_site_upgrade_is_answered_with_forbidden() {
+        let address = serve_router(echo_route(Vec::new(), Vec::new(), 1024)).await;
+        let mut request = tungstenite::client::IntoClientRequest::into_client_request(
+            format!("ws://{address}/echo").as_str(),
+        )
+        .unwrap();
+        request.headers_mut().insert(
+            header::ORIGIN,
+            HeaderValue::from_static("https://evil.example"),
+        );
+        let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        match tokio_tungstenite::client_async(request, stream).await {
+            Err(tungstenite::Error::Http(response)) => {
+                assert_eq!(response.status(), StatusCode::FORBIDDEN)
+            }
+            _ => panic!("the upgrade must be refused"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_client_url_with_another_scheme_is_refused() {
+        assert_eq!(
+            connect("http://127.0.0.1:1/".to_owned(), Vec::new())
+                .await
+                .err(),
+            Some(WebSocketError::URL)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_second_concurrent_receive_is_refused_as_busy() {
+        let address = serve_router(echo_route(Vec::new(), Vec::new(), 1024)).await;
+        let socket = connect(format!("ws://{address}/echo"), Vec::new())
+            .await
+            .unwrap();
+        let waiting = Arc::clone(&socket);
+        let first = tokio::spawn(async move { waiting.receive().await.map(|_| ()) });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(socket.receive().await.err(), Some(WebSocketError::BUSY));
+        socket.close().await;
+        assert_eq!(first.await.unwrap(), Err(WebSocketError::CLOSED));
+    }
+}

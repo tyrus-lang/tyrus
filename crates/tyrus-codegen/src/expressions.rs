@@ -656,6 +656,43 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
     }
 
+    /// Releases a `T[]?` argument a native call only borrowed.
+    ///
+    /// Coercing an array written at the call into `T[]?` builds both the array
+    /// and the box around it, and the native copies what it needs before it
+    /// returns. [`Self::release_borrowed_optional_argument`] frees the box
+    /// alone, which left the array inside it behind. An argument that already
+    /// was an optional belongs to its binding and is left alone.
+    pub(super) fn release_borrowed_optional_array_argument(
+        &mut self,
+        argument: &Expr,
+        value: BasicValueEnum<'ctx>,
+        element: &Type,
+    ) -> Result<(), String> {
+        if matches!(argument.kind(), ExprKind::Null | ExprKind::None) || !value.is_pointer_value() {
+            return Ok(());
+        }
+        let source_is_optional = self
+            .expr_type_hint(argument)
+            .map(|hint| self.resolve_type(&hint))
+            .is_some_and(|hint| matches!(transparent_codegen_type(&hint), Type::Optional(_)));
+        if source_is_optional {
+            return Ok(());
+        }
+        let array_type = Type::Array(Box::new(element.clone()));
+        let array = self
+            .builder
+            .build_load(
+                self.llvm_type(&array_type),
+                value.into_pointer_value(),
+                "native.optional.array.argument",
+            )
+            .map_err(|error| error.to_string())?;
+        self.emit_async_cleanup_source_expression(array, &array_type, argument)?;
+        self.release_borrowed_optional_argument(argument, value);
+        Ok(())
+    }
+
     fn emit_promise_all_array_drop(
         &mut self,
         payload: &Type,
@@ -4257,6 +4294,52 @@ impl<'ctx> Codegen<'ctx> {
                             .try_as_basic_value()
                             .basic()
                             .ok_or("internal: `fetch` did not return a promise")?;
+                        self.emit_native_string_argument_release(url, &args[0])?;
+                        return Ok(promise);
+                    }
+                    "__tyrus_http_connectWebSocket" => {
+                        if !(args.len() == 1 || args.len() == 2) {
+                            return Err(format!(
+                                "error: `connectWebSocket` expects 1 to 2 argument(s), found {}",
+                                args.len()
+                            ));
+                        }
+                        let url = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        // `string[]?` is already a nullable pointer to the boxed
+                        // array, which is the `*const TyrusStringArray` the
+                        // runtime reads; absence is the null pointer.
+                        let protocols = if args.len() == 2 {
+                            self.emit_expr_as(
+                                &args[1],
+                                &Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),
+                            )?
+                        } else {
+                            pointer.const_null().into()
+                        };
+                        let connect = self.declare_libc_fn(
+                            "tyrus_http_websocket_connect",
+                            &[self.string_abi_type(), pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let promise = self
+                            .builder
+                            .build_call(
+                                connect,
+                                &[url.into(), protocols.into()],
+                                "http.connectWebSocket",
+                            )
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or("internal: `connectWebSocket` did not return a promise")?;
+                        if args.len() == 2 {
+                            self.release_borrowed_optional_array_argument(
+                                &args[1],
+                                protocols,
+                                &Type::Str,
+                            )?;
+                        }
                         self.emit_native_string_argument_release(url, &args[0])?;
                         return Ok(promise);
                     }
@@ -14366,6 +14449,12 @@ impl<'ctx> Codegen<'ctx> {
                     })
                 })
                 .or_else(|| {
+                    (callee == "__tyrus_http_connectWebSocket").then_some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Named("WebSocket".to_string())],
+                    })
+                })
+                .or_else(|| {
                     (callee == "__tyrus_net_tcpConnect").then_some(Type::Apply {
                         name: "Promise".to_string(),
                         args: vec![Type::Named("TcpStream".to_string())],
@@ -15303,6 +15392,21 @@ impl<'ctx> Codegen<'ctx> {
                             args: vec![Type::Void],
                         }),
                         "port" => Some(Type::I32),
+                        _ => None,
+                    };
+                }
+                if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "WebSocket")
+                {
+                    let promise_of = |payload: Type| Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![payload],
+                    };
+                    return match method.as_str() {
+                        "receive" => Some(promise_of(Type::Optional(Box::new(Type::Named(
+                            "WebSocketMessage".to_string(),
+                        ))))),
+                        "sendText" | "sendBytes" | "close" => Some(promise_of(Type::Void)),
+                        "protocol" => Some(Type::Str),
                         _ => None,
                     };
                 }

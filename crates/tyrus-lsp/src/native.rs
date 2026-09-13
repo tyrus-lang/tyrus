@@ -34,6 +34,8 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         ("tyrus:http", "HttpReplyOptions") => Some(Type::Named("HttpReplyOptions".to_string())),
         ("tyrus:http", "HttpError") => Some(Type::Named("HttpError".to_string())),
         ("tyrus:http", "HttpServer") => Some(Type::Named("HttpServer".to_string())),
+        ("tyrus:http", "WebSocket") => Some(Type::Named("WebSocket".to_string())),
+        ("tyrus:http", "WebSocketMessage") => Some(Type::Named("WebSocketMessage".to_string())),
         ("tyrus:http", "ServerOptions") => Some(Type::Named("ServerOptions".to_string())),
         ("tyrus:http", "RateLimit") => Some(Type::Named("RateLimit".to_string())),
         ("tyrus:http", "TlsOptions") => Some(Type::Named("TlsOptions".to_string())),
@@ -651,6 +653,13 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "HttpReplyOptions") => Some("interface HttpReplyOptions"),
         ("tyrus:http", "HttpError") => Some("interface HttpError"),
         ("tyrus:http", "HttpServer") => Some("type HttpServer"),
+        ("tyrus:http", "WebSocket") => Some("type WebSocket"),
+        ("tyrus:http", "WebSocketMessage") => Some(
+            "interface WebSocketMessage { readonly binary: boolean, readonly text: string, readonly bytes: u8[] }",
+        ),
+        ("tyrus:http", "connectWebSocket") => {
+            Some("(url: string, protocols?: string[]) => Promise<WebSocket> throws HttpError")
+        }
         ("tyrus:http", "ServerOptions") => Some("interface ServerOptions"),
         ("tyrus:http", "RateLimit") => Some("interface RateLimit"),
         ("tyrus:http", "TlsOptions") => Some("interface TlsOptions"),
@@ -1330,6 +1339,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             | "MultipartPart"
             | "HttpError"
             | "HttpServer"
+            | "WebSocket"
+            | "WebSocketMessage"
             | "HttpClientResponse"
             | "HttpClientStreamResponse"
             | "FetchOptions"
@@ -1337,6 +1348,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             | "HttpHeader",
         ) => &[][..],
         ("tyrus:http", "fetch") => &["url", "options"][..],
+        ("tyrus:http", "connectWebSocket") => &["url", "protocols"][..],
         (
             "tyrus:stream",
             "ReadableStream" | "WritableStream" | "DuplexStream" | "TransformStream",
@@ -1601,6 +1613,15 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:http", "fetch") => Some(format!(
             "const answer: HttpClientResponse = await {local}(\"https://example.com\");"
+        )),
+        ("tyrus:http", "connectWebSocket") => Some(format!(
+            "const socket: WebSocket = await {local}(\"wss://example.com/chat\");"
+        )),
+        ("tyrus:http", "WebSocket") => Some(format!(
+            "const socket: {local} = await connectWebSocket(\"wss://example.com/chat\"); await socket.sendText(\"hello\");"
+        )),
+        ("tyrus:http", "WebSocketMessage") => Some(format!(
+            "const message: {local}? = await socket.receive();"
         )),
         ("tyrus:http", "HttpClientResponse") => Some(format!(
             "const answer: {local} = await fetch(\"https://example.com\");"
@@ -2114,6 +2135,9 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:http", "HttpResponse"),
         ("tyrus:http", "HttpError"),
         ("tyrus:http", "HttpServer"),
+        ("tyrus:http", "WebSocket"),
+        ("tyrus:http", "WebSocketMessage"),
+        ("tyrus:http", "connectWebSocket"),
         ("tyrus:http", "ServerOptions"),
         ("tyrus:http", "RateLimit"),
         ("tyrus:http", "TlsOptions"),
@@ -2372,6 +2396,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             ) => SymbolKind::TypeAlias,
             ("tyrus:stream", "StreamError") => SymbolKind::Interface,
             ("tyrus:process", "ChildProcess") => SymbolKind::TypeAlias,
+            ("tyrus:http", "WebSocket") => SymbolKind::TypeAlias,
+            ("tyrus:http", "WebSocketMessage") => SymbolKind::Interface,
             ("tyrus:task", "JoinHandle" | "Sender" | "Receiver") => SymbolKind::TypeAlias,
             ("tyrus:process", "ProcessError") => SymbolKind::Interface,
             (

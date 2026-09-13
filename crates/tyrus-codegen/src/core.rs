@@ -861,6 +861,13 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::Named(name) if name == "WebSocket" => {
+                let free = self.declare_libc_fn("tyrus_websocket_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "websocket.drop")
+                    .unwrap();
+                return;
+            }
             // A `Map` and a `Set` each own a native hash table behind a handle,
             // so the runtime releases them rather than `free` on the handle.
             Type::Map(_, _) => {
@@ -10131,7 +10138,7 @@ impl<'ctx> Codegen<'ctx> {
                         AsyncControlContext::While { .. } => {}
                         AsyncControlContext::DoWhile { condition, .. } => {
                             self.builder.position_at_end(continue_target);
-                            let value = self.emit_expr(condition)?.into_int_value();
+                            let value = self.emit_condition_value(condition)?;
                             self.builder
                                 .build_conditional_branch(value, loop_body, loop_after)
                                 .unwrap();
@@ -13222,7 +13229,7 @@ impl<'ctx> Codegen<'ctx> {
                         (outer_index, depth),
                         AsyncRecursiveControlBlocks::If { join },
                     );
-                    let value = self.emit_expr(condition)?.into_int_value();
+                    let value = self.emit_condition_value(condition)?;
                     let (then_block, else_block) = if *selected_in_then {
                         (selected, alternative)
                     } else {
@@ -13233,6 +13240,10 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     self.builder.position_at_end(alternative);
                     self.push_scope();
+                    // The same narrowing the non-recursive lowering applies: the
+                    // branch without the suspension is the `else` when the
+                    // `await` is in the `then`, and the `then` otherwise.
+                    self.apply_condition_narrowing(condition, !*selected_in_then);
                     self.emit_recursive_control_statements(
                         other,
                         outer_index,
@@ -13246,6 +13257,7 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     self.builder.position_at_end(selected);
                     self.push_scope();
+                    self.apply_condition_narrowing(condition, *selected_in_then);
                     self.emit_recursive_control_statements(
                         before,
                         outer_index,
@@ -13417,7 +13429,7 @@ impl<'ctx> Codegen<'ctx> {
                         .build_unconditional_branch(loop_condition)
                         .unwrap();
                     self.builder.position_at_end(loop_condition);
-                    let value = self.emit_expr(condition)?.into_int_value();
+                    let value = self.emit_condition_value(condition)?;
                     self.builder
                         .build_conditional_branch(value, loop_body, loop_after)
                         .unwrap();
@@ -13499,7 +13511,7 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap();
                     }
                     self.builder.position_at_end(loop_condition);
-                    let value = self.emit_expr(condition)?.into_int_value();
+                    let value = self.emit_condition_value(condition)?;
                     self.builder
                         .build_conditional_branch(value, loop_body, loop_after)
                         .unwrap();
@@ -14687,7 +14699,7 @@ impl<'ctx> Codegen<'ctx> {
                                 .build_unconditional_branch(loop_condition)
                                 .unwrap();
                             self.builder.position_at_end(loop_condition);
-                            let value = self.emit_expr(condition)?.into_int_value();
+                            let value = self.emit_condition_value(condition)?;
                             self.builder
                                 .build_conditional_branch(value, loop_body, loop_after)
                                 .unwrap();
@@ -14707,7 +14719,7 @@ impl<'ctx> Codegen<'ctx> {
                                 .build_unconditional_branch(loop_condition)
                                 .unwrap();
                             self.builder.position_at_end(loop_condition);
-                            let value = self.emit_expr(condition)?.into_int_value();
+                            let value = self.emit_condition_value(condition)?;
                             self.builder
                                 .build_conditional_branch(value, loop_body, loop_after)
                                 .unwrap();
@@ -17479,6 +17491,7 @@ impl<'ctx> Codegen<'ctx> {
             // `Mutex<T>`/`RwLock<T>` below, so they are `Type::Named` — same
             // "needs real scope-exit cleanup" rationale otherwise.
             Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit") => true,
+            Type::Named(name) if name == "WebSocket" => true,
             // Unlike `Promise`/`JoinHandle` (see `async_promise_handle`'s doc
             // comment in `type_checker.rs`), a channel endpoint has no single
             // consuming operation, so it needs the same real scope-exit
@@ -18182,7 +18195,7 @@ impl<'ctx> Codegen<'ctx> {
                     ) && args.len() == 1
             ) || matches!(
                 transparent_codegen_type(&parameter.ty),
-                Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit" | "ChildProcess")
+                Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit" | "ChildProcess" | "WebSocket")
             ) || self.async_object_fields(&parameter.ty).is_some();
             if !generic_owned {
                 continue;
@@ -18835,6 +18848,25 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.builder.build_store(destination, retained).unwrap();
             }
+            Type::Named(name) if name == "WebSocket" => {
+                let retain = self.declare_libc_fn(
+                    "tyrus_websocket_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.websocket.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
             Type::Named(name) if name == "SemaphorePermit" => {
                 // Unique, move-only resource, like `MutexGuard<T>` above.
                 self.builder.build_store(destination, value).unwrap();
@@ -19333,6 +19365,7 @@ impl<'ctx> Codegen<'ctx> {
                         | "UdpSocket"
                         | "Semaphore"
                         | "SemaphorePermit"
+                        | "WebSocket"
                 ) =>
             {
                 true
@@ -19378,6 +19411,7 @@ impl<'ctx> Codegen<'ctx> {
                         Type::Named(name) if name == "ChildProcess" => {
                             Some("tyrus_child_process_retain")
                         }
+                        Type::Named(name) if name == "WebSocket" => Some("tyrus_websocket_retain"),
                         _ => None,
                     };
                     if let Some(retain) = retain {
@@ -20003,6 +20037,15 @@ impl<'ctx> Codegen<'ctx> {
                     .into_pointer_value();
                 let free =
                     self.declare_libc_fn("tyrus_child_process_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Named(name) if name == "WebSocket" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.websocket")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free = self.declare_libc_fn("tyrus_websocket_free", &[pointer.into()], None);
                 self.builder.build_call(free, &[value.into()], "").unwrap();
             }
             // Unlike the router below, a response is a handle the program
@@ -22944,7 +22987,7 @@ pub(super) fn async_move_only_native_handle(ty: &Type) -> bool {
         // arm for opaque handles.
         Type::Named(name) => {
             tyrus_core::native_handles::is_opaque_handle_name(name)
-                && !matches!(name.as_str(), "HttpServer" | "Semaphore")
+                && !matches!(name.as_str(), "HttpServer" | "Semaphore" | "WebSocket")
         }
         // The guards are unique, move-only resources, and their clone arms say
         // so in as many words.
@@ -22962,7 +23005,7 @@ fn async_ref_counted_native_handle(ty: &Type) -> bool {
         Type::Apply { name, args }
             if matches!(name.as_str(), "Sender" | "Receiver" | "Mutex" | "RwLock")
                 && args.len() == 1
-    ) || matches!(transparent_codegen_type(ty), Type::Named(name) if matches!(name.as_str(), "Semaphore" | "ChildProcess"))
+    ) || matches!(transparent_codegen_type(ty), Type::Named(name) if matches!(name.as_str(), "Semaphore" | "ChildProcess" | "WebSocket"))
 }
 
 /// Which shapes the frame will ask `async_owned_value_supported` about.

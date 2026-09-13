@@ -6826,3 +6826,62 @@ export async function main(): Promise<void> {
         "request 4 server eof true\nanswer 2 client eof true\ndone\ndirect ERR_NET_STREAMED\n"
     );
 }
+
+/// An `if` that tests an optional and awaits in its body, inside a loop, goes
+/// through the recursive control lowering. That lowering used to read the
+/// condition as a `boolean` only, which crashed the compiler on a `T?`, and to
+/// open both branches without the narrowing the non-recursive lowering applies.
+#[test]
+fn an_optional_if_that_awaits_inside_a_loop_narrows_its_binding() {
+    let project = AsyncProject::new(
+        r#"interface Note {
+    binary: boolean;
+    text: string;
+}
+
+async function fetchNote(index: i32): Promise<Note?> {
+    if (index < 2) {
+        return { binary: false, text: "hi" };
+    }
+    return;
+}
+
+async function echo(text: string): Promise<void> {
+    console.log("echo", text);
+}
+
+export async function main(): Promise<void> {
+    let index: i32 = 0;
+    let open: boolean = true;
+    while (open) {
+        const note: Note? = await fetchNote(index);
+        if (note) {
+            await echo(note.text);
+        } else {
+            open = false;
+        }
+        index = index + 1;
+    }
+    console.log("done", index);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "echo hi\necho hi\ndone 3\n"
+    );
+}

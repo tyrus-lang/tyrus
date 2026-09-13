@@ -75,6 +75,11 @@ httpdate = "1"
 sha2 = "0.11"
 tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread", "sync"] }
 axum = { version = "0.8.9", features = ["ws"] }
+# The WebSocket client. The server side is axum's own `ws` feature, which uses
+# this same crate, so both ends speak one implementation.
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
+# Certificate verification for `wss://`, the same verifier `fetch` uses through reqwest.
+rustls-platform-verifier = "0.7"
 hyper = { version = "1.10", features = ["http1", "http2", "server"] }
 hyper-util = { version = "0.1.20", features = ["server", "server-auto", "server-graceful", "tokio"] }
 # Only for `LengthLimitError`: telling an over-limit body apart from a

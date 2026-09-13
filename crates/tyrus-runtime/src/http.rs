@@ -582,7 +582,7 @@ fn csrf_request_is_valid(headers: &axum::http::HeaderMap, csrf: &CsrfConfig) -> 
     csrf_tokens_match(cookie, header)
 }
 
-fn axum_route_path(path: &str) -> String {
+pub(crate) fn axum_route_path(path: &str) -> String {
     path.split('/')
         .map(|segment| {
             segment

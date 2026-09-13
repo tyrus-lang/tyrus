@@ -1122,6 +1122,104 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_http_server_method(object, method);
         }
 
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "WebSocket")
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let socket = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "receive" | "close" if args.is_empty() => {
+                    let symbol = if method == "receive" {
+                        "tyrus_websocket_receive"
+                    } else {
+                        "tyrus_websocket_close"
+                    };
+                    let function =
+                        self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
+                    return self
+                        .builder
+                        .build_call(function, &[socket.into()], &format!("websocket.{method}"))
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or_else(|| {
+                            format!("internal: WebSocket.{method} did not return a value")
+                        });
+                }
+                "sendText" if args.len() == 1 => {
+                    let text = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                    let function = self.declare_libc_fn(
+                        "tyrus_websocket_send_text",
+                        &[pointer.into(), self.string_abi_type()],
+                        Some(pointer.into()),
+                    );
+                    let promise = self
+                        .builder
+                        .build_call(
+                            function,
+                            &[socket.into(), text.into()],
+                            "websocket.sendText",
+                        )
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: WebSocket.sendText did not return a promise")?;
+                    // The runtime copied the text before returning.
+                    self.emit_native_string_argument_release(text, &args[0])?;
+                    return Ok(promise);
+                }
+                "sendBytes" if args.len() == 1 => {
+                    let array_type = Type::Array(Box::new(Type::U8));
+                    let slot = self
+                        .builder
+                        .build_alloca(self.llvm_type(&array_type), "websocket.sendBytes.data")
+                        .map_err(|error| error.to_string())?;
+                    let data = self.emit_expr_as(&args[0], &array_type)?;
+                    self.builder
+                        .build_store(slot, data)
+                        .map_err(|error| error.to_string())?;
+                    let function = self.declare_libc_fn(
+                        "tyrus_websocket_send_bytes",
+                        &[pointer.into(), pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    let promise = self
+                        .builder
+                        .build_call(
+                            function,
+                            &[socket.into(), slot.into()],
+                            "websocket.sendBytes",
+                        )
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: WebSocket.sendBytes did not return a promise")?;
+                    // The runtime copied the bytes before returning, so an array
+                    // built for this call has no reader left.
+                    self.emit_async_cleanup_source_expression(data, &array_type, &args[0])?;
+                    return Ok(promise);
+                }
+                "protocol" if args.is_empty() => {
+                    let function = self.declare_libc_fn(
+                        "tyrus_websocket_protocol",
+                        &[pointer.into()],
+                        Some(self.string_abi_type()),
+                    );
+                    let protocol = self
+                        .builder
+                        .build_call(function, &[socket.into()], "websocket.protocol")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: WebSocket.protocol did not return a string")?;
+                    // The runtime allocates the answer, as it does for a TCP
+                    // address, so the caller owns it.
+                    self.record_owned_native_result(protocol, Type::Str);
+                    return Ok(protocol);
+                }
+                _ => return Err(format!("error: unsupported WebSocket method `{method}`")),
+            }
+        }
+
         if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "ChildProcess")
         {
             if !args.is_empty() {
