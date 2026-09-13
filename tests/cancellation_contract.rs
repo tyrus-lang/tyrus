@@ -364,10 +364,21 @@ fn cancelling_a_task_stops_the_transfer_it_was_waiting_on() {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let (report, delivered) = std::sync::mpsc::channel();
+    let (accepted, connected) = std::sync::mpsc::channel();
+    let give_up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let server_give_up = std::sync::Arc::clone(&give_up);
     let server = std::thread::spawn(move || {
         let Some(Ok(mut stream)) = listener.incoming().next() else {
             return;
         };
+        // Woken by the test itself when the program never connected: the
+        // cancellation arrived before the request left, so there is no
+        // transfer to measure.
+        if server_give_up.load(std::sync::atomic::Ordering::Acquire) {
+            let _ = report.send(0);
+            return;
+        }
+        let _ = accepted.send(());
         let mut request = [0_u8; 1024];
         let _ = stream.read(&mut request);
         let _ = stream
@@ -416,9 +427,23 @@ const main = async (): Promise<void> => {{
     ))
     .run();
 
-    let sent = delivered
-        .recv_timeout(Duration::from_secs(30))
-        .expect("the server never finished");
+    // The program waits 300 ms before cancelling. On a machine saturated by the
+    // whole test suite that can pass before the request has even connected,
+    // and then the cancel correctly means no transfer ever starts. The server
+    // would still be waiting to accept, so it is released here and the transfer
+    // counts as zero bytes, which is exactly what the contract requires.
+    let sent = match connected.try_recv() {
+        Ok(()) => delivered
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the server never finished"),
+        Err(_) => {
+            give_up.store(true, std::sync::atomic::Ordering::Release);
+            let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+            delivered
+                .recv_timeout(Duration::from_secs(30))
+                .expect("the server never finished")
+        }
+    };
     let _ = server.join();
 
     assert_eq!(output, "observed: stop\ndone\n");

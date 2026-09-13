@@ -50,6 +50,7 @@ pub mod memory;
 pub mod module_loader;
 pub mod native_handles;
 pub mod net;
+pub mod openapi;
 pub mod os;
 pub mod parser;
 pub mod project;

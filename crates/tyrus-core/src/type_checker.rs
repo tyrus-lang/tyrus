@@ -7275,9 +7275,20 @@ impl TypeChecker {
                     .count()
             })
             .unwrap_or_else(|| {
-                sig_params
-                    .len()
-                    .saturating_sub(native_optional_trailing_param_count(callee))
+                sig_params.len().saturating_sub(
+                    // The signature says it too: a trailing `T?` is a parameter
+                    // that may be left out. Reading it from there is what keeps
+                    // an aliased import (`import { readdir as ls }`) working,
+                    // since the table below knows functions by the name the
+                    // module exports and an alias is a name it never sees.
+                    native_optional_trailing_param_count(callee).max(
+                        sig_params
+                            .iter()
+                            .rev()
+                            .take_while(|parameter| matches!(parameter, Type::Optional(_)))
+                            .count(),
+                    ),
+                )
             });
 
         let max_args = if has_rest {
@@ -11616,8 +11627,9 @@ impl TypeChecker {
                     promise_of(Type::Void),
                     true,
                 ),
-                // Closing never fails: a peer that already left has closed it.
-                "close" => (Vec::new(), promise_of(Type::Void), false),
+                // A plain close never fails: a peer that already left has
+                // closed it. A code or reason can be one the protocol refuses.
+                "close" => (vec![Type::I32, Type::Str], promise_of(Type::Void), false),
                 "protocol" => (Vec::new(), Type::Str, false),
                 _ => {
                     self.error(
@@ -11638,14 +11650,23 @@ impl TypeChecker {
                     Some(method),
                 );
             }
-            if args.len() != expected.len() {
+            let minimum = if method == "close" { 0 } else { expected.len() };
+            if args.len() < minimum || args.len() > expected.len() {
                 self.error(
                     "E0061",
-                    format!(
-                        "`{method}` expects {} argument(s), but {} were provided",
-                        expected.len(),
-                        args.len()
-                    ),
+                    if minimum == expected.len() {
+                        format!(
+                            "`{method}` expects {} argument(s), but {} were provided",
+                            expected.len(),
+                            args.len()
+                        )
+                    } else {
+                        format!(
+                            "`{method}` expects {minimum} to {} argument(s), but {} were provided",
+                            expected.len(),
+                            args.len()
+                        )
+                    },
                     Some(method),
                 );
             }
@@ -11655,7 +11676,7 @@ impl TypeChecker {
                     self.require_assignable(expected, &actual, method, "E0308");
                 }
             }
-            if rejects {
+            if rejects || (method == "close" && !args.is_empty()) {
                 self.check_unhandled_effect(
                     &Type::Named("HttpError".to_string()),
                     &format!("call to `{method}`"),
@@ -11722,6 +11743,10 @@ impl TypeChecker {
             }
             if method == "ws" {
                 self.check_http_websocket_route(args);
+                return ValueType::Known(Type::Void);
+            }
+            if method == "docs" {
+                self.check_http_docs(args);
                 return ValueType::Known(Type::Void);
             }
             if method == "onResponse" {
@@ -15061,6 +15086,81 @@ impl TypeChecker {
             })
     }
 
+    /// A WebSocket route's `config`. Only `rateLimit` applies: an upgrade has no
+    /// body for a `bodyLimit` to bound, and its messages are bounded by
+    /// `maxMessageBytes` instead.
+    fn check_http_websocket_config(&mut self, value: &Expr) {
+        let ExprKind::ObjectLit(fields) = value.kind() else {
+            self.check_expr(value);
+            self.error(
+                "E0308",
+                "WebSocket route `config` must be an object literal".to_string(),
+                Some("config"),
+            );
+            return;
+        };
+        for (field, value) in fields {
+            match field.as_str() {
+                "rateLimit" => self.check_http_rate_limit(value, "WebSocket route config"),
+                _ => {
+                    self.check_expr(value);
+                    self.error(
+                        "E0609",
+                        format!("unknown WebSocket route config option `{field}`"),
+                        Some(field),
+                    );
+                }
+            }
+        }
+    }
+
+    /// `app.docs({ path?, title?, version?, description?, preHandler? })`.
+    ///
+    /// Opt-in: the OpenAPI document and its page exist only once a program calls
+    /// this, so nothing about an API is published that the program did not ask
+    /// to publish. `preHandler` guards every path it adds.
+    fn check_http_docs(&mut self, args: &[Expr]) {
+        if args.len() > 1 {
+            self.error(
+                "E0061",
+                format!(
+                    "method `docs` expects 0 to 1 argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some("docs"),
+            );
+        }
+        let Some(options) = args.first() else {
+            return;
+        };
+        let ExprKind::ObjectLit(fields) = options.kind() else {
+            self.check_expr(options);
+            self.error(
+                "E0308",
+                "`docs` expects an options object".to_string(),
+                Some("docs"),
+            );
+            return;
+        };
+        for (field, value) in fields {
+            match field.as_str() {
+                "path" | "title" | "version" | "description" => {
+                    let actual = self.check_expr_as(value, &Type::Str);
+                    self.require_assignable(&Type::Str, &actual, field, "E0308");
+                }
+                "preHandler" => self.check_http_route_pre_handlers(value),
+                _ => {
+                    self.check_expr(value);
+                    self.error(
+                        "E0609",
+                        format!("unknown `docs` option `{field}`"),
+                        Some(field),
+                    );
+                }
+            }
+        }
+    }
+
     /// `app.ws(path, { handler, origins?, subprotocols?, maxMessageBytes? })`.
     ///
     /// A WebSocket route reads no request schema and sends no reply: it hands
@@ -15105,6 +15205,7 @@ impl TypeChecker {
             );
             return;
         };
+        let mut pre_handlers = None;
         let mut has_handler = false;
         for (field, value) in fields {
             match field.as_str() {
@@ -15129,6 +15230,12 @@ impl TypeChecker {
                         );
                     }
                 }
+                "preHandler" => {
+                    pre_handlers = Some(value);
+                }
+                "config" => {
+                    self.check_http_websocket_config(value);
+                }
                 "origins" | "subprotocols" => {
                     let expected = Type::Array(Box::new(Type::Str));
                     let actual = self.check_expr_as(value, &expected);
@@ -15147,6 +15254,13 @@ impl TypeChecker {
                     );
                 }
             }
+        }
+        // The same named, synchronous `HttpRequest` callbacks an HTTP route
+        // takes, run against the upgrade request before it is accepted: the
+        // one place a socket route can read cookies and headers to decide who
+        // may connect.
+        if let Some(pre_handlers) = pre_handlers {
+            self.check_http_route_pre_handlers(pre_handlers);
         }
         if !has_handler {
             self.error(
@@ -20004,8 +20118,13 @@ fn native_optional_trailing_param_count(callee: &str) -> usize {
         "cpuTemp" => 1,
         "notify" => 1,
         "approxEqual" => 1,
-        "__tyrus_fs_readdir" | "__tyrus_fs_rm" | "__tyrus_fs_cp" => 1,
-        "__tyrus_fs_search" => 1,
+        // The imported names as well as the targets: a call reaches this table
+        // under the name the program wrote, so listing only the targets made
+        // `readdir(path)` demand the options it declares optional. A program's
+        // own function of the same name has parameter metadata and never gets
+        // here.
+        "readdir" | "rm" | "cp" | "__tyrus_fs_readdir" | "__tyrus_fs_rm" | "__tyrus_fs_cp" => 1,
+        "search" | "__tyrus_fs_search" => 1,
         "tcpConnect" | "tcpListen" | "__tyrus_net_tcpConnect" | "__tyrus_net_tcpListen" => 1,
         "resolve"
         | "reverseLookup"

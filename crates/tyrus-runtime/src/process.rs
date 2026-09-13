@@ -138,6 +138,16 @@ pub unsafe extern "C" fn tyrus_process_exec(
         .spawn()
     {
         Ok(child) => child,
+        // A file the program may not execute is its own case: the command was
+        // found, so retrying or fixing the name will not help, and the fix is a
+        // permission on the file.
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            set_process_error(
+                c"ERR_PROCESS_PERMISSION_DENIED",
+                c"permission denied to execute the command",
+            );
+            return std::ptr::null();
+        }
         Err(_) => {
             set_process_error(c"ERR_PROCESS_SPAWN_FAILED", c"failed to start process");
             return std::ptr::null();
@@ -764,6 +774,44 @@ mod tests {
         unsafe { tyrus_process_take_error(&mut error) };
         assert_eq!(unsafe { error.code.as_str() }, "ERR_PROCESS_SPAWN_FAILED");
         assert_eq!(unsafe { error.message.as_str() }, "failed to start process");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exec_reports_permission_denied_for_a_file_without_the_execute_bit() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = std::env::temp_dir().join(format!(
+            "tyrus-process-not-executable-{}",
+            std::process::id()
+        ));
+        std::fs::write(&path, "#!/bin/sh\nexit 0\n").expect("the fixture script is writable");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
+            .expect("the fixture permissions can be set");
+        let path_text = path.to_str().expect("the temp path is UTF-8").to_owned();
+        let command = unsafe { TyrusString::lend(&path_text) }.expect("the fixture path is valid");
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                &TyrusStringArray {
+                    data: std::ptr::null(),
+                    length: 0,
+                    capacity: 0,
+                },
+            )
+        };
+        let _ = std::fs::remove_file(&path);
+        assert!(child.is_null());
+
+        let mut error = ProcessErrorTaken {
+            code: TyrusString::null(),
+            message: TyrusString::null(),
+        };
+        unsafe { tyrus_process_take_error(&mut error) };
+        assert_eq!(
+            unsafe { error.code.as_str() },
+            "ERR_PROCESS_PERMISSION_DENIED"
+        );
     }
 
     #[cfg(unix)]

@@ -37,6 +37,7 @@ Execute `tyrus new` sem informação suficiente para usar o fluxo interativo. A 
 | `tyrus pgo-merge` | Funde os perfis que uma execução instrumentada escreveu num arquivo só. |
 | `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compila e executa `src/main.tyr`, ou o arquivo especificado como entrada independente; argumentos depois de `--` são repassados ao programa. |
 | `tyrus test [--release]` | Executa funções marcadas para o test harness. |
+| `tyrus watch [--run\|--test\|--command <cmd>] [--debounce <ms>] [--clear]` | Compila de novo sempre que um arquivo `.tyr` ou o `tyrus.json` muda; `--run` inicia o programa depois de cada build bem-sucedido, `--test` executa os testes e `--command` executa um comando de shell no lugar. |
 
 Passe um caminho de fonte para `tyrus run` para executar um arquivo separado sem alterar `src/main.tyr`. Isso é útil para experimentos rápidos e exemplos que contêm statements de topo:
 
@@ -45,6 +46,8 @@ tyrus run example.tyr
 ```
 
 Sem um caminho, `tyrus run` continua compilando e executando `src/main.tyr`.
+
+`tyrus watch` observa `src/` (e `tests/` com `--test`) e espera `--debounce` milissegundos, 300 por padrão, para que um save que toca vários arquivos inicie um único ciclo. Um build que falha imprime seus diagnósticos e continua observando. Com `--run`, o programa do ciclo anterior é encerrado antes do próximo build, então um servidor libera sua porta. `target/` e `.git` são sempre ignorados; liste outros caminhos num arquivo `.tyrusignore` na raiz do projeto, um por linha, onde `src/generated` ignora esse diretório e um nome solto como `fixtures` ignora qualquer diretório com esse nome. As linhas de status vão para o stderr, então a saída do programa ou do comando continua no stdout.
 
 ## Comandos de tooling
 

@@ -2321,3 +2321,29 @@ fn a_native_export_answers_with_the_return_type_it_declares() {
     // A name no module exports answers nothing rather than guessing.
     assert_eq!(native_target_return_type("__tyrus_not_an_export"), None);
 }
+
+#[test]
+fn an_aliased_native_import_may_leave_out_its_trailing_optional_arguments() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-aliased-optional-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { DirEntry, FsError, readdir as list } from "tyrus:fs";
+            try {
+                const entries: DirEntry[] = list(".");
+                console.log(entries.length);
+            } catch (error: FsError) {
+                console.error(error.code);
+            }
+        "#,
+    )
+    .unwrap();
+    let result = load_program(&root.join("main.tyr"), None);
+    fs::remove_dir_all(&root).unwrap();
+    result.expect("an alias accepts the call its export accepts");
+}

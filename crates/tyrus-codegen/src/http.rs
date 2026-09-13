@@ -1383,6 +1383,9 @@ impl<'ctx> Codegen<'ctx> {
         if method == "ws" {
             return self.emit_http_websocket_route(router, args);
         }
+        if method == "docs" {
+            return self.emit_http_docs(router, args);
+        }
         if method == "onResponse" {
             let ExprKind::Ident(handler_name) = args[0].kind() else {
                 return Err("error: HTTP response hooks must be named functions".to_string());
@@ -1753,13 +1756,151 @@ impl<'ctx> Codegen<'ctx> {
             values.push(pre_handlers_ptr.into());
             values.push(usize_type.const_int(pre_handlers_len as u64, false).into());
         }
-        Ok(self
+        let status = self
             .builder
             .build_call(function, &values, "http_route")
             .unwrap()
             .try_as_basic_value()
             .basic()
-            .unwrap())
+            .unwrap();
+        if let (Some(ExprKind::StrLit(route_path)), Some(_)) =
+            (args.first().map(|path| path.kind()), path)
+        {
+            self.emit_http_route_description(router, method, route_path, &route.contract)?;
+        }
+        Ok(status)
+    }
+
+    /// Hands the runtime this route's OpenAPI description, built from the same
+    /// contract the checker validated. The router keeps it for `app.docs()`,
+    /// whether that call comes before the route or after it.
+    fn emit_http_route_description(
+        &mut self,
+        router: PointerValue<'ctx>,
+        method: &str,
+        route_path: &str,
+        contract: &HttpRouteContract,
+    ) -> Result<(), String> {
+        let fragment = {
+            let tables = tyrus_core::openapi::SchemaTables {
+                interfaces: &self.interfaces,
+                enums: &self.enums,
+            };
+            let description = tyrus_core::openapi::RouteDescription {
+                method,
+                path: route_path,
+                request: contract
+                    .request_schemas
+                    .iter()
+                    .map(|schema| (schema.part.as_str(), schema.schema.as_str()))
+                    .collect(),
+                responses: contract.responses.clone(),
+            };
+            tyrus_core::openapi::route_fragment(&description, &tables)
+        };
+        let fragment = self
+            .emit_expr_as(&Expr::synthetic(ExprKind::StrLit(fragment)), &Type::Str)?
+            .into_struct_value();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.declare_libc_fn(
+            "tyrus_http_router_describe",
+            &[pointer.into(), self.string_abi_type()],
+            Some(self.context.i32_type().into()),
+        );
+        self.builder
+            .build_call(function, &[router.into(), fragment.into()], "http_describe")
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    /// `app.docs({ path?, title?, version?, description?, preHandler? })`.
+    fn emit_http_docs(
+        &mut self,
+        router: PointerValue<'ctx>,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let fields: &[(String, Expr)] = match args.first().map(|options| options.kind()) {
+            Some(ExprKind::ObjectLit(fields)) => fields,
+            Some(_) => return Err("error: `docs` options must be an object literal".to_string()),
+            None => &[],
+        };
+        let field = |name: &str| {
+            fields
+                .iter()
+                .find(|(field, _)| field == name)
+                .map(|(_, value)| value)
+        };
+        // A null string is an omitted option; the runtime fills in its default.
+        let mut strings = Vec::with_capacity(4);
+        for name in ["path", "title", "version", "description"] {
+            let value = match field(name) {
+                Some(value) => (
+                    self.emit_expr_as(value, &Type::Str)?.into_struct_value(),
+                    Some(value),
+                ),
+                None => (
+                    self.llvm_type(&Type::Str).into_struct_type().const_zero(),
+                    None,
+                ),
+            };
+            strings.push(value);
+        }
+        let pre_handler_names: Vec<&str> = match field("preHandler").map(|value| value.kind()) {
+            Some(ExprKind::ArrayLit(handlers)) => handlers
+                .iter()
+                .filter_map(|handler| match handler.kind() {
+                    ExprKind::Ident(name) => Some(name.as_str()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let (pre_handlers, pre_handlers_len) =
+            self.emit_http_pre_handler_table(&pre_handler_names)?;
+        let usize_type = self.usize_type();
+        let i32_type = self.context.i32_type();
+        let function = self.declare_libc_fn(
+            "tyrus_http_router_docs",
+            &[
+                pointer.into(),
+                self.string_abi_type(),
+                self.string_abi_type(),
+                self.string_abi_type(),
+                self.string_abi_type(),
+                pointer.into(),
+                usize_type.into(),
+            ],
+            Some(i32_type.into()),
+        );
+        let status = self
+            .builder
+            .build_call(
+                function,
+                &[
+                    router.into(),
+                    strings[0].0.into(),
+                    strings[1].0.into(),
+                    strings[2].0.into(),
+                    strings[3].0.into(),
+                    pre_handlers.into(),
+                    usize_type.const_int(pre_handlers_len as u64, false).into(),
+                ],
+                "http_docs",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: docs did not return a status")?
+            .into_int_value();
+        self.emit_http_exit_if_negative(status, "http.docs")?;
+        // The runtime copied every option into the route.
+        for (value, expression) in strings {
+            if let Some(expression) = expression {
+                self.emit_native_string_argument_release(value, expression)?;
+            }
+        }
+        Ok(status.into())
     }
 
     /// Emits the per-route `preHandler` array and returns a pointer to it plus its
@@ -1768,12 +1909,22 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         route: &HttpRouteOptions,
     ) -> Result<(PointerValue<'ctx>, usize), String> {
+        let names = route.pre_handlers.clone();
+        self.emit_http_pre_handler_table(&names)
+    }
+
+    /// The native table of `preHandler` callbacks, and its length. Routes
+    /// without any get a null pointer and zero.
+    fn emit_http_pre_handler_table(
+        &mut self,
+        names: &[&str],
+    ) -> Result<(PointerValue<'ctx>, usize), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        if route.pre_handlers.is_empty() {
+        if names.is_empty() {
             return Ok((pointer.const_null(), 0));
         }
-        let mut callbacks = Vec::with_capacity(route.pre_handlers.len());
-        for handler_name in &route.pre_handlers {
+        let mut callbacks = Vec::with_capacity(names.len());
+        for handler_name in names {
             let callback = self.emit_http_pre_handler_wrapper(handler_name)?;
             callbacks.push(callback.as_global_value().as_pointer_value());
         }
@@ -2028,6 +2179,32 @@ impl<'ctx> Codegen<'ctx> {
         };
         let (origins, origins_value) = list_slot(self, "origins")?;
         let (protocols, protocols_value) = list_slot(self, "subprotocols")?;
+        let pre_handler_names: Vec<&str> = match field("preHandler").map(|value| value.kind()) {
+            Some(ExprKind::ArrayLit(handlers)) => handlers
+                .iter()
+                .filter_map(|handler| match handler.kind() {
+                    ExprKind::Ident(name) => Some(name.as_str()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let (pre_handlers, pre_handlers_len) =
+            self.emit_http_pre_handler_table(&pre_handler_names)?;
+        let usize_type = self.usize_type();
+        // A route's own limit replaces the server-wide one, as it does for an
+        // HTTP route; `-1` is an omitted limit.
+        let (rate_limit_max, rate_limit_window_millis) = match http_route_rate_limit(fields) {
+            Some(rate_limit) => (
+                self.emit_expr_as(rate_limit.max, &Type::I64)?
+                    .into_int_value(),
+                i64_type.const_int(rate_limit.window_millis as u64, false),
+            ),
+            None => (
+                i64_type.const_int((-1_i64) as u64, true),
+                i64_type.const_int((-1_i64) as u64, true),
+            ),
+        };
         let max_message_bytes = match field("maxMessageBytes") {
             Some(value) => self.emit_expr_as(value, &Type::I64)?.into_int_value(),
             None => i64_type.const_int((-1_i64) as u64, true),
@@ -2040,6 +2217,10 @@ impl<'ctx> Codegen<'ctx> {
                 pointer.into(),
                 pointer.into(),
                 pointer.into(),
+                i64_type.into(),
+                pointer.into(),
+                usize_type.into(),
+                i64_type.into(),
                 i64_type.into(),
             ],
             Some(i32_type.into()),
@@ -2055,6 +2236,10 @@ impl<'ctx> Codegen<'ctx> {
                     origins.into(),
                     protocols.into(),
                     max_message_bytes.into(),
+                    pre_handlers.into(),
+                    usize_type.const_int(pre_handlers_len as u64, false).into(),
+                    rate_limit_max.into(),
+                    rate_limit_window_millis.into(),
                 ],
                 "http_ws",
             )
@@ -2570,6 +2755,14 @@ impl<'ctx> Codegen<'ctx> {
         let function_type = pointer.fn_type(&[pointer.into(), pointer.into()], false);
         let wrapper = self.module.add_function(&wrapper_name, function_type, None);
         let previous_block = self.builder.get_insert_block();
+        // The wrapper is a plain function even when the route is registered from
+        // an `async` one, so it must not see the caller's promise. Left visible,
+        // a request that failed validation answered its `400` by settling the
+        // caller's result from inside the wrapper, which LLVM refuses as a
+        // reference to another function's argument. Any route declaring a
+        // schema that can be refused, registered inside an `async` function,
+        // failed to compile this way.
+        let previous_async_results = std::mem::take(&mut self.async_results);
         let entry = self.context.append_basic_block(wrapper, "entry");
         self.builder.position_at_end(entry);
         let request_pointer = wrapper.get_nth_param(0).unwrap().into_pointer_value();
@@ -2625,6 +2818,7 @@ impl<'ctx> Codegen<'ctx> {
             pointer.const_null()
         };
         self.builder.build_return(Some(&promise)).unwrap();
+        self.async_results = previous_async_results;
         if let Some(block) = previous_block {
             self.builder.position_at_end(block);
         }

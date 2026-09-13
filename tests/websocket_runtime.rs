@@ -166,3 +166,81 @@ async function main(): Promise<void> {
     );
     assert_eq!(stdout, "ERR_HTTP_WS_URL\n");
 }
+
+#[test]
+fn a_websocket_close_takes_an_application_code_and_refuses_a_reserved_one() {
+    let stdout = build_and_run(
+        "websocket-close-code",
+        r#"import { connectWebSocket, createRouter, HttpError, HttpRouter, HttpServer, WebSocket, WebSocketMessage } from "tyrus:http";
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.ws("/bye", {
+        handler: async (socket: WebSocket): Promise<void> => {
+            try {
+                await socket.close(1001, "reserved");
+            } catch (error: HttpError) {
+                console.log("server", error.code);
+            }
+            try {
+                await socket.close(4000, "done");
+            } catch (error: HttpError) {
+                console.log("unexpected", error.code);
+            }
+        },
+    });
+    try {
+        const server: HttpServer = app.start(0);
+        const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/bye`);
+        const message: WebSocketMessage? = await socket.receive();
+        console.log("closed", message ? false : true);
+        await socket.close();
+        await server.close();
+    } catch (error: HttpError) {
+        console.error("client", error.code);
+    }
+}
+"#,
+    );
+    assert_eq!(stdout, "server ERR_HTTP_WS_CLOSE_CODE\nclosed true\n");
+}
+
+#[test]
+fn a_websocket_pre_handler_refuses_an_unauthorized_upgrade() {
+    let stdout = build_and_run(
+        "websocket-pre-handler",
+        r#"import { connectWebSocket, createRouter, HttpError, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, WebSocket } from "tyrus:http";
+
+function requireAuthorization(request: HttpRequest): HttpResponse | true {
+    if (request.headers.includes("authorization")) {
+        return true;
+    }
+    return { statusCode: HttpStatus.Unauthorized, body: "Authorization header is required", cookies: "" };
+}
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.ws("/private", {
+        preHandler: [requireAuthorization],
+        handler: async (socket: WebSocket): Promise<void> => {
+            await socket.close();
+        },
+    });
+    try {
+        const server: HttpServer = app.start(0);
+        try {
+            const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/private`);
+            console.log("connected");
+            await socket.close();
+        } catch (error: HttpError) {
+            console.log(error.code);
+        }
+        await server.close();
+    } catch (error: HttpError) {
+        console.error("server", error.code);
+    }
+}
+"#,
+    );
+    assert_eq!(stdout, "ERR_HTTP_WS_HANDSHAKE\n");
+}

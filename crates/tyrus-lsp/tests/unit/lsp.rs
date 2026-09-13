@@ -2667,7 +2667,15 @@ fn completes_http_router_methods() {
         Some("app")
     );
     let items = http_router_completion_items();
-    assert_eq!(items.len(), 16);
+    assert_eq!(items.len(), 18);
+    // `ws` went unlisted for a while after WebSocket routes shipped, so both
+    // later additions are named here rather than only counted.
+    for method in ["ws", "docs"] {
+        assert!(
+            items.iter().any(|item| item.label == method),
+            "`{method}` is a router method and must be offered"
+        );
+    }
     // The server policies are router methods, which is what makes the router
     // the one place a reader consults for what a server enforces. `fetchPolicy`
     // is the odd one and is written here by choice: it governs requests going

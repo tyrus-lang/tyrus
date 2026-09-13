@@ -336,3 +336,122 @@ async function main(): Promise<void> {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "caught true\n");
     let _ = fs::remove_dir_all(root);
 }
+
+/// Every child a generated program starts and waits for gives its three pipe
+/// descriptors back. Counting `/proc/self/fd` before and after forty children
+/// is what shows it: a handle that kept one descriptor per child would grow the
+/// count by forty, far past the slack the runtime's own threads may take.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_generated_program_releases_the_descriptors_of_finished_children() {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let name = format!("process-descriptors-{suffix}");
+    let root = std::env::temp_dir().join(&name);
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        format!(
+            r#"{{
+  "project": {{
+    "name": "{name}",
+    "version": "0.1.0",
+    "authors": [],
+    "description": "Process descriptor release test"
+  }},
+  "dependencies": {{}}
+}}
+"#,
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"import { ChildProcess, ProcessError, exec } from "tyrus:process";
+import { DirEntry, FsError, readdir } from "tyrus:fs";
+
+function openDescriptors(): usize throws FsError {
+    const entries: DirEntry[] = readdir("/proc/self/fd");
+    return entries.length;
+}
+
+async function runOnce(): Promise<void> throws ProcessError {
+    const child: ChildProcess = exec("true");
+    const code: i32 = await child.wait();
+    if (code !== 0) {
+        console.log("exit", code);
+    }
+}
+
+async function runMany(count: i32): Promise<void> throws ProcessError {
+    let round: i32 = 0;
+    while (round < count) {
+        await runOnce();
+        round = round + 1;
+    }
+}
+
+async function main(): Promise<void> {
+    // One child first, so whatever the runtime opens once for the first child
+    // (its worker threads, its signal pipe) is already counted in `before`.
+    try {
+        await runMany(1);
+    } catch (error: ProcessError) {
+        console.error(error.code);
+    }
+    let before: usize = 0;
+    try {
+        before = openDescriptors();
+    } catch (error: FsError) {
+        console.error(error.code);
+    }
+    try {
+        await runMany(40);
+    } catch (error: ProcessError) {
+        console.error(error.code);
+    }
+    try {
+        const after: usize = openDescriptors();
+        console.log("grew", after - before);
+    } catch (error: FsError) {
+        console.error(error.code);
+    }
+}
+"#,
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = Command::new(root.join("target").join(&name))
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&root);
+    assert!(
+        output.status.success(),
+        "run failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let grew: i64 = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("grew "))
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no descriptor count in:\n{stdout}"));
+    assert!(
+        grew < 10,
+        "forty finished children grew the descriptor table by {grew}:\n{stdout}"
+    );
+}

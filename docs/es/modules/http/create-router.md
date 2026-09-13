@@ -194,6 +194,8 @@ Liberar el handle no detiene el servidor. Detenerlo es algo que el programa pide
 
 `HEAD` responde lo que respondería el `GET` equivalente: el mismo estado, las mismas cabeceras, incluida una `Content-Length` que describe el cuerpo que se construyó y se retuvo, y ningún cuerpo.
 
+Un servidor en ejecución también se detiene solo cuando el proceso recibe SIGINT (Ctrl+C) o SIGTERM, sin escribir nada para ello: todo servidor se cierra como lo hace `server.close()`, respondiendo las peticiones ya en curso, avisando a los WebSockets abiertos de que se van y cortando lo que supere `shutdownTimeout`, y luego el proceso termina, con estado `0` cuando todas las peticiones terminaron y `1` cuando el plazo tuvo que cortar alguna. Un `listen` no retorna mientras eso ocurre, así que el código posterior no se ejecuta ni puede terminar el proceso antes de tiempo. Una segunda señal termina el proceso de inmediato, con estado `130` para SIGINT y `143` para SIGTERM, para quien no quiere esperar. Un programa que no sirve nada mantiene el comportamiento por defecto, en el que la señal simplemente lo termina.
+
 ## Configuración de ruta
 
 Las opciones de ruta pueden incluir `config`, un objeto tipado de ajustes por ruta. Tanto `config` como cada una de sus claves son opcionales, pero una clave presente debe estar completa.
@@ -267,6 +269,12 @@ El campo y la regla que fallaron van a stderr, donde los verá quien opera y pue
 ## Pre-handlers
 
 Las opciones de ruta pueden incluir `preHandler`, un array literal de funciones síncronas nombradas. Importe `HttpRequest` y `HttpResponse` al declarar un pre-handler. Recibe el `HttpRequest` sin procesar y devuelve `HttpResponse | true`: `true` continúa al siguiente pre-handler o controller, mientras que un `HttpResponse` detiene la cadena y se envía inmediatamente. La cadena queda fija en tiempo de compilación y está disponible tanto en las rutas como en `fallback`.
+
+## Documentación de la API
+
+`app.docs({ path?, title?, version?, description?, preHandler? })` publica un documento OpenAPI 3.1 en `<path>/openapi.json` y una página Swagger UI en `<path>`, que es `/docs` salvo que `path` indique otra cosa. Nada se publica hasta que el programa lo llama. El documento se construye durante la compilación a partir del contrato declarado de cada ruta: parámetros de ruta, los schemas de `params`, `query`, `headers` y `cookies`, el cuerpo por tipo de contenido y el tipo de cada status en `response`, con interfaces y enums como schemas nombrados. Una ruta registrada después de la llamada también aparece. `preHandler` protege la página, el documento y los archivos de Swagger UI por igual, y esos archivos los sirve el propio programa, así que la página funciona sin acceso a internet. Los validators de los campos de los schemas aparecen en el documento como los límites que imponen: `@min`, `@max`, `@range`, `@minLength`, `@maxLength`, `@length`, `@minItems`, `@maxItems`, `@unique`, `@regex`, `@email`, `@uuid`, `@url`, `@in` y similares se convierten en palabras clave de JSON Schema, y las reglas que JSON Schema no puede expresar, como `@cpf`, `@cnpj`, `@e164` o `@powerOfTwo`, se listan en `x-tyrus-validator` tal como se escribieron.
+
+<!-- @include: ../../../.fragments/modules/http/create-router/api-docs.md -->
 
 ## Manejo de errores
 

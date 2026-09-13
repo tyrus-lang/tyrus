@@ -118,3 +118,12 @@ pub type HttpHandler =
 
 /// A route `preHandler`.
 pub type HttpPreHandler = unsafe extern "C" fn(*const HttpRequest, *mut HttpResponse) -> i32;
+
+/// Opaque WebSocket handle. See `http_websocket::WebSocketHandle` for the real one.
+#[repr(C)]
+pub struct WebSocketHandle {
+    _private: [u8; 0],
+}
+
+/// A WebSocket route handler, with the native signature.
+pub type WebSocketHandler = unsafe extern "C" fn(*const WebSocketHandle) -> *mut TyrusPromise;

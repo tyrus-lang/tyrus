@@ -29,7 +29,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use std::ffi::c_void;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -68,6 +68,14 @@ impl WebSocketError {
         code: "ERR_HTTP_WS_SEND",
         message: "the WebSocket message could not be sent",
     };
+    const CLOSE_CODE: Self = Self {
+        code: "ERR_HTTP_WS_CLOSE_CODE",
+        message: "a WebSocket close code must be 1000 or between 3000 and 4999",
+    };
+    const CLOSE_REASON: Self = Self {
+        code: "ERR_HTTP_WS_CLOSE_REASON",
+        message: "a WebSocket close reason must be at most 123 bytes",
+    };
     const ALLOCATION: Self = Self {
         code: "ERR_HTTP_WS_ALLOCATION",
         message: "WebSocket memory allocation failed",
@@ -101,7 +109,8 @@ impl WebSocketError {
 pub(crate) enum Outgoing {
     Text(String),
     Binary(Vec<u8>),
-    Close,
+    /// A close frame with its code and reason, already validated.
+    Close(u16, String),
 }
 
 pub(crate) enum Incoming {
@@ -129,6 +138,10 @@ pub struct WebSocketHandle {
     /// The subprotocol both ends agreed on, empty when none was negotiated.
     protocol: String,
     closed: AtomicBool,
+    /// Set when the server closed this socket because it is shutting down. A
+    /// receive the handler has pending then resolves with no message, the same
+    /// answer as a peer that left, instead of an error the program did not cause.
+    going_away: AtomicBool,
     /// Holds `true` once `close` ran. A `watch` rather than a bare notification
     /// because a waiter that subscribes after the close still sees it.
     close_signal: watch::Sender<bool>,
@@ -158,6 +171,7 @@ impl WebSocketHandle {
             source: Mutex::new(source),
             protocol,
             closed: AtomicBool::new(false),
+            going_away: AtomicBool::new(false),
             close_signal,
         })
     }
@@ -169,10 +183,12 @@ impl WebSocketHandle {
                 Ok::<_, axum::Error>(match frame {
                     Outgoing::Text(text) => axum_ws::Message::Text(text.into()),
                     Outgoing::Binary(bytes) => axum_ws::Message::Binary(bytes.into()),
-                    Outgoing::Close => axum_ws::Message::Close(Some(axum_ws::CloseFrame {
-                        code: 1000,
-                        reason: axum_ws::Utf8Bytes::from_static(""),
-                    })),
+                    Outgoing::Close(code, reason) => {
+                        axum_ws::Message::Close(Some(axum_ws::CloseFrame {
+                            code,
+                            reason: reason.into(),
+                        }))
+                    }
                 })
             })
             .sink_map_err(axum_failure);
@@ -201,10 +217,10 @@ impl WebSocketHandle {
                 Ok::<_, tungstenite::Error>(match frame {
                     Outgoing::Text(text) => tungstenite::Message::Text(text.into()),
                     Outgoing::Binary(bytes) => tungstenite::Message::Binary(bytes.into()),
-                    Outgoing::Close => {
+                    Outgoing::Close(code, reason) => {
                         tungstenite::Message::Close(Some(tungstenite::protocol::CloseFrame {
-                            code: CloseCode::Normal,
-                            reason: tungstenite::Utf8Bytes::from_static(""),
+                            code: CloseCode::from(code),
+                            reason: reason.into(),
                         }))
                     }
                 })
@@ -225,7 +241,7 @@ impl WebSocketHandle {
     pub(crate) async fn receive(&self) -> Result<Option<Incoming>, WebSocketError> {
         let mut closed = self.close_signal.subscribe();
         if self.closed.load(Ordering::Acquire) {
-            return Err(WebSocketError::CLOSED);
+            return self.closed_receive();
         }
         // Two concurrent receives would race for the same frames and hand each
         // a message the other expected, so the second one is refused.
@@ -247,7 +263,15 @@ impl WebSocketHandle {
         };
         tokio::select! {
             result = read => result,
-            _ = closed.wait_for(|closed| *closed) => Err(WebSocketError::CLOSED),
+            _ = closed.wait_for(|closed| *closed) => self.closed_receive(),
+        }
+    }
+
+    fn closed_receive(&self) -> Result<Option<Incoming>, WebSocketError> {
+        if self.going_away.load(Ordering::Acquire) {
+            Ok(None)
+        } else {
+            Err(WebSocketError::CLOSED)
         }
     }
 
@@ -269,10 +293,36 @@ impl WebSocketHandle {
         }
     }
 
-    /// Sends a normal close frame and ends the connection. Closing twice is not
-    /// an error, and a peer that already left does not make it one either: the
-    /// program asked for the connection to end, and it has.
+    /// Sends a normal close frame and ends the connection.
     pub(crate) async fn close(&self) {
+        self.close_frame(1000, String::new()).await;
+    }
+
+    /// Closes with a code and reason the program chose. Only the codes a program
+    /// may send are accepted: `1000` for a normal close and the `3000`-`4999`
+    /// range left to libraries and applications; the rest belong to the
+    /// protocol. A reason has to fit in a control frame beside its code.
+    pub(crate) async fn close_with(&self, code: u16, reason: &str) -> Result<(), WebSocketError> {
+        if code != 1000 && !(3000..=4999).contains(&code) {
+            return Err(WebSocketError::CLOSE_CODE);
+        }
+        if reason.len() > 123 {
+            return Err(WebSocketError::CLOSE_REASON);
+        }
+        self.close_frame(code, reason.to_owned()).await;
+        Ok(())
+    }
+
+    /// Closes because the server is shutting down, with `1001` (going away).
+    pub(crate) async fn go_away(&self) {
+        self.going_away.store(true, Ordering::Release);
+        self.close_frame(1001, "server shutting down".to_owned())
+            .await;
+    }
+
+    /// Closing twice is not an error, and a peer that already left does not
+    /// make it one either: the connection was asked to end, and it has.
+    async fn close_frame(&self, code: u16, reason: String) {
         if self.closed.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -280,7 +330,7 @@ impl WebSocketHandle {
         // left waiting for the sink a blocked send is holding.
         self.close_signal.send_replace(true);
         let mut sink = self.sink.lock().await;
-        let _ = sink.send(Outgoing::Close).await;
+        let _ = sink.send(Outgoing::Close(code, reason)).await;
         let _ = sink.close().await;
     }
 }
@@ -482,17 +532,31 @@ pub unsafe extern "C" fn tyrus_websocket_send_bytes(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_websocket_close(
     handle: *const WebSocketHandle,
+    code: i32,
+    reason: TyrusString,
 ) -> *mut TyrusPromise {
     let Some(socket) = (unsafe { retained(handle) }) else {
         let promise = crate::tyrus_promise_pending();
         unsafe { crate::tyrus_promise_fulfill(promise, std::ptr::null_mut(), None) };
         return promise;
     };
+    // `-1` is an omitted code. The reason is borrowed, so it is copied before
+    // the call returns.
+    let code = if code < 0 {
+        Some(1000)
+    } else {
+        u16::try_from(code).ok()
+    };
+    let reason = if reason.is_null() {
+        String::new()
+    } else {
+        unsafe { reason.as_str() }.to_owned()
+    };
     unsafe {
         spawn_operation(
             async move {
-                socket.close().await;
-                Ok(())
+                let code = code.ok_or(WebSocketError::CLOSE_CODE)?;
+                socket.close_with(code, &reason).await
             },
             fulfill_void,
         )
@@ -539,6 +603,45 @@ struct WebSocketRoute {
     origins: Vec<String>,
     protocols: Vec<String>,
     max_message_bytes: usize,
+    /// The router's settings, read when a connection is accepted rather than
+    /// when the route is registered: the server that serves it starts later.
+    config: Arc<std::sync::RwLock<crate::types::HttpServerConfig>>,
+    /// Run against the upgrade request before it is accepted, like an HTTP
+    /// route's: the first that answers refuses the upgrade with its response.
+    pre_handlers: Vec<crate::types::HttpPreHandler>,
+    route_params: crate::http::RouteParams,
+    /// The route's own `config.rateLimit`, which replaces the server-wide one.
+    rate_limiter: Option<Arc<crate::http::RateLimiter>>,
+}
+
+/// What an upgrade request carries besides the upgrade itself.
+struct UpgradeRequest {
+    headers: HeaderMap,
+    uri: axum::http::Uri,
+    peer: Option<SocketAddr>,
+    request_id: Option<String>,
+}
+
+/// The axum handler for one WebSocket route.
+fn websocket_route_service(route: Arc<WebSocketRoute>) -> axum::routing::MethodRouter {
+    axum::routing::get(
+        move |upgrade: WebSocketUpgrade,
+              headers: HeaderMap,
+              uri: axum::http::Uri,
+              peer: Option<axum::Extension<axum::extract::ConnectInfo<SocketAddr>>>,
+              request_id: Option<axum::Extension<crate::http::RequestId>>| {
+            let route = Arc::clone(&route);
+            async move {
+                let request = UpgradeRequest {
+                    headers,
+                    uri,
+                    peer: peer.map(|axum::Extension(info)| info.0),
+                    request_id: request_id.map(|axum::Extension(id)| id.0),
+                };
+                accept(route, upgrade, request)
+            }
+        },
+    )
 }
 
 unsafe fn string_list(values: *const TyrusStringArray, field: &str) -> Option<Vec<String>> {
@@ -594,9 +697,48 @@ fn origin_allowed(allowed: &[String], headers: &HeaderMap) -> bool {
         .is_some_and(|(_, authority)| authority.eq_ignore_ascii_case(host))
 }
 
-fn accept(route: Arc<WebSocketRoute>, upgrade: WebSocketUpgrade, headers: HeaderMap) -> Response {
-    if !origin_allowed(&route.origins, &headers) {
+/// Runs the route's pre-handlers against the upgrade request, returning the
+/// response of the first one that refuses it.
+fn refused_by_pre_handlers(route: &WebSocketRoute, request: &UpgradeRequest) -> Option<Response> {
+    crate::http_docs::refused_by_pre_handlers(
+        &route.pre_handlers,
+        &route.route_params,
+        &request.headers,
+        &request.uri,
+        request.request_id.as_deref(),
+    )
+}
+
+fn accept(
+    route: Arc<WebSocketRoute>,
+    upgrade: WebSocketUpgrade,
+    request: UpgradeRequest,
+) -> Response {
+    let headers = &request.headers;
+    if !origin_allowed(&route.origins, headers) {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    // An upgrade is a request, so it counts against the server's limit like
+    // any other; a client opening sockets in a loop is refused with `429`.
+    let rate_limit = route
+        .rate_limiter
+        .clone()
+        .or_else(|| match route.config.read() {
+            Ok(config) => config.rate_limit.clone(),
+            Err(poisoned) => poisoned.into_inner().rate_limit.clone(),
+        });
+    if let Some(limiter) = rate_limit {
+        let peer = request
+            .peer
+            .map(|peer| peer.ip())
+            .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        let client = crate::http::client_address(peer, headers, &route.config);
+        if let Err(retry_after) = limiter.allow(client) {
+            return crate::http::rate_limited_response(retry_after);
+        }
+    }
+    if let Some(refusal) = refused_by_pre_handlers(&route, &request) {
+        return refusal;
     }
     let upgrade = upgrade
         .protocols(route.protocols.clone())
@@ -608,10 +750,30 @@ fn accept(route: Arc<WebSocketRoute>, upgrade: WebSocketUpgrade, headers: Header
         .unwrap_or_default()
         .to_owned();
     let handler = route.handler;
-    upgrade.on_upgrade(move |socket| serve(handler, socket, protocol))
+    let (in_flight, going_away) = {
+        let config = match route.config.read() {
+            Ok(config) => config,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        (
+            Arc::clone(&config.in_flight),
+            config.websocket_going_away.subscribe(),
+        )
+    };
+    upgrade.on_upgrade(move |socket| serve(handler, socket, protocol, in_flight, going_away))
 }
 
-async fn serve(handler: WebSocketHandler, socket: axum_ws::WebSocket, protocol: String) {
+async fn serve(
+    handler: WebSocketHandler,
+    socket: axum_ws::WebSocket,
+    protocol: String,
+    in_flight: Arc<crate::types::InFlight>,
+    mut going_away: watch::Receiver<bool>,
+) {
+    // Counted like a request, so `server.close()` waits for the handler to
+    // finish and its `shutdownTimeout` bounds that wait: an upgraded socket is
+    // no longer a connection the HTTP layer tracks.
+    let _in_flight = in_flight.enter();
     let socket = WebSocketHandle::from_axum(socket, protocol);
     // The handler borrows this reference for as long as its Promise is pending;
     // it is released only after the Promise settles.
@@ -623,12 +785,27 @@ async fn serve(handler: WebSocketHandler, socket: axum_ws::WebSocket, protocol: 
             crate::promise::PromiseReference(
                 unsafe { crate::tyrus_promise_retain(promise) } as usize
             );
-        let state = tokio::task::spawn_blocking(move || {
+        let mut settled = tokio::task::spawn_blocking(move || {
             let state = unsafe { crate::wait_until_settled(waiting.0 as *mut TyrusPromise) };
             drop(waiting);
             state
-        })
-        .await;
+        });
+        let going_away = async move {
+            // Reduced to a flag here: the `Ref` a `watch` hands back is a read
+            // guard, and holding it across the close below would make this
+            // future impossible to send to another thread.
+            going_away.wait_for(|going_away| *going_away).await.is_ok()
+        };
+        let state = tokio::select! {
+            state = &mut settled => state,
+            true = going_away => {
+                // The server is shutting down: the peer is told, the handler's
+                // pending receive resolves with no message, and the handler is
+                // still waited for so it can finish what it was doing.
+                socket.go_away().await;
+                settled.await
+            }
+        };
         if !matches!(state, Ok(state) if state == crate::TYRUS_PROMISE_FULFILLED) {
             let reason = unsafe {
                 let message = crate::tyrus_promise_error_message(held.0 as *mut TyrusPromise);
@@ -656,6 +833,10 @@ pub unsafe extern "C" fn tyrus_http_router_ws(
     origins: *const TyrusStringArray,
     protocols: *const TyrusStringArray,
     max_message_bytes: i64,
+    pre_handlers: *const crate::types::HttpPreHandler,
+    pre_handlers_len: usize,
+    rate_limit_max: i64,
+    rate_limit_window_millis: i64,
 ) -> i32 {
     let (Some(router), Some(handler), Ok(path)) =
         (unsafe { router.as_mut() }, handler, text(&path))
@@ -679,14 +860,20 @@ pub unsafe extern "C" fn tyrus_http_router_ws(
             .ok()
             .filter(|bytes| *bytes > 0)
             .unwrap_or(DEFAULT_MAX_MESSAGE_BYTES),
+        config: Arc::clone(&router.config),
+        pre_handlers: if pre_handlers.is_null() || pre_handlers_len == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(pre_handlers, pre_handlers_len) }.to_vec()
+        },
+        route_params: crate::http::RouteParams::parse(&path),
+        rate_limiter: (rate_limit_max >= 0 && rate_limit_window_millis >= 0)
+            .then(|| crate::http::RateLimiter::new(rate_limit_max, rate_limit_window_millis)),
     });
     let current = std::mem::take(&mut router.router);
     router.router = current.route(
         &crate::http::axum_route_path(&path),
-        axum::routing::get(move |upgrade: WebSocketUpgrade, headers: HeaderMap| {
-            let route = Arc::clone(&route);
-            async move { accept(route, upgrade, headers) }
-        }),
+        websocket_route_service(route),
     );
     0
 }
@@ -860,20 +1047,34 @@ mod tests {
         address
     }
 
+    fn test_config() -> Arc<std::sync::RwLock<crate::types::HttpServerConfig>> {
+        Arc::new(std::sync::RwLock::new(
+            crate::types::HttpServerConfig::default(),
+        ))
+    }
+
     fn echo_route(origins: Vec<String>, protocols: Vec<String>, max: usize) -> axum::Router {
+        echo_route_with(origins, protocols, max, test_config(), Vec::new())
+    }
+
+    fn echo_route_with(
+        origins: Vec<String>,
+        protocols: Vec<String>,
+        max: usize,
+        config: Arc<std::sync::RwLock<crate::types::HttpServerConfig>>,
+        pre_handlers: Vec<crate::types::HttpPreHandler>,
+    ) -> axum::Router {
         let route = Arc::new(WebSocketRoute {
             handler: echo_handler,
             origins,
             protocols,
             max_message_bytes: max,
+            config,
+            pre_handlers,
+            route_params: crate::http::RouteParams::parse("/echo"),
+            rate_limiter: None,
         });
-        axum::Router::new().route(
-            "/echo",
-            axum::routing::get(move |upgrade: WebSocketUpgrade, headers: HeaderMap| {
-                let route = Arc::clone(&route);
-                async move { accept(route, upgrade, headers) }
-            }),
-        )
+        axum::Router::new().route("/echo", websocket_route_service(route))
     }
 
     #[tokio::test]
@@ -915,14 +1116,12 @@ mod tests {
             origins: Vec::new(),
             protocols: Vec::new(),
             max_message_bytes: 1024,
+            config: test_config(),
+            pre_handlers: Vec::new(),
+            route_params: crate::http::RouteParams::parse("/bye"),
+            rate_limiter: None,
         });
-        let router = axum::Router::new().route(
-            "/bye",
-            axum::routing::get(move |upgrade: WebSocketUpgrade, headers: HeaderMap| {
-                let route = Arc::clone(&route);
-                async move { accept(route, upgrade, headers) }
-            }),
-        );
+        let router = axum::Router::new().route("/bye", websocket_route_service(route));
         let address = serve_router(router).await;
         let socket = connect(format!("ws://{address}/bye"), Vec::new())
             .await
@@ -1017,5 +1216,163 @@ mod tests {
         assert_eq!(socket.receive().await.err(), Some(WebSocketError::BUSY));
         socket.close().await;
         assert_eq!(first.await.unwrap(), Err(WebSocketError::CLOSED));
+    }
+
+    #[tokio::test]
+    async fn a_close_code_or_reason_a_program_may_not_send_is_refused() {
+        let address = serve_router(echo_route(Vec::new(), Vec::new(), 1024)).await;
+        let socket = connect(format!("ws://{address}/echo"), Vec::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            socket.close_with(1001, "").await,
+            Err(WebSocketError::CLOSE_CODE)
+        );
+        assert_eq!(
+            socket.close_with(4000, &"x".repeat(124)).await,
+            Err(WebSocketError::CLOSE_REASON)
+        );
+        assert_eq!(socket.close_with(4000, "done").await, Ok(()));
+        assert_eq!(socket.receive().await.err(), Some(WebSocketError::CLOSED));
+    }
+
+    #[tokio::test]
+    async fn a_server_shutdown_closes_open_sockets_and_waits_for_their_handlers() {
+        let config = test_config();
+        let address = serve_router(echo_route_with(
+            Vec::new(),
+            Vec::new(),
+            1024,
+            Arc::clone(&config),
+            Vec::new(),
+        ))
+        .await;
+        let socket = connect(format!("ws://{address}/echo"), Vec::new())
+            .await
+            .unwrap();
+        socket.send(Outgoing::Text("ping".into())).await.unwrap();
+        assert!(matches!(
+            socket.receive().await,
+            Ok(Some(Incoming::Text(_)))
+        ));
+
+        let (in_flight, going_away) = {
+            let config = config.read().unwrap();
+            (
+                Arc::clone(&config.in_flight),
+                Arc::clone(&config.websocket_going_away),
+            )
+        };
+        going_away.send_replace(true);
+
+        let received = tokio::time::timeout(Duration::from_secs(5), socket.receive())
+            .await
+            .expect("the shutdown close reaches the client");
+        assert!(matches!(received, Ok(None)));
+        tokio::time::timeout(Duration::from_secs(5), in_flight.wait_idle())
+            .await
+            .expect("the handler finishes once its socket goes away");
+    }
+
+    /// Opens the upgrade by hand so a test can add headers and read the status
+    /// a refused upgrade answers with.
+    async fn upgrade_status(
+        address: SocketAddr,
+        header: Option<(&'static str, &'static str)>,
+    ) -> Result<(), StatusCode> {
+        let mut request = tungstenite::client::IntoClientRequest::into_client_request(
+            format!("ws://{address}/echo").as_str(),
+        )
+        .unwrap();
+        if let Some((name, value)) = header {
+            request
+                .headers_mut()
+                .insert(name, HeaderValue::from_static(value));
+        }
+        let stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        match tokio_tungstenite::client_async(request, stream).await {
+            Ok(_) => Ok(()),
+            Err(tungstenite::Error::Http(response)) => Err(response.status()),
+            Err(other) => panic!("unexpected handshake failure: {other}"),
+        }
+    }
+
+    unsafe extern "C" fn require_authorization(
+        request: *const crate::types::HttpRequest,
+        response: *mut crate::types::HttpResponse,
+    ) -> i32 {
+        let headers = unsafe { (*request).headers.as_str() };
+        if headers.contains("authorization") {
+            return 0;
+        }
+        // A pre-handler answers with a whole response, body included, as the
+        // generated one does: an empty text body is a null string, which the
+        // server refuses as no body at all.
+        unsafe {
+            (*response).status = 401;
+            (*response).body =
+                crate::types::HttpBody::from_text(TyrusString::literal("unauthorized"));
+        }
+        1
+    }
+
+    #[tokio::test]
+    async fn a_pre_handler_refuses_an_upgrade_before_it_is_accepted() {
+        let address = serve_router(echo_route_with(
+            Vec::new(),
+            Vec::new(),
+            1024,
+            test_config(),
+            vec![require_authorization],
+        ))
+        .await;
+        assert_eq!(
+            upgrade_status(address, None).await,
+            Err(StatusCode::UNAUTHORIZED)
+        );
+        assert_eq!(
+            upgrade_status(address, Some(("authorization", "Bearer token"))).await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn the_server_rate_limit_counts_websocket_upgrades() {
+        let config = test_config();
+        config.write().unwrap().rate_limit = Some(crate::http::RateLimiter::new(1, 60_000));
+        let address = serve_router(echo_route_with(
+            Vec::new(),
+            Vec::new(),
+            1024,
+            config,
+            Vec::new(),
+        ))
+        .await;
+        assert_eq!(upgrade_status(address, None).await, Ok(()));
+        assert_eq!(
+            upgrade_status(address, None).await,
+            Err(StatusCode::TOO_MANY_REQUESTS)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_route_rate_limit_replaces_the_server_one_for_websocket_upgrades() {
+        let route = Arc::new(WebSocketRoute {
+            handler: echo_handler,
+            origins: Vec::new(),
+            protocols: Vec::new(),
+            max_message_bytes: 1024,
+            config: test_config(),
+            pre_handlers: Vec::new(),
+            route_params: crate::http::RouteParams::parse("/echo"),
+            rate_limiter: Some(crate::http::RateLimiter::new(1, 60_000)),
+        });
+        let address =
+            serve_router(axum::Router::new().route("/echo", websocket_route_service(route))).await;
+        assert_eq!(upgrade_status(address, None).await, Ok(()));
+        assert_eq!(
+            upgrade_status(address, None).await,
+            Err(StatusCode::TOO_MANY_REQUESTS)
+        );
     }
 }

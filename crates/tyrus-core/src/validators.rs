@@ -1512,23 +1512,23 @@ fn integer_literal(expr: &Expr) -> Option<i64> {
     }
 }
 
-fn primitive_arg_expr(args: &[Expr], index: usize) -> Option<Expr> {
+pub(crate) fn primitive_arg_expr(args: &[Expr], index: usize) -> Option<Expr> {
     primitive_value(args.get(index)?)
 }
 
-fn numeric_arg_value(args: &[Expr], index: usize) -> Option<f64> {
+pub(crate) fn numeric_arg_value(args: &[Expr], index: usize) -> Option<f64> {
     numeric_value(args.get(index)?)
 }
 
-fn integer_arg_value(args: &[Expr], index: usize) -> Option<i64> {
+pub(crate) fn integer_arg_value(args: &[Expr], index: usize) -> Option<i64> {
     integer_value(args.get(index)?)
 }
 
-fn string_arg_value(args: &[Expr], index: usize) -> Option<&str> {
+pub(crate) fn string_arg_value(args: &[Expr], index: usize) -> Option<&str> {
     string_value(args.get(index)?)
 }
 
-fn literal_array_arg(args: &[Expr], index: usize) -> Option<Vec<Expr>> {
+pub(crate) fn literal_array_arg(args: &[Expr], index: usize) -> Option<Vec<Expr>> {
     literal_array_value(args.get(index)?)
 }
 

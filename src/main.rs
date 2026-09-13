@@ -11,6 +11,7 @@ mod compile;
 mod repl;
 mod repl_transform;
 mod sealed_env;
+mod watch;
 
 // ── CLI ───────────────────────────────────────────────────────────────────────
 
@@ -35,6 +36,10 @@ Usage:
    tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]
                            Compile and run `src/main.tyr`, or the specified file
                            arguments after `--` are passed to the program
+   tyrus watch [--run | --test | --command <cmd>] [--debounce <ms>] [--clear]
+                           Rebuild whenever a `.tyr` file or tyrus.json changes
+                           --run starts the program after each successful build
+                           --test runs the tests; --command runs a shell command instead
    tyrus fmt [--check] [--stdout] [--init] [--default] [<path>...]
                            Format source files in the project
                            --init adds any missing options to tyrus-fmt.json (keeps existing)
@@ -161,6 +166,14 @@ fn main() {
             let dir = env::current_dir().unwrap();
             let args: Vec<String> = args.iter().skip(2).cloned().collect();
             cmd_lint(&dir, &args);
+        }
+        Some("watch") => {
+            let dir = env::current_dir().unwrap();
+            let options = watch::parse_watch_args(&args[2..]).unwrap_or_else(|error| {
+                eprintln!("error: {error}\nRun `tyrus --help` for usage.");
+                process::exit(1);
+            });
+            watch::run(&dir, options);
         }
         Some("explain") => cmd_explain(args.get(2).map(String::as_str)),
         Some("repl") => repl::run(),
@@ -1262,6 +1275,7 @@ fn cmd_build(
         sealed_env.as_ref(),
         compile_target,
         worker_threads,
+        config.development.https,
     )
     .unwrap_or_else(|e| {
         eprintln!("error[codegen]: {e}");

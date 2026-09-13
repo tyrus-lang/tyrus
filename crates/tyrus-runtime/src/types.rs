@@ -308,6 +308,8 @@ pub struct HttpRouter {
     /// follow `app.get(...)` in the source, and a route that captured a copy
     /// would keep the empty one.
     pub(super) config: std::sync::Arc<std::sync::RwLock<HttpServerConfig>>,
+    /// The OpenAPI description of each registered route, kept for `app.docs()`.
+    pub(super) openapi_fragments: crate::http_docs::RouteFragments,
 }
 
 /// Server settings supplied to `listen`, already resolved.
@@ -377,6 +379,13 @@ pub struct HttpServerConfig {
     /// taken run in tasks of their own. This counter is the only thing that
     /// knows when the server is really idle.
     pub(super) in_flight: std::sync::Arc<InFlight>,
+    /// Tells every open WebSocket that the server is shutting down.
+    ///
+    /// An upgraded socket has left the HTTP layer, so the graceful shutdown
+    /// that drains connections never reaches it. `server.close()` sets this,
+    /// and each socket closes with `1001` while its handler is still counted
+    /// in `in_flight`.
+    pub(super) websocket_going_away: std::sync::Arc<tokio::sync::watch::Sender<bool>>,
     /// The limit every route counts against unless it declares its own.
     ///
     /// Written in `listen` options rather than per route because a limit that
@@ -433,6 +442,7 @@ impl Default for HttpServerConfig {
             request_timeout: None,
             concurrency: None,
             in_flight: std::sync::Arc::new(InFlight::default()),
+            websocket_going_away: std::sync::Arc::new(tokio::sync::watch::channel(false).0),
             rate_limit: None,
             header_read_timeout: crate::http::DEFAULT_HEADER_READ_TIMEOUT,
             max_header_bytes: crate::http::DEFAULT_MAX_HEADER_BYTES,

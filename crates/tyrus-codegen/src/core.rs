@@ -160,6 +160,7 @@ impl<'ctx> Codegen<'ctx> {
             validation_cleanup_scopes: Vec::new(),
             env_startup: None,
             worker_threads: None,
+            development_https: false,
             env_var_types: HashMap::new(),
             env_validation_mode: false,
             validation_target_path: Vec::new(),
@@ -184,6 +185,10 @@ impl<'ctx> Codegen<'ctx> {
     /// its project directory next to it.
     pub fn set_worker_threads(&mut self, threads: u32) {
         self.worker_threads = Some(threads);
+    }
+
+    pub fn set_development_https(&mut self) {
+        self.development_https = true;
     }
 
     pub fn set_sealed_env_schema(

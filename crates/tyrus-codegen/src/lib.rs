@@ -427,6 +427,7 @@ pub struct Codegen<'ctx> {
     /// program as a call at the start of `main`. `take`n alongside the env
     /// startup, so it is emitted exactly once.
     worker_threads: Option<u32>,
+    development_https: bool,
     /// Declared type of each env variable, for `process.env.<NAME>` lowering.
     env_var_types: HashMap<String, Type>,
     env_validation_mode: bool,
@@ -627,6 +628,7 @@ pub fn compile_with_env_options_and_target(
         sealed_env,
         target,
         None,
+        false,
     )
 }
 
@@ -644,11 +646,15 @@ pub fn compile_with_runtime_options(
     sealed_env: Option<&SealedEnvMetadata>,
     target: CompileTarget,
     worker_threads: Option<u32>,
+    development_https: bool,
 ) -> Result<(), String> {
     let context = Context::create();
     let mut codegen = Codegen::new(&context, project_name, optimize, target);
     if let Some(threads) = worker_threads {
         codegen.set_worker_threads(threads);
+    }
+    if development_https {
+        codegen.set_development_https();
     }
     if let Some(schema) = env_schema {
         if let Some(sealed) = sealed_env {

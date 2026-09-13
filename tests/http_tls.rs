@@ -346,3 +346,292 @@ fn a_key_that_does_not_match_the_certificate_is_refused() {
         "the error should say the pair does not match, got:\n{stderr}"
     );
 }
+
+/// Sends one HTTP/2 `GET /health` over an already connected transport and
+/// returns the first byte of the response header block and the body.
+///
+/// The frames are written by hand rather than through an HTTP/2 client so the
+/// test depends on nothing but the protocol itself: the connection preface, an
+/// empty SETTINGS frame, and one HEADERS frame whose block uses only the static
+/// table and literals without Huffman coding.
+fn h2_get<S: Read + Write>(
+    stream: &mut S,
+    scheme: &str,
+    authority: &str,
+) -> Result<(u8, Vec<u8>), String> {
+    fn frame(kind: u8, flags: u8, stream_id: u32, payload: &[u8]) -> Vec<u8> {
+        let length = payload.len();
+        let mut bytes = vec![
+            (length >> 16) as u8,
+            (length >> 8) as u8,
+            length as u8,
+            kind,
+            flags,
+        ];
+        bytes.extend_from_slice(&stream_id.to_be_bytes());
+        bytes.extend_from_slice(payload);
+        bytes
+    }
+    let mut block = vec![0x82]; // :method GET
+    block.push(if scheme == "https" { 0x87 } else { 0x86 }); // :scheme
+    block.push(0x04); // :path, literal without indexing, indexed name
+    block.push(b"/health".len() as u8);
+    block.extend_from_slice(b"/health");
+    block.push(0x01); // :authority, literal without indexing, indexed name
+    block.push(authority.len() as u8);
+    block.extend_from_slice(authority.as_bytes());
+
+    let mut request = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+    request.extend(frame(0x4, 0, 0, &[]));
+    // END_STREAM | END_HEADERS on stream 1.
+    request.extend(frame(0x1, 0x5, 1, &block));
+    stream
+        .write_all(&request)
+        .map_err(|error| error.to_string())?;
+    stream.flush().map_err(|error| error.to_string())?;
+
+    let mut status = None;
+    let mut body = Vec::new();
+    loop {
+        let mut header = [0u8; 9];
+        stream
+            .read_exact(&mut header)
+            .map_err(|error| format!("reading a frame header: {error}"))?;
+        let length =
+            (usize::from(header[0]) << 16) | (usize::from(header[1]) << 8) | usize::from(header[2]);
+        let (kind, flags) = (header[3], header[4]);
+        let stream_id =
+            u32::from_be_bytes([header[5], header[6], header[7], header[8]]) & 0x7fff_ffff;
+        let mut payload = vec![0u8; length];
+        stream
+            .read_exact(&mut payload)
+            .map_err(|error| format!("reading a frame payload: {error}"))?;
+        match (kind, stream_id) {
+            // GOAWAY: the server refused the connection.
+            (0x7, 0) => return Err(format!("the server sent GOAWAY: {payload:?}")),
+            // SETTINGS from the server: acknowledge it, as a client must.
+            (0x4, 0) if flags & 0x1 == 0 => {
+                stream
+                    .write_all(&frame(0x4, 0x1, 0, &[]))
+                    .map_err(|error| error.to_string())?;
+            }
+            (0x1, 1) => {
+                let mut offset = 0;
+                if flags & 0x8 != 0 {
+                    offset += 1;
+                }
+                if flags & 0x20 != 0 {
+                    offset += 5;
+                }
+                status = payload.get(offset).copied();
+                if flags & 0x1 != 0 {
+                    break;
+                }
+            }
+            (0x0, 1) => {
+                body.extend_from_slice(&payload);
+                if flags & 0x1 != 0 {
+                    break;
+                }
+            }
+            (0x3, 1) => return Err(format!("the server reset the stream: {payload:?}")),
+            _ => {}
+        }
+    }
+    status
+        .map(|status| (status, body))
+        .ok_or_else(|| "the stream ended without a response header block".to_string())
+}
+
+/// A TLS client that offers `h2` is answered in HTTP/2.
+///
+/// The server advertises `h2` through ALPN, and this is the test that the
+/// advertisement is kept: the negotiated protocol is `h2`, and a request sent
+/// as HTTP/2 frames comes back as a `200` header block with the handler's body.
+#[test]
+fn a_tls_server_negotiates_http2_and_answers_in_frames() {
+    let port = test_port();
+    let (root, server) = build_server("http-tls-h2", port, &tls_options());
+    wait_until_serving_https(port);
+
+    let mut config = (*tls_client_config()).clone();
+    config.alpn_protocols = vec![b"h2".to_vec()];
+    let server_name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+    let mut connection = rustls::ClientConnection::new(Arc::new(config), server_name).unwrap();
+    let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(15)))
+        .unwrap();
+    let result = {
+        let mut stream = rustls::Stream::new(&mut connection, &mut socket);
+        h2_get(&mut stream, "https", &format!("localhost:{port}"))
+    };
+    let negotiated = connection.alpn_protocol().map(<[u8]>::to_vec);
+    stop(root, server);
+
+    assert_eq!(negotiated.as_deref(), Some(&b"h2"[..]));
+    let (status, body) = result.expect("the HTTP/2 exchange completes");
+    // 0x88 is `:status 200` from the static table.
+    assert_eq!(status, 0x88, "expected an indexed `:status 200`");
+    let body = String::from_utf8_lossy(&body);
+    assert!(
+        body.contains("\"ok\": true"),
+        "expected the handler's body, got:\n{body}"
+    );
+}
+
+/// A plaintext server answers HTTP/2 to a client that starts with the HTTP/2
+/// preface (prior knowledge), on the same port that serves HTTP/1.1.
+#[test]
+fn a_plaintext_server_answers_http2_with_prior_knowledge() {
+    let port = test_port();
+    let (root, server) = build_server("http-h2c", port, "");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let result = loop {
+        let failure = match std::net::TcpStream::connect(("127.0.0.1", port)) {
+            Ok(mut socket) => {
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(15)))
+                    .unwrap();
+                break h2_get(&mut socket, "http", &format!("127.0.0.1:{port}"));
+            }
+            Err(error) => error.to_string(),
+        };
+        if Instant::now() >= deadline {
+            break Err(format!("the server never accepted a connection: {failure}"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    stop(root, server);
+
+    let (status, body) = result.expect("the HTTP/2 exchange completes");
+    assert_eq!(status, 0x88, "expected an indexed `:status 200`");
+    let body = String::from_utf8_lossy(&body);
+    assert!(
+        body.contains("\"ok\": true"),
+        "expected the handler's body, got:\n{body}"
+    );
+}
+
+/// `"development": { "https": true }` serves a server that names no `tls` over
+/// HTTPS while `TYRUS_ENV=development`, with a certificate signed by a local
+/// authority. A client that trusts only that authority is answered.
+#[test]
+fn development_https_serves_a_certificate_from_the_local_authority() {
+    let port = test_port();
+    let root = project_root("http-dev-https");
+    fs::write(
+        root.join("tyrus.json"),
+        r#"{
+  "project": {
+    "name": "http-dev-https",
+    "version": "0.1.0",
+    "authors": [],
+    "description": "development https test"
+  },
+  "development": { "https": true },
+  "dependencies": {}
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src").join("main.tyr"),
+        format!(
+            r#"
+import {{ createRouter, HttpError, HttpReply, HttpRouter, HttpStatus }} from "tyrus:http";
+
+interface Health {{
+    readonly ok: boolean;
+}}
+
+const main = (): void => {{
+    const app: HttpRouter = createRouter();
+    app.get("/health", {{
+        response: {{ 200: Health }},
+        handler: (request, reply): void => {{
+            reply.status(HttpStatus.Ok).send({{ ok: true }});
+        }},
+    }});
+    try {{
+        app.listen({port});
+    }} catch (error: HttpError) {{
+        console.error(`${{error.code}}: ${{error.message}}`);
+    }}
+}};
+"#
+        ),
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let certificates = root.join("dev-https");
+    let server = Command::new(root.join("target").join("http-dev-https"))
+        .env("TYRUS_ENV", "development")
+        .env("TYRUS_DEV_HTTPS_DIR", &certificates)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let server = ServerProcess::new(server);
+
+    let authority = certificates.join("ca.cert.pem");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut last = String::from("the authority was never created");
+    let mut answered = None;
+    while Instant::now() < deadline {
+        if authority.is_file() {
+            let mut roots = rustls::RootCertStore::empty();
+            match rustls::pki_types::CertificateDer::from_pem_file(&authority) {
+                Ok(certificate) => {
+                    roots.add(certificate).unwrap();
+                    let config = Arc::new(
+                        rustls::ClientConfig::builder()
+                            .with_root_certificates(roots)
+                            .with_no_client_auth(),
+                    );
+                    let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+                    let mut connection = rustls::ClientConnection::new(config, name).unwrap();
+                    match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                        Ok(mut socket) => {
+                            socket
+                                .set_read_timeout(Some(Duration::from_secs(15)))
+                                .unwrap();
+                            let mut stream = rustls::Stream::new(&mut connection, &mut socket);
+                            let sent = stream
+                                .write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                                .and_then(|()| stream.flush());
+                            let mut raw = Vec::new();
+                            let _ = stream.read_to_end(&mut raw);
+                            let response = String::from_utf8_lossy(&raw).into_owned();
+                            match sent {
+                                Ok(()) if response.contains("200") => {
+                                    answered = Some(response);
+                                    break;
+                                }
+                                Ok(()) => last = format!("answered without a 200:\n{response}"),
+                                Err(error) => last = error.to_string(),
+                            }
+                        }
+                        Err(error) => last = error.to_string(),
+                    }
+                }
+                Err(error) => last = format!("{error:?}"),
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    drop(server);
+    let _ = fs::remove_dir_all(&root);
+    let response = answered.unwrap_or_else(|| panic!("development HTTPS never answered: {last}"));
+    assert!(response.contains("\"ok\": true"), "{response}");
+}

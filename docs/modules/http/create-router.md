@@ -195,6 +195,8 @@ Releasing the handle does not stop the server. Stopping is something a program a
 
 `HEAD` answers what the equivalent `GET` would: the same status, the same headers including a `Content-Length` describing the body that was built and withheld, and no body.
 
+A running server also stops on its own when the process receives SIGINT (Ctrl+C) or SIGTERM, with nothing written for it: every server closes the way `server.close()` closes, answering the requests already running, telling open WebSockets they are going away and cutting whatever outlasts `shutdownTimeout`, and then the process ends, with status `0` when every request finished and `1` when the deadline had to cut some. A `listen` does not return while that happens, so the code after it does not run and cannot end the process early. A second signal ends the process at once, with status `130` for SIGINT and `143` for SIGTERM, for an operator who does not want to wait. A program that serves nothing keeps the default, where the signal simply ends it.
+
 ## Route configuration
 
 Route options may include `config`, a typed object of per-route settings. Both `config` and each of its keys are optional, but a key that is present must be complete.
@@ -268,6 +270,12 @@ The field and the rule that failed go to stderr instead, where the operator who 
 ## Pre-handlers
 
 Route options may include `preHandler`, an array literal of named synchronous functions. Import `HttpRequest` and `HttpResponse` when declaring a pre-handler. It receives the raw `HttpRequest` and returns `HttpResponse | true`: `true` continues to the next pre-handler or controller, while an `HttpResponse` stops the chain and is sent immediately. The chain is fixed at compile time and is available on both routes and `fallback`.
+
+## API documentation
+
+`app.docs({ path?, title?, version?, description?, preHandler? })` publishes an OpenAPI 3.1 document at `<path>/openapi.json` and a Swagger UI page at `<path>`, which is `/docs` unless `path` says otherwise. Nothing is published until the program calls it. The document is built during compilation from each route's declared contract: path parameters, the `params`, `query`, `headers` and `cookies` schemas, the body by content type, and the type of every status in `response`, with interfaces and enums as named schemas. A route registered after the call still appears. `preHandler` guards the page, the document and the Swagger UI files alike, and those files are served by the program itself, so the page works without internet access. Validator decorations on schema fields appear in the document as the limits they enforce: `@min`, `@max`, `@range`, `@minLength`, `@maxLength`, `@length`, `@minItems`, `@maxItems`, `@unique`, `@regex`, `@email`, `@uuid`, `@url`, `@in` and the like become JSON Schema keywords, and rules JSON Schema cannot express, such as `@cpf`, `@cnpj`, `@e164` or `@powerOfTwo`, are listed under `x-tyrus-validator` exactly as written.
+
+<!-- @include: ../../.fragments/modules/http/create-router/api-docs.md -->
 
 ## Error Handling
 

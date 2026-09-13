@@ -20,4 +20,4 @@ description: Inspecione falhas recuperáveis de operações de processo.
 
 <!-- @include: ../../../.fragments/modules/process/errors.md -->
 
-Falhas de início incluem argumentos inválidos, pipes indisponíveis e um executável que não pode iniciar. Código de saída diferente de zero e bytes em `stderr` são resultados normais, não valores `ProcessError`.
+Falhas de início incluem argumentos inválidos, pipes indisponíveis, um arquivo que o programa não tem permissão de executar (`ERR_PROCESS_PERMISSION_DENIED`) e um executável que não pode iniciar por qualquer outro motivo, como um comando que não existe (`ERR_PROCESS_SPAWN_FAILED`). Código de saída diferente de zero e bytes em `stderr` são resultados normais, não valores `ProcessError`.

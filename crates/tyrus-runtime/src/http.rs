@@ -363,7 +363,7 @@ impl RateLimiter {
         })
     }
 
-    fn allow(&self, peer: IpAddr) -> Result<(), Duration> {
+    pub(crate) fn allow(&self, peer: IpAddr) -> Result<(), Duration> {
         self.allow_at(peer, StdInstant::now())
     }
 
@@ -437,13 +437,13 @@ fn object_json(object: serde_json::Map<String, serde_json::Value>) -> String {
 /// path, zip them, test each segment, and then build an empty JSON object. Now
 /// it answers with a constant.
 #[derive(Debug, Default, Clone)]
-struct RouteParams {
+pub(crate) struct RouteParams {
     /// `(segment index, parameter name)`, in the order they appear.
     names: Vec<(usize, String)>,
 }
 
 impl RouteParams {
-    fn parse(route_path: &str) -> Self {
+    pub(crate) fn parse(route_path: &str) -> Self {
         let names = route_path
             .split('/')
             .enumerate()
@@ -462,7 +462,7 @@ impl RouteParams {
     }
 }
 
-fn path_params_json(params: &RouteParams, request_path: &str) -> String {
+pub(crate) fn path_params_json(params: &RouteParams, request_path: &str) -> String {
     if params.is_empty() {
         return empty_json_object();
     }
@@ -483,7 +483,7 @@ fn decode_url_component(value: &str) -> String {
     super::strings_core::url_decode(&value)
 }
 
-fn query_json(query: &str) -> String {
+pub(crate) fn query_json(query: &str) -> String {
     let mut object = serde_json::Map::new();
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
         let mut parts = pair.splitn(2, '=');
@@ -508,7 +508,7 @@ fn query_json(query: &str) -> String {
     object_json(object)
 }
 
-fn headers_json(headers: &axum::http::HeaderMap) -> String {
+pub(crate) fn headers_json(headers: &axum::http::HeaderMap) -> String {
     let mut object = serde_json::Map::new();
     for (name, value) in headers {
         if let Ok(value) = value.to_str() {
@@ -521,7 +521,7 @@ fn headers_json(headers: &axum::http::HeaderMap) -> String {
     object_json(object)
 }
 
-fn cookies_json(headers: &axum::http::HeaderMap) -> String {
+pub(crate) fn cookies_json(headers: &axum::http::HeaderMap) -> String {
     let mut object = serde_json::Map::new();
     let Some(cookie) = headers.get("cookie").and_then(|value| value.to_str().ok()) else {
         return object_json(object);
@@ -614,7 +614,7 @@ fn internal_server_error_response(reason: &str) -> Response<Body> {
         .unwrap()
 }
 
-fn rate_limited_response(retry_after: Duration) -> Response<Body> {
+pub(crate) fn rate_limited_response(retry_after: Duration) -> Response<Body> {
     let retry_after_seconds = retry_after
         .as_secs()
         .saturating_add(u64::from(retry_after.subsec_nanos() != 0))
@@ -757,7 +757,23 @@ pub(crate) unsafe fn apply_server_options(
     options: *const HttpServerOptions,
 ) -> i32 {
     let Some(options) = options.as_ref() else {
-        return 0;
+        // A server started without options still serves development HTTPS
+        // when the project enables it: `app.listen(3000)` is the common form.
+        return match crate::http_dev_tls::development_acceptor() {
+            Ok(Some(tls)) => {
+                let mut config = match router.config.write() {
+                    Ok(config) => config,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                config.tls = Some(tls);
+                0
+            }
+            Ok(None) => 0,
+            Err(message) => {
+                set_http_error("ERR_HTTP_TLS", message);
+                -1
+            }
+        };
     };
     // A dynamic value that is out of range fails closed rather than silently
     // disabling a limit the program asked for. Literals are rejected by the
@@ -805,7 +821,16 @@ pub(crate) unsafe fn apply_server_options(
     // it has read a private key off disk.
     let keep_alive = options.keep_alive != 0;
     let tls = match unsafe { server_tls(options) } {
-        Ok(tls) => tls,
+        // Material the program named always wins; the development certificate
+        // only fills in for a server that named none.
+        Ok(Some(tls)) => Some(tls),
+        Ok(None) => match crate::http_dev_tls::development_acceptor() {
+            Ok(tls) => tls,
+            Err(message) => {
+                set_http_error("ERR_HTTP_TLS", message);
+                return -1;
+            }
+        },
         Err(message) => {
             set_http_error("ERR_HTTP_TLS", message);
             return -1;
@@ -1002,7 +1027,7 @@ fn timed_out_response() -> Response<Body> {
 /// themselves trusted: the first address that is not is the closest one the
 /// trusted chain vouched for. Anything further left was written by a caller and
 /// is not evidence of anything.
-fn client_address(
+pub(crate) fn client_address(
     peer: IpAddr,
     headers: &axum::http::HeaderMap,
     config: &std::sync::RwLock<HttpServerConfig>,
@@ -2246,6 +2271,7 @@ pub extern "C" fn tyrus_http_router_new() -> *mut HttpRouter {
         cors: None,
         response_hooks: Arc::new(Mutex::new(Vec::new())),
         config: Arc::new(std::sync::RwLock::new(HttpServerConfig::default())),
+        openapi_fragments: Arc::new(Mutex::new(Vec::new())),
     }))
 }
 
@@ -2590,6 +2616,8 @@ pub struct TyrusHttpServer {
     shutdown_timeout: Option<Duration>,
     /// The requests the router is serving, shared with every route.
     in_flight: Arc<crate::types::InFlight>,
+    /// Set on close so the server's open WebSockets close with `1001`.
+    websocket_going_away: Arc<tokio::sync::watch::Sender<bool>>,
     /// The port actually bound. Asking for `0` binds an unused port, and this
     /// is the only way the program can learn which one it got.
     port: u16,
@@ -2853,6 +2881,16 @@ unsafe fn spawn_http_server(
             config.max_connections.clone(),
         )
     };
+    let websocket_going_away = {
+        let config = match router.config.read() {
+            Ok(config) => config,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        Arc::clone(&config.websocket_going_away)
+    };
+    // A router started again after a close must not hand its new sockets the
+    // previous server's shutdown.
+    websocket_going_away.send_replace(false);
     let response_hooks: Arc<[HttpResponseHook]> = {
         let hooks = match router.response_hooks.lock() {
             Ok(hooks) => hooks,
@@ -2943,15 +2981,18 @@ unsafe fn spawn_http_server(
             let _ = sender.send(());
         }
     });
-    Arc::new(TyrusHttpServer {
+    let server = Arc::new(TyrusHttpServer {
         shutdown: Mutex::new(Some(shutdown_tx)),
         stopped: stopped_tx,
         _task: task,
         hard_stop: hard_stop_tx,
         shutdown_timeout,
         in_flight,
+        websocket_going_away,
         port: address.port(),
-    })
+    });
+    register_for_shutdown_signals(&server);
+    server
 }
 
 /// The shutdown deadline the options asked for, if any.
@@ -3071,6 +3112,174 @@ pub unsafe extern "C" fn tyrus_http_server_closed(
     promise
 }
 
+/// How a close ended: every request finished, or the deadline cut some.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CloseOutcome {
+    Drained,
+    Cut,
+}
+
+/// Starts closing a server and returns the wait for it to stop.
+///
+/// Shared by `server.close()` and the shutdown on a signal, so both stop the
+/// same way: no new connections, the open WebSockets told they are going away,
+/// the requests already running allowed to finish, and `shutdownTimeout`
+/// bounding that wait by cutting what outlasts it.
+fn begin_close(
+    handle: &TyrusHttpServer,
+) -> impl std::future::Future<Output = CloseOutcome> + Send + 'static {
+    // Only the first close signals; a later one just waits for the same stop.
+    let signal = match handle.shutdown.lock() {
+        Ok(mut slot) => slot.take(),
+        Err(poisoned) => poisoned.into_inner().take(),
+    };
+    if let Some(signal) = signal {
+        let _ = signal.send(());
+    }
+    handle.websocket_going_away.send_replace(true);
+    let mut stopped = handle.stopped.subscribe();
+    let deadline = handle.shutdown_timeout;
+    let hard_stop = handle.hard_stop.clone();
+    let in_flight = Arc::clone(&handle.in_flight);
+    async move {
+        // Two things have to finish: the accept loop, and the requests already
+        // running. Today the first covers the second, because the server layer
+        // holds its connections open until they are done before the accept
+        // future returns; the counter is waited on anyway so the guarantee
+        // belongs to this code rather than to a behaviour of the layer beneath.
+        let wait = async {
+            while !*stopped.borrow_and_update() {
+                if stopped.changed().await.is_err() {
+                    break;
+                }
+            }
+            in_flight.wait_idle().await;
+        };
+        match deadline {
+            None => {
+                wait.await;
+                CloseOutcome::Drained
+            }
+            // Past the deadline the connections still open are ended, which is
+            // what makes this a deadline rather than a preference. The wait
+            // ends right after the cut rather than waiting for the counter to
+            // fall: a request whose guard outlives its connection is exactly
+            // the stuck case the deadline exists for.
+            Some(deadline) => match tokio::time::timeout(deadline, wait).await {
+                Ok(()) => CloseOutcome::Drained,
+                Err(_) => {
+                    let _ = hard_stop.send(true);
+                    CloseOutcome::Cut
+                }
+            },
+        }
+    }
+}
+
+/// The servers a SIGINT or SIGTERM closes. Weak, so a server the program
+/// released is not kept alive by being listed here.
+static RUNNING_SERVERS: LazyLock<Mutex<Vec<std::sync::Weak<TyrusHttpServer>>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
+
+/// Set once a signal started the shutdown, so a blocking `listen` does not
+/// return and let the program end while the requests are still draining.
+static SHUTTING_DOWN_ON_SIGNAL: AtomicBool = AtomicBool::new(false);
+
+fn register_for_shutdown_signals(server: &Arc<TyrusHttpServer>) {
+    {
+        let mut servers = match RUNNING_SERVERS.lock() {
+            Ok(servers) => servers,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        servers.retain(|server| server.strong_count() > 0);
+        servers.push(Arc::downgrade(server));
+    }
+    // Installed with the first server and never before: a program that never
+    // serves keeps the operating system's default, where a signal simply ends
+    // the process.
+    static WATCHER: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    WATCHER.get_or_init(|| {
+        executor().spawn(watch_shutdown_signals());
+    });
+}
+
+fn exit_now(code: i32) -> ! {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    std::process::exit(code)
+}
+
+/// Closes every running server on the first signal and ends the process once
+/// they have stopped: `0` when every request finished, `1` when
+/// `shutdownTimeout` had to cut some. A second signal ends the process at once,
+/// with the conventional `128 + signal` status, for the operator who does not
+/// want to wait.
+async fn shut_down_on_signal<F>(name: &str, second: F)
+where
+    F: std::future::Future<Output = i32>,
+{
+    let servers: Vec<Arc<TyrusHttpServer>> = {
+        let servers = match RUNNING_SERVERS.lock() {
+            Ok(servers) => servers,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        servers
+            .iter()
+            .filter_map(std::sync::Weak::upgrade)
+            .collect()
+    };
+    if servers.is_empty() {
+        // Every server was already released: behave as the default would.
+        exit_now(if name == "SIGTERM" { 143 } else { 130 });
+    }
+    SHUTTING_DOWN_ON_SIGNAL.store(true, Ordering::Release);
+    eprintln!("Received {name}, shutting down");
+    let closing: Vec<_> = servers.iter().map(|server| begin_close(server)).collect();
+    drop(servers);
+    tokio::select! {
+        outcomes = futures_util::future::join_all(closing) => {
+            let cut = outcomes.iter().any(|outcome| *outcome == CloseOutcome::Cut);
+            exit_now(if cut { 1 } else { 0 });
+        }
+        code = second => exit_now(code),
+    }
+}
+
+#[cfg(unix)]
+async fn watch_shutdown_signals() {
+    use tokio::signal::unix::{signal, SignalKind};
+    let (Ok(mut interrupt), Ok(mut terminate)) = (
+        signal(SignalKind::interrupt()),
+        signal(SignalKind::terminate()),
+    ) else {
+        return;
+    };
+    let name = tokio::select! {
+        _ = interrupt.recv() => "SIGINT",
+        _ = terminate.recv() => "SIGTERM",
+    };
+    let second = async move {
+        tokio::select! {
+            _ = interrupt.recv() => 130,
+            _ = terminate.recv() => 143,
+        }
+    };
+    shut_down_on_signal(name, second).await;
+}
+
+#[cfg(not(unix))]
+async fn watch_shutdown_signals() {
+    if tokio::signal::ctrl_c().await.is_err() {
+        return;
+    }
+    let second = async {
+        let _ = tokio::signal::ctrl_c().await;
+        130
+    };
+    shut_down_on_signal("Ctrl+C", second).await;
+}
+
 /// `HttpServer.close(): Promise<void>` — stops accepting, waits for the
 /// requests already in flight, and settles when the server has stopped.
 ///
@@ -3097,63 +3306,23 @@ pub unsafe extern "C" fn tyrus_http_server_close(
         unsafe { owner.fulfill_void() };
         return promise;
     };
-    // Only the first close signals; a later one just waits for the same stop.
-    let signal = match handle.shutdown.lock() {
-        Ok(mut slot) => slot.take(),
-        Err(poisoned) => poisoned.into_inner().take(),
-    };
-    if let Some(signal) = signal {
-        let _ = signal.send(());
-    }
-    let mut stopped = handle.stopped.subscribe();
-    let deadline = handle.shutdown_timeout;
-    let hard_stop = handle.hard_stop.clone();
-    let in_flight = Arc::clone(&handle.in_flight);
+    let closing = begin_close(handle);
     executor().spawn(async move {
-        // Two things have to finish: the accept loop, and the requests already
-        // running. Today the first covers the second, because the server layer
-        // holds its connections open until they are done before the accept
-        // future returns; the counter is waited on anyway so the guarantee
-        // belongs to this code rather than to a behaviour of the layer beneath,
-        // which the plan already intends to replace. It has never been observed
-        // to add waiting time, and it costs one atomic per request.
-        let wait = async {
-            while !*stopped.borrow_and_update() {
-                if stopped.changed().await.is_err() {
-                    break;
-                }
-            }
-            in_flight.wait_idle().await;
-        };
-        match deadline {
-            None => wait.await,
-            Some(deadline) => {
-                // Past the deadline the connections still open are ended, which
-                // is what makes this a deadline rather than a preference. The
-                // promise settles right after the cut rather than waiting for
-                // the counter to fall: a request whose guard outlives its
-                // connection is exactly the stuck case the deadline exists for,
-                // and waiting on it here would reintroduce the hang.
-                if tokio::time::timeout(deadline, wait).await.is_err() {
-                    let _ = hard_stop.send(true);
-                    // The close is reported as a failure because it was one: a
-                    // shutdown that had to cut live requests is not the graceful
-                    // stop the program asked for, and a program that settles
-                    // its exit code, flushes a log or reports to an orchestrator
-                    // has no other way to learn the difference. Resolving here
-                    // would make the deadline invisible to everything except a
-                    // client whose connection died.
-                    unsafe {
-                        owner.reject_structured(
-                            "ERR_HTTP_SHUTDOWN_TIMEOUT",
-                            "the shutdown deadline expired and the requests still running were ended",
-                        )
-                    };
-                    return;
-                }
-            }
+        match closing.await {
+            CloseOutcome::Drained => unsafe { owner.fulfill_void() },
+            // The close is reported as a failure because it was one: a
+            // shutdown that had to cut live requests is not the graceful stop
+            // the program asked for, and a program that settles its exit code,
+            // flushes a log or reports to an orchestrator has no other way to
+            // learn the difference. Resolving here would make the deadline
+            // invisible to everything except a client whose connection died.
+            CloseOutcome::Cut => unsafe {
+                owner.reject_structured(
+                    "ERR_HTTP_SHUTDOWN_TIMEOUT",
+                    "the shutdown deadline expired and the requests still running were ended",
+                )
+            },
         }
-        unsafe { owner.fulfill_void() };
     });
     promise
 }
@@ -3189,6 +3358,12 @@ pub unsafe extern "C" fn tyrus_http_router_listen(
     let server =
         unsafe { spawn_http_server(router, listener, address, shutdown_timeout, Some(stop_tx)) };
     let _ = stop_rx.recv();
+    // A signal stops the accept loop before the requests already running have
+    // finished. Returning here would let the program end and cut them, so the
+    // thread waits for the shutdown to end the process once they drain.
+    while SHUTTING_DOWN_ON_SIGNAL.load(Ordering::Acquire) {
+        std::thread::park_timeout(Duration::from_millis(200));
+    }
     drop(server);
     // A server that stopped on an accept error left the reason pending, and
     // the generated code raises it right after this call.

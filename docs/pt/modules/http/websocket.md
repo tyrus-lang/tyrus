@@ -15,6 +15,8 @@ Um WebSocket é uma conexão bidirecional de longa duração. `app.ws(path, opti
 | `origins` | `string[]` | Origens de navegador que podem conectar. Sem ela só a própria origem do servidor é aceita; uma requisição sem header `Origin`, que não vem de uma página de navegador, é sempre aceita. |
 | `subprotocols` | `string[]` | Subprotocolos que a rota fala, em ordem de preferência. |
 | `maxMessageBytes` | `i64` | Maior mensagem aceita, 1 MB por padrão. Uma mensagem maior faz falhar o `receive` que a lê. |
+| `preHandler` | `((request: HttpRequest) => HttpResponse \| true)[]` | Funções nomeadas executadas sobre a requisição de upgrade antes de aceitá-la, onde cookies e headers decidem quem pode conectar; a primeira que retornar uma resposta recusa o upgrade com ela. Upgrades também contam no `rateLimit` do servidor. |
+| `config` | `{ rateLimit?: RateLimit }` | Um limite de upgrades para esta rota, escrito como o `config.rateLimit` de uma rota HTTP; ele substitui o `rateLimit` do servidor para esta rota. |
 
 ## Métodos
 
@@ -23,16 +25,16 @@ Um WebSocket é uma conexão bidirecional de longa duração. `app.ws(path, opti
 | `receive` | `() => Promise<WebSocketMessage?>` | Espera a próxima mensagem inteira; resolve sem mensagem quando o outro lado fechou a conexão. |
 | `sendText` | `(text: string) => Promise<void>` | Envia uma mensagem de texto e resolve quando ela foi escrita. |
 | `sendBytes` | `(data: u8[]) => Promise<void>` | Envia uma mensagem binária e resolve quando ela foi escrita. |
-| `close` | `() => Promise<void>` | Envia um fechamento normal e encerra a conexão; fechar duas vezes não é erro. |
+| `close` | `(code?: i32, reason?: string) => Promise<void>` | Envia um fechamento com `code` (1000 por padrão, ou de 3000 a 4999) e um `reason` opcional de até 123 bytes, e encerra a conexão; fechar duas vezes não é erro. |
 | `protocol` | `() => string` | O subprotocolo combinado, ou uma string vazia. |
 
 `WebSocketMessage` carrega uma mensagem inteira, nunca um pedaço dela: `binary` diz qual campo a contém, `text` para uma mensagem de texto e `bytes` para uma binária. Pings são respondidos automaticamente e nunca chegam ao programa.
 
-Um envio espera a conexão aceitar a mensagem, então um remetente rápido desacelera até o ritmo de um destinatário lento em vez de enfileirar sem limite. Só um `receive` pode ficar pendente por vez.
+Um envio espera a conexão aceitar a mensagem, então um remetente rápido desacelera até o ritmo de um destinatário lento em vez de enfileirar sem limite. Só um `receive` pode ficar pendente por vez. `server.close()` fecha todo socket aberto com o código 1001 e espera o handler dele, dentro de `shutdownTimeout`; um `receive` pendente no handler resolve sem mensagem.
 
 ## Erros
 
-Falhas rejeitam com `HttpError`: `ERR_HTTP_WS_CLOSED` depois de `close()`, `ERR_HTTP_WS_BUSY` para um segundo `receive` pendente, `ERR_HTTP_WS_MESSAGE_TOO_LARGE`, `ERR_HTTP_WS_RECEIVE`, `ERR_HTTP_WS_SEND`. `connectWebSocket` acrescenta `ERR_HTTP_WS_URL`, `ERR_HTTP_WS_DNS`, `ERR_HTTP_WS_CONNECT`, `ERR_HTTP_WS_TLS`, `ERR_HTTP_WS_HANDSHAKE` e `ERR_HTTP_FETCH_BLOCKED` quando `app.fetchPolicy(...)` recusa o destino, que ela julga do mesmo jeito que julga `fetch`.
+Falhas rejeitam com `HttpError`: `ERR_HTTP_WS_CLOSED` depois de `close()`, `ERR_HTTP_WS_BUSY` para um segundo `receive` pendente, `ERR_HTTP_WS_MESSAGE_TOO_LARGE`, `ERR_HTTP_WS_RECEIVE`, `ERR_HTTP_WS_SEND`, e `ERR_HTTP_WS_CLOSE_CODE` ou `ERR_HTTP_WS_CLOSE_REASON` para um `close` com código ou motivo não permitido. `connectWebSocket` acrescenta `ERR_HTTP_WS_URL`, `ERR_HTTP_WS_DNS`, `ERR_HTTP_WS_CONNECT`, `ERR_HTTP_WS_TLS`, `ERR_HTTP_WS_HANDSHAKE` e `ERR_HTTP_FETCH_BLOCKED` quando `app.fetchPolicy(...)` recusa o destino, que ela julga do mesmo jeito que julga `fetch`.
 
 ## Uso
 

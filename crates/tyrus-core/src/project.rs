@@ -268,6 +268,8 @@ pub struct ProjectConfig {
     pub security: Option<SecurityConfig>,
     #[serde(default)]
     pub runtime: RuntimeConfig,
+    #[serde(default)]
+    pub development: DevelopmentConfig,
 }
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -310,6 +312,20 @@ pub struct SecurityConfig {
 pub struct RuntimeConfig {
     #[serde(rename = "workerThreads", default)]
     pub worker_threads: Option<u32>,
+}
+
+/// Settings that apply only while `TYRUS_ENV=development`.
+///
+/// `https` serves a server that was given no `tls` over HTTPS, with a
+/// `localhost` certificate signed by a local development authority. It is a
+/// development convenience by construction: in any other environment the
+/// setting is ignored, so a production deployment cannot end up serving a
+/// certificate no client trusts.
+#[derive(Deserialize, Serialize, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct DevelopmentConfig {
+    #[serde(default)]
+    pub https: bool,
 }
 
 pub type ScriptsConfig = HashMap<String, String>;

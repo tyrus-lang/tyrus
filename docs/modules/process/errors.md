@@ -20,4 +20,4 @@ description: Inspect recoverable failures from process operations.
 
 <!-- @include: ../../.fragments/modules/process/errors.md -->
 
-Start-time failures include invalid arguments, unavailable pipes, and an executable that cannot start. A non-zero exit code and bytes on `stderr` are normal process results, not `ProcessError` values.
+Start-time failures include invalid arguments, unavailable pipes, a file the program is not permitted to execute (`ERR_PROCESS_PERMISSION_DENIED`), and an executable that cannot start for any other reason, such as a command that does not exist (`ERR_PROCESS_SPAWN_FAILED`). A non-zero exit code and bytes on `stderr` are normal process results, not `ProcessError` values.

@@ -1127,23 +1127,54 @@ impl<'ctx> Codegen<'ctx> {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let socket = self.emit_expr(object)?.into_pointer_value();
             match method {
-                "receive" | "close" if args.is_empty() => {
-                    let symbol = if method == "receive" {
-                        "tyrus_websocket_receive"
-                    } else {
-                        "tyrus_websocket_close"
-                    };
-                    let function =
-                        self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
+                "receive" if args.is_empty() => {
+                    let function = self.declare_libc_fn(
+                        "tyrus_websocket_receive",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
                     return self
                         .builder
-                        .build_call(function, &[socket.into()], &format!("websocket.{method}"))
+                        .build_call(function, &[socket.into()], "websocket.receive")
                         .map_err(|error| error.to_string())?
                         .try_as_basic_value()
                         .basic()
                         .ok_or_else(|| {
-                            format!("internal: WebSocket.{method} did not return a value")
+                            "internal: WebSocket.receive did not return a value".to_string()
                         });
+                }
+                "close" if args.len() <= 2 => {
+                    let i32_type = self.context.i32_type();
+                    // `-1` stands for an omitted code and a null string for an
+                    // omitted reason; the runtime reads them as `1000` and `""`.
+                    let code = match args.first() {
+                        Some(code) => self.emit_expr_as(code, &Type::I32)?.into_int_value(),
+                        None => i32_type.const_int((-1_i64) as u64, true),
+                    };
+                    let reason = match args.get(1) {
+                        Some(reason) => self.emit_expr_as(reason, &Type::Str)?.into_struct_value(),
+                        None => self.llvm_type(&Type::Str).into_struct_type().const_zero(),
+                    };
+                    let function = self.declare_libc_fn(
+                        "tyrus_websocket_close",
+                        &[pointer.into(), i32_type.into(), self.string_abi_type()],
+                        Some(pointer.into()),
+                    );
+                    let promise = self
+                        .builder
+                        .build_call(
+                            function,
+                            &[socket.into(), code.into(), reason.into()],
+                            "websocket.close",
+                        )
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: WebSocket.close did not return a promise")?;
+                    if let Some(argument) = args.get(1) {
+                        self.emit_native_string_argument_release(reason, argument)?;
+                    }
+                    return Ok(promise);
                 }
                 "sendText" if args.len() == 1 => {
                     let text = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();

@@ -717,3 +717,135 @@ impl Drop for ServerProcess {
         }
     }
 }
+
+fn signal_server_source(port: u16, slow_millis: u64) -> String {
+    format!(
+        r#"
+import {{ createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions }} from "tyrus:http";
+import {{ sleepAsync }} from "tyrus:task";
+
+interface Slow {{
+    readonly done: boolean;
+}}
+
+const main = (): void => {{
+    const app: HttpRouter = createRouter();
+    app.get("/slow", {{
+        response: {{ 200: Slow }},
+        handler: async (request, reply): Promise<void> => {{
+            await sleepAsync({slow_millis});
+            reply.status(HttpStatus.Ok).send({{ done: true }});
+        }},
+    }});
+    app.get("/ready", {{
+        response: {{ 200: Slow }},
+        handler: (request, reply): void => {{
+            reply.status(HttpStatus.Ok).send({{ done: true }});
+        }},
+    }});
+    try {{
+        app.listen({port}, {{ host: "127.0.0.1" }});
+        console.log("after listen");
+    }} catch (error: HttpError) {{
+        console.error(`${{error.code}}: ${{error.message}}`);
+    }}
+}};
+"#
+    )
+}
+
+#[cfg(unix)]
+fn send_signal(child: &std::process::Child, signal: &str) {
+    let status = Command::new("kill")
+        .args([format!("-{signal}"), child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success(), "kill -{signal} failed");
+}
+
+#[cfg(unix)]
+fn wait_for_exit(server: &mut ServerProcess, within: Duration) -> std::process::ExitStatus {
+    let deadline = Instant::now() + within;
+    loop {
+        if let Some(status) = server
+            .0
+            .as_mut()
+            .expect("the child is only taken at the end")
+            .try_wait()
+            .unwrap()
+        {
+            return status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the server did not exit after the signal"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A SIGTERM closes a `listen` server the way `close()` does: the request
+/// already running is answered, and the process ends with `0` once it has,
+/// without running the code written after `listen`.
+#[cfg(unix)]
+#[test]
+fn a_termination_signal_drains_the_server_and_ends_the_process() {
+    let root = project_root("http-server-sigterm");
+    let port = test_port();
+    build_project(&root, signal_server_source(port, 1500));
+    let child = Command::new(root.join("target").join("http-server-sigterm"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut server = ServerProcess::new(child);
+    assert_eq!(wait_until_serving(port, &get("/ready")).status, 200);
+
+    let slow = std::thread::spawn(move || send_once(port, &get("/slow"), Duration::from_secs(20)));
+    std::thread::sleep(Duration::from_millis(400));
+    send_signal(server.0.as_ref().unwrap(), "TERM");
+
+    let slow = slow.join().unwrap();
+    let status = wait_for_exit(&mut server, Duration::from_secs(20));
+    let output = server.into_output();
+    let _ = fs::remove_dir_all(&root);
+
+    let slow = slow.expect("the request in flight was dropped by the signal");
+    assert_eq!(slow.status, 200, "body: {}", slow.body);
+    assert_eq!(status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("after listen"), "stdout: {stdout}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Received SIGTERM, shutting down"),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A second signal does not wait for the drain.
+#[cfg(unix)]
+#[test]
+fn a_second_interrupt_ends_the_process_without_waiting() {
+    let root = project_root("http-server-sigint-twice");
+    let port = test_port();
+    build_project(&root, signal_server_source(port, 30_000));
+    let child = Command::new(root.join("target").join("http-server-sigint-twice"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut server = ServerProcess::new(child);
+    assert_eq!(wait_until_serving(port, &get("/ready")).status, 200);
+
+    let _slow = std::thread::spawn(move || send_once(port, &get("/slow"), Duration::from_secs(40)));
+    std::thread::sleep(Duration::from_millis(400));
+    send_signal(server.0.as_ref().unwrap(), "INT");
+    std::thread::sleep(Duration::from_millis(400));
+    send_signal(server.0.as_ref().unwrap(), "INT");
+
+    let started = Instant::now();
+    let status = wait_for_exit(&mut server, Duration::from_secs(10));
+    let _ = fs::remove_dir_all(&root);
+    assert_eq!(status.code(), Some(130));
+    assert!(started.elapsed() < Duration::from_secs(5));
+}

@@ -1527,9 +1527,9 @@ pub(super) fn websocket_completion_items() -> Vec<CompletionItem> {
         ),
         (
             "close",
-            "() => Promise<void>",
+            "(code?: i32, reason?: string) => Promise<void>",
             "close()",
-            "Sends a normal close frame and ends the connection. Closing twice, or after the peer left, is not an error.",
+            "Sends a close frame and ends the connection. `code` is 1000 by default or between 3000 and 4999, and `reason` is at most 123 bytes; anything else rejects with `HttpError`. Closing twice, or after the peer left, is not an error.",
         ),
         (
             "protocol",
@@ -2622,6 +2622,16 @@ pub(super) fn http_router_completion_items() -> Vec<CompletionItem> {
             "trustedProxies",
             "(proxies: string[]) => void",
             &["proxies"][..],
+        ),
+        (
+            "ws",
+            "(path: string, options: { handler: (socket: WebSocket) => Promise<void>, origins?: string[], subprotocols?: string[], maxMessageBytes?: i64, preHandler?: ((request: HttpRequest) => HttpResponse | true)[], config?: { rateLimit?: RateLimit } }) => void",
+            &["path", "options"][..],
+        ),
+        (
+            "docs",
+            "(options?: { path?: string, title?: string, version?: string, description?: string, preHandler?: ((request: HttpRequest) => HttpResponse | true)[] }) => void",
+            &[][..],
         ),
         (
             "listen",

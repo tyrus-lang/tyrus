@@ -4208,3 +4208,37 @@ fn a_well_formed_websocket_route_and_handler_are_accepted() {
         "unexpected diagnostics: {found:#?}"
     );
 }
+
+#[test]
+fn a_websocket_route_config_accepts_only_a_rate_limit() {
+    let source = format!(
+        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> {{}}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", {{ handler: chat, config: {{ bodyLimit: \"1mb\" }} }});"
+    );
+    let found = diagnostics(&source);
+    assert!(
+        found.iter().any(
+            |diagnostic| diagnostic.code == "E0609" && diagnostic.message.contains("bodyLimit")
+        ),
+        "expected the unknown option to be refused: {found:#?}"
+    );
+}
+
+#[test]
+fn docs_options_are_checked_and_an_unknown_one_is_refused() {
+    let accepted = "const app: HttpRouter = __tyrus_http_createRouter();\napp.docs({ path: \"/reference\", title: \"Users API\", version: \"2.0.0\", description: \"Users\" });\napp.docs();";
+    let found = diagnostics(accepted);
+    assert!(
+        found
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_ref(), "E0308" | "E0609" | "E0061")),
+        "unexpected diagnostics: {found:#?}"
+    );
+    assert_error(
+        "const app: HttpRouter = __tyrus_http_createRouter();\napp.docs({ roles: [] });",
+        "E0609",
+    );
+    assert_error(
+        "const app: HttpRouter = __tyrus_http_createRouter();\napp.docs({ title: 1 });",
+        "E0308",
+    );
+}
