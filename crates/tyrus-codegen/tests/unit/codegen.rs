@@ -8120,6 +8120,19 @@ fn emits_http_response_hook_callback() {
 }
 
 #[test]
+fn emits_http_server_logger_option() {
+    let ir = compile_to_ir(
+        r#"
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.listen(3000, { logger: true });
+        "#,
+        "http_server_logger",
+    );
+    assert!(ir.contains("i64 -1, i64 1, { ptr, i64 }"), "{ir}");
+    assert!(ir.contains("@tyrus_http_router_listen"), "{ir}");
+}
+
+#[test]
 fn emits_http_no_content_void_response_contract() {
     let ir = compile_to_ir(
         r#"

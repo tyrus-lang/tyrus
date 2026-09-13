@@ -2,6 +2,7 @@ use super::*;
 use crate::temporal::Instant;
 use axum::body::to_bytes;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use tower::ServiceExt;
 use tyrus_string::TyrusString;
 
@@ -13,6 +14,34 @@ unsafe extern "C" fn record_response(access: *const HttpAccessLog) {
     assert_eq!((*access).status, 200);
     assert!((*access).duration.seconds >= 0);
     RESPONSE_HOOK_CALLS.fetch_add(1, Ordering::SeqCst);
+}
+
+#[test]
+fn request_ids_are_unpadded_base64url() {
+    const BASE64_URL: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    assert_eq!(
+        crate::http::request_id_from_counter(1, BASE64_URL).0,
+        "req-AQ"
+    );
+    assert_eq!(
+        crate::http::request_id_from_counter(255, BASE64_URL).0,
+        "req-_w"
+    );
+    assert_eq!(
+        crate::http::request_id_from_counter(256, BASE64_URL).0,
+        "req-AQA"
+    );
+}
+
+#[test]
+fn response_observation_is_opt_in() {
+    assert!(!crate::http::should_observe_response(false, &[]));
+    assert!(crate::http::should_observe_response(true, &[]));
+    assert!(crate::http::should_observe_response(
+        false,
+        &[record_response]
+    ));
 }
 
 unsafe extern "C" fn health_handler(
@@ -2253,8 +2282,24 @@ fn server_options(request_timeout_millis: i64, max_concurrent_requests: i64) -> 
         max_header_bytes: -1,
         max_connections: -1,
         keep_alive: -1,
+        logger: -1,
         tls_cert: TyrusString::null(),
         tls_key: TyrusString::null(),
+    }
+}
+
+#[test]
+fn server_logger_is_disabled_by_default_and_opted_in_explicitly() {
+    let router = tyrus_http_router_new();
+    let default = server_options(-1, -1);
+    unsafe {
+        assert_eq!(crate::http::apply_server_options(&*router, &default), 0);
+        assert!(!(*router).config.read().unwrap().logger);
+        let mut enabled = server_options(-1, -1);
+        enabled.logger = 1;
+        assert_eq!(crate::http::apply_server_options(&*router, &enabled), 0);
+        assert!((*router).config.read().unwrap().logger);
+        tyrus_http_router_free(router);
     }
 }
 
@@ -2792,7 +2837,8 @@ fn observed_responses_replace_application_request_ids() {
         &Method::GET,
         "/health",
         std::time::Instant::now(),
-        Vec::new(),
+        false,
+        Arc::from([]),
     );
     let emitted = response.headers().get("x-request-id").unwrap();
     assert_eq!(emitted, request_id.0.as_str());
@@ -2812,7 +2858,8 @@ async fn observed_responses_call_hooks_after_the_body_finishes() {
         &Method::GET,
         "/health",
         std::time::Instant::now(),
-        vec![record_response],
+        false,
+        Arc::from(vec![record_response as HttpResponseHook]),
     );
     assert_eq!(RESPONSE_HOOK_CALLS.load(Ordering::SeqCst), 0);
     assert_eq!(

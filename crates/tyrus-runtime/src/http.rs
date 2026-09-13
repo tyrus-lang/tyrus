@@ -25,10 +25,34 @@ static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 pub(crate) struct RequestId(pub(crate) String);
 
 pub(crate) fn next_request_id() -> RequestId {
-    RequestId(format!(
-        "req-{:016x}",
-        NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed)
-    ))
+    const BASE64_URL: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    request_id_from_counter(NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed), BASE64_URL)
+}
+
+pub(crate) fn request_id_from_counter(value: u64, alphabet: &[u8; 64]) -> RequestId {
+    let bytes = value.to_be_bytes();
+    let first = bytes.iter().position(|byte| *byte != 0).unwrap_or(7);
+    let bytes = &bytes[first..];
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let first = chunk[0];
+        let second = *chunk.get(1).unwrap_or(&0);
+        let third = *chunk.get(2).unwrap_or(&0);
+        encoded.push(alphabet[usize::from(first >> 2)] as char);
+        encoded.push(alphabet[usize::from((first & 0b0000_0011) << 4 | second >> 4)] as char);
+        if chunk.len() > 1 {
+            encoded.push(alphabet[usize::from((second & 0b0000_1111) << 2 | third >> 6)] as char);
+        }
+        if chunk.len() > 2 {
+            encoded.push(alphabet[usize::from(third & 0b0011_1111)] as char);
+        }
+    }
+    RequestId(format!("req-{encoded}"))
+}
+
+pub(crate) fn should_observe_response(logger: bool, hooks: &[HttpResponseHook]) -> bool {
+    logger || !hooks.is_empty()
 }
 
 fn temporal_duration(elapsed: Duration) -> TemporalDuration {
@@ -54,7 +78,8 @@ struct ResponseObservation {
     path: String,
     status: StatusCode,
     started: StdInstant,
-    hooks: Vec<HttpResponseHook>,
+    logger: bool,
+    hooks: Arc<[HttpResponseHook]>,
 }
 
 impl ResponseObservation {
@@ -62,17 +87,19 @@ impl ResponseObservation {
         let elapsed = self.started.elapsed();
         let duration_millis = elapsed.as_millis();
         let status = self.status.as_u16();
-        eprintln!(
-            "{}",
-            serde_json::json!({
+        if self.logger {
+            eprintln!(
+                "{}",
+                serde_json::json!({
                     "event": "http.access",
-                "requestId": self.request_id.0,
-                "method": self.method.as_str(),
-                "path": self.path,
-                "status": status,
-                "durationMs": duration_millis,
-            })
-        );
+                    "requestId": self.request_id.0,
+                    "method": self.method.as_str(),
+                    "path": self.path,
+                    "status": status,
+                    "durationMs": duration_millis,
+                })
+            );
+        }
         if self.hooks.is_empty() {
             return;
         }
@@ -86,7 +113,7 @@ impl ResponseObservation {
             status: i32::from(status),
             duration,
         };
-        for hook in self.hooks {
+        for hook in self.hooks.iter().copied() {
             unsafe { hook(&access) };
         }
     }
@@ -142,7 +169,8 @@ pub(crate) fn observe_response(
     method: &Method,
     path: &str,
     started: StdInstant,
-    hooks: Vec<HttpResponseHook>,
+    logger: bool,
+    hooks: Arc<[HttpResponseHook]>,
 ) -> Response<Body> {
     if let Ok(value) = HeaderValue::from_str(&request_id.0) {
         response.headers_mut().insert("x-request-id", value);
@@ -159,10 +187,18 @@ pub(crate) fn observe_response(
                 path: path.to_string(),
                 status,
                 started,
+                logger,
                 hooks,
             }),
         }),
     )
+}
+
+fn attach_request_id(mut response: Response<Body>, request_id: &RequestId) -> Response<Body> {
+    if let Ok(value) = HeaderValue::from_str(&request_id.0) {
+        response.headers_mut().insert("x-request-id", value);
+    }
+    response
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -730,6 +766,7 @@ pub(crate) unsafe fn apply_server_options(
     config.concurrency = concurrency;
     config.max_connections = max_connections;
     config.keep_alive = keep_alive;
+    config.logger = options.logger == 1;
     config.tls = tls;
     // A value out of range leaves the default in place rather than disabling
     // the defence. These two are the only settings whose absent state is an
@@ -2543,6 +2580,8 @@ pub(crate) struct ConnectionSettings {
     max_header_bytes: usize,
     /// Whether a connection may carry more than one request.
     keep_alive: bool,
+    /// Whether completed responses produce a structured access event.
+    logger: bool,
     /// The TLS material, when the server serves HTTPS.
     tls: Option<std::sync::Arc<tokio_rustls::TlsAcceptor>>,
 }
@@ -2558,7 +2597,7 @@ pub(crate) struct ConnectionSettings {
 /// slot however the connection ends.
 async fn serve_http_connection(
     app: Router,
-    response_hooks: Arc<Mutex<Vec<HttpResponseHook>>>,
+    response_hooks: Arc<[HttpResponseHook]>,
     stream: tokio::net::TcpStream,
     peer: SocketAddr,
     settings: ConnectionSettings,
@@ -2581,7 +2620,7 @@ async fn serve_http_connection(
 /// Serves the connection itself, with no shutdown handling around it.
 async fn serve_one_http_connection(
     app: Router,
-    response_hooks: Arc<Mutex<Vec<HttpResponseHook>>>,
+    response_hooks: Arc<[HttpResponseHook]>,
     stream: tokio::net::TcpStream,
     peer: SocketAddr,
     settings: ConnectionSettings,
@@ -2611,7 +2650,7 @@ async fn serve_one_http_connection(
 /// an attacker chooses to avoid by picking the other port.
 async fn serve_http_io<I>(
     app: Router,
-    response_hooks: Arc<Mutex<Vec<HttpResponseHook>>>,
+    response_hooks: Arc<[HttpResponseHook]>,
     io: I,
     peer: SocketAddr,
     settings: ConnectionSettings,
@@ -2621,31 +2660,39 @@ async fn serve_http_io<I>(
     // The address the connection came from is what a rate limit counts against
     // and what `trustedProxies` is compared to, and it exists only here: by the
     // time a request reaches a route, the socket is out of scope.
+    let logger = settings.logger;
     let service = hyper::service::service_fn(move |request: Request<hyper::body::Incoming>| {
-        let started = StdInstant::now();
         let request_id = next_request_id();
-        let method = request.method().clone();
-        let path = request.uri().path().to_string();
+        let observe = should_observe_response(logger, &response_hooks);
+        let observation = observe.then(|| {
+            (
+                StdInstant::now(),
+                request.method().clone(),
+                request.uri().path().to_string(),
+                Arc::clone(&response_hooks),
+            )
+        });
         let mut request = request.map(Body::new);
         request
             .extensions_mut()
             .insert(axum::extract::ConnectInfo(peer));
         request.extensions_mut().insert(request_id.clone());
         let app = app.clone();
-        let hooks = match response_hooks.lock() {
-            Ok(hooks) => hooks.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        };
         async move {
             let response = tower::Service::call(&mut app.clone(), request).await?;
-            Ok::<_, std::convert::Infallible>(observe_response(
-                response,
-                &request_id,
-                &method,
-                &path,
-                started,
-                hooks,
-            ))
+            let response = match observation {
+                Some((started, method, path, hooks)) => observe_response(
+                    response,
+                    &request_id,
+                    &method,
+                    &path,
+                    started,
+                    logger,
+                    hooks,
+                ),
+                None => attach_request_id(response, &request_id),
+            };
+            Ok::<_, std::convert::Infallible>(response)
         }
     });
     let mut builder =
@@ -2696,12 +2743,19 @@ unsafe fn spawn_http_server(
                 header_read_timeout: config.header_read_timeout,
                 max_header_bytes: config.max_header_bytes,
                 keep_alive: config.keep_alive,
+                logger: config.logger,
                 tls: config.tls.clone(),
             },
             config.max_connections.clone(),
         )
     };
-    let response_hooks = Arc::clone(&router.response_hooks);
+    let response_hooks: Arc<[HttpResponseHook]> = {
+        let hooks = match router.response_hooks.lock() {
+            Ok(hooks) => hooks,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        Arc::from(hooks.clone())
+    };
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let (stopped_tx, _) = tokio::sync::watch::channel(false);
     let (hard_stop_tx, hard_stop_rx) = tokio::sync::watch::channel(false);

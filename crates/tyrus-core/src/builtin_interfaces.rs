@@ -1154,6 +1154,7 @@ pub fn server_options_fields() -> Vec<Field> {
         optional_field("maxHeaderSize", Type::Str),
         optional_field("maxConnections", Type::I32),
         optional_field("keepAlive", Type::Bool),
+        optional_field("logger", Type::Bool),
         optional_field("tls", Type::Named("TlsOptions".to_string())),
     ]
 }

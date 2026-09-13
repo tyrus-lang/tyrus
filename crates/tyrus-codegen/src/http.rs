@@ -70,6 +70,11 @@ const HTTP_SERVER_NUMERIC_OPTIONS: &[HttpServerNumericOption] = &[
         kind: HttpServerOptionKind::Flag,
         example: "true",
     },
+    HttpServerNumericOption {
+        name: "logger",
+        kind: HttpServerOptionKind::Flag,
+        example: "true",
+    },
 ];
 
 #[derive(Debug, Clone)]

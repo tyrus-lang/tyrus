@@ -30,7 +30,7 @@ import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, FetchPol
 | `HttpReplyOptions` | `interface HttpReplyOptions` | Metadatos opcionales pasados como segundo argumento de `reply.send`. |
 | [`CorsOptions`](./cors-options.md) | `interface CorsOptions` | Configuración completa pasada a `app.cors(...)`. |
 | [`CookieOptions`](./cookie-options.md) | `interface CookieOptions` | Atributos opcionales pasados a `reply.setCookie(...)`. |
-| `ServerOptions` | `interface ServerOptions` | Host, tiempo límite de petición y límite de concurrencia pasados a `app.listen(...)`. |
+| `ServerOptions` | `interface ServerOptions` | Host, límites, configuración de ciclo de vida y logging opcional pasados a `app.listen(...)`. |
 | `HttpError` | `interface HttpError` | Fallo recuperable lanzado por `app.listen(...)`, con un `code` estable y un `message` legible. |
 | `HttpServer` | `type HttpServer` | Servidor en ejecución devuelto por `app.start(...)`, con `port()`, `close()` y `closed()`. |
 | `fetch` | `(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError` | Envía una petición y lee la respuesta. |
@@ -66,7 +66,7 @@ async function upload(url: string): Promise<void> {
 
 Los verbos cuelgan del propio `fetch`: `fetch.get(url)`, `fetch.post(url, options)`, y lo mismo para `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` y `trace`. No se exportan por su cuenta, porque `import { get, post }` pondría esos nombres en el ámbito de todo archivo que quisiera uno, y `get` es un nombre que un programa tiene sus propios usos para. El verbo es la única forma de nombrar un método: `FetchOptions` no tiene campo `method`, así que un `fetch(url, options)` simple envía `GET` y todo lo demás es verbo. Escribir `method` de todos modos se rechaza con un mensaje que nombra el verbo a usar. Un programa es libre de nombrar un valor suyo `fetch`, y entonces los métodos son suyos.
 
-Cada respuesta del servidor recibe una cabecera `x-request-id`, y el runtime escribe un evento de acceso estructurado en stderr sin datos de la solicitud. Registre `app.onResponse(...)` solo cuando el código de la aplicación necesite sus propias métricas, registro de auditoría, integración de tracing u otro trabajo posterior a la respuesta. El callback se ejecuta una vez cuando el servidor termina de producir o descarta el cuerpo, incluso un cuerpo en stream, y no puede cambiar la respuesta. Importe `Duration` de `tyrus:temporal` al acceder a `access.duration`.
+Cada respuesta del servidor recibe una cabecera `x-request-id` con un ID de solicitud Base64URL compacto sin padding. El access log está desactivado por defecto: pase `{ logger: true }` a `app.listen(...)` o `app.start(...)` para escribir un evento estructurado en stderr sin datos de la solicitud. Cuando está desactivado, el servidor no serializa ni escribe un evento de acceso. Registre `app.onResponse(...)` solo cuando el código de la aplicación necesite sus propias métricas, registro de auditoría, integración de tracing u otro trabajo posterior a la respuesta. El callback se ejecuta una vez cuando el servidor termina de producir o descarta el cuerpo, incluso un cuerpo en stream, y no puede cambiar la respuesta. Importe `Duration` de `tyrus:temporal` al acceder a `access.duration`.
 
 ## Inicio rápido
 

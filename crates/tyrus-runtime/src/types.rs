@@ -326,6 +326,9 @@ pub struct HttpServerOptions {
     /// for a program that did not say. A tri-state rather than a `bool` because
     /// "not written" has to stay distinct from "written as `false`".
     pub keep_alive: i64,
+    /// `1` enables structured access logging, `0` disables it, and `-1` uses
+    /// the default of disabled.
+    pub logger: i64,
     /// Paths to the certificate chain and private key, both empty when the
     /// program asked for no TLS.
     pub tls_cert: TyrusString,
@@ -397,6 +400,8 @@ pub struct HttpServerConfig {
     /// proxy that pools its own connections, where reuse on this side buys
     /// nothing and costs a held socket.
     pub(super) keep_alive: bool,
+    /// Whether completed responses are written as structured access events.
+    pub(super) logger: bool,
     /// The certificate and key to serve HTTPS with, already loaded and checked.
     ///
     /// Resolved when the options are applied rather than when the first
@@ -422,6 +427,7 @@ impl Default for HttpServerConfig {
             max_header_bytes: crate::http::DEFAULT_MAX_HEADER_BYTES,
             max_connections: None,
             keep_alive: true,
+            logger: false,
             tls: None,
         }
     }
