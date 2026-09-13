@@ -133,6 +133,7 @@ impl<'ctx> Codegen<'ctx> {
             catch_context_restores: Vec::new(),
             catch_binding_types: Vec::new(),
             catch_error_owned_slots: Vec::new(),
+            catch_binding_releases: Vec::new(),
             validation_cleanup_scopes: Vec::new(),
             env_startup: None,
             worker_threads: None,
@@ -514,6 +515,7 @@ impl<'ctx> Codegen<'ctx> {
         exclude: Option<&str>,
     ) -> Result<(), String> {
         self.emit_owned_value_cleanups(exclude)?;
+        self.emit_catch_binding_releases_on_exit(exclude)?;
         for (catch_top, previous, _) in self.catch_context_restores.iter().rev() {
             self.builder.build_store(*catch_top, *previous).unwrap();
         }

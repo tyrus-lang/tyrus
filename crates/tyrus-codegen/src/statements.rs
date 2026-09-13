@@ -14,6 +14,19 @@ pub(super) enum ThrownValue {
     Other,
 }
 
+/// A live `catch` binding whose value may be an allocation the handler owns,
+/// with what releasing it needs wherever control leaves the handler.
+#[derive(Debug, Clone)]
+pub(super) struct CatchBindingRelease<'ctx> {
+    /// The function the handler is emitted in. A closure written inside the
+    /// handler is a different function, and its exits must not release it.
+    function: FunctionValue<'ctx>,
+    name: String,
+    owned_slot: PointerValue<'ctx>,
+    error_slot: PointerValue<'ctx>,
+    catch_type: Type,
+}
+
 #[derive(Debug, Clone)]
 struct DiscriminantNarrowing {
     name: String,
@@ -1397,6 +1410,36 @@ impl<'ctx> Codegen<'ctx> {
                     )?;
                     self.emit_pending_finally(fn_val, false, None)?;
                     if self.current_block_terminated() {
+                        return Ok(());
+                    }
+                    if let Some(release) = self
+                        .returned_catch_binding(value)
+                        .filter(|_| self.async_owned_value_supported(&expected))
+                    {
+                        // The Promise receives a clone, so returning a catch
+                        // binding from an async function does not move it the
+                        // way a synchronous `return` does. The handler still owns
+                        // whatever the thrower handed over, and releasing it has
+                        // to follow the clone: this is the last point before the
+                        // frame leaves, and until now it was never released.
+                        let slot = self
+                            .builder
+                            .build_alloca(self.llvm_type(&expected), "catch.async.return")
+                            .unwrap();
+                        self.emit_async_clone_value_into(slot, emitted, &expected)?;
+                        let owned = self
+                            .builder
+                            .build_load(self.llvm_type(&expected), slot, "catch.async.return.value")
+                            .unwrap();
+                        self.emit_pending_validation_cleanups(None);
+                        self.emit_conditional_catch_binding_release(
+                            fn_val,
+                            release.owned_slot,
+                            release.error_slot,
+                            &release.catch_type,
+                        )?;
+                        self.emit_owned_closure_cleanups(transferred_local)?;
+                        self.emit_async_transferred_value_ready(result, owned, &expected);
                         return Ok(());
                     }
                     if self.async_owned_value_supported(&expected)
@@ -5437,6 +5480,148 @@ impl<'ctx> Codegen<'ctx> {
     /// binding is never a registered scope-owned local.
     ///
     /// Static: everything else, via `thrown_value_is_owned`.
+    /// Releases what a `catch` binding holds when the thrower handed it over,
+    /// by the representation of the catch type.
+    fn emit_conditional_catch_binding_release(
+        &mut self,
+        fn_val: FunctionValue<'ctx>,
+        owned_slot: PointerValue<'ctx>,
+        error_slot: PointerValue<'ctx>,
+        catch_type: &Type,
+    ) -> Result<(), String> {
+        match transparent_codegen_type(catch_type) {
+            Type::Str => self.emit_conditional_catch_string_release(fn_val, owned_slot, error_slot),
+            Type::Named(name) if name == "Error" => {
+                self.emit_conditional_catch_error_release(fn_val, owned_slot, error_slot)
+            }
+            Type::Union(variants)
+                if tyrus_core::typeof_category::is_unknown_runtime_union(
+                    transparent_codegen_type(catch_type),
+                ) =>
+            {
+                let variants = variants.clone();
+                self.emit_conditional_catch_unknown_release(
+                    fn_val, owned_slot, error_slot, &variants,
+                )
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// An `unknown` catch holds a tagged union, and only its `string` variant
+    /// can be an allocation a `throw` hands over; every other variant is a
+    /// scalar. The ownership bit says whether the thrower gave the value away,
+    /// and the tag says whether there is a string to release.
+    fn emit_conditional_catch_unknown_release(
+        &mut self,
+        fn_val: FunctionValue<'ctx>,
+        owned_slot: PointerValue<'ctx>,
+        error_slot: PointerValue<'ctx>,
+        variants: &[Type],
+    ) -> Result<(), String> {
+        let Some(string_index) = variants
+            .iter()
+            .position(|variant| matches!(variant, Type::Str))
+        else {
+            return Ok(());
+        };
+        let owned = self
+            .builder
+            .build_load(self.context.bool_type(), owned_slot, "catch.unknown.owned")
+            .map_err(|error| format!("catch unknown owned load: {error}"))?
+            .into_int_value();
+        let check = self
+            .context
+            .append_basic_block(fn_val, "catch.unknown.check");
+        let release = self
+            .context
+            .append_basic_block(fn_val, "catch.unknown.free");
+        let done = self
+            .context
+            .append_basic_block(fn_val, "catch.unknown.done");
+        self.builder
+            .build_conditional_branch(owned, check, done)
+            .map_err(|error| format!("catch unknown branch: {error}"))?;
+
+        self.builder.position_at_end(check);
+        let tag = self.load_union_tag(variants, error_slot)?;
+        let is_string = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                tag,
+                self.context.i8_type().const_int(string_index as u64, false),
+                "catch.unknown.is.string",
+            )
+            .map_err(|error| format!("catch unknown tag compare: {error}"))?;
+        self.builder
+            .build_conditional_branch(is_string, release, done)
+            .map_err(|error| format!("catch unknown branch: {error}"))?;
+
+        self.builder.position_at_end(release);
+        let value = self
+            .load_union_payload(variants, error_slot, &Type::Str, "catch.unknown.value")?
+            .into_struct_value();
+        self.emit_string_release(value)?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| format!("catch unknown branch: {error}"))?;
+
+        self.builder.position_at_end(done);
+        Ok(())
+    }
+
+    /// Releases every live `catch` binding of the function being left, except
+    /// the one a `return` hands to its caller.
+    ///
+    /// Called from every function exit (`return`, `?` propagation, falling off
+    /// the end) after the returned value is evaluated, so a handler's value is
+    /// released whichever nested block the exit is written in.
+    pub(super) fn emit_catch_binding_releases_on_exit(
+        &mut self,
+        transferred: Option<&str>,
+    ) -> Result<(), String> {
+        let Some(function) = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+        else {
+            return Ok(());
+        };
+        let releases = self
+            .catch_binding_releases
+            .iter()
+            .rev()
+            .filter(|release| {
+                release.function == function && transferred != Some(release.name.as_str())
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for release in releases {
+            self.emit_conditional_catch_binding_release(
+                function,
+                release.owned_slot,
+                release.error_slot,
+                &release.catch_type,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The live `catch` binding a `return` names, when it is that binding and
+    /// not a later one that shadows its name.
+    fn returned_catch_binding(&self, value: &Expr) -> Option<CatchBindingRelease<'ctx>> {
+        let ExprKind::Ident(name) = value.kind() else {
+            return None;
+        };
+        let (slot, _) = self.load_var(name)?;
+        self.catch_binding_releases
+            .iter()
+            .rev()
+            .find(|release| release.name == *name && release.error_slot == slot)
+            .cloned()
+    }
+
     fn emit_thrown_value_owned_bit(&self, thrown: ThrownValue, expr: &Expr) -> IntValue<'ctx> {
         let bool_ty = self.context.bool_type();
         if let ExprKind::Ident(name) = expr.kind() {
@@ -6262,11 +6447,24 @@ impl<'ctx> Codegen<'ctx> {
         // check would always answer "not owned" and the string would leak
         // further up rather than continuing to be tracked. Only meaningful for
         // a `string` catch type, since that is the only one the bit is read for.
+        //
+        // An `unknown` catch joins them: its `string` variant is handed over
+        // exactly like a `string` catch's value, and nothing released it before.
         let tracks_owned_rethrow = matches!(catch_type, Type::Str)
-            || matches!(catch_type, Type::Named(name) if name == "Error");
+            || matches!(catch_type, Type::Named(name) if name == "Error")
+            || tyrus_core::typeof_category::is_unknown_runtime_union(transparent_codegen_type(
+                catch_type,
+            ));
         if tracks_owned_rethrow {
             self.catch_error_owned_slots
                 .push((catch_binding.to_string(), owned_slot));
+            self.catch_binding_releases.push(CatchBindingRelease {
+                function: fn_val,
+                name: catch_binding.to_string(),
+                owned_slot,
+                error_slot: e_slot,
+                catch_type: catch_type.clone(),
+            });
         }
         for stmt in catch_body {
             if self.current_block_terminated() {
@@ -6278,24 +6476,25 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 _ => false,
             };
+            // A `return` releases the binding where it is emitted instead, at
+            // any depth and after its value is evaluated: releasing here, before
+            // the statement, missed a `return` nested in an `if` (the usual
+            // shape of `typeof error === "string"`) and freed what
+            // `return error.toUpperCase()` was about to read.
             if !transfers_binding
                 && matches!(
                     stmt.kind(),
-                    StmtKind::Return(_)
-                        | StmtKind::Throw(_)
-                        | StmtKind::Break(_)
-                        | StmtKind::Continue
+                    StmtKind::Throw(_) | StmtKind::Break(_) | StmtKind::Continue
                 )
             {
-                if matches!(catch_type, Type::Str) {
-                    self.emit_conditional_catch_string_release(fn_val, owned_slot, e_slot)?;
-                } else if matches!(catch_type, Type::Named(name) if name == "Error") {
-                    self.emit_conditional_catch_error_release(fn_val, owned_slot, e_slot)?;
-                }
+                self.emit_conditional_catch_binding_release(
+                    fn_val, owned_slot, e_slot, catch_type,
+                )?;
             }
             self.emit_stmt(stmt, fn_val)?;
         }
         if tracks_owned_rethrow {
+            self.catch_binding_releases.pop();
             self.catch_error_owned_slots.pop();
         }
         if let Some(completion) = self.async_finally_completion_scopes.last_mut() {
@@ -6310,14 +6509,14 @@ impl<'ctx> Codegen<'ctx> {
         if !self.current_block_terminated() {
             if validation_cleanup.is_some_and(|scope| !scope.transferred) {
                 self.emit_validation_error_cleanup_slot(e_slot);
-            } else if matches!(catch_type, Type::Str) {
+            } else if tracks_owned_rethrow {
                 // Whether to free is decided at runtime, by the bit the thrower
                 // set: this catch may be reached by several `throw` sites up the
                 // call stack, some owned and some not, and there is no static
                 // way to tell which one fired.
-                self.emit_conditional_catch_string_release(fn_val, owned_slot, e_slot)?;
-            } else if matches!(catch_type, Type::Named(name) if name == "Error") {
-                self.emit_conditional_catch_error_release(fn_val, owned_slot, e_slot)?;
+                self.emit_conditional_catch_binding_release(
+                    fn_val, owned_slot, e_slot, catch_type,
+                )?;
             }
             self.builder.build_unconditional_branch(after_bb).unwrap();
         }

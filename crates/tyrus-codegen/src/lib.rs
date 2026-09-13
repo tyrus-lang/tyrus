@@ -417,6 +417,9 @@ pub struct Codegen<'ctx> {
     /// always answer "not owned", since a catch binding is never registered as
     /// a scope-owned local.
     catch_error_owned_slots: Vec<(String, PointerValue<'ctx>)>,
+    /// The synchronous `catch` bindings that may own their value, innermost
+    /// last, for the exits that must release it (see `CatchBindingRelease`).
+    catch_binding_releases: Vec<statements::CatchBindingRelease<'ctx>>,
     validation_cleanup_scopes: Vec<ValidationCleanupScope<'ctx>>,
     /// Startup work for the env schema (init + per-variable validation).
     /// `take`n by the first `main` block, so it is emitted exactly once.
