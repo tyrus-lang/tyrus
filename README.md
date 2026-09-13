@@ -768,7 +768,7 @@ The Language Server is written in Rust and reuses the compiler analysis. The VS 
 | `boolean` | boolean (`true` / `false`) | ✅ |
 | `char` | a single Unicode character (a code point) | ✅ |
 | `string` | UTF-8 string | ❌ (moved) |
-| `unknown` | top type, accepts all values, requires narrowing to use | ❌ |
+| `unknown` | a scalar value (`string`, `boolean`, `char`, numeric or `decimal`) whose type is known only at run time; requires `typeof` narrowing to use | ❌ (moved) |
 | `never` | bottom type, no value can inhabit this type | ✅ |
 | `void` | no value (function return) | ❌ |
 
@@ -3919,6 +3919,18 @@ if (typeof value === "i32") {
 ```
 
 At runtime, `typeof` on a union reads the union tag and returns the native type name of the active variant.
+
+**`unknown` values** are narrowed the same way. An `unknown` holds a `string`, `boolean`, `char`, numeric or `decimal` value tagged with its category, so a `typeof` check proves its type and the branch reads it as that type. The comparison works in either order, the `else` branch of `!==` is narrowed too, and outside the proven branch the value stays `unknown`:
+
+```typescript
+const payload: unknown = "Tyrus";
+
+if (typeof payload === "string") {
+    console.log(payload.length); // 5
+}
+```
+
+`"object"` and `"function"` prove no single type, so they leave an `unknown` unnarrowed. Comparing `typeof` with a name it never produces (`"number"`, `"String"`) is `E0795`, with a quick fix when one category is clearly meant, and storing an array, object, interface, optional or function in `unknown` is `E0794`.
 
 ### `is` / `not is` Operators
 

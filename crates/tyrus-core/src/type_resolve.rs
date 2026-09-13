@@ -59,6 +59,10 @@ struct AliasDef {
 pub struct GenericDefs {
     interfaces: HashMap<String, InterfaceDef>,
     aliases: HashMap<String, AliasDef>,
+    /// Rewrite `unknown` to its run-time representation in every annotation.
+    /// Only the code generator asks for it: analysis and the editor keep
+    /// showing the `unknown` the author wrote.
+    lower_unknown: bool,
 }
 
 impl GenericDefs {
@@ -1656,15 +1660,141 @@ fn contains_optional(ty: &Type) -> bool {
 /// registration, because it changes field lookup by name rather than a type.
 pub fn normalize_program(program: &mut Program) -> Vec<ResolveDiag> {
     let defs = GenericDefs::collect(program);
+    normalize_program_with(program, &defs)
+}
+
+/// [`normalize_program`] for the code generator: the same rewrite, and every
+/// `unknown` in an annotation additionally becomes the tagged union it is
+/// represented by at run time (see [`crate::typeof_category`]).
+pub fn normalize_program_for_backend(program: &mut Program) -> Vec<ResolveDiag> {
+    let mut defs = GenericDefs::collect(program);
+    defs.lower_unknown = true;
+    normalize_program_with(program, &defs)
+}
+
+fn normalize_program_with(program: &mut Program, defs: &GenericDefs) -> Vec<ResolveDiag> {
     let mut diags = Vec::new();
     for item in &mut program.items {
-        normalize_item(item, &defs, &mut diags);
+        normalize_item(item, defs, &mut diags);
     }
     diags
 }
 
 fn resolve_in_place(ty: &mut Type, defs: &GenericDefs, diags: &mut Vec<ResolveDiag>) {
     *ty = defs.resolve(ty, diags);
+    if defs.lower_unknown {
+        lower_unknown(ty);
+    }
+}
+
+/// Replaces every `unknown` inside `ty` with its run-time union.
+///
+/// A union that mentions `unknown` becomes that union outright: every value it
+/// can hold is already one of the lowered variants, and keeping the others as
+/// siblings would give one value two tags.
+fn lower_unknown(ty: &mut Type) {
+    match ty {
+        Type::Unknown => *ty = Type::Union(crate::typeof_category::unknown_runtime_variants()),
+        Type::Union(variants) => {
+            if variants
+                .iter()
+                .any(|variant| matches!(variant, Type::Unknown))
+            {
+                *ty = Type::Union(crate::typeof_category::unknown_runtime_variants());
+            } else {
+                variants.iter_mut().for_each(lower_unknown);
+            }
+        }
+        Type::Array(inner)
+        | Type::Readonly(inner)
+        | Type::Ref(inner)
+        | Type::MutRef(inner)
+        | Type::Optional(inner)
+        | Type::Range(inner)
+        | Type::KeyOf(inner)
+        | Type::Set(inner)
+        | Type::BinaryHeap(inner)
+        | Type::BinomialHeap(inner)
+        | Type::UnionFind(inner)
+        | Type::Counter(inner)
+        | Type::Deque(inner)
+        | Type::LinkedList(inner)
+        | Type::DoubleLinkedList(inner)
+        | Type::AvlTree(inner)
+        | Type::RedBlackTree(inner)
+        | Type::SplayTree(inner)
+        | Type::Treap(inner)
+        | Type::SortedSet(inner)
+        | Type::SkipList(inner) => lower_unknown(inner),
+        Type::Map(first, second) | Type::SortedMap(first, second) | Type::Graph(first, second) => {
+            lower_unknown(first);
+            lower_unknown(second);
+        }
+        Type::Result { success, error } => {
+            lower_unknown(success);
+            lower_unknown(error);
+        }
+        Type::Tuple(elements) => elements.iter_mut().for_each(lower_unknown),
+        Type::Function { params, ret } | Type::GenericFunction { params, ret, .. } => {
+            params.iter_mut().for_each(lower_unknown);
+            lower_unknown(ret);
+        }
+        Type::Object(fields) => fields
+            .iter_mut()
+            .for_each(|field| lower_unknown(&mut field.ty)),
+        Type::Apply { args, .. } => args.iter_mut().for_each(lower_unknown),
+        Type::Conditional {
+            check,
+            bound,
+            then,
+            otherwise,
+        } => {
+            lower_unknown(check);
+            lower_unknown(bound);
+            lower_unknown(then);
+            lower_unknown(otherwise);
+        }
+        Type::Infer
+        | Type::I8
+        | Type::I16
+        | Type::I32
+        | Type::I64
+        | Type::I128
+        | Type::Isize
+        | Type::U8
+        | Type::U16
+        | Type::U32
+        | Type::U64
+        | Type::U128
+        | Type::Usize
+        | Type::F32
+        | Type::F64
+        | Type::F128
+        | Type::Decimal
+        | Type::Bool
+        | Type::Char
+        | Type::Regex
+        | Type::Str
+        | Type::Void
+        | Type::Named(_)
+        | Type::Generic(_)
+        | Type::Never
+        | Type::Lit(_)
+        | Type::TypeQuery(_)
+        | Type::InferVar(_)
+        | Type::FenwickTree
+        | Type::BubbleSort
+        | Type::SegmentTree
+        | Type::SparseTable
+        | Type::SegmentTreeLazy
+        | Type::BitSet
+        | Type::Trie
+        | Type::BloomFilter
+        | Type::SuffixTree
+        | Type::Lca
+        | Type::Hld
+        | Type::Centroid => {}
+    }
 }
 
 fn normalize_type_params(

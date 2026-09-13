@@ -9263,26 +9263,25 @@ impl<'ctx> Codegen<'ctx> {
                 .map(|(value, _)| value);
         }
         if let Type::Union(variants) = transparent_codegen_type(expected) {
-            if self
+            // A value that is already a union keeps its payload but not its tag:
+            // tags are positions in the variant list, so a different list needs
+            // the value re-tagged rather than copied.
+            if let Some(Type::Union(source)) = self
                 .expr_type_hint(expr)
-                .map(|ty| {
-                    matches!(
-                        transparent_codegen_type(&self.resolve_type(&ty)),
-                        Type::Union(_)
-                    )
-                })
-                .unwrap_or(false)
+                .map(|ty| transparent_codegen_type(&self.resolve_type(&ty)).clone())
             {
-                return self.emit_expr(expr);
+                let value = self.emit_expr(expr)?;
+                return self.emit_union_retag(value, &source, variants);
             }
             if let ExprKind::Ident(name) = expr.kind() {
                 if let Some((ptr, ty)) = self.load_var(name) {
-                    if matches!(transparent_codegen_type(&ty), Type::Union(_)) {
+                    if let Type::Union(source) = transparent_codegen_type(&ty) {
                         let llvm_ty = self.llvm_type(&ty);
-                        return self
+                        let value = self
                             .builder
                             .build_load(llvm_ty, ptr, name)
-                            .map_err(|error| error.to_string());
+                            .map_err(|error| error.to_string())?;
+                        return self.emit_union_retag(value, source, variants);
                     }
                 }
             }

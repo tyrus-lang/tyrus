@@ -125,6 +125,20 @@ So `const emoji: char = '😀';` is accepted, while a composed emoji such as `'�
 
 `char` carries `toUpperCase`, `toLowerCase`, `isDigit`, `isAlphabetic`, `isAlphanumeric`, `isWhitespace` and `toString`. Case and classification follow Unicode's rules, not ASCII's, so `'ç'.toUpperCase()` is `'Ç'`. Converting an integer into a `char` is checked: a value that is not a Unicode character aborts, and `as char?` yields absence instead.
 
+## Unknown values
+
+`unknown` holds a value whose type is only known at run time. It accepts a `string`, a `boolean`, a `char`, any numeric type or a `decimal`, including a union of them, and nothing can be done with the value until a `typeof` check proves what it holds. In the branch where `typeof value === "string"` is true, `value` is a `string`. The comparison can be written in either order, and the `else` branch of `typeof value !== "string"` is narrowed the same way.
+
+<!-- @include: ../.fragments/language/types/unknown-narrowing.md -->
+
+Outside the proven branch the value stays `unknown`. A check for `"object"` or `"function"`, or the branch where a check failed, proves no single type and leaves the value `unknown`. Comparing `typeof` with a name it never produces, such as `"number"` or `"String"`, is a compile error (`E0795`) anchored on the literal, and the editor offers a quick fix when exactly one category is meant.
+
+Arrays, objects, interfaces, optionals and functions cannot be stored in `unknown` (`E0794`). Give the value a type that describes it instead.
+
+::: danger error
+<!-- @include: ../.fragments/language/types/unknown-composite-error.md -->
+:::
+
 ## Optional Types
 
 `T?` represents a value that may be absent. tyrus has no `undefined` and no `null` value: absence is not a value, it is the state of a `T?` that has no value.

@@ -6438,6 +6438,126 @@ impl TypeChecker {
         ValueType::Known(Type::Map(Box::new(key), Box::new(value)))
     }
 
+    /// Rejects `typeof value === "name"` when `typeof` never produces `name`.
+    ///
+    /// Such a comparison is constant, and it is almost always a spelling taken
+    /// from another language (`"number"`, `"bool"`) or a capitalized category.
+    /// The literal is the anchor, since it is the part to correct.
+    fn check_typeof_category_literal(&mut self, left: &Expr, right: &Expr) {
+        let literal = match (left.kind(), right.kind()) {
+            (ExprKind::Typeof(_), ExprKind::StrLit(_)) => right,
+            (ExprKind::StrLit(_), ExprKind::Typeof(_)) => left,
+            _ => return,
+        };
+        let ExprKind::StrLit(name) = literal.kind() else {
+            return;
+        };
+        if crate::typeof_category::is_typeof_category(name) {
+            return;
+        }
+        let mut help = Vec::new();
+        if let Some(category) = crate::typeof_category::typeof_category_suggestion(name) {
+            help.push(format!("replace `\"{name}\"` with `\"{category}\"`"));
+        }
+        let categories = crate::typeof_category::TYPEOF_CATEGORIES
+            .iter()
+            .map(|category| format!("`\"{category}\"`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        help.push(format!("`typeof` produces one of {categories}"));
+        self.error_at_with_help(
+            "E0795",
+            format!("`typeof` never produces `\"{name}\"`, so this comparison is constant"),
+            literal.span,
+            help,
+        );
+    }
+
+    /// The type of a value that cannot be stored in `unknown`, when `expected`
+    /// is `unknown`.
+    ///
+    /// An `unknown` value is a tagged scalar at run time (see
+    /// [`crate::typeof_category`]): a composite value has no representation in
+    /// it, and storing one used to write past the slot reserved for it.
+    fn unknown_unrepresentable_value(&self, expected: &Type, actual: &ValueType) -> Option<String> {
+        let targets_unknown = match transparent_type(expected) {
+            Type::Unknown => true,
+            Type::Union(variants) => variants
+                .iter()
+                .any(|variant| matches!(transparent_type(variant), Type::Unknown)),
+            _ => false,
+        };
+        if !targets_unknown {
+            return None;
+        }
+        self.first_unrepresentable_in_unknown(actual)
+    }
+
+    /// Whether `callee` is a native import whose declared parameters are not a
+    /// source annotation.
+    ///
+    /// Native signatures use `unknown` for "any value" (`expect(value)`,
+    /// `describe(name, callback)`): the runtime receives each argument in its
+    /// own representation, so the storage rule for an `unknown` binding does
+    /// not apply to them. A function imported from a source module is lowered
+    /// like any other and keeps the rule; so does anything declared locally.
+    fn callee_has_native_signature(&self, callee: &str) -> bool {
+        self.lookup(callee)
+            .is_some_and(|symbol| matches!(symbol.kind, SymbolKind::Import))
+            && !self
+                .import_targets
+                .get(callee)
+                .is_some_and(|target| target.starts_with("__tyrus_module_"))
+    }
+
+    /// Rejects a composite argument passed where an `unknown` is declared,
+    /// anchored on the argument itself.
+    fn require_unknown_representable_argument(
+        &mut self,
+        expected: &Type,
+        actual: &ValueType,
+        arg: &Expr,
+        label: &str,
+    ) {
+        let Some(found) = self.unknown_unrepresentable_value(expected, actual) else {
+            return;
+        };
+        self.error_on_expr(
+            "E0794",
+            format!("cannot store a value of type `{found}` in `unknown`"),
+            arg,
+        );
+        if let Some(last) = self.diagnostics.last_mut() {
+            last.help = vec![
+                format!("`unknown` holds only `string`, `boolean`, `char`, numeric and `decimal` values, and `{found}` is none of them"),
+                format!("pass a scalar value as {label}, or give that parameter a type that describes the value"),
+            ];
+        }
+    }
+
+    fn first_unrepresentable_in_unknown(&self, actual: &ValueType) -> Option<String> {
+        match actual {
+            ValueType::Known(ty) => {
+                let resolved = match transparent_type(ty) {
+                    Type::Named(name) => self.type_aliases.get(name).unwrap_or(ty),
+                    other => other,
+                };
+                (!crate::typeof_category::is_unknown_representable(transparent_type(resolved)))
+                    .then(|| actual.display())
+            }
+            ValueType::Union(variants) => variants
+                .iter()
+                .find_map(|variant| self.first_unrepresentable_in_unknown(variant)),
+            ValueType::Null | ValueType::Object(_) | ValueType::Array(_) => Some(actual.display()),
+            ValueType::IntegerLiteral
+            | ValueType::NegativeIntegerLiteral
+            | ValueType::UnsignedIntegerLiteral
+            | ValueType::FloatLiteral
+            | ValueType::Unknown
+            | ValueType::Error => None,
+        }
+    }
+
     fn check_binary(&mut self, op: &BinOp, left: &Expr, right: &Expr) -> ValueType {
         // `&&`/`||` short-circuit, so the right operand is checked with the
         // left's narrowing applied; both accept optional operands (present/
@@ -6455,6 +6575,9 @@ impl TypeChecker {
             }
             self.warn_validator_fact_condition(op, left, right);
             return ValueType::Known(Type::Bool);
+        }
+        if matches!(op, BinOp::Eq | BinOp::Neq) {
+            self.check_typeof_category_literal(left, right);
         }
         let left_ty = self.check_expr(left);
         let right_ty = self.check_expr(right);
@@ -7135,6 +7258,9 @@ impl TypeChecker {
                 }
                 let expected = expected.clone();
                 self.require_integer_literal_fits(&expected, arg);
+                if !self.callee_has_native_signature(callee) {
+                    self.require_unknown_representable_argument(&expected, &actual, arg, &label);
+                }
             }
         }
         self.validate_decorated_call_arguments(callee, args);
@@ -7164,6 +7290,14 @@ impl TypeChecker {
                     }
                 } else if let Some(rest_element) = &rest_element {
                     let actual = self.check_expr_as(arg, rest_element);
+                    if !self.callee_has_native_signature(callee) {
+                        self.require_unknown_representable_argument(
+                            rest_element,
+                            &actual,
+                            arg,
+                            &label,
+                        );
+                    }
                     if !self.is_assignable(rest_element, &actual) {
                         self.error(
                             "E0308",
@@ -13106,6 +13240,26 @@ impl TypeChecker {
         code: &'static str,
         prefer_declaration: bool,
     ) {
+        if let Some(found) = self.unknown_unrepresentable_value(expected, actual) {
+            // Only a named type is worth suggesting: the display of a literal
+            // (`integer literal[]`) is not something the author can write.
+            let suggestion = match actual {
+                ValueType::Known(_) => {
+                    format!("give `{subject}` a type that describes the value, such as `{found}`")
+                }
+                _ => format!("give `{subject}` a type that describes the value"),
+            };
+            self.error_on_declaration_with_help(
+                "E0794",
+                format!("cannot store a value of type `{found}` in `unknown`"),
+                Some(subject),
+                vec![
+                    format!("`unknown` holds only `string`, `boolean`, `char`, numeric and `decimal` values, and `{found}` is none of them"),
+                    suggestion,
+                ],
+            );
+            return;
+        }
         if let Some(extra) = self.excess_object_field(expected, actual) {
             self.error(
                 "E2353",
@@ -21599,6 +21753,13 @@ fn narrowed_typeof_type(current: &Type, type_name: &str, type_in_branch: bool) -
                 .collect::<Vec<_>>();
             type_from_narrowed_variants(narrowed)
         }
+        // Nothing is known about an `unknown` value beyond what the check
+        // proves. A scalar category names its one type; a composite category
+        // (`"object"`, `"function"`) or the branch where the check failed
+        // leaves the value `unknown`, since excluding a category from an
+        // unknown set produces no representable type.
+        Type::Unknown if type_in_branch => crate::typeof_category::typeof_category_type(type_name),
+        Type::Unknown => None,
         ty if type_in_branch && type_matches_typeof_name(ty, type_name) => Some(ty.clone()),
         _ => None,
     }
@@ -21785,37 +21946,7 @@ fn type_from_narrowed_variants(variants: Vec<Type>) -> Option<Type> {
 }
 
 fn type_matches_typeof_name(ty: &Type, type_name: &str) -> bool {
-    match transparent_type(ty) {
-        Type::Str => type_name == "string",
-        Type::Regex => type_name == "object",
-        Type::Bool => type_name == "boolean",
-        Type::Char => type_name == "char",
-        Type::I8 => type_name == "i8",
-        Type::I16 => type_name == "i16",
-        Type::I32 => type_name == "i32",
-        Type::I64 => type_name == "i64",
-        Type::I128 => type_name == "i128",
-        Type::Isize => type_name == "isize",
-        Type::U8 => type_name == "u8",
-        Type::U16 => type_name == "u16",
-        Type::U32 => type_name == "u32",
-        Type::U64 => type_name == "u64",
-        Type::U128 => type_name == "u128",
-        Type::Usize => type_name == "usize",
-        Type::F32 => type_name == "f32",
-        Type::F64 => type_name == "f64",
-        Type::F128 => type_name == "f128",
-        Type::Decimal => type_name == "decimal",
-        Type::Void => type_name == "void",
-        Type::Unknown => type_name == "unknown",
-        Type::Never => type_name == "never",
-        Type::Optional(_) | Type::Array(_) | Type::Object(_) => type_name == "object",
-        Type::Tuple(_) => type_name == "object",
-        Type::Function { .. } | Type::GenericFunction { .. } => type_name == "function",
-        Type::Lit(expr) => literal_underlying_type(expr)
-            .is_some_and(|underlying| type_matches_typeof_name(&underlying, type_name)),
-        _ => false,
-    }
+    crate::typeof_category::typeof_category(transparent_type(ty)) == type_name
 }
 
 fn block_always_returns(body: &[Stmt], exhaustive: &HashSet<Span>) -> bool {

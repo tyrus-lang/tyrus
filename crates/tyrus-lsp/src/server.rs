@@ -1144,6 +1144,23 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_remove_comptime_wrapper_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
+        if diagnostic_code_is(diagnostic, "E0795") {
+            // The checker names a replacement only when one category is implied
+            // (a different letter case, or `bool`/`str`); `"number"` gets none.
+            if let Some(category) = diagnostic_help_strings(diagnostic)
+                .iter()
+                .find_map(|help| typeof_category_replacement(help))
+            {
+                push_replace_diagnostic_range_code_action(
+                    &mut actions,
+                    uri,
+                    diagnostic,
+                    format!("Replace with `{category}`"),
+                    category,
+                );
+            }
+            continue;
+        }
         if diagnostic_code_is(diagnostic, "E0708") {
             // Text of any other length is a `string`, so the fix retypes the
             // annotation rather than editing the literal, which is what the
@@ -2976,6 +2993,15 @@ pub(super) fn signature_return_type_from_detail(detail: &str) -> Option<String> 
         .rsplit_once("=>")
         .map(|(_, ret)| ret.trim().to_string())
         .filter(|ret| !ret.is_empty())
+}
+
+/// The quoted category in an E0795 help line shaped
+/// ``replace `"String"` with `"string"` ``.
+fn typeof_category_replacement(help: &str) -> Option<String> {
+    let (_, replacement) = help.strip_prefix("replace `")?.split_once("` with `")?;
+    let replacement = replacement.strip_suffix('`')?;
+    let category = replacement.strip_prefix('"')?.strip_suffix('"')?;
+    tyrus_core::typeof_category::is_typeof_category(category).then(|| replacement.to_string())
 }
 
 fn diagnostic_help_strings(diagnostic: &Diagnostic) -> Vec<String> {

@@ -406,6 +406,10 @@ pub struct Codegen<'ctx> {
     /// Active TLS catch contexts that must be restored before an early return
     /// leaves the stack allocation that owns them.
     catch_context_restores: Vec<(PointerValue<'ctx>, PointerValue<'ctx>, usize)>,
+    /// The binding type of each active `catch`, pushed and popped in lockstep
+    /// with `catch_context_restores`. A `throw` consults the innermost one to
+    /// store its value in the representation that `catch` reads.
+    catch_binding_types: Vec<Type>,
     /// A live `catch` binding's name and the slot holding whether its value is
     /// an allocation, for a `string` catch type only. Consulted when that exact
     /// binding is rethrown, so the runtime bit a `throw` set travels through a

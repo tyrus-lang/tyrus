@@ -60,6 +60,7 @@ pub mod temporal;
 pub mod test;
 pub mod type_checker;
 pub mod type_resolve;
+pub mod typeof_category;
 pub mod validators;
 
 #[cfg(kani)]

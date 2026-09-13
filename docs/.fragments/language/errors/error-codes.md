@@ -65,6 +65,8 @@
 | `E0791` | Multiple array rest patterns | Patterns |
 | `E0792` | Array rest pattern is not last | Patterns |
 | `E0793` | Invalid array rest binding | Patterns |
+| `E0794` | Value not representable as unknown | Type checking |
+| `E0795` | Invalid typeof category | Type checking |
 | `E1355` | Invalid compile-time evaluation target | Validation |
 | `E1356` | Compile-time evaluation failed | Validation |
 | `E2300` | Duplicate HTTP route | Modules |

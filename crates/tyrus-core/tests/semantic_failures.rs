@@ -2513,3 +2513,93 @@ fn rejects_equality_on_arrays_and_objects() {
     );
     assert!(objects.contains(&"E0369"), "got: {objects:?}");
 }
+
+#[test]
+fn unknown_stays_unknown_outside_the_proven_branch() {
+    let codes = error_codes(
+        r#"const main = (): void => {
+            const value: unknown = "a";
+            if (typeof value === "string") {
+                console.log(value.length);
+            }
+            console.log(value.length);
+        };"#,
+    );
+    assert_eq!(codes, ["E0609"]);
+}
+
+#[test]
+fn unknown_is_not_narrowed_by_a_negated_or_composite_check() {
+    let negated = error_codes(
+        r#"const main = (): void => {
+            const value: unknown = "a";
+            if (typeof value !== "string") {
+                console.log(value.length);
+            }
+        };"#,
+    );
+    assert_eq!(negated, ["E0609"]);
+    let composite = error_codes(
+        r#"const main = (): void => {
+            const value: unknown = "a";
+            if (typeof value === "object") {
+                console.log(value.length);
+            }
+        };"#,
+    );
+    assert_eq!(composite, ["E0609"]);
+}
+
+#[test]
+fn rejects_composite_values_stored_in_unknown() {
+    for source in [
+        "const list: unknown = [1, 2, 3];",
+        "const cfg: unknown = { name: \"test\", value: 42 };",
+        "interface User { name: string; }\nconst user: User = { name: \"a\" };\nconst held: unknown = user;",
+        "const main = (): void => { const numbers: i32[] = [1]; const held: unknown = numbers; };",
+        "const describe = (value: unknown): void => {};\nconst main = (): void => { describe([1, 2]); };",
+        "function declared(value: unknown): void {}\nconst main = (): void => { declared({ a: 1 }); };",
+        "const main = (): void => { const local = (value: unknown): void => {}; const numbers: i32[] = [4]; local(numbers); };",
+        "const collect = (...values: unknown[]): void => {};\nconst main = (): void => { collect(1, [2]); };",
+    ] {
+        let codes = error_codes(source);
+        assert!(codes.contains(&"E0794"), "expected E0794 for {source:?}, got {codes:?}");
+    }
+}
+
+#[test]
+fn rejects_typeof_comparison_with_a_category_typeof_never_produces() {
+    for category in ["number", "String", "bool", "User", "undefined"] {
+        let source = format!(
+            "const main = (): void => {{ const value: unknown = 1; if (typeof value === \"{category}\") {{ console.log(1); }} }};"
+        );
+        assert_eq!(error_codes(&source), ["E0795"], "category {category:?}");
+    }
+    let reversed = error_codes(
+        "const main = (): void => { const value: string | i32 = 1; if (\"number\" !== typeof value) { console.log(1); } };",
+    );
+    assert_eq!(reversed, ["E0795"]);
+    let valid = error_codes(
+        "const main = (): void => { const value: string | i32 = 1; if (typeof value === \"object\") { console.log(1); } };",
+    );
+    assert!(valid.is_empty(), "got {valid:?}");
+}
+
+#[test]
+fn native_unknown_parameters_still_accept_composite_values() {
+    // `expect` declares `unknown` for "any value"; the native side receives
+    // the argument in its own representation, so the `unknown` storage rule
+    // must not reach it.
+    let source =
+        "import { expect } from \"tyrus:test\";\nconst main = (): void => { expect([1, 2]); };";
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let imports =
+        std::collections::HashMap::from([("expect".to_string(), tyrus_core::test::expect_type())]);
+    let codes = TypeChecker::new()
+        .check_program_with_imports(&program, &imports)
+        .into_iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect::<Vec<_>>();
+    assert!(!codes.contains(&"E0794"), "got {codes:?}");
+}

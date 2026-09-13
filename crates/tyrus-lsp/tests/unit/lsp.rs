@@ -5314,3 +5314,61 @@ fn promise_modifier_quick_fixes_repair_the_chain() {
     );
     assert!(actions.is_empty(), "{actions:#?}");
 }
+
+#[test]
+fn invalid_typeof_category_quick_fix_replaces_only_an_unambiguous_literal() {
+    let source = "const main = (): void => {\n    const value: unknown = 1;\n    if (typeof value === \"String\") {\n        console.log(value);\n    }\n    if (typeof value === \"number\") {\n        console.log(value);\n    }\n};\n";
+    let analysis = analyze(source);
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let diagnostics = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "E0795")
+        .map(|diagnostic| diagnostic_to_lsp(&uri, source, diagnostic))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        diagnostics.len(),
+        2,
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        std::path::Path::new("/workspace/src/main.tyr"),
+        &[],
+        &[],
+        &diagnostics,
+    );
+    assert_eq!(
+        actions.len(),
+        1,
+        "`\"number\"` must not get a guessed fix: {actions:#?}"
+    );
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action, got {:#?}", actions[0]);
+    };
+    assert_eq!(action.title, "Replace with `\"string\"`");
+    assert_eq!(action.kind, Some(CodeActionKind::QUICKFIX));
+    let edits = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("action should carry workspace edits");
+    let mut fixed = source.to_string();
+    for edit in edits {
+        let start = position_to_byte_offset(source, edit.range.start);
+        let end = position_to_byte_offset(source, edit.range.end);
+        fixed.replace_range(start..end, &edit.new_text);
+    }
+    assert!(
+        fixed.contains("if (typeof value === \"string\") {"),
+        "{fixed}"
+    );
+    assert!(
+        fixed.contains("if (typeof value === \"number\") {"),
+        "{fixed}"
+    );
+}

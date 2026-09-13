@@ -32,6 +32,9 @@ pub(super) enum AsyncLocalStorage {
     OwnedValue,
 }
 
+/// The alignment of a tagged union's payload: an array of `i64` words.
+const UNION_PAYLOAD_ALIGNMENT: u32 = 8;
+
 impl<'ctx> Codegen<'ctx> {
     pub fn new(
         context: &'ctx Context,
@@ -128,6 +131,7 @@ impl<'ctx> Codegen<'ctx> {
             async_finally_completion_scopes: Vec::new(),
             async_catch_cleanup_scopes: Vec::new(),
             catch_context_restores: Vec::new(),
+            catch_binding_types: Vec::new(),
             catch_error_owned_slots: Vec::new(),
             validation_cleanup_scopes: Vec::new(),
             env_startup: None,
@@ -532,6 +536,54 @@ impl<'ctx> Codegen<'ctx> {
             .map(|(_, _, depth)| *depth)
             .filter(|depth| *depth < self.owned_native_vars.len())
             .unwrap_or(0)
+    }
+
+    /// The type a value thrown here must be stored as, when the innermost `try`
+    /// of the function being emitted catches `unknown`.
+    ///
+    /// A `catch` reads its binding from a slot of its own type, and an
+    /// `unknown` is a tagged union there. The `throw` writes into that slot
+    /// without knowing the catch's type, so a bare `string` used to land where
+    /// the tag belongs and the handler saw an unrelated variant. A throw that
+    /// leaves the function is excluded, by the same rule as
+    /// [`Self::enclosing_catch_scope_depth`]: the checker only lets an
+    /// `unknown` catch receive the `throw` statements written in its own `try`.
+    pub(super) fn enclosing_unknown_catch_type(&self) -> Option<Type> {
+        let (_, _, depth) = self.catch_context_restores.last()?;
+        if *depth >= self.owned_native_vars.len() {
+            return None;
+        }
+        self.catch_binding_types
+            .last()
+            .filter(|ty| {
+                tyrus_core::typeof_category::is_unknown_runtime_union(transparent_codegen_type(ty))
+            })
+            .cloned()
+    }
+
+    /// Stores an emitted value of type `source` as a member of `variants`.
+    pub(super) fn emit_value_into_union(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        source: &Type,
+        variants: &[Type],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if let Type::Union(source_variants) = transparent_codegen_type(source) {
+            let source_variants = source_variants.clone();
+            return self.emit_union_retag(value, &source_variants, variants);
+        }
+        let index = Self::union_retag_target(source, variants).ok_or_else(|| {
+            format!(
+                "internal: `{source}` has no variant in `{}`",
+                Type::Union(variants.to_vec())
+            )
+        })?;
+        let union_ty = self.union_llvm_type(variants);
+        let slot = self.entry_alloca(union_ty, "union.wrap")?;
+        self.store_union_variant(variants, slot, index, value)?;
+        self.builder
+            .build_load(union_ty, slot, "union.wrap.value")
+            .map_err(|error| format!("union wrap load: {error}"))
     }
 
     /// Releases temporaries and bindings in the scopes a recoverable native
@@ -2801,9 +2853,11 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_pointer_cast(payload_ptr, value_ptr_ty, "union.payload.cast")
             .map_err(|e| format!("union payload cast: {e}"))?;
-        self.builder
+        let store = self
+            .builder
             .build_store(cast_payload, value)
             .map_err(|e| format!("union payload store: {e}"))?;
+        Self::align_to_union_payload(store)?;
 
         Ok(())
     }
@@ -2929,9 +2983,31 @@ impl<'ctx> Codegen<'ctx> {
             .build_pointer_cast(payload_ptr, value_ptr_ty, "union.payload.cast")
             .map_err(|e| format!("union payload cast: {e}"))?;
 
-        self.builder
+        let value = self
+            .builder
             .build_load(variant_llvm_ty, cast_payload, name)
-            .map_err(|e| format!("union payload load: {e}"))
+            .map_err(|e| format!("union payload load: {e}"))?;
+        if let Some(load) = inkwell::values::BasicValue::as_instruction_value(&value) {
+            Self::align_to_union_payload(load)?;
+        }
+        Ok(value)
+    }
+
+    /// Declares a union payload access with the alignment the payload really
+    /// has.
+    ///
+    /// The payload is an array of `i64` words, so it is only guaranteed an
+    /// 8-byte alignment. A variant stored through a pointer cast otherwise
+    /// inherits its own type's alignment: `f128` and `i128` ask for 16, and a
+    /// `store fp128 ..., align 16` into a slot aligned to 8 was emitted as an
+    /// aligned SSE move that faulted whenever the slot landed on an odd
+    /// multiple of 8 (`const value: string | f128 = x;` crashed outright).
+    fn align_to_union_payload(
+        instruction: inkwell::values::InstructionValue<'ctx>,
+    ) -> Result<(), String> {
+        instruction
+            .set_alignment(UNION_PAYLOAD_ALIGNMENT)
+            .map_err(|error| format!("union payload alignment: {error}"))
     }
 
     /// The value a literal type names, as a constant.
@@ -3264,37 +3340,119 @@ impl<'ctx> Codegen<'ctx> {
             .map(|candidate| self.resolve_type(&field_storage_type(candidate)))
     }
 
-    /// Map a variant index to its type string for `typeof`.
+    /// Map a variant to the category `typeof` reports for it. The table is
+    /// shared with the type checker, so a narrowed branch and the string
+    /// observed at run time always agree.
     pub(super) fn type_string_for_variant(variant: &Type) -> &'static str {
-        match transparent_codegen_type(variant) {
-            Type::Str => "string",
-            Type::Regex => "object",
-            Type::Bool => "boolean",
-            Type::Char => "char",
-            Type::I8 => "i8",
-            Type::I16 => "i16",
-            Type::I32 => "i32",
-            Type::I64 => "i64",
-            Type::I128 => "i128",
-            Type::Isize => "isize",
-            Type::U8 => "u8",
-            Type::U16 => "u16",
-            Type::U32 => "u32",
-            Type::U64 => "u64",
-            Type::U128 => "u128",
-            Type::Usize => "usize",
-            Type::F32 => "f32",
-            Type::F64 => "f64",
-            Type::F128 => "f128",
-            Type::Void => "void",
-            Type::Unknown => "unknown",
-            Type::Never => "never",
-            Type::Optional(_) => "object",
-            Type::Array(_) => "object",
-            Type::Object(_) => "object",
-            Type::Function { .. } | Type::GenericFunction { .. } => "function",
-            _ => "unknown",
+        tyrus_core::typeof_category::typeof_category(transparent_codegen_type(variant))
+    }
+
+    /// Re-tags a union value for a union with a different variant list.
+    ///
+    /// A tag is a position in the variant list, so a `string | i32` value copied
+    /// bit for bit into `boolean | string | i32` names the wrong variant: the
+    /// `i32` stored under tag 1 is read back as a `string`, whose pointer is
+    /// then dereferenced. Each source variant is moved to the position of the
+    /// same type in the target instead. The payload moves with its ownership;
+    /// nothing is cloned or released.
+    pub(super) fn emit_union_retag(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        source_variants: &[Type],
+        target_variants: &[Type],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if source_variants == target_variants {
+            return Ok(value);
         }
+        let targets = source_variants
+            .iter()
+            .map(|variant| {
+                Self::union_retag_target(variant, target_variants).ok_or_else(|| {
+                    format!(
+                        "internal: union variant `{variant}` has no counterpart in `{}`",
+                        Type::Union(target_variants.to_vec())
+                    )
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: union retag outside a function")?;
+        let source_ty = self.union_llvm_type(source_variants);
+        let target_ty = self.union_llvm_type(target_variants);
+        let source_slot = self.entry_alloca(source_ty, "union.retag.source")?;
+        let target_slot = self.entry_alloca(target_ty, "union.retag.target")?;
+        self.builder
+            .build_store(source_slot, value)
+            .map_err(|error| format!("union retag store: {error}"))?;
+        // A tag outside the source list cannot occur; the zeroed target keeps
+        // the result defined on the switch's default edge regardless.
+        self.builder
+            .build_store(target_slot, target_ty.const_zero())
+            .map_err(|error| format!("union retag store: {error}"))?;
+        let tag = self.load_union_tag(source_variants, source_slot)?;
+        let merge = self
+            .context
+            .append_basic_block(function, "union.retag.merge");
+        let blocks = (0..source_variants.len())
+            .map(|index| {
+                self.context
+                    .append_basic_block(function, &format!("union.retag.{index}"))
+            })
+            .collect::<Vec<_>>();
+        let cases = blocks
+            .iter()
+            .enumerate()
+            .map(|(index, block)| {
+                (
+                    self.context.i8_type().const_int(index as u64, false),
+                    *block,
+                )
+            })
+            .collect::<Vec<_>>();
+        self.builder
+            .build_switch(tag, merge, &cases)
+            .map_err(|error| format!("union retag switch: {error}"))?;
+        for ((variant, target_index), block) in source_variants.iter().zip(targets).zip(blocks) {
+            self.builder.position_at_end(block);
+            let payload = self.load_union_payload(
+                source_variants,
+                source_slot,
+                variant,
+                "union.retag.payload",
+            )?;
+            self.store_union_variant(target_variants, target_slot, target_index, payload)?;
+            self.builder
+                .build_unconditional_branch(merge)
+                .map_err(|error| format!("union retag branch: {error}"))?;
+        }
+        self.builder.position_at_end(merge);
+        self.builder
+            .build_load(target_ty, target_slot, "union.retag.value")
+            .map_err(|error| format!("union retag load: {error}"))
+    }
+
+    /// The position in `targets` a source variant is stored at: the variant of
+    /// the same type, or, for a literal type, the variant of the type its
+    /// literal belongs to (`"active"` into `unknown` is stored as a `string`).
+    fn union_retag_target(variant: &Type, targets: &[Type]) -> Option<u8> {
+        let source = transparent_codegen_type(variant);
+        let position = |wanted: &Type| {
+            targets
+                .iter()
+                .position(|target| transparent_codegen_type(target) == wanted)
+        };
+        position(source)
+            .or_else(|| match source {
+                Type::Lit(_) => tyrus_core::typeof_category::typeof_category_type(
+                    tyrus_core::typeof_category::typeof_category(source),
+                )
+                .and_then(|underlying| position(&underlying)),
+                _ => None,
+            })
+            .and_then(|index| u8::try_from(index).ok())
     }
 
     /// Emit a runtime switch on the union tag to return the type string.
@@ -4476,7 +4634,7 @@ impl<'ctx> Codegen<'ctx> {
         // Resolve generic applications and `keyof` in every annotation up front,
         // matching the type checker, so the backend only sees concrete types.
         let mut program = program.clone();
-        tyrus_core::type_resolve::normalize_program(&mut program);
+        tyrus_core::type_resolve::normalize_program_for_backend(&mut program);
         // Native modules can export behavior interfaces just like source
         // modules. Materialize an imported behavior in this program so its
         // body reaches the same extension-method registration and emission
@@ -10296,12 +10454,14 @@ impl<'ctx> Codegen<'ctx> {
         let catch_scope_depth = self.owned_native_vars.len().saturating_sub(1);
         self.catch_context_restores
             .push((catch_top, previous, catch_scope_depth));
+        self.catch_binding_types.push(error_type.clone());
         for statement in try_body {
             if self.current_block_terminated() {
                 break;
             }
             self.emit_stmt(statement, poll)?;
         }
+        self.catch_binding_types.pop();
         self.catch_context_restores.pop();
         self.pop_scope();
         if !group.finally_body.is_empty() {

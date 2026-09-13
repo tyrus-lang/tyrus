@@ -960,7 +960,6 @@ fn accepts_unknown_type() {
             const a: unknown = 42;
             const b: unknown = "hello";
             const c: unknown = true;
-            const d: unknown = [1, 2, 3];
             const e: unknown = 3.14;
         "#,
     );
@@ -1009,10 +1008,78 @@ fn accepts_readonly_field() {
 }
 
 #[test]
-fn accepts_nested_unknown_in_object() {
+fn narrows_unknown_to_the_type_a_typeof_category_proves() {
     assert_well_typed(
         r#"
-            const cfg: unknown = { name: "test", value: 42 };
+            const main = (): void => {
+                const value: unknown = "hello";
+                if (typeof value === "string") {
+                    const size: usize = value.length;
+                }
+                if ("string" === typeof value) {
+                    const upper: string = value.toUpperCase();
+                }
+                if (typeof value !== "string") {
+                    console.log("other");
+                } else {
+                    const size: usize = value.length;
+                }
+                if (typeof value === "boolean") { const v: boolean = !value; }
+                if (typeof value === "char") { const v: char = value; }
+                if (typeof value === "i8") { const v: i8 = value; }
+                if (typeof value === "i16") { const v: i16 = value; }
+                if (typeof value === "i32") { const v: i32 = value; }
+                if (typeof value === "i64") { const v: i64 = value; }
+                if (typeof value === "i128") { const v: i128 = value; }
+                if (typeof value === "isize") { const v: isize = value; }
+                if (typeof value === "u8") { const v: u8 = value; }
+                if (typeof value === "u16") { const v: u16 = value; }
+                if (typeof value === "u32") { const v: u32 = value; }
+                if (typeof value === "u64") { const v: u64 = value; }
+                if (typeof value === "u128") { const v: u128 = value; }
+                if (typeof value === "usize") { const v: usize = value; }
+                if (typeof value === "f32") { const v: f32 = value; }
+                if (typeof value === "f64") { const v: f64 = value; }
+                if (typeof value === "f128") { const v: f128 = value; }
+                if (typeof value === "decimal") { const v: decimal = value; }
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_scalar_and_scalar_union_values_in_unknown() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const either: string | i32 = 3;
+                const wide: unknown = either;
+                const status: "active" | "inactive" = "active";
+                const label: unknown = status;
+                const letter: char = 'a';
+                const held: unknown = letter;
+                const price: unknown = 1.5d;
+            };
+        "#,
+    );
+}
+
+#[test]
+fn keeps_typeof_narrowing_of_known_unions_in_both_branches() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const value: string | i32 | boolean = 4;
+                if (typeof value !== "string") {
+                    if (typeof value === "i32") {
+                        const n: i32 = value;
+                    } else {
+                        const flag: boolean = value;
+                    }
+                } else {
+                    const text: string = value;
+                }
+            };
         "#,
     );
 }

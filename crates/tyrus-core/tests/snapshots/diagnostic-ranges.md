@@ -367,3 +367,68 @@ error[E0308]: type mismatch for `sum`: expected `i32`, found `usize`
                      ^
   help: `usize` does not convert to `i32` on its own; write the conversion explicitly with `as i32`
 ```
+
+## E0794: a composite value stored in unknown, read after the declaration
+
+```tyrus
+const main = (): void => {
+    const scores: unknown = [90, 85];
+    console.log(scores);
+};
+```
+
+```text
+error[E0794]: cannot store a value of type `integer literal[]` in `unknown`
+  at 2:11
+          const scores: unknown = [90, 85];
+                ^^^^^^
+  help: `unknown` holds only `string`, `boolean`, `char`, numeric and `decimal` values, and `integer literal[]` is none of them
+  help: give `scores` a type that describes the value
+```
+
+## E0795: typeof compared with a capitalized category
+
+```tyrus
+const main = (): void => {
+    const value: unknown = "a";
+    if (typeof value === "String") {
+        console.log(value);
+    }
+};
+```
+
+```text
+error[E0795]: `typeof` never produces `"String"`, so this comparison is constant
+  at 3:26
+          if (typeof value === "String") {
+                               ^^^^^^^^
+  related: the `typeof` result is compared with this category
+  at 3:9
+          if (typeof value === "String") {
+              ^^^^^^
+  help: replace `"String"` with `"string"`
+  help: `typeof` produces one of `"string"`, `"boolean"`, `"char"`, `"i8"`, `"i16"`, `"i32"`, `"i64"`, `"i128"`, `"isize"`, `"u8"`, `"u16"`, `"u32"`, `"u64"`, `"u128"`, `"usize"`, `"f32"`, `"f64"`, `"f128"`, `"decimal"`, `"object"`, `"function"`, `"void"`, `"never"`, `"unknown"`
+```
+
+## E0795: a category from another language on the left of the comparison
+
+```tyrus
+const main = (): void => {
+    const value: string | i32 = 1;
+    if ("number" !== typeof value) {
+        console.log(value);
+    }
+};
+```
+
+```text
+error[E0795]: `typeof` never produces `"number"`, so this comparison is constant
+  at 3:9
+          if ("number" !== typeof value) {
+              ^^^^^^^^
+  related: the `typeof` result is compared with this category
+  at 3:22
+          if ("number" !== typeof value) {
+                           ^^^^^^
+  help: `typeof` produces one of `"string"`, `"boolean"`, `"char"`, `"i8"`, `"i16"`, `"i32"`, `"i64"`, `"i128"`, `"isize"`, `"u8"`, `"u16"`, `"u32"`, `"u64"`, `"u128"`, `"usize"`, `"f32"`, `"f64"`, `"f128"`, `"decimal"`, `"object"`, `"function"`, `"void"`, `"never"`, `"unknown"`
+```

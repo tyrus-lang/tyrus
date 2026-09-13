@@ -725,6 +725,14 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 }
             }
         }
+        if diagnostic.code == "E0795" {
+            if let Some(keyword) = locate_typeof_compared_with(&tokens, &range) {
+                related.push(AnalysisRelatedInformation {
+                    range: keyword,
+                    message: "the `typeof` result is compared with this category".to_string(),
+                });
+            }
+        }
         if diagnostic.code == "async-missing-promise-return" {
             if let Some(precise) =
                 locate_async_return_annotation(&tokens, &mut async_return_sites_used)
@@ -2767,6 +2775,24 @@ fn locate_async_fallthrough(
         .position(|token| token.range.start >= annotation.end && token.token == Token::LBrace)?;
     let body_end = matching_token(tokens, body_start, Token::LBrace, Token::RBrace)?;
     Some(tokens[body_end].range.clone())
+}
+
+/// The `typeof` keyword a category literal is compared with: the nearest one
+/// shortly before the literal (`typeof value === "name"`) or right after its
+/// operator (`"name" === typeof value`).
+fn locate_typeof_compared_with(
+    tokens: &[SpannedToken],
+    literal: &Range<usize>,
+) -> Option<Range<usize>> {
+    let index = tokens.iter().position(|token| token.range == *literal)?;
+    let before = tokens[index.saturating_sub(8)..index]
+        .iter()
+        .rev()
+        .find(|token| token.token == Token::Typeof);
+    let after = tokens
+        .get(index + 2)
+        .filter(|token| token.token == Token::Typeof);
+    after.or(before).map(|token| token.range.clone())
 }
 
 fn locate_token(

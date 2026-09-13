@@ -215,6 +215,34 @@ const main = (): void => {
 };
 "#,
         ),
+        (
+            "E0794: a composite value stored in unknown, read after the declaration",
+            r#"const main = (): void => {
+    const scores: unknown = [90, 85];
+    console.log(scores);
+};
+"#,
+        ),
+        (
+            "E0795: typeof compared with a capitalized category",
+            r#"const main = (): void => {
+    const value: unknown = "a";
+    if (typeof value === "String") {
+        console.log(value);
+    }
+};
+"#,
+        ),
+        (
+            "E0795: a category from another language on the left of the comparison",
+            r#"const main = (): void => {
+    const value: string | i32 = 1;
+    if ("number" !== typeof value) {
+        console.log(value);
+    }
+};
+"#,
+        ),
     ]
 }
 

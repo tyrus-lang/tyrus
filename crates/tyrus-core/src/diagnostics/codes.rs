@@ -152,6 +152,8 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E0791", "Multiple array rest patterns", Pattern),
     diagnostic!("E0792", "Array rest pattern is not last", Pattern),
     diagnostic!("E0793", "Invalid array rest binding", Pattern),
+    diagnostic!("E0794", "Value not representable as unknown", Type),
+    diagnostic!("E0795", "Invalid typeof category", Type),
     diagnostic!(
         "E1355",
         "Invalid compile-time evaluation target",

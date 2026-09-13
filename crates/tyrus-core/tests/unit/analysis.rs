@@ -3029,3 +3029,75 @@ export function main() {
         .iter()
         .any(|d| d.code == "E0310" && d.range == symbol.declaration));
 }
+
+#[test]
+fn unknown_hovers_as_the_narrowed_type_only_inside_the_proven_branch() {
+    let source = "const main = (): void => {\n    const payload: unknown = \"Tyrus\";\n    if (typeof payload === \"string\") {\n        console.log(payload.length);\n    }\n    console.log(payload);\n};\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity != DiagnosticSeverity::Error),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+    let inside = source.find("payload.length").unwrap();
+    assert_eq!(
+        analysis
+            .type_at(inside)
+            .map(|expression| expression.ty.clone()),
+        Some("string".to_string())
+    );
+    let outside = source.rfind("payload").unwrap();
+    assert_eq!(
+        analysis
+            .type_at(outside)
+            .map(|expression| expression.ty.clone()),
+        Some("unknown".to_string())
+    );
+}
+
+#[test]
+fn invalid_typeof_category_anchors_on_the_literal_with_the_compared_typeof() {
+    let source = "const main = (): void => {\n    const value: unknown = 1;\n    if (typeof value === \"String\") {\n        console.log(value);\n    }\n    if (\"number\" !== typeof value) {\n        console.log(value);\n    }\n};\n";
+    let analysis = analyze(source);
+    let invalid = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "E0795")
+        .collect::<Vec<_>>();
+    assert_eq!(invalid.len(), 2, "diagnostics: {:#?}", analysis.diagnostics);
+
+    let capitalized = source.find("\"String\"").unwrap();
+    assert_eq!(
+        invalid[0].range,
+        capitalized..capitalized + "\"String\"".len()
+    );
+    let first_typeof = source.find("typeof").unwrap();
+    assert_eq!(invalid[0].related.len(), 1);
+    assert_eq!(
+        invalid[0].related[0].range,
+        first_typeof..first_typeof + "typeof".len()
+    );
+    assert_eq!(
+        invalid[0].help.first().map(String::as_str),
+        Some("replace `\"String\"` with `\"string\"`")
+    );
+
+    let number = source.find("\"number\"").unwrap();
+    assert_eq!(invalid[1].range, number..number + "\"number\"".len());
+    let second_typeof = source.rfind("typeof").unwrap();
+    assert_eq!(
+        invalid[1].related[0].range,
+        second_typeof..second_typeof + "typeof".len()
+    );
+    assert!(
+        invalid[1]
+            .help
+            .iter()
+            .all(|help| !help.starts_with("replace")),
+        "`number` has no single replacement: {:?}",
+        invalid[1].help
+    );
+}

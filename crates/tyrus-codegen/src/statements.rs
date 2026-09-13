@@ -3906,7 +3906,11 @@ impl<'ctx> Codegen<'ctx> {
                     })
                     .cloned()
                     .collect::<Vec<_>>();
-                Self::type_from_narrowed_variants(narrowed)
+                // A branch no variant reaches (`typeof value === "object"` on an
+                // `unknown`, which holds only scalars) keeps the declared type:
+                // `never` has no representation to read the value as, and the
+                // type checker leaves such a binding at its declared type too.
+                Self::type_from_narrowed_variants(narrowed).filter(|ty| !matches!(ty, Type::Never))
             }
             ty if type_in_branch && Self::type_string_for_variant(ty) == type_name => {
                 Some(ty.clone())
@@ -5400,7 +5404,24 @@ impl<'ctx> Codegen<'ctx> {
         // truth; a `throw` statement simply never asked.
         self.emit_owned_value_cleanups_to_depth(self.enclosing_catch_scope_depth(), thrown_local)?;
         let async_throw = self.async_throw_rejection(expr, value, thrown)?;
-        self.emit_throw_value_in_async(value, thrown, fn_val, async_throw, owned)
+        // An `unknown` catch reads a tagged union. The value is wrapped only
+        // now, after its pending registration was forgotten above: wrapping it
+        // through `emit_expr_as` instead would register the inner value again,
+        // and a later unrelated cleanup would free what the handler still reads.
+        let caught_value = match self.enclosing_unknown_catch_type() {
+            Some(catch_type) => {
+                let Type::Union(variants) = transparent_codegen_type(&catch_type).clone() else {
+                    return Err("internal: an `unknown` catch type is not a union".to_string());
+                };
+                let source = self
+                    .expr_type_hint(expr)
+                    .map(|ty| self.resolve_type(&ty))
+                    .unwrap_or(Type::Str);
+                Some(self.emit_value_into_union(value, &source, &variants)?)
+            }
+            None => None,
+        };
+        self.emit_throw_value_caught_as(value, caught_value, thrown, fn_val, async_throw, owned)
     }
 
     /// Whether the catch handler may free the value about to be thrown,
@@ -5529,6 +5550,22 @@ impl<'ctx> Codegen<'ctx> {
         async_throw: Option<(PointerValue<'ctx>, BasicValueEnum<'ctx>)>,
         owned: IntValue<'ctx>,
     ) -> Result<(), String> {
+        self.emit_throw_value_caught_as(value, None, thrown, fn_val, async_throw, owned)
+    }
+
+    /// [`Self::emit_throw_value_in_async`] with the representation the catch
+    /// reads, when it differs from the thrown value's own (an `unknown` catch
+    /// reads a tagged union). Only the caught path stores `caught_value`: the
+    /// uncaught paths report and release the value as the type it was thrown as.
+    pub(super) fn emit_throw_value_caught_as(
+        &self,
+        value: BasicValueEnum<'ctx>,
+        caught_value: Option<BasicValueEnum<'ctx>>,
+        thrown: ThrownValue,
+        fn_val: FunctionValue<'ctx>,
+        async_throw: Option<(PointerValue<'ctx>, BasicValueEnum<'ctx>)>,
+        owned: IntValue<'ctx>,
+    ) -> Result<(), String> {
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_ty = self.context.i32_type();
         let ctx_ty = self.catch_ctx_type();
@@ -5564,7 +5601,9 @@ impl<'ctx> Codegen<'ctx> {
             .build_load(ptr_ty, err_ptr_field, "throw.err_ptr")
             .unwrap()
             .into_pointer_value();
-        self.builder.build_store(err_ptr, value).unwrap();
+        self.builder
+            .build_store(err_ptr, caught_value.unwrap_or(value))
+            .unwrap();
         // Load ctx.owned_ptr (field 3) and record whether the value just stored
         // is one the catch may free.
         let owned_ptr_field = self
@@ -6165,12 +6204,14 @@ impl<'ctx> Codegen<'ctx> {
             prev.into_pointer_value(),
             catch_scope_depth,
         ));
+        self.catch_binding_types.push(catch_type.clone());
         for stmt in try_body {
             if self.current_block_terminated() {
                 break;
             }
             self.emit_stmt(stmt, fn_val)?;
         }
+        self.catch_binding_types.pop();
         self.catch_context_restores.pop();
         self.pop_scope();
         self.finally_scopes.pop();

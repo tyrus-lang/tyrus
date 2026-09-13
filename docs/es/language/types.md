@@ -125,6 +125,20 @@ Así `const emoji: char = '😀';` se acepta, mientras que un emoji compuesto co
 
 `char` ofrece `toUpperCase`, `toLowerCase`, `isDigit`, `isAlphabetic`, `isAlphanumeric`, `isWhitespace` y `toString`. Mayúsculas y clasificación siguen las reglas de Unicode, no las de ASCII, así que `'ç'.toUpperCase()` es `'Ç'`. Convertir un entero en `char` está comprobado: un valor que no es un carácter Unicode aborta, y `as char?` devuelve ausencia.
 
+## Valores unknown
+
+`unknown` guarda un valor cuyo tipo solo se conoce en tiempo de ejecución. Acepta un `string`, un `boolean`, un `char`, cualquier tipo numérico o un `decimal`, incluida una union de ellos, y no se puede hacer nada con el valor hasta que una comprobación `typeof` demuestre lo que guarda. En la rama donde `typeof value === "string"` es verdadero, `value` es un `string`. La comparación puede escribirse en cualquier orden, y la rama `else` de `typeof value !== "string"` se estrecha de la misma forma.
+
+<!-- @include: ../../.fragments/language/types/unknown-narrowing.md -->
+
+Fuera de la rama comprobada el valor sigue siendo `unknown`. Una comprobación de `"object"` o `"function"`, o la rama donde la comprobación falló, no demuestra ningún tipo único y mantiene el valor como `unknown`. Comparar `typeof` con un nombre que nunca produce, como `"number"` o `"String"`, es un error de compilación (`E0795`) anclado en el literal, y el editor ofrece un quick fix cuando se pretende exactamente una categoría.
+
+Los arrays, objetos, interfaces, opcionales y funciones no pueden guardarse en `unknown` (`E0794`). Dale al valor un tipo que lo describa.
+
+::: danger error
+<!-- @include: ../../.fragments/language/types/unknown-composite-error.md -->
+:::
+
 ## Tipos opcionales
 
 `T?` representa un valor que puede estar ausente. tyrus no tiene `undefined` ni valor `null`: la ausencia no es un valor, sino el estado de un `T?` que no tiene valor.
