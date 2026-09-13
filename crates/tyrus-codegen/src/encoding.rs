@@ -8,7 +8,12 @@ impl<'ctx> Codegen<'ctx> {
         target: &str,
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        self.clear_encoding_runtime_error();
+        // Only a target that can reject its input reads the error slot; the
+        // others never write it, so clearing and checking would be dead code.
+        let throws = tyrus_core::encoding::encoding_target_throws(target);
+        if throws {
+            self.clear_encoding_runtime_error();
+        }
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         match target {
             tyrus_core::encoding::UTF8_ENCODE_TARGET
@@ -57,7 +62,9 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_call(function, &[value.into(), output.into()], "encoding.encode")
                     .map_err(|error| error.to_string())?;
-                self.guard_encoding_runtime_error()?;
+                if throws {
+                    self.guard_encoding_runtime_error()?;
+                }
                 let result = self.load_encoding_array_output(&output_ty, output);
                 self.record_owned_native_result(result, output_ty);
                 Ok(result)
@@ -127,7 +134,9 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
-                self.guard_encoding_runtime_error()?;
+                if throws {
+                    self.guard_encoding_runtime_error()?;
+                }
                 self.record_owned_native_result(result, Type::Str);
                 let _ = element_ty;
                 Ok(result)
@@ -157,7 +166,9 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
-                self.guard_encoding_runtime_error()?;
+                if throws {
+                    self.guard_encoding_runtime_error()?;
+                }
                 self.record_owned_native_result(result, Type::Str);
                 Ok(result)
             }
@@ -189,7 +200,9 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
-                self.guard_encoding_runtime_error()?;
+                if throws {
+                    self.guard_encoding_runtime_error()?;
+                }
                 Ok(result)
             }
             _ => Err(format!("error: unsupported encoding target `{target}`")),
@@ -315,7 +328,7 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_recoverable_runtime_error_cleanups()?;
         self.emit_throw_value_in_async(
             error.into(),
-            super::statements::ThrownValue::Other,
+            super::statements::ThrownValue::Coded("EncodingError"),
             function,
             async_throw,
             self.context.bool_type().const_zero(),

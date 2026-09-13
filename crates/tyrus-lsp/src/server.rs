@@ -1163,6 +1163,19 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_borrow_instead_of_move_code_actions(&mut actions, uri, source, diagnostic);
             continue;
         }
+        if diagnostic_code_is(diagnostic, "E0412") {
+            // A type a native module exports is not ambient, and exactly one
+            // module exports it, so importing it is the deterministic fix.
+            if let Some(name) = diagnostic
+                .message
+                .strip_prefix("cannot find type `")
+                .and_then(|value| value.strip_suffix("` in this scope"))
+            {
+                if let Some(module) = tyrus_core::module_loader::native_interface_module(name) {
+                    push_import_code_action(&mut actions, uri, source, diagnostic, name, module);
+                }
+            }
+        }
         if let Some(name) = diagnostic
             .message
             .strip_prefix("use of undeclared identifier `")

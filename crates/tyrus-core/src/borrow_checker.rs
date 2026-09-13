@@ -1495,6 +1495,7 @@ impl BorrowChecker {
                 try_body,
                 catch_binding,
                 catch_type,
+                catch_type_span: _,
                 catch_body,
                 finally_body,
             } => {

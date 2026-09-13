@@ -5,7 +5,7 @@ description: Explicit UTF-8, UTF-16, hexadecimal, Base64, Base32, and radix conv
 
 # Encoding
 
-`tyrus:encoding` keeps `string` in UTF-8 and exposes explicit conversion at data boundaries. Import `utf8` for UTF-8 bytes, `utf16` for UTF-16 code units or little-endian and big-endian byte sequences, `hex` for canonical lowercase hexadecimal byte encoding, `base64` and `base64Url` for standard or URL-safe base64, `base32` for canonical uppercase base32, and `radix` for integer formatting and parsing in bases 2, 8, 10, and 16. Strict decoders throw `EncodingError`; `decodeLossy`, `decodeLELossy`, and `decodeBELossy` replace malformed input with U+FFFD.
+`tyrus:encoding` keeps `string` in UTF-8 and exposes explicit conversion at data boundaries. Import `utf8` for UTF-8 bytes, `utf16` for UTF-16 code units or little-endian and big-endian byte sequences, `hex` for canonical lowercase hexadecimal byte encoding, `base64` and `base64Url` for standard or URL-safe base64, `base32` for canonical uppercase base32, and `radix` for integer formatting and parsing in bases 2, 8, 10, and 16. Strict decoders and radix parsing throw `EncodingError`, which the compiler requires callers to catch or declare; encoders, `radix.format`, and the `decodeLossy`, `decodeLELossy`, and `decodeBELossy` decoders never throw, and the lossy decoders replace malformed input with U+FFFD.
 
 ## API
 

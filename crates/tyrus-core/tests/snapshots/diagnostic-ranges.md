@@ -31,6 +31,27 @@ error[unhandled-throw]: call to `acceptAge` may throw `ValidationError`; catch i
           ^^^^^^^^^^^^^^^^^^^^
 ```
 
+## E0412: a catch annotation names a native interface that was not imported
+
+```tyrus
+const main = (): void => {
+    try {
+        console.log(1);
+    } catch (error: EncodingError) {
+        console.log(error.message);
+    }
+    console.log("EncodingError");
+};
+```
+
+```text
+error[E0412]: cannot find type `EncodingError` in this scope
+  at 4:21
+          } catch (error: EncodingError) {
+                          ^^^^^^^^^^^^^
+  help: `EncodingError` is exported by `tyrus:encoding`; add `import { EncodingError } from "tyrus:encoding";`
+```
+
 ## validator-decorations-failed: an invalid field before a valid one
 
 ```tyrus

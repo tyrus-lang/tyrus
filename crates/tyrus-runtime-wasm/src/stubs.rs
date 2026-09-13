@@ -917,11 +917,6 @@ pub unsafe extern "C" fn tyrus_crypto_rand_ulid() -> TyrusString {
     crate::types::alloc_value_string("00000000000000000000000000")
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_crypto_decode_utf8(_: *const u8, _: usize) -> TyrusString {
-    TyrusString::null()
-}
-
 // ── Tasks stubs ─────────────────────────────────────────────────────────────
 
 // ── CLI stubs ───────────────────────────────────────────────────────────────

@@ -45,6 +45,18 @@ const main = (): void => {
 "#,
         ),
         (
+            "E0412: a catch annotation names a native interface that was not imported",
+            r#"const main = (): void => {
+    try {
+        console.log(1);
+    } catch (error: EncodingError) {
+        console.log(error.message);
+    }
+    console.log("EncodingError");
+};
+"#,
+        ),
+        (
             "validator-decorations-failed: an invalid field before a valid one",
             r#"interface Filter {
     @min(5)

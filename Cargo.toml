@@ -22,6 +22,7 @@ members = [
     ".",
     "crates/tyrus-core",
     "crates/tyrus-decimal",
+    "crates/tyrus-encoding",
     "crates/tyrus-codegen",
     "crates/tyrus-lsp",
     "crates/tyrus-runtime",

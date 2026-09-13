@@ -22,3 +22,5 @@ try {
 ```
 
 Use un decodificador lossy cuando sustituir por U+FFFD sea el resultado deseado, en vez de capturar un error.
+
+Importe `EncodingError` por nombre antes de que una cláusula `catch` lo nombre. Solo los decodificadores estrictos y el análisis radix lanzan, y el compilador exige que cada llamada esté dentro de un `try` que capture `EncodingError` o en una función que declare `throws EncodingError`. Los codificadores, los decodificadores lossy y `radix.format` nunca lanzan.

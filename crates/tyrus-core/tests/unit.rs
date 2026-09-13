@@ -1,6 +1,8 @@
 pub use tyrus_core::ast;
+pub use tyrus_core::builtin_interfaces;
 pub use tyrus_core::comptime;
 pub use tyrus_core::crypto;
+pub use tyrus_core::encoding;
 pub use tyrus_core::env;
 pub use tyrus_core::lexer;
 pub use tyrus_core::module_loader;

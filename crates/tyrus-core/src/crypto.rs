@@ -8,8 +8,6 @@ use std::collections::HashMap;
 // ─── Target constants ───
 
 pub const TIMING_SAFE_EQUAL_TARGET: &str = "__tyrus_crypto_timing_safe_equal";
-pub const ENCODE_UTF8_TARGET: &str = "__tyrus_crypto_encode_utf8";
-pub const DECODE_UTF8_TARGET: &str = "__tyrus_crypto_decode_utf8";
 pub const HMAC_SHA256_TARGET: &str = "__tyrus_crypto_hmac_sha256";
 pub const HMAC_SHA384_TARGET: &str = "__tyrus_crypto_hmac_sha384";
 pub const HMAC_SHA512_TARGET: &str = "__tyrus_crypto_hmac_sha512";
@@ -693,7 +691,6 @@ pub fn method_returns_owned_string(target: &str) -> bool {
     matches!(
         target,
         JWT_SIGN_TARGET
-            | DECODE_UTF8_TARGET
             | RAND_UUIDV7_TARGET
             | RAND_UUIDV4_TARGET
             | RAND_ULID_TARGET

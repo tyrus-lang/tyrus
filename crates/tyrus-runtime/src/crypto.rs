@@ -143,10 +143,6 @@ pub(crate) unsafe fn bytes_from_raw(data: *const u8, length: usize) -> Result<Ch
     Ok(CheckedBytes { data, length })
 }
 
-fn decode_utf8(bytes: &[u8]) -> Result<&str, ()> {
-    std::str::from_utf8(bytes).map_err(|_| ())
-}
-
 fn fill_random_using(
     destination: &mut [u8],
     mut provider: impl FnMut(&mut [u8]) -> Result<(), ()>,
@@ -253,25 +249,6 @@ pub unsafe extern "C" fn tyrus_crypto_timing_safe_equal(
     };
     use subtle::ConstantTimeEq;
     a.ct_eq(&b).into()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_crypto_encode_utf8(str_ptr: TyrusString, output: *mut TyrusArray) {
-    let Ok(value) = cstr_to_string(str_ptr) else {
-        crypto_error!(c"ERR_CRYPTO_INVALID_UTF8", ());
-    };
-    write_array(output, value.as_bytes());
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_crypto_decode_utf8(data: *const u8, length: usize) -> TyrusString {
-    let Ok(bytes) = bytes_from_raw(data, length) else {
-        crypto_error!(c"ERR_CRYPTO_INVALID_INPUT", TyrusString::null());
-    };
-    match decode_utf8(&bytes) {
-        Ok(s) => crate::strings::alloc_string(s),
-        Err(_) => crypto_error!(c"ERR_CRYPTO_INVALID_UTF8", TyrusString::null()),
-    }
 }
 
 // ─── HMAC ───
@@ -2152,27 +2129,6 @@ mod tests {
     }
 
     #[test]
-    fn utf8_round_trip_preserves_unicode() {
-        let input = TyrusString::literal("Olá, 世界 👋");
-        let mut encoded = TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        };
-        unsafe {
-            tyrus_crypto_encode_utf8(input.borrow(), &mut encoded);
-            let decoded = tyrus_crypto_decode_utf8(encoded.data, encoded.length);
-            assert_eq!(take_string(decoded), "Olá, 世界 👋");
-            free(encoded.data.cast());
-        }
-    }
-
-    #[test]
-    fn utf8_decoder_rejects_invalid_bytes() {
-        assert!(decode_utf8(&[0xff, 0xfe]).is_err());
-    }
-
-    #[test]
     fn sha256_matches_standard_vector_for_abc() {
         let mut output = TyrusArray {
             data: ptr::null_mut(),
@@ -2535,12 +2491,6 @@ mod tests {
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_INVALID_RANGE")
             );
-
-            assert!(tyrus_crypto_decode_utf8(ptr::null(), 1).is_null());
-            assert_eq!(
-                take_crypto_error().as_deref(),
-                Some("ERR_CRYPTO_INVALID_INPUT")
-            );
         }
     }
 
@@ -2552,17 +2502,6 @@ mod tests {
                 length: 0,
                 capacity: 0,
             };
-
-            tyrus_crypto_encode_utf8(TyrusString::null(), &mut output);
-            assert_eq!(
-                take_crypto_error().as_deref(),
-                Some("ERR_CRYPTO_INVALID_UTF8")
-            );
-            assert!(tyrus_crypto_decode_utf8([0xff].as_ptr(), 1).is_null());
-            assert_eq!(
-                take_crypto_error().as_deref(),
-                Some("ERR_CRYPTO_INVALID_UTF8")
-            );
 
             for hmac in [
                 tyrus_crypto_hmac_sha256

@@ -19,6 +19,8 @@ unicode-segmentation.workspace = true
 percent-encoding.workspace = true
 tyrus-validators = { path = "../tyrus-validators" }
 tyrus-decimal = { path = "../tyrus-decimal" }
+# `encoding` is shared source whose codec rules live in this pure crate.
+tyrus-encoding = { path = "../tyrus-encoding" }
 # The shared modules speak the same `string` representation as the native
 # runtime: a buffer pointer beside its lengths, not a NUL-terminated `char*`.
 tyrus-string = { path = "../tyrus-string" }

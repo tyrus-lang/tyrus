@@ -99,18 +99,6 @@ pub extern "C" fn tyrus_console_stderr_color_enabled() -> bool {
 
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_crypto_encode_utf8(_str_ptr: TyrusString, _output: *mut TyrusArray) {
-    // SAFETY: the message is a static C string literal.
-    unsafe {
-        tyrus_panic(
-            c"tyrus runtime error: `encodeUtf8` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
-                .as_ptr(),
-        )
-    }
-}
-
-/// Unavailable in the sandbox - see the module docs.
-#[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_rand_random_bytes(length: u32, output: *mut TyrusArray) {
     // SAFETY: the message is a static C string literal.
     unsafe {

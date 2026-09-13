@@ -26,6 +26,7 @@ system-allocator = []
 [dependencies]
 tyrus-temporal-data = { path = "../tyrus-temporal-data" }
 tyrus-decimal = { path = "../tyrus-decimal" }
+tyrus-encoding = { path = "../tyrus-encoding" }
 age.workspace = true
 arboard.workspace = true
 axum.workspace = true

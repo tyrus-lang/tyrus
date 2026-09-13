@@ -2196,6 +2196,37 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
     }
 }
 
+/// Every native module `native_builtins` answers for.
+const NATIVE_MODULES: &[&str] = &[
+    "tyrus:algorithm",
+    "tyrus:cli",
+    "tyrus:crypto",
+    "tyrus:encoding",
+    "tyrus:fs",
+    "tyrus:http",
+    "tyrus:math",
+    "tyrus:memory",
+    "tyrus:net",
+    "tyrus:os",
+    "tyrus:task",
+    "tyrus:temporal",
+    "tyrus:utils",
+];
+
+/// The native module that exports `name` as an interface type, if any.
+///
+/// Such a type must be imported by name before an annotation can use it, so a
+/// diagnostic about an unknown type uses this to name the import that fixes it.
+/// Namespace objects such as `utf8` are exports too, but they are values, not
+/// type names, and an annotation never spells them, so they are not matched.
+pub fn native_interface_module(name: &str) -> Option<&'static str> {
+    NATIVE_MODULES.iter().copied().find(|module| {
+        native_builtins(module)
+            .and_then(|builtins| builtins.get(name).map(|info| info.ty.clone()))
+            .is_some_and(|ty| matches!(&ty, Type::Named(named) if named == name))
+    })
+}
+
 pub fn native_export_info(
     source: &str,
     name: &str,

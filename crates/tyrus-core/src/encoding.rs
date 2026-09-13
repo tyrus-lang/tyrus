@@ -1,6 +1,6 @@
 //! Type definitions and target constants for the `tyrus:encoding` native module.
 
-use crate::ast::{Field, Type};
+use crate::ast::{Expr, ExprKind, Field, Type};
 use crate::module_loader::ExportInfo;
 use crate::span::Span;
 use std::collections::HashMap;
@@ -218,30 +218,83 @@ pub fn base32_namespace_fields() -> Vec<Field> {
     ]
 }
 
+/// The type of every `radix` base: `2 | 8 | 10 | 16`.
+///
+/// A literal union rather than `i32`, so an unsupported base is a compile-time
+/// type error at the argument instead of a runtime failure every caller would
+/// otherwise have to catch.
+pub fn radix_base_type() -> Type {
+    Type::Union(
+        [2, 8, 10, 16]
+            .into_iter()
+            .map(|base| Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(base)))))
+            .collect(),
+    )
+}
+
 pub fn radix_namespace_fields() -> Vec<Field> {
     vec![
         field(
             "format",
             Type::Function {
-                params: vec![Type::I64, Type::I32],
+                params: vec![Type::I64, radix_base_type()],
                 ret: Box::new(Type::Str),
             },
         ),
         field(
             "parseI64",
             Type::Function {
-                params: vec![Type::Str, Type::I32],
+                params: vec![Type::Str, radix_base_type()],
                 ret: Box::new(Type::I64),
             },
         ),
         field(
             "parseU64",
             Type::Function {
-                params: vec![Type::Str, Type::I32],
+                params: vec![Type::Str, radix_base_type()],
                 ret: Box::new(Type::U64),
             },
         ),
     ]
+}
+
+/// Whether a runtime target can throw `EncodingError`.
+///
+/// Only strict decoders and radix parsing reject input. Encoders, lossy
+/// decoders, and `radix.format` accept every value their parameter types allow,
+/// and the runtime aborts instead of throwing when a contract upstream is
+/// broken, so they must not force callers to catch.
+pub fn encoding_target_throws(target: &str) -> bool {
+    matches!(
+        target,
+        UTF8_DECODE_TARGET
+            | UTF16_DECODE_TARGET
+            | UTF16_DECODE_LE_TARGET
+            | UTF16_DECODE_BE_TARGET
+            | HEX_DECODE_TARGET
+            | BASE64_DECODE_TARGET
+            | BASE64URL_DECODE_TARGET
+            | BASE32_DECODE_TARGET
+            | RADIX_PARSE_I64_TARGET
+            | RADIX_PARSE_U64_TARGET
+    )
+}
+
+/// Whether calling `method` on an encoding namespace type (`Utf8Namespace`,
+/// `RadixNamespace`, ...) can throw `EncodingError`. Keyed by the namespace
+/// type rather than the local name, so an aliased import is checked the same.
+pub fn encoding_method_throws(namespace_type: &str, method: &str) -> bool {
+    let namespace = match namespace_type {
+        "Utf8Namespace" => "utf8",
+        "Utf16Namespace" => "utf16",
+        "HexNamespace" => "hex",
+        "Base64Namespace" => "base64",
+        "Base64UrlNamespace" => "base64Url",
+        "Base32Namespace" => "base32",
+        "RadixNamespace" => "radix",
+        _ => return false,
+    };
+    encoding_method_target(namespace, method).is_some_and(encoding_target_throws)
 }
 
 pub fn encoding_method_target(namespace: &str, method: &str) -> Option<&'static str> {

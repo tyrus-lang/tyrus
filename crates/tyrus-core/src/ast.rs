@@ -1289,6 +1289,9 @@ pub enum StmtKind {
         try_body: Vec<Stmt>,
         catch_binding: String,
         catch_type: Type,
+        /// Where the `catch` annotation's type is written, so a diagnostic about
+        /// that type lands on it rather than on the whole statement.
+        catch_type_span: Span,
         catch_body: Vec<Stmt>,
         finally_body: Option<Vec<Stmt>>,
     },
