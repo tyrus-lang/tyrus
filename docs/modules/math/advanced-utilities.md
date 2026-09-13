@@ -7,14 +7,14 @@ description: Advanced utility math functions exported by tyrus:math.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `approxEqual` | `(a: f64, b: f64, tolerance?: f64) => boolean` | Compare floats within tolerance |
-| `lerp` | `(start: f64, end: f64, amount: f64) => f64` | Linear interpolation |
-| `inverseLerp` | `(start: f64, end: f64, value: f64) => f64` | Inverse linear interpolation |
-| `remap` | `(value: f64, inMin: f64, inMax: f64, outMin: f64, outMax: f64) => f64` | Remap value between ranges |
-| `smoothstep` | `(edge0: f64, edge1: f64, x: f64) => f64` | Smooth Hermite interpolation |
-| `gcd` | `(a: u32, b: u32) => u32` | Greatest common divisor |
-| `lcm` | `(a: u32, b: u32) => u32` | Least common multiple |
-| `randomRange` | `(min: f64, max: f64) => f64` | Random float in half-open interval |
+| [`approxEqual`](#approxequal) `(a: f64, b: f64, tolerance?: f64) => boolean` | Compare floats within tolerance |
+| [`lerp`](#lerp) `(start: f64, end: f64, amount: f64) => f64` | Linear interpolation |
+| [`inverseLerp`](#inverselerp) `(start: f64, end: f64, value: f64) => f64` | Inverse linear interpolation |
+| [`remap`](#remap) `(value: f64, inMin: f64, inMax: f64, outMin: f64, outMax: f64) => f64` | Remap value between ranges |
+| [`smoothstep`](#smoothstep) `(edge0: f64, edge1: f64, x: f64) => f64` | Smooth Hermite interpolation |
+| [`gcd`](#gcd) `(a: u32, b: u32) => u32` | Greatest common divisor |
+| [`lcm`](#lcm) `(a: u32, b: u32) => u32` | Least common multiple |
+| [`randomRange`](#randomrange) `(min: f64, max: f64) => f64` | Random float in half-open interval |
 
 #### `approxEqual()`
 

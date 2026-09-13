@@ -7,9 +7,9 @@ description: Hyperbolic functions exported by tyrus:math.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `sinh` | `(x: f64) => f64` | Hyperbolic sine |
-| `cosh` | `(x: f64) => f64` | Hyperbolic cosine |
-| `tanh` | `(x: f64) => f64` | Hyperbolic tangent |
+| [`sinh`](#sinh) `(x: f64) => f64` | Hyperbolic sine |
+| [`cosh`](#cosh) `(x: f64) => f64` | Hyperbolic cosine |
+| [`tanh`](#tanh) `(x: f64) => f64` | Hyperbolic tangent |
 
 #### `sinh()`
 

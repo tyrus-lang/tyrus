@@ -7,15 +7,15 @@ description: Funções trigonométricas exportadas por tyrus:math.
 
 | Função | Assinatura | Descrição |
 |--------|-----------|-----------|
-| `sin` | `(x: f64) => f64` | Seno |
-| `cos` | `(x: f64) => f64` | Cosseno |
-| `tan` | `(x: f64) => f64` | Tangente |
-| `asin` | `(x: f64) => f64` | Arco seno |
-| `acos` | `(x: f64) => f64` | Arco cosseno |
-| `atan` | `(x: f64) => f64` | Arco tangente |
-| `atan2` | `(y: f64, x: f64) => f64` | Arco tangente de `y/x` |
-| `degToRad` | `(degrees: f64) => f64` | Converte graus para radianos |
-| `radToDeg` | `(radians: f64) => f64` | Converte radianos para graus |
+| [`sin`](#sin) `(x: f64) => f64` | Seno |
+| [`cos`](#cos) `(x: f64) => f64` | Cosseno |
+| [`tan`](#tan) `(x: f64) => f64` | Tangente |
+| [`asin`](#asin) `(x: f64) => f64` | Arco seno |
+| [`acos`](#acos) `(x: f64) => f64` | Arco cosseno |
+| [`atan`](#atan) `(x: f64) => f64` | Arco tangente |
+| [`atan2`](#atan2) `(y: f64, x: f64) => f64` | Arco tangente de `y/x` |
+| [`degToRad`](#degtorad) `(degrees: f64) => f64` | Converte graus para radianos |
+| [`radToDeg`](#radtodeg) `(radians: f64) => f64` | Converte radianos para graus |
 
 #### `sin()`
 
