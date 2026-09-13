@@ -1,10 +1,10 @@
 ```tyrus
-import { spawn, joinAll, sleep } from "tyrus:tasks";
+import { spawn, joinAll, sleepAsync } from "tyrus:task";
 
 async function fetchShard(id: i32, delayMs: u64): Promise<i32> {
-    // Stands in for a real per-shard request; `sleep` simulates each
+    // Stands in for a real per-shard request; `sleepAsync` simulates each
     // shard's own latency without needing real I/O for the example.
-    await sleep(delayMs);
+    await sleepAsync(delayMs);
     return id * 10;
 }
 

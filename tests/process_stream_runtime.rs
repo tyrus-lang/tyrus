@@ -82,3 +82,183 @@ async function main(): Promise<void> {
     );
     let _ = fs::remove_dir_all(root);
 }
+
+/// A call borrows its arguments, including when the callee is `async`. The
+/// async frame used to adopt the caller's `ChildProcess` reference and zero
+/// the caller's slot, so `child.wait()` after `await inspect(child)` failed
+/// with `ERR_PROCESS_CLOSED` even though the callee never touched the handle.
+#[test]
+fn a_child_process_passed_to_an_async_function_stays_usable_by_the_caller() {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let name = format!("process-async-borrow-{suffix}");
+    let root = std::env::temp_dir().join(&name);
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        format!(
+            r#"{{
+  "project": {{
+    "name": "{name}",
+    "version": "0.1.0",
+    "authors": [],
+    "description": "Process handle borrow across an async call"
+  }},
+  "dependencies": {{}}
+}}
+"#,
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"import { ChildProcess, ProcessError, exec } from "tyrus:process";
+
+async function inspect(child: ChildProcess): Promise<void> {
+    console.log("pid positive", child.pid > 0);
+}
+
+async function ignore(child: ChildProcess): Promise<void> {
+    console.log("ignored");
+}
+
+async function main(): Promise<void> {
+    try {
+        const child: ChildProcess = exec("sh", ["-c", "exit 4"]);
+        await inspect(child);
+        await ignore(child);
+        const code: i32 = await child.wait();
+        console.log("exit", code);
+    } catch (error: ProcessError) {
+        console.log("error", error.code);
+    }
+}
+"#,
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = Command::new(root.join("target").join(&name))
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "run failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "pid positive true\nignored\nexit 4\n"
+    );
+    let _ = fs::remove_dir_all(root);
+}
+
+/// `Promise.all` over two `pipeTo()` calls is the natural way to feed a child
+/// process and drain it at the same time. The calls answer `Promise<void>`,
+/// which codegen used to refuse twice: the array literal had no element type,
+/// and a `void` payload had "no native size".
+#[test]
+fn promise_all_over_pipe_to_relays_a_file_through_a_child_process() {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let name = format!("process-promise-all-relay-{suffix}");
+    let root = std::env::temp_dir().join(&name);
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        format!(
+            r#"{{
+  "project": {{
+    "name": "{name}",
+    "version": "0.1.0",
+    "authors": [],
+    "description": "Promise.all relay through a child process"
+  }},
+  "dependencies": {{}}
+}}
+"#,
+        ),
+    )
+    .unwrap();
+    // Larger than the 256 KiB descriptor buffer, with every byte value present.
+    let input: Vec<u8> = (0..600_000).map(|index| (index % 256) as u8).collect();
+    fs::write(root.join("input.bin"), &input).unwrap();
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"import { ChildProcess, ProcessError, exec } from "tyrus:process";
+import { FsError, readFileStream, writeFileStream } from "tyrus:fs";
+import { ReadableStream, StreamError, WritableStream } from "tyrus:stream";
+
+async function relay(child: ChildProcess): Promise<void> throws FsError {
+    const source: ReadableStream<u8[]> = readFileStream("input.bin");
+    const destination: WritableStream<u8[]> = writeFileStream("output.bin");
+    const input: WritableStream<u8[]> = child.stdin;
+    const output: ReadableStream<u8[]> = child.stdout;
+    try {
+        await Promise.all([source.pipeTo(input), output.pipeTo(destination)]);
+    } catch (error: StreamError) {
+        console.log("stream", error.code);
+    }
+}
+
+async function relayChild(child: ChildProcess): Promise<void> {
+    try {
+        await relay(child);
+    } catch (error: FsError) {
+        console.log("fs", error.code);
+    }
+    const code: i32 = await child.wait();
+    console.log("exit", code);
+}
+
+async function main(): Promise<void> {
+    try {
+        const child: ChildProcess = exec("cat");
+        await relayChild(child);
+    } catch (error: ProcessError) {
+        console.log("process", error.code);
+    }
+}
+"#,
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = Command::new(root.join("target").join(&name))
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "run failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "exit 0\n");
+    assert_eq!(fs::read(root.join("output.bin")).unwrap(), input);
+    let _ = fs::remove_dir_all(root);
+}

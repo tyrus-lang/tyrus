@@ -1,5 +1,5 @@
 ```tyrus
-import { RwLock, spawn } from "tyrus:tasks";
+import { RwLock, spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const config = RwLock<string>("production");

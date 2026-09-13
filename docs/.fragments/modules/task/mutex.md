@@ -1,5 +1,5 @@
 ```tyrus
-import { Mutex, spawn } from "tyrus:tasks";
+import { Mutex, spawn } from "tyrus:task";
 
 async function main(): Promise<void> {
     const counter = Mutex<u32>(0);

@@ -324,7 +324,7 @@ fn missing_reply_status_diagnostic_uses_the_send_range() {
     assert_eq!(diagnostic.range, start..start + "send".len());
     assert_eq!(
         diagnostic.message,
-        "`reply.send(...)` must be preceded by `reply.status(HttpStatus.X)`"
+        "`reply.send(...)` or `reply.stream()` must be preceded by `reply.status(HttpStatus.X)`"
     );
     assert!(diagnostic
         .help

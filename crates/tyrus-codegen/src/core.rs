@@ -2382,6 +2382,27 @@ impl<'ctx> Codegen<'ctx> {
         if self.owned_user_function_call(expression) {
             return true;
         }
+        // A native call the synchronous dispatch already claims with
+        // `record_owned_native_result(result, Type::Str)`. Without the same
+        // proof here, `const text: string = readFileSync(path);` inside an
+        // `async` function refused to compile at all.
+        if let ExprKind::FnCall { callee, .. } = expression.kind() {
+            if callee == "__tyrus_fs_readFileSync" {
+                return true;
+            }
+        }
+        // `join` is listed in `array_method_allocates` because it builds a
+        // fresh string, but its receiver is an array, so the `Str`-receiver
+        // branch below never reaches it.
+        if let ExprKind::MethodCall { object, method, .. } = expression.kind() {
+            if method == "join"
+                && self
+                    .expr_type_hint(object)
+                    .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::Array(_)))
+            {
+                return true;
+            }
+        }
         if matches!(expression.kind(), ExprKind::BinOp { op: BinOp::Add, .. })
             && self
                 .expr_type_hint(expression)
@@ -3118,6 +3139,101 @@ impl<'ctx> Codegen<'ctx> {
             .build_load(self.context.i8_type(), tag_ptr, "union.tag.value")
             .map(|v| v.into_int_value())
             .map_err(|e| format!("union tag load: {e}"))
+    }
+
+    /// Reads a field every variant of a union declares, whichever variant is
+    /// live.
+    ///
+    /// The checker accepts `failure.code` on `ReadError | WriteError` (or on a
+    /// union of object types) when every variant has `code` with a common type,
+    /// but each variant may place it at a different index. So the tag picks the
+    /// variant, that variant's own layout picks the index, and the results meet
+    /// in a phi. The value is extracted exactly as the non-union field access
+    /// extracts it, so ownership is decided by the same caller.
+    pub(super) fn emit_union_common_field(
+        &mut self,
+        variants: &[Type],
+        union_ptr: PointerValue<'ctx>,
+        field: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if Self::union_is_payload_free(variants) {
+            return Err("error: field access requires an object value".to_string());
+        }
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: union field access outside a function")?;
+        let tag = self.load_union_tag(variants, union_ptr)?;
+        let merge = self
+            .context
+            .append_basic_block(function, "union.field.merge");
+        let unknown = self
+            .context
+            .append_basic_block(function, "union.field.unknown");
+        let mut cases = Vec::with_capacity(variants.len());
+        let mut blocks = Vec::with_capacity(variants.len());
+        for index in 0..variants.len() {
+            let block = self
+                .context
+                .append_basic_block(function, &format!("union.field.variant.{index}"));
+            cases.push((self.context.i8_type().const_int(index as u64, false), block));
+            blocks.push(block);
+        }
+        self.builder
+            .build_switch(tag, unknown, &cases)
+            .map_err(|error| format!("union field switch: {error}"))?;
+        self.builder.position_at_end(unknown);
+        self.builder
+            .build_unreachable()
+            .map_err(|error| format!("union field unreachable: {error}"))?;
+
+        let mut incoming = Vec::with_capacity(variants.len());
+        for (variant, block) in variants.iter().zip(blocks) {
+            self.builder.position_at_end(block);
+            let resolved = self.resolve_type(variant);
+            let index = match transparent_codegen_type(&resolved) {
+                Type::Named(name) => self
+                    .interfaces
+                    .get(name)
+                    .and_then(|fields| fields.iter().position(|candidate| candidate.name == field))
+                    .map(|index| index as u32)
+                    .ok_or_else(|| format!("error: interface `{name}` has no field `{field}`"))?,
+                Type::Object(_) => self
+                    .struct_field_index(&resolved, field)
+                    .ok_or_else(|| format!("error: object has no field `{field}`"))?,
+                _ => return Err("error: field access requires an object value".to_string()),
+            };
+            let payload = self
+                .load_union_payload(variants, union_ptr, variant, "union.field.payload")?
+                .into_struct_value();
+            let value = self
+                .builder
+                .build_extract_value(payload, index, field)
+                .map_err(|error| error.to_string())?;
+            let end = self
+                .builder
+                .get_insert_block()
+                .ok_or("internal: union field access lost its block")?;
+            self.builder
+                .build_unconditional_branch(merge)
+                .map_err(|error| error.to_string())?;
+            incoming.push((value, end));
+        }
+
+        self.builder.position_at_end(merge);
+        let first = incoming
+            .first()
+            .map(|(value, _)| value.get_type())
+            .ok_or("internal: union field access on a union with no variants")?;
+        let phi = self
+            .builder
+            .build_phi(first, field)
+            .map_err(|error| error.to_string())?;
+        for (value, block) in &incoming {
+            phi.add_incoming(&[(value, *block)]);
+        }
+        Ok(phi.as_basic_value())
     }
 
     /// The common underlying type of a payload-free union, when it has one.
@@ -17019,13 +17135,7 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .unwrap();
                 let value = function.get_nth_param(index as u32).unwrap();
-                self.store_async_frame_parameter(
-                    function,
-                    parameter,
-                    slot,
-                    value,
-                    index < self.async_capture_param_count,
-                )?;
+                self.store_async_frame_parameter(function, parameter, slot, value)?;
             }
             frame
         } else {
@@ -17102,7 +17212,6 @@ impl<'ctx> Codegen<'ctx> {
         parameter: &AsyncFrameParam,
         slot: PointerValue<'ctx>,
         mut value: BasicValueEnum<'ctx>,
-        is_capture: bool,
     ) -> Result<(), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         if async_promise_handle(&parameter.ty) {
@@ -17200,7 +17309,13 @@ impl<'ctx> Codegen<'ctx> {
             };
             self.emit_abort_if_negative(status, "async parameter", "async.param.array")?;
             return Ok(());
-        } else if is_capture && async_ref_counted_native_handle(&parameter.ty) {
+        } else if async_ref_counted_native_handle(&parameter.ty) {
+            // A call borrows its arguments (`docs/language/ownership.md`), so
+            // the frame takes a reference of its own for every parameter, not
+            // only for captures. The caller keeps the one it passed and the
+            // frame's drop glue releases this one. Adopting the caller's
+            // reference instead made the call a hidden move: the caller's slot
+            // had to be zeroed, and its next use read a null handle.
             self.emit_async_clone_value_into(slot, value, &parameter.ty)?;
             return Ok(());
         } else if matches!(transparent_codegen_type(&parameter.ty), Type::Optional(_))
@@ -18042,7 +18157,7 @@ impl<'ctx> Codegen<'ctx> {
                     ) && args.len() == 1
             ) || matches!(
                 transparent_codegen_type(&parameter.ty),
-                Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit")
+                Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit" | "ChildProcess")
             ) || self.async_object_fields(&parameter.ty).is_some();
             if !generic_owned {
                 continue;
@@ -19123,25 +19238,14 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
         // Reference-counted native handles cross an async function boundary
-        // by move. The callee's frame adopts the reference passed in, so an
-        // identifier source must stop owning that same reference immediately.
-        // Zeroing the caller's slot also makes unconditional frame/scope drop
-        // glue harmless; for an owned async local, clear its initialization
-        // bit as well. Without this transfer, `producer(tx)` left both frames
-        // dropping one Sender reference and raced into Arc use-after-free.
+        // by borrow, like any other argument. The callee's frame retained a
+        // reference of its own in `store_async_frame_parameter`, so an
+        // identifier source keeps owning the reference it already had and
+        // nothing is released here. This used to be a move that zeroed the
+        // caller's slot, which the checker never enforced: `await
+        // produce(tx); await tx.send(2);` compiled and dereferenced null.
         if async_ref_counted_native_handle(&ty) {
-            if let ExprKind::Ident(name) = expression.kind() {
-                if let Some((slot, _)) = self.load_var(name) {
-                    self.mark_async_frame_slot_uninitialized(slot);
-                    self.builder
-                        .build_store(
-                            slot,
-                            self.context
-                                .ptr_type(inkwell::AddressSpace::default())
-                                .const_null(),
-                        )
-                        .unwrap();
-                }
+            if let ExprKind::Ident(_) = expression.kind() {
                 return Ok(());
             }
             // Only an identifier transfers an existing binding's reference

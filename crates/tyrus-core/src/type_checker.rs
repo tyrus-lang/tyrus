@@ -1517,6 +1517,7 @@ impl TypeChecker {
                     effects.push(Type::Named("ValidationError".to_string()));
                 }
                 self.current_throws.push(effects);
+                let enclosing_tries = self.take_enclosing_try_handlers();
                 if matches!(ret_type, Type::Infer) {
                     self.inferred_returns.push(Vec::new());
                     self.check_function(params, ret_type, body, *is_async);
@@ -1540,6 +1541,7 @@ impl TypeChecker {
                 } else {
                     self.check_function(params, ret_type, body, *is_async);
                 }
+                self.restore_enclosing_try_handlers(enclosing_tries);
                 self.current_throws.pop();
                 self.pop_type_param_constraints();
             }
@@ -2968,13 +2970,20 @@ impl TypeChecker {
                     .as_ref()
                     .and_then(|_| self.direct_onfail_exception(value));
                 if let Some(exception) = &onfail_exception {
+                    // The suspension flags are pushed with the catch type so the
+                    // three handler stacks stay indexable in lockstep. `onfail`
+                    // runs no `await` of its own on either side.
                     self.try_catch_type.push(exception.clone());
+                    self.try_body_suspends.push(false);
+                    self.try_catch_suspends.push(false);
                 }
                 let actual = match expected_ty.as_ref() {
                     Some(expected) => self.check_expr_as(value, expected),
                     None => self.check_expr(value),
                 };
                 if onfail_exception.is_some() {
+                    self.try_catch_suspends.pop();
+                    self.try_body_suspends.pop();
                     self.try_catch_type.pop();
                 }
                 let actual = if let Some(onfail) = onfail {
@@ -5309,7 +5318,12 @@ impl TypeChecker {
             effects.push(Type::Named("ValidationError".to_string()));
         }
         self.current_throws.push(effects);
+        // A closure body runs whenever the closure is called, which may be long
+        // after the `try` around its declaration has finished: that `catch`
+        // never covers what the body throws.
+        let enclosing_tries = self.take_enclosing_try_handlers();
         self.check_function(&resolved_params, &return_type, body, is_async);
+        self.restore_enclosing_try_handlers(enclosing_tries);
         self.current_throws.pop();
         self.topic_stack = outer_topics;
         let inferred = self.inferred_returns.pop().unwrap_or_default();
@@ -8134,6 +8148,26 @@ impl TypeChecker {
         !returns_promise
     }
 
+    /// Empties the handler stacks for a function or closure body and returns
+    /// what they held, so an effect inside the body is never reported as caught
+    /// by a `try` that belongs to the code around the declaration. The three
+    /// stacks move together because `check_unhandled_effect` indexes them in
+    /// lockstep.
+    fn take_enclosing_try_handlers(&mut self) -> (Vec<Type>, Vec<bool>, Vec<bool>) {
+        (
+            std::mem::take(&mut self.try_catch_type),
+            std::mem::take(&mut self.try_body_suspends),
+            std::mem::take(&mut self.try_catch_suspends),
+        )
+    }
+
+    fn restore_enclosing_try_handlers(&mut self, handlers: (Vec<Type>, Vec<bool>, Vec<bool>)) {
+        let (catch_types, body_suspends, catch_suspends) = handlers;
+        self.try_catch_type = catch_types;
+        self.try_body_suspends = body_suspends;
+        self.try_catch_suspends = catch_suspends;
+    }
+
     fn check_unhandled_effect(
         &mut self,
         effect: &Type,
@@ -8141,10 +8175,16 @@ impl TypeChecker {
         span: Span,
         synchronous: bool,
     ) {
-        let caught = self.try_catch_type.last().is_some_and(|catch_type| {
+        // Any enclosing `try` of this function body can handle the effect, not
+        // only the innermost one: a throw that the inner `catch` does not name
+        // keeps unwinding to the next one out. Function and closure bodies
+        // start from an empty handler stack (`take_enclosing_try_handlers`), so
+        // this never reaches a `try` that belongs to another function.
+        let catching_try = self.try_catch_type.iter().rposition(|catch_type| {
             catch_type == effect
                 || matches!(catch_type, Type::Union(types) if types.contains(effect))
         });
+        let caught = catching_try.is_some();
         // A synchronous throw inside a suspending `try` now reaches the
         // handler: the lowering installs a jump target for each synchronous
         // stretch, valid for as long as the poll call that runs it. What no
@@ -8153,12 +8193,13 @@ impl TypeChecker {
         // combination stays refused, because the alternative is a program whose
         // `catch` is written, is read as covering the call, and never runs.
         let awaited = self.awaited_operand == Some(span);
-        if caught
-            && synchronous
-            && !awaited
-            && self.try_body_suspends.last().copied().unwrap_or(false)
-            && self.try_catch_suspends.last().copied().unwrap_or(false)
-        {
+        let unreachable_handler = catching_try
+            .filter(|_| synchronous && !awaited)
+            .is_some_and(|index| {
+                self.try_body_suspends.get(index).copied().unwrap_or(false)
+                    && self.try_catch_suspends.get(index).copied().unwrap_or(false)
+            });
+        if unreachable_handler {
             self.error_at_with_help(
                 "E3084",
                 format!(
@@ -8184,6 +8225,23 @@ impl TypeChecker {
                 span,
             );
         }
+    }
+
+    /// The variants of a union with every named interface replaced by its
+    /// fields, so a field shared by `FsError | StreamError` is found the same
+    /// way as one shared by two object literal types.
+    fn union_variants_with_interface_fields(&self, variants: &[Type]) -> Vec<Type> {
+        variants
+            .iter()
+            .map(|variant| match variant {
+                Type::Named(name) => self
+                    .interfaces
+                    .get(name)
+                    .map(|fields| Type::Object(fields.clone()))
+                    .unwrap_or_else(|| variant.clone()),
+                _ => variant.clone(),
+            })
+            .collect()
     }
 
     fn decorated_call_is_compile_time_validated(&self, callee: &str, args: &[Expr]) -> bool {
@@ -14785,7 +14843,8 @@ impl TypeChecker {
             return ValueType::Error;
         }
         if let ValueType::Known(Type::Union(variants)) = &object_ty {
-            if let Some(field_ty) = common_union_field_type(variants, field) {
+            let resolved_variants = self.union_variants_with_interface_fields(variants);
+            if let Some(field_ty) = common_union_field_type(&resolved_variants, field) {
                 return ValueType::Known(field_ty);
             }
             // Every variant of a literal union of strings is a `string`, so it
@@ -14814,7 +14873,8 @@ impl TypeChecker {
         };
         if let Some(name) = named {
             if let Some(Type::Union(variants)) = self.type_aliases.get(&name).cloned() {
-                if let Some(field_ty) = common_union_field_type(&variants, field) {
+                let resolved_variants = self.union_variants_with_interface_fields(&variants);
+                if let Some(field_ty) = common_union_field_type(&resolved_variants, field) {
                     return ValueType::Known(field_ty);
                 }
                 self.error(
@@ -19734,6 +19794,7 @@ fn native_function_type(name: &str) -> Option<Type> {
 fn native_optional_trailing_param_count(callee: &str) -> usize {
     match callee {
         "fetch" | "__tyrus_http_fetch" => 1,
+        "exec" | "__tyrus_process_exec" => 1,
         "cpuTemp" => 1,
         "notify" => 1,
         "approxEqual" => 1,

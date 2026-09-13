@@ -980,17 +980,35 @@ impl<'ctx> Codegen<'ctx> {
                             "error: cannot infer `Promise.all` payload type".to_string()
                         })?;
                         let (element_size, _) = self.type_layout(&payload);
-                        if element_size == 0 {
+                        // Only `void` may be unsized: its result is a `void[]`
+                        // with the input count as length and no buffer, which
+                        // is what waiting on several `pipeTo()` calls produces.
+                        let void_payload = matches!(
+                            transparent_codegen_type(&self.resolve_type(&payload)),
+                            Type::Void
+                        );
+                        if element_size == 0 && !void_payload {
                             return Err(format!(
                                 "error: `Promise.all` payload `{payload}` has no native size"
                             ));
                         }
-                        if !payload.is_copy() && !self.async_owned_value_supported(&payload) {
+                        if !void_payload
+                            && !payload.is_copy()
+                            && !self.async_owned_value_supported(&payload)
+                        {
                             return Err(format!(
                                 "error: `Promise.all` payload `{payload}` is not supported by native code generation"
                             ));
                         }
-                        let drop_array = self.emit_promise_all_array_drop(&payload)?;
+                        // A `void[]` owns only its box: the buffer is null and
+                        // there are no elements to release, which is exactly
+                        // what the drop glue of a Copy array does.
+                        let drop_payload = if void_payload {
+                            Type::U8
+                        } else {
+                            payload.clone()
+                        };
+                        let drop_array = self.emit_promise_all_array_drop(&drop_payload)?;
                         call_args.push(
                             self.usize_type()
                                 .const_int(element_size as u64, false)
@@ -2981,6 +2999,16 @@ impl<'ctx> Codegen<'ctx> {
                         self.builder
                             .build_extract_value(value, index, field)
                             .map_err(|error| error.to_string())
+                    }
+                    Type::Union(variants) => {
+                        let variants = variants.clone();
+                        let union_value = self.emit_expr(object)?;
+                        let union_ptr = self
+                            .entry_alloca(self.union_llvm_type(&variants), "union.field.source")?;
+                        self.builder
+                            .build_store(union_ptr, union_value)
+                            .map_err(|error| error.to_string())?;
+                        self.emit_union_common_field(&variants, union_ptr, field)
                     }
                     _ => Err("error: field access requires an object value".to_string()),
                 }?;
@@ -15242,6 +15270,29 @@ impl<'ctx> Codegen<'ctx> {
                         }),
                         _ => None,
                     };
+                }
+                // Stream methods answer with the same promises the checker
+                // gives them. Without a hint, an array literal of them had no
+                // element type: `Promise.all([a.pipeTo(b), c.pipeTo(d)])` failed
+                // in codegen as if the array were empty.
+                if let Type::Apply { name, args } = transparent_codegen_type(&object_type) {
+                    let promise_of = |payload: Type| {
+                        Some(Type::Apply {
+                            name: "Promise".to_string(),
+                            args: vec![payload],
+                        })
+                    };
+                    match (name.as_str(), args.as_slice(), method.as_str()) {
+                        ("ReadableStream", [item], "read") => {
+                            return promise_of(Type::Optional(Box::new(item.clone())));
+                        }
+                        ("ReadableStream", [_], "pipeTo" | "close")
+                        | ("WritableStream", [_], "write" | "close")
+                        | ("DuplexStream" | "TransformStream", [_, _], "close") => {
+                            return promise_of(Type::Void);
+                        }
+                        _ => {}
+                    }
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "Semaphore")
                 {

@@ -1,5 +1,5 @@
 ```tyrus
-import { Semaphore, spawn } from "tyrus:tasks";
+import { Semaphore, spawn } from "tyrus:task";
 
 async function runLimited(): Promise<void> {
     const limit = Semaphore(2);

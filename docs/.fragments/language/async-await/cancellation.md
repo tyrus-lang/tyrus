@@ -1,8 +1,8 @@
 ```tyrus
-import { cancel, sleep } from "tyrus:tasks";
+import { cancel, sleepAsync } from "tyrus:task";
 
 async function longRunning(): Promise<string> {
-    await sleep(5000);
+    await sleepAsync(5000);
     return "done";
 }
 

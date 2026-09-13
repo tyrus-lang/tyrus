@@ -100,6 +100,20 @@ unsafe extern "C" fn materialize_typed_all(
     }
     for index in 0..list.len {
         let item = &mut *list.items.add(index);
+        if context.element_size == 0 {
+            // A `void` promise fulfils with no payload. Nothing is moved into
+            // the result, so anything an item does hold is still its own and
+            // is released here rather than leaked with the list.
+            if !item.value.is_null() {
+                match item.drop_value {
+                    Some(drop_value) => drop_value(item.value),
+                    None => free(item.value),
+                }
+            }
+            item.value = ptr::null_mut();
+            item.drop_value = None;
+            continue;
+        }
         if item.value.is_null() {
             free(data);
             return crate::tyrus_promise_reject(TyrusString::literal(
@@ -502,11 +516,9 @@ pub unsafe extern "C" fn tyrus_promise_all_typed(
     element_size: usize,
     drop_array: TyrusPromiseDrop,
 ) -> *mut TyrusPromise {
-    if element_size == 0 {
-        return crate::tyrus_promise_reject(TyrusString::literal(
-            "Promise.all requires a sized payload",
-        ));
-    }
+    // An `element_size` of zero is a `Promise<void>[]`: the result is a
+    // `void[]` whose length is the input count and whose buffer is null.
+    // Code generation only emits zero for a `void` payload.
     let raw = tyrus_promise_all(inputs, len);
     let context = Box::new(TypedAllContext {
         element_size,
@@ -640,6 +652,32 @@ mod tests {
             free(array.data);
             tyrus_promise_free(settled);
             for input in settled_inputs {
+                tyrus_promise_free(input);
+            }
+        }
+    }
+
+    /// `Promise.all` over `Promise<void>` values: each input fulfils with no
+    /// payload, so the typed result is a `void[]` with the input count as its
+    /// length and no buffer. Waiting on several `pipeTo()` calls is this shape.
+    #[test]
+    fn typed_all_over_void_payloads_counts_inputs_without_a_buffer() {
+        unsafe {
+            let inputs = [
+                crate::tyrus_promise_resolve_void(),
+                crate::tyrus_promise_resolve_void(),
+            ];
+            let output =
+                tyrus_promise_all_typed(inputs.as_ptr(), inputs.len(), 0, Some(drop_test_array));
+            assert_eq!(crate::tyrus_async_block_on(output), 0);
+            assert_ne!(tyrus_promise_state(output), TYRUS_PROMISE_REJECTED);
+            let (payload, drop_payload) = tyrus_promise_take_payload(output);
+            let array = &*payload.cast::<TyrusArray>();
+            assert_eq!(array.len, 2);
+            assert!(array.data.is_null());
+            drop_payload.unwrap()(payload);
+            tyrus_promise_free(output);
+            for input in inputs {
                 tyrus_promise_free(input);
             }
         }

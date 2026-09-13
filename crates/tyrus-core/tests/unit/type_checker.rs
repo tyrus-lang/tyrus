@@ -3994,3 +3994,104 @@ fn rejects_array_with_capacity_with_wrong_arg_count() {
         "E0061",
     );
 }
+
+/// `exec(command, args?)` is documented with an optional argument list, and
+/// the loader declares it as `Type::Optional`, but native arity comes from the
+/// `native_optional_trailing_param_count` table, where `exec` was missing.
+#[test]
+fn exec_accepts_a_call_without_its_optional_argument_list() {
+    let source = r#"
+        const main = (): void => {
+            const child: ChildProcess = __tyrus_process_exec("cat");
+            console.log(child.pid);
+        };
+    "#;
+    let arity: Vec<_> = diagnostics(source)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E0061")
+        .collect();
+    assert!(arity.is_empty(), "unexpected arity diagnostic: {arity:#?}");
+}
+
+/// A throw that the inner `catch` does not name keeps unwinding to an outer
+/// `try` of the same function, so the outer `catch` handles it.
+#[test]
+fn an_outer_catch_handles_an_effect_the_inner_catch_does_not_name() {
+    let source = r#"
+        interface ReadError { code: string; message: string; }
+        interface WriteError { code: string; message: string; }
+
+        function read(): i32 throws ReadError {
+            return 1;
+        }
+
+        function write(): i32 throws WriteError {
+            return 2;
+        }
+
+        const main = (): void => {
+            try {
+                try {
+                    console.log(read());
+                    console.log(write());
+                } catch (error: ReadError) {
+                    console.log(error.code);
+                }
+            } catch (error: WriteError) {
+                console.log(error.code);
+            }
+        };
+    "#;
+    let unhandled: Vec<_> = diagnostics(source)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E3011")
+        .collect();
+    assert!(unhandled.is_empty(), "unexpected E3011: {unhandled:#?}");
+}
+
+/// A closure body runs whenever the closure is called, possibly after the
+/// `try` around its declaration has finished, so that `catch` does not cover
+/// what the body throws.
+#[test]
+fn a_try_around_a_closure_declaration_does_not_handle_the_closure_body() {
+    let source = r#"
+        function risky(): i32 throws string {
+            throw "boom";
+        }
+
+        const main = (): void => {
+            try {
+                const run = (): void => {
+                    console.log(risky());
+                };
+                console.log("declared");
+            } catch (error: string) {
+                console.log(error);
+            }
+        };
+    "#;
+    assert_error(source, "E3011");
+}
+
+/// Both interfaces declare `code` and `message` with the same types, so a
+/// union of them has those fields in common.
+#[test]
+fn a_union_of_interfaces_exposes_the_fields_they_share() {
+    let source = r#"
+        interface ReadError { code: string; message: string; }
+        interface WriteError { code: string; message: string; }
+
+        function describe(error: ReadError | WriteError): string {
+            return error.code + error.message;
+        }
+
+        const main = (): void => {
+            console.log("ok");
+        };
+    "#;
+    let missing: Vec<_> = diagnostics(source)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E0609")
+        .collect();
+    assert!(missing.is_empty(), "unexpected E0609: {missing:#?}");
+}

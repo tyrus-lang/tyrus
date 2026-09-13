@@ -3937,6 +3937,7 @@ async function main(): Promise<void> {
 fn channel_recv_resolves_to_none_once_every_sender_is_dropped() {
     let project = AsyncProject::new(
         r#"import { channel } from "tyrus:task";
+import { drop } from "tyrus:memory";
 
 async function producer(tx: Sender<u64>): Promise<void> {
     await tx.send(7);
@@ -3944,7 +3945,9 @@ async function producer(tx: Sender<u64>): Promise<void> {
 
 export async function main(): Promise<void> {
     const [tx, rx] = channel<u64>();
+    // The call borrows `tx`; dropping the last sender is what ends the channel.
     await producer(tx);
+    drop(tx);
     const first = await rx.recv();
     const second = await rx.recv();
     const drainedToNone = !second;
@@ -3967,6 +3970,48 @@ export async function main(): Promise<void> {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "7 true\n");
+}
+
+/// Passing a `Sender` to an `async` function borrows it. The frame used to
+/// adopt the caller's reference and zero the caller's slot without the checker
+/// knowing, so the caller's next `send` dereferenced null and crashed.
+#[test]
+fn channel_sender_stays_usable_after_an_async_call_borrows_it() {
+    let project = AsyncProject::new(
+        r#"import { channel } from "tyrus:task";
+import { drop } from "tyrus:memory";
+
+async function produce(tx: Sender<u64>): Promise<void> {
+    await tx.send(1);
+}
+
+export async function main(): Promise<void> {
+    const [tx, rx] = channel<u64>(4);
+    await produce(tx);
+    await tx.send(2);
+    drop(tx);
+    const first = await rx.recv();
+    const second = await rx.recv();
+    const third = await rx.recv();
+    console.log(first ?? 0, second ?? 0, !third);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "1 2 true\n");
 }
 
 #[test]
@@ -5340,6 +5385,51 @@ async function main(): Promise<void> {
     assert!(output.status.success());
     // "round0"/"round1"/"round2" is 6, the bare digit 1, "1.5" 3 — ten per round.
     assert_eq!(String::from_utf8_lossy(&output.stdout), "30\n");
+}
+
+/// `readFileSync` and an array's `join` both hand back a fresh string the
+/// synchronous side already claims, but the frame's shape predicate recognized
+/// neither: a `string` local initialized by one of them made the whole `async`
+/// function refuse to compile with "async frame storage for non-Copy local".
+#[test]
+fn an_async_function_owns_strings_from_read_file_sync_and_array_join() {
+    let project = AsyncProject::new(
+        r#"import { FsError, readFileSync, writeFileSync } from "tyrus:fs";
+import { sleepAsync } from "tyrus:task";
+
+async function main(): Promise<void> {
+    try {
+        writeFileSync("async-owned-string.txt", "hello");
+        const text: string = readFileSync("async-owned-string.txt");
+        await sleepAsync(1);
+        console.log(text, text.length);
+    } catch (error: FsError) {
+        console.log("fs error", error.code);
+    }
+    let parts: string[] = [];
+    parts.push("a");
+    parts.push("b");
+    const joined: string = parts.join("-");
+    await sleepAsync(1);
+    console.log(joined);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "hello 5\na-b\n");
 }
 
 /// The boundary of the rule above: only a number rendering itself allocates.
