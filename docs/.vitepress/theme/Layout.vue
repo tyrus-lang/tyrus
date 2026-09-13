@@ -6,6 +6,29 @@ import { nextTick, onMounted, provide } from 'vue'
 const { isDark } = useData()
 const router = useRouter()
 
+let localeScrollRatio: number | null = null
+
+const stripLocalePrefix = (path: string) => {
+  const stripped = path.replace(/^\/(pt|es)(?=\/|$)/, '')
+  return stripped === '' ? '/' : stripped
+}
+
+const isLocaleSwitch = (href: string) => {
+  if (window.location.hash) return false
+  const target = new URL(href, window.location.origin).pathname
+  const current = window.location.pathname
+  return current !== target && stripLocalePrefix(current) === stripLocalePrefix(target)
+}
+
+const captureLocaleScroll = (href: string) => {
+  if (!isLocaleSwitch(href)) {
+    localeScrollRatio = null
+    return
+  }
+  const maxScroll = document.documentElement.scrollHeight - window.innerHeight
+  localeScrollRatio = maxScroll > 0 ? window.scrollY / maxScroll : 0
+}
+
 const enableTransitions = () =>
   'startViewTransition' in document &&
   window.matchMedia('(prefers-reduced-motion: no-preference)').matches
@@ -65,7 +88,12 @@ onMounted(() => {
 
   observeSections()
 
+  router.onBeforeRouteChange = captureLocaleScroll
+
   router.onAfterRouteChange = async () => {
+    const restoreRatio = localeScrollRatio
+    localeScrollRatio = null
+
     await nextTick()
 
     if (enableTransitions()) {
@@ -75,6 +103,11 @@ onMounted(() => {
         void (content as HTMLElement).offsetHeight
         content.classList.add('tyrus-page-enter')
       }
+    }
+
+    if (restoreRatio !== null) {
+      const maxScroll = document.documentElement.scrollHeight - window.innerHeight
+      window.scrollTo(0, Math.round(restoreRatio * maxScroll))
     }
 
     observer.disconnect()
