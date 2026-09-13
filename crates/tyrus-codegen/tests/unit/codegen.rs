@@ -14457,3 +14457,62 @@ fn encoding_guards_only_throwing_targets_and_bounds_uncaught_messages() {
         "a string has no terminator, so the abort line must bound every read:\n{strict}"
     );
 }
+
+#[test]
+fn uncaught_native_errors_print_their_code_or_message() {
+    // Native functions such as `trash` resolve through the module loader, so
+    // this goes through `load_program` rather than parsing the file alone.
+    let source = r#"
+        import { OsError, trash } from "tyrus:os";
+        import { rand } from "tyrus:crypto";
+        import { FsError, readFileSync } from "tyrus:fs";
+        function main(): void {
+            try {
+                trash("/tmp/tyrus-missing-trash-target");
+            } catch (error: OsError) {
+                console.log(error.code);
+            }
+            try {
+                const bytes: u8[] = rand.randomBytes(4);
+                console.log(bytes.length);
+            } catch (error: Error) {
+                console.log(error.message);
+            }
+            try {
+                const text: string = readFileSync("missing.txt");
+                console.log(text);
+            } catch (error: FsError) {
+                console.log(error.code);
+            }
+        }
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-uncaught-native-errors-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = root.join("uncaught_native_errors");
+    compile(
+        &program,
+        "uncaught_native_errors",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    for line in [
+        "uncaught exception: OsError (%.*s): %.*s",
+        "uncaught exception: FsError (%.*s): %.*s",
+        "uncaught exception: Error: %.*s",
+    ] {
+        assert!(ir.contains(line), "missing abort line `{line}`:\n{ir}");
+    }
+    assert!(
+        !ir.contains("throw.generic"),
+        "native errors must never fall back to `<error>`:\n{ir}"
+    );
+}

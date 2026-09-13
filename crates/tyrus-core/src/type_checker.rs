@@ -11768,6 +11768,8 @@ impl TypeChecker {
             for (index, (expected, actual)) in params.iter().zip(&actuals).enumerate() {
                 let expected = substitute_generics(expected, &substitutions);
                 if !self.is_assignable(&expected, actual) {
+                    // Anchor the mismatch on the argument, not on the call.
+                    self.span_stack.push(args[index].span);
                     self.error(
                         "E0308",
                         format!(
@@ -11777,6 +11779,7 @@ impl TypeChecker {
                         ),
                         Some(method),
                     );
+                    self.span_stack.pop();
                 }
             }
             let return_type = substitute_generics(&ret, &substitutions);
@@ -11848,7 +11851,11 @@ impl TypeChecker {
                         // `16` satisfies `2 | 8 | 10 | 16` instead of widening to
                         // `integer literal` and failing the comparison.
                         let actual = self.check_expr_as(arg, expected);
+                        // Anchor a mismatch on the argument that does not fit,
+                        // not on the whole call around it.
+                        self.span_stack.push(arg.span);
                         self.require_assignable(expected, &actual, method, "E0308");
+                        self.span_stack.pop();
                     }
                     None => {
                         self.check_expr(arg);

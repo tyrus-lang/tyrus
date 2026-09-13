@@ -3238,3 +3238,25 @@ fn catch_annotation_naming_an_unknown_type_offers_no_import() {
     assert_eq!(diagnostic.range, start..start + "Bogus".len());
     assert!(diagnostic.help.is_empty(), "help: {:?}", diagnostic.help);
 }
+
+#[test]
+fn native_method_argument_mismatch_points_at_the_argument() {
+    let source = "import { radix } from \"tyrus:encoding\";\nconst main = (): void => {\n    const base: i32 = 16;\n    console.log(radix.format(255, 3));\n    console.log(radix.format(255, base));\n    console.log(base);\n};\n";
+    let (types, interfaces) = encoding_imports();
+    let analysis = analyze_with_imports(source, &types, &interfaces, &HashMap::new());
+    let mut ranges = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "E0308")
+        .map(|diagnostic| diagnostic.range.clone())
+        .collect::<Vec<_>>();
+    ranges.sort_by_key(|range| range.start);
+    let literal = source.find("255, 3)").unwrap() + "255, ".len();
+    let variable = source.find("255, base)").unwrap() + "255, ".len();
+    assert_eq!(
+        ranges,
+        vec![literal..literal + 1, variable..variable + "base".len()],
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}

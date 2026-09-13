@@ -828,7 +828,7 @@ const main = (): void => {
 fn encoding_array_literals_use_the_native_element_width() {
     let stdout = run_program(
         "encoding-literal-width",
-        r#"import { hex, base64, base64Url, base32, utf8, utf16 } from "tyrus:encoding";
+        r#"import { EncodingError, hex, base64, base64Url, base32, utf8, utf16 } from "tyrus:encoding";
 const main = (): void => {
     const bytes: u8[] = [0xde, 0xad, 0xbe, 0xef];
     console.log(hex.encode(bytes));
@@ -837,11 +837,15 @@ const main = (): void => {
     console.log(base64.encode([0xde, 0xad, 0xbe, 0xef]));
     console.log(base64Url.encode([0xde, 0xad, 0xbe, 0xef]));
     console.log(base32.encode([0xde, 0xad, 0xbe, 0xef]));
-    console.log(utf8.decode([65, 66, 67]));
-    console.log(utf16.decode([65, 0x20ac, 66]));
-    console.log(hex.encode([]));
-    console.log(hex.encode([0xde; 4]));
-    console.log(utf16.decode([0x20ac; 2]));
+    try {
+        console.log(utf8.decode([65, 66, 67]));
+        console.log(utf16.decode([65, 0x20ac, 66]));
+        console.log(hex.encode([]));
+        console.log(hex.encode([0xde; 4]));
+        console.log(utf16.decode([0x20ac; 2]));
+    } catch (error: EncodingError) {
+        console.log(error.code);
+    }
 };
 "#,
     );

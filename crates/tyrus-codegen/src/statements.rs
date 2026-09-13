@@ -15,7 +15,24 @@ pub(super) enum ThrownValue {
     /// A `<Module>Error` held by value as `{ code: string, message: string }`,
     /// named by the interface it was thrown as.
     Coded(&'static str),
+    /// The built-in `Error`, held by value with its `message` first.
+    ErrorMessage,
     Other,
+}
+
+/// The native module errors held by value as `{ code: string, message: string }`,
+/// so an uncaught one can print both instead of `<error>`.
+pub(super) fn native_coded_error(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "AlgorithmError" => "AlgorithmError",
+        "EncodingError" => "EncodingError",
+        "FsError" => "FsError",
+        "MemoryError" => "MemoryError",
+        "OsError" => "OsError",
+        "TemporalError" => "TemporalError",
+        "ZipError" => "ZipError",
+        _ => return None,
+    })
 }
 
 /// A live `catch` binding whose value may be an allocation the handler owns,
@@ -5368,10 +5385,11 @@ impl<'ctx> Codegen<'ctx> {
         let thrown = match self.expr_type_hint(expr).as_ref() {
             Some(Type::Str) | None => ThrownValue::Str,
             Some(Type::Named(name)) if name == "ValidationError" => ThrownValue::Validation,
-            // Rethrowing a caught `EncodingError` keeps its code and message on
-            // the abort line, the same as the runtime throw that produced it.
-            Some(Type::Named(name)) if name == "EncodingError" => {
-                ThrownValue::Coded("EncodingError")
+            Some(Type::Named(name)) if name == "Error" => ThrownValue::ErrorMessage,
+            // Rethrowing a caught native error keeps its code and message on the
+            // abort line, the same as the runtime throw that produced it.
+            Some(Type::Named(name)) => {
+                native_coded_error(name).map_or(ThrownValue::Other, ThrownValue::Coded)
             }
             Some(_) => ThrownValue::Other,
         };
@@ -5383,9 +5401,7 @@ impl<'ctx> Codegen<'ctx> {
         {
             let message = match thrown {
                 ThrownValue::Str => value,
-                ThrownValue::Other
-                    if matches!(self.expr_type_hint(expr), Some(Type::Named(ref name)) if name == "Error") =>
-                {
+                ThrownValue::ErrorMessage => {
                     self.builder
                         .build_extract_value(value.into_struct_value(), 0, "async.finally.throw.message")
                         .map_err(|error| {
@@ -5456,7 +5472,7 @@ impl<'ctx> Codegen<'ctx> {
         // follows for a native recoverable error, from the same source of
         // truth; a `throw` statement simply never asked.
         self.emit_owned_value_cleanups_to_depth(self.enclosing_catch_scope_depth(), thrown_local)?;
-        let async_throw = self.async_throw_rejection(expr, value, thrown)?;
+        let async_throw = self.async_throw_rejection(value, thrown)?;
         // An `unknown` catch reads a tagged union. The value is wrapped only
         // now, after its pending registration was forgotten above: wrapping it
         // through `emit_expr_as` instead would register the inner value again,
@@ -5692,7 +5708,6 @@ impl<'ctx> Codegen<'ctx> {
     /// `Error` contributes its `message` and a thrown `string` contributes itself.
     fn async_throw_rejection(
         &mut self,
-        expr: &Expr,
         value: BasicValueEnum<'ctx>,
         thrown: ThrownValue,
     ) -> Result<Option<(PointerValue<'ctx>, BasicValueEnum<'ctx>)>, String> {
@@ -5701,13 +5716,12 @@ impl<'ctx> Codegen<'ctx> {
         };
         let message: BasicValueEnum<'ctx> = match thrown {
             ThrownValue::Str => value,
-            ThrownValue::Other if matches!(self.expr_type_hint(expr), Some(Type::Named(ref name)) if name == "Error") => {
-                self.builder
-                    .build_extract_value(value.into_struct_value(), 0, "async.throw.message")
-                    .map_err(|error| {
-                        format!("error: failed to read the message of a thrown `Error`: {error}")
-                    })?
-            }
+            ThrownValue::ErrorMessage => self
+                .builder
+                .build_extract_value(value.into_struct_value(), 0, "async.throw.message")
+                .map_err(|error| {
+                    format!("error: failed to read the message of a thrown `Error`: {error}")
+                })?,
             _ => return Ok(None),
         };
         Ok(Some((async_result, message)))
@@ -5858,7 +5872,7 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.position_at_end(release);
             let owned_value = match thrown {
                 ThrownValue::Str => value,
-                ThrownValue::Other | ThrownValue::Coded(_) => self
+                ThrownValue::Other | ThrownValue::Coded(_) | ThrownValue::ErrorMessage => self
                     .builder
                     .build_extract_value(value.into_struct_value(), 0, "async.throw.owned.message")
                     .map_err(|error| error.to_string())?,
@@ -5937,6 +5951,10 @@ impl<'ctx> Codegen<'ctx> {
                     })?
             }
             ThrownValue::Other => self.const_string_abi("<error>", "throw.generic"),
+            ThrownValue::ErrorMessage => self
+                .builder
+                .build_extract_value(value.into_struct_value(), 0, "throw.error.message")
+                .map_err(|error| error.to_string())?,
             // The code is printed ahead of the message, below.
             ThrownValue::Coded(_) => self
                 .builder
@@ -5959,6 +5977,7 @@ impl<'ctx> Codegen<'ctx> {
             };
         let format = match thrown {
             ThrownValue::Coded(name) => format!("uncaught exception: {name} (%.*s): %.*s\n"),
+            ThrownValue::ErrorMessage => "uncaught exception: Error: %.*s\n".to_string(),
             _ => "uncaught exception: %.*s\n".to_string(),
         };
         let fmt_str = self

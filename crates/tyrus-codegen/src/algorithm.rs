@@ -750,7 +750,7 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_recoverable_runtime_error_cleanups()?;
         self.emit_throw_value_in_async(
             error.into_struct_value().into(),
-            super::statements::ThrownValue::Other,
+            super::statements::ThrownValue::Coded("AlgorithmError"),
             function,
             async_throw,
             self.context.bool_type().const_zero(),

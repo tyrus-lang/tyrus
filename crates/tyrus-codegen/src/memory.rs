@@ -436,7 +436,7 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_recoverable_runtime_error_cleanups()?;
         self.emit_throw_value_in_async(
             error.into(),
-            super::statements::ThrownValue::Other,
+            super::statements::ThrownValue::Coded("MemoryError"),
             function,
             async_throw,
             self.context.bool_type().const_zero(),
