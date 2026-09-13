@@ -237,6 +237,13 @@ pub struct CorsOptions {
     pub max_age: i32,
 }
 
+/// Names the two request channels used by an HTTP double-submit CSRF check.
+#[repr(C)]
+pub struct CsrfOptions {
+    pub cookie: TyrusString,
+    pub header: TyrusString,
+}
+
 /// Optional cookie attributes. Each nullable pointer is the language ABI for
 /// an omitted option field, and points to a live value for the duration of the
 /// native reply call.
@@ -346,6 +353,9 @@ pub struct HttpServerConfig {
     /// behind a proxy into a single bucket. So it is believed exactly when the
     /// machine that opened the connection is one the operator listed here.
     pub(super) trusted_proxies: Vec<TrustedProxy>,
+    /// Optional double-submit CSRF policy. The router checks unsafe requests
+    /// before reading their body or dispatching any application callback.
+    pub(super) csrf: Option<CsrfConfig>,
     /// How long one request may take, end to end.
     ///
     /// The clock covers reading the body and running the handler, which is
@@ -419,6 +429,7 @@ impl Default for HttpServerConfig {
     fn default() -> Self {
         Self {
             trusted_proxies: Vec::new(),
+            csrf: None,
             request_timeout: None,
             concurrency: None,
             in_flight: std::sync::Arc::new(InFlight::default()),
@@ -431,6 +442,12 @@ impl Default for HttpServerConfig {
             tls: None,
         }
     }
+}
+
+#[derive(Clone)]
+pub struct CsrfConfig {
+    pub(super) cookie: String,
+    pub(super) header: axum::http::HeaderName,
 }
 
 /// Requests currently being served.

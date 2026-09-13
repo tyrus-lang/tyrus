@@ -1436,6 +1436,32 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_http_exit_if_negative(status, "http.cors")?;
             return Ok(status.into());
         }
+        if method == "csrf" {
+            let options_type = Type::Named("CsrfOptions".to_string());
+            let options = self.emit_expr_as(&args[0], &options_type)?;
+            let options_slot = self
+                .builder
+                .build_alloca(self.llvm_type(&options_type), "csrf_options")
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(options_slot, options)
+                .map_err(|error| error.to_string())?;
+            let function = self.declare_libc_fn(
+                "tyrus_http_router_csrf",
+                &[pointer.into(), pointer.into()],
+                Some(i32_type.into()),
+            );
+            let status = self
+                .builder
+                .build_call(function, &[router.into(), options_slot.into()], "http_csrf")
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or("internal: csrf did not return a status")?
+                .into_int_value();
+            self.emit_http_exit_if_negative(status, "http.csrf")?;
+            return Ok(status.into());
+        }
         if method == "fetchPolicy" {
             let options_type = Type::Named("FetchPolicyOptions".to_string());
             let options = self.emit_expr_as(&args[0], &options_type)?;

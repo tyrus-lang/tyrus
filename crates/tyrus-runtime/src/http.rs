@@ -539,6 +539,49 @@ fn cookies_json(headers: &axum::http::HeaderMap) -> String {
     object_json(object)
 }
 
+fn cookie_value<'a>(headers: &'a axum::http::HeaderMap, expected: &str) -> Option<&'a str> {
+    let cookie = headers.get(axum::http::header::COOKIE)?.to_str().ok()?;
+    cookie.split(';').find_map(|part| {
+        let mut pair = part.trim().splitn(2, '=');
+        let name = pair.next()?.trim();
+        (name == expected).then(|| pair.next().unwrap_or_default())
+    })
+}
+
+/// Compares untrusted token bytes without leaking the first unequal position.
+/// Length is deliberately included: a different length is not a valid token,
+/// while the loop still performs work for the longest supplied value.
+fn csrf_tokens_match(cookie: &str, header: &str) -> bool {
+    let mut different = cookie.len() ^ header.len();
+    let longest = cookie.len().max(header.len());
+    for index in 0..longest {
+        let left = cookie.as_bytes().get(index).copied().unwrap_or(0);
+        let right = header.as_bytes().get(index).copied().unwrap_or(0);
+        different |= usize::from(left ^ right);
+    }
+    different == 0
+}
+
+fn csrf_protected_method(method: &Method) -> bool {
+    !matches!(
+        *method,
+        Method::GET | Method::HEAD | Method::OPTIONS | Method::TRACE
+    )
+}
+
+fn csrf_request_is_valid(headers: &axum::http::HeaderMap, csrf: &CsrfConfig) -> bool {
+    let Some(cookie) = cookie_value(headers, &csrf.cookie) else {
+        return false;
+    };
+    let Some(header) = headers
+        .get(&csrf.header)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    csrf_tokens_match(cookie, header)
+}
+
 fn axum_route_path(path: &str) -> String {
     path.split('/')
         .map(|segment| {
@@ -581,6 +624,16 @@ fn rate_limited_response(retry_after: Duration) -> Response<Body> {
         .status(StatusCode::TOO_MANY_REQUESTS)
         .header("content-type", "application/json; charset=utf-8")
         .header("retry-after", retry_after_seconds.to_string())
+        .header("content-length", body.len())
+        .body(Body::from(body))
+        .unwrap()
+}
+
+fn csrf_forbidden_response() -> Response<Body> {
+    let body = http_error_json(403, "csrf_invalid", "CSRF token is missing or invalid");
+    Response::builder()
+        .status(StatusCode::FORBIDDEN)
+        .header("content-type", "application/json; charset=utf-8")
         .header("content-length", body.len())
         .body(Body::from(body))
         .unwrap()
@@ -1165,6 +1218,15 @@ async fn invoke(
             )
         }
     };
+    let csrf = match config.read() {
+        Ok(config) => config.csrf.clone(),
+        Err(poisoned) => poisoned.into_inner().csrf.clone(),
+    };
+    if csrf_protected_method(request.method())
+        && csrf.is_some_and(|csrf| !csrf_request_is_valid(request.headers(), &csrf))
+    {
+        return omit_body_for_head(csrf_forbidden_response(), is_head);
+    }
     // The route's own limit replaces the server-wide one rather than adding to
     // it: a route that declares a limit has said what its limit is, and making
     // it pass both would mean a route could never be looser than the default.
@@ -2421,6 +2483,31 @@ pub unsafe extern "C" fn tyrus_http_router_trusted_proxies(
     match router.config.write() {
         Ok(mut config) => config.trusted_proxies = parsed,
         Err(poisoned) => poisoned.into_inner().trusted_proxies = parsed,
+    }
+    0
+}
+
+/// Enables a double-submit CSRF check for unsafe requests served by this router.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_router_csrf(
+    router: *mut HttpRouter,
+    options: *const CsrfOptions,
+) -> i32 {
+    let (Some(router), Some(options)) = (router.as_mut(), options.as_ref()) else {
+        return -1;
+    };
+    let (Ok(cookie), Ok(header)) = (text(&options.cookie), text(&options.header)) else {
+        return -1;
+    };
+    let Ok(header) = axum::http::HeaderName::from_bytes(header.as_bytes()) else {
+        return -1;
+    };
+    if !valid_cookie_name(&cookie) {
+        return -1;
+    }
+    match router.config.write() {
+        Ok(mut config) => config.csrf = Some(CsrfConfig { cookie, header }),
+        Err(poisoned) => poisoned.into_inner().csrf = Some(CsrfConfig { cookie, header }),
     }
     0
 }
@@ -4005,5 +4092,38 @@ mod route_params_tests {
         assert!(limiter
             .allow_at(peer, start + Duration::from_millis(1_000))
             .is_ok());
+    }
+
+    #[test]
+    fn csrf_requires_matching_cookie_and_header_only_for_unsafe_methods() {
+        let csrf = CsrfConfig {
+            cookie: "__Host-csrf".to_string(),
+            header: axum::http::HeaderName::from_static("x-csrf-token"),
+        };
+        let mut matching = axum::http::HeaderMap::new();
+        matching.insert(
+            "cookie",
+            "session=abc; __Host-csrf=token-123".parse().unwrap(),
+        );
+        matching.insert("x-csrf-token", "token-123".parse().unwrap());
+        assert!(csrf_request_is_valid(&matching, &csrf));
+        assert!(csrf_protected_method(&Method::POST));
+        assert!(csrf_protected_method(&Method::DELETE));
+        assert!(!csrf_protected_method(&Method::GET));
+        assert!(!csrf_protected_method(&Method::HEAD));
+        assert!(!csrf_protected_method(&Method::OPTIONS));
+
+        let mut mismatching = matching.clone();
+        mismatching.insert("x-csrf-token", "token-124".parse().unwrap());
+        assert!(!csrf_request_is_valid(&mismatching, &csrf));
+        assert!(!csrf_request_is_valid(&axum::http::HeaderMap::new(), &csrf));
+    }
+
+    #[test]
+    fn csrf_comparison_handles_different_lengths_without_accepting_prefixes() {
+        assert!(csrf_tokens_match("same", "same"));
+        assert!(!csrf_tokens_match("same", "same-but-longer"));
+        assert!(!csrf_tokens_match("same-but-longer", "same"));
+        assert!(!csrf_tokens_match("same", "sane"));
     }
 }

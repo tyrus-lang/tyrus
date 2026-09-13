@@ -1116,6 +1116,15 @@ pub fn cors_options_fields() -> Vec<Field> {
     ]
 }
 
+/// The two independently delivered values a double-submit CSRF check compares.
+///
+/// Neither value has a safe implicit default: naming both makes the cookie
+/// contract visible at the router setup, and lets an application use its own
+/// established header convention.
+pub fn csrf_options_fields() -> Vec<Field> {
+    vec![field("cookie", Type::Str), field("header", Type::Str)]
+}
+
 /// The same interface as the runtime lays it out.
 ///
 /// A union of string literals is not a string in memory: codegen gives it the
@@ -1420,6 +1429,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("HttpHeader".to_string(), http_header_fields());
     interfaces.insert("FetchOptions".to_string(), fetch_options_abi_fields());
     interfaces.insert("CorsOptions".to_string(), cors_options_abi_fields());
+    interfaces.insert("CsrfOptions".to_string(), csrf_options_fields());
     interfaces.insert(
         "FetchPolicyOptions".to_string(),
         fetch_policy_options_fields(),

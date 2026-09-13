@@ -10,7 +10,7 @@ description: APIs HTTP nativas para services tyrus y proyectos API generados.
 ## Imports
 
 ```tyrus
-import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, FetchPolicyOptions, HttpAccessLog, HttpCacheOptions, HttpClientResponse, HttpClientStreamResponse, HttpError, HttpHeader, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions, StreamBody } from "tyrus:http";
+import { CookieOptions, CorsOptions, CsrfOptions, createRouter, fetch, FetchOptions, FetchPolicyOptions, HttpAccessLog, HttpCacheOptions, HttpClientResponse, HttpClientStreamResponse, HttpError, HttpHeader, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions, StreamBody } from "tyrus:http";
 ```
 
 ## Ítems exportados
@@ -29,6 +29,7 @@ import { CookieOptions, CorsOptions, createRouter, fetch, FetchOptions, FetchPol
 | `HttpCacheOptions` | `interface HttpCacheOptions` | Configuración de ETag pasada mediante `HttpReplyOptions`. |
 | `HttpReplyOptions` | `interface HttpReplyOptions` | Metadatos opcionales pasados como segundo argumento de `reply.send`. |
 | [`CorsOptions`](./cors-options.md) | `interface CorsOptions` | Configuración completa pasada a `app.cors(...)`. |
+| [`CsrfOptions`](./csrf-options.md) | `interface CsrfOptions` | Nombres de cookie y cabecera double-submit pasados a `app.csrf(...)`. |
 | [`CookieOptions`](./cookie-options.md) | `interface CookieOptions` | Atributos opcionales pasados a `reply.setCookie(...)`. |
 | `ServerOptions` | `interface ServerOptions` | Host, límites, configuración de ciclo de vida y logging opcional pasados a `app.listen(...)`. |
 | `HttpError` | `interface HttpError` | Fallo recuperable lanzado por `app.listen(...)`, con un `code` estable y un `message` legible. |

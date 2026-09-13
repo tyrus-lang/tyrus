@@ -769,15 +769,17 @@ fn resolves_native_http_contract_type_imports() {
     fs::write(
         root.join("main.tyr"),
         r#"
-            import { CookieOptions, CorsOptions, createRouter, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
+            import { CookieOptions, CorsOptions, CsrfOptions, createRouter, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
             const cors: CorsOptions = { origin: ["https://example.com"], methods: ["GET", "OPTIONS", "QUERY"], allowedHeaders: ["X-Api-Key"], exposedHeaders: [], credentials: false, maxAge: 0 };
             const cookie: CookieOptions = { path: "/", secure: true, httpOnly: true, sameSite: "lax" };
+            const csrf: CsrfOptions = { cookie: "__Host-csrf", header: "x-csrf-token" };
             function guard(request: HttpRequest): HttpResponse | true {
                 if (request.headers.includes("authorization")) { return true; }
                 return { statusCode: HttpStatus.Unauthorized, body: "Authorization required", cookies: "" };
             }
             const app: HttpRouter = createRouter();
             app.cors(cors);
+            app.csrf(csrf);
         "#,
     )
     .unwrap();
@@ -840,6 +842,32 @@ fn requires_native_cors_options_import() {
     let error = load_program(&root.join("main.tyr"), None).unwrap_err();
     assert!(
         error.contains("cannot find type `CorsOptions` in this scope"),
+        "unexpected diagnostics: {error}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn requires_native_csrf_options_import() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-csrf-import-required-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { createRouter, HttpRouter } from "tyrus:http";
+            const app: HttpRouter = createRouter();
+            app.csrf({ cookie: "__Host-csrf", header: "x-csrf-token" });
+        "#,
+    )
+    .unwrap();
+
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(
+        error.contains("cannot find type `CsrfOptions` in this scope"),
         "unexpected diagnostics: {error}"
     );
     fs::remove_dir_all(root).unwrap();

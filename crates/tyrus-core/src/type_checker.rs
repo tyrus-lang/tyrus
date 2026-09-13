@@ -11627,6 +11627,17 @@ impl TypeChecker {
                 }
                 return ValueType::Error;
             }
+            if method == "csrf" && !self.interfaces.contains_key("CsrfOptions") {
+                self.error(
+                    "E0412",
+                    "cannot find type `CsrfOptions` in this scope".to_string(),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
             // The limit every route counts against unless it declares its own.
             // Set on the router, beside the other two server policies, rather
             // than in the `listen` options: a reader of the router sees
@@ -11689,6 +11700,7 @@ impl TypeChecker {
             }
             let expected = match method {
                 "cors" => Some(vec![Type::Named("CorsOptions".to_string())]),
+                "csrf" => Some(vec![Type::Named("CsrfOptions".to_string())]),
                 "fetchPolicy" => Some(vec![Type::Named("FetchPolicyOptions".to_string())]),
                 "trustedProxies" => Some(vec![Type::Array(Box::new(Type::Str))]),
                 _ => None,
@@ -11736,7 +11748,7 @@ impl TypeChecker {
                 // the inferred shape of their handler and must keep it.
                 let actual = match expected.get(index) {
                     Some(parameter)
-                        if matches!(method, "cors" | "fetchPolicy" | "trustedProxies") =>
+                        if matches!(method, "cors" | "csrf" | "fetchPolicy" | "trustedProxies") =>
                     {
                         self.check_expr_as(arg, parameter)
                     }

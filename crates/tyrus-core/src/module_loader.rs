@@ -1132,6 +1132,18 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "CsrfOptions".to_string(),
+            ExportInfo {
+                target: "CsrfOptions".to_string(),
+                ty: Type::Named("CsrfOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::csrf_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "FetchPolicyOptions".to_string(),
             ExportInfo {
                 target: "FetchPolicyOptions".to_string(),

@@ -212,6 +212,10 @@ Los formatos de `bodyLimit` y `timeWindow` se validan en tiempo de compilación,
 
 `app.cors(options)` instala el middleware de CORS sobre todo el router y atiende las peticiones de preflight `OPTIONS` antes del despacho de ruta. `origin`, `allowedHeaders` y `exposedHeaders` son arrays de cadenas; `methods` está restringido a los literales de método HTTP en mayúsculas, así que una errata es un error de tipos. `allowedHeaders` sigue siendo un array de cadenas corriente a propósito, porque una aplicación puede autorizar una cabecera que ella misma inventó. `maxAge` va en segundos, y `0` la deja sin valor.
 
+## CSRF
+
+`app.csrf({ cookie, header })` habilita una comprobación double-submit opcional para rutas autenticadas por cookie. Antes de que una petición insegura llegue a un handler, el runtime compara la cookie y la cabecera configuradas en tiempo constante; un valor ausente o diferente devuelve `403` con `csrf_invalid`. La generación del token y su vínculo con la sesión siguen siendo política de la aplicación. Consulta [CsrfOptions](./csrf-options.md).
+
 `"*"` se acepta en `origin` y `allowedHeaders`, pero no junto a `credentials: true`. El navegador rechaza ese par por completo en vez de estrecharlo, así que toda petición con credenciales fallaría; el compilador señala el `"*"` que lo causó.
 
 ::: danger error

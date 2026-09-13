@@ -8133,6 +8133,19 @@ fn emits_http_server_logger_option() {
 }
 
 #[test]
+fn emits_http_csrf_policy() {
+    let ir = compile_to_ir(
+        r#"
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.csrf({ cookie: "__Host-csrf", header: "x-csrf-token" });
+        "#,
+        "http_csrf",
+    );
+    assert!(ir.contains("@tyrus_http_router_csrf"), "{ir}");
+    assert!(ir.contains("csrf_options"), "{ir}");
+}
+
+#[test]
 fn emits_http_no_content_void_response_contract() {
     let ir = compile_to_ir(
         r#"
