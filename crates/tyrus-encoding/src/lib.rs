@@ -7,6 +7,13 @@
 //! runtime crate cannot be compiled by the verifier, and a harness that modeled
 //! its raw pointers would prove the model rather than the codec.
 //!
+//! Every codec has an allocation-free core that writes into a buffer the caller
+//! provides (`*_into`), and a thin wrapper that allocates exactly once and
+//! delegates to it. The proofs go through the cores. A symbolic `String` or
+//! `Vec` makes the verifier model the allocator, its copies, and its growth,
+//! and that model is what made the first harnesses exhaust the machine's memory
+//! before the solver even started.
+//!
 //! Decoders take bytes rather than `&str`. A decoder only ever inspects ASCII,
 //! and taking bytes keeps the proofs off `from_utf8` over symbolic input, which
 //! is the search `kani.md` records as the one that does not converge.
@@ -18,6 +25,11 @@ const BASE64_ALPHABET: &[u8; 64] =
 const BASE64URL_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
+/// Longest spelling of any `i64` in any supported base: 64 binary digits and a
+/// sign.
+pub const RADIX_MAX_LEN: usize = 65;
 
 /// Joins byte pairs into UTF-16 code units in the requested byte order.
 ///
@@ -61,6 +73,12 @@ pub fn decode_utf16(units: &[u16], lossy: bool) -> Option<String> {
     }
 }
 
+/// Turns a buffer an encoder filled with ASCII into a `String`.
+fn ascii_string(mut buffer: Vec<u8>, written: Option<usize>) -> String {
+    buffer.truncate(written.expect("the wrapper sizes the buffer for the input"));
+    String::from_utf8(buffer).expect("every encoder writes ASCII")
+}
+
 fn hex_nibble(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
@@ -69,68 +87,106 @@ fn hex_nibble(byte: u8) -> Option<u8> {
     }
 }
 
-/// Encodes bytes as lowercase hexadecimal without a prefix.
-pub fn hex_encode(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    // A slice holds at most `isize::MAX` bytes, so twice its length fits `usize`.
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        out.push(DIGITS[(byte >> 4) as usize] as char);
-        out.push(DIGITS[(byte & 0x0f) as usize] as char);
+/// Writes the lowercase hexadecimal spelling of `bytes` into `out` and returns
+/// how many characters it wrote, or `None` when `out` is too short.
+pub fn hex_encode_into(bytes: &[u8], out: &mut [u8]) -> Option<usize> {
+    let written = bytes.len().checked_mul(2)?;
+    let out = out.get_mut(..written)?;
+    for (byte, pair) in bytes.iter().zip(out.as_chunks_mut::<2>().0) {
+        pair[0] = HEX_DIGITS[(byte >> 4) as usize];
+        pair[1] = HEX_DIGITS[(byte & 0x0f) as usize];
     }
-    out
+    Some(written)
 }
 
-/// Decodes complete pairs of lowercase hexadecimal digits.
+/// Encodes bytes as lowercase hexadecimal without a prefix.
+pub fn hex_encode(bytes: &[u8]) -> String {
+    // A slice holds at most `isize::MAX` bytes, so twice its length fits `usize`.
+    let mut buffer = vec![0; bytes.len() * 2];
+    let written = hex_encode_into(bytes, &mut buffer);
+    ascii_string(buffer, written)
+}
+
+/// Decodes complete pairs of lowercase hexadecimal digits into `out` and
+/// returns how many bytes it wrote.
 ///
-/// Odd length, a prefix, whitespace, uppercase digits, and any other byte make
-/// the whole input malformed.
-pub fn hex_decode(text: &[u8]) -> Option<Vec<u8>> {
+/// Returns `None` for odd length, a prefix, whitespace, uppercase digits, or
+/// any other byte, and when `out` is too short.
+pub fn hex_decode_into(text: &[u8], out: &mut [u8]) -> Option<usize> {
     if !text.len().is_multiple_of(2) {
         return None;
     }
+    let count = text.len() / 2;
+    let out = out.get_mut(..count)?;
     // `as_chunks` gives `[u8; 2]` directly: the pair's length is in the type,
-    // so there is no indexing left to bounds-check. The remainder is empty by
-    // the even-length guard above.
-    let mut out = Vec::with_capacity(text.len() / 2);
-    for pair in text.as_chunks::<2>().0 {
-        let (Some(high), Some(low)) = (hex_nibble(pair[0]), hex_nibble(pair[1])) else {
-            return None;
-        };
-        out.push((high << 4) | low);
+    // so there is no indexing left to bounds-check.
+    for (pair, byte) in text.as_chunks::<2>().0.iter().zip(out) {
+        *byte = (hex_nibble(pair[0])? << 4) | hex_nibble(pair[1])?;
     }
+    Some(count)
+}
+
+/// Decodes complete pairs of lowercase hexadecimal digits.
+pub fn hex_decode(text: &[u8]) -> Option<Vec<u8>> {
+    let mut out = vec![0; text.len() / 2];
+    let count = hex_decode_into(text, &mut out)?;
+    out.truncate(count);
     Some(out)
 }
 
-/// Encodes bytes as RFC 4648 base64: the standard alphabet with mandatory `=`
-/// padding, or the URL-safe alphabet without padding.
-pub fn base64_encode(bytes: &[u8], url_safe: bool) -> String {
+/// Characters base64 needs for `len` bytes: four per full group, and for the
+/// last partial group either four (padded) or two or three (unpadded).
+pub fn base64_encoded_len(len: usize, url_safe: bool) -> usize {
+    let full = len / 3 * 4;
+    match (len % 3, url_safe) {
+        (0, _) => full,
+        (_, false) => full + 4,
+        (1, true) => full + 2,
+        (_, true) => full + 3,
+    }
+}
+
+/// Writes RFC 4648 base64 into `out`: the standard alphabet with mandatory `=`
+/// padding, or the URL-safe alphabet without padding. Returns how many
+/// characters it wrote, or `None` when `out` is too short.
+pub fn base64_encode_into(bytes: &[u8], url_safe: bool, out: &mut [u8]) -> Option<usize> {
     let alphabet = if url_safe {
         BASE64URL_ALPHABET
     } else {
         BASE64_ALPHABET
     };
-    // Four characters per started group bounds both variants; a slice holds at
-    // most `isize::MAX` bytes, so the product cannot overflow `usize`.
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    let written = base64_encoded_len(bytes.len(), url_safe);
+    let out = out.get_mut(..written)?;
+    let mut position = 0;
+    let mut emit = |symbol: u8| {
+        out[position] = symbol;
+        position += 1;
+    };
     for chunk in bytes.chunks(3) {
         let value = ((chunk[0] as u32) << 16)
             | ((chunk.get(1).copied().unwrap_or(0) as u32) << 8)
             | chunk.get(2).copied().unwrap_or(0) as u32;
-        out.push(alphabet[((value >> 18) & 0x3f) as usize] as char);
-        out.push(alphabet[((value >> 12) & 0x3f) as usize] as char);
+        emit(alphabet[((value >> 18) & 0x3f) as usize]);
+        emit(alphabet[((value >> 12) & 0x3f) as usize]);
         if chunk.len() > 1 {
-            out.push(alphabet[((value >> 6) & 0x3f) as usize] as char);
+            emit(alphabet[((value >> 6) & 0x3f) as usize]);
         } else if !url_safe {
-            out.push('=');
+            emit(b'=');
         }
         if chunk.len() > 2 {
-            out.push(alphabet[(value & 0x3f) as usize] as char);
+            emit(alphabet[(value & 0x3f) as usize]);
         } else if !url_safe {
-            out.push('=');
+            emit(b'=');
         }
     }
-    out
+    Some(written)
+}
+
+/// Encodes bytes as RFC 4648 base64.
+pub fn base64_encode(bytes: &[u8], url_safe: bool) -> String {
+    let mut buffer = vec![0; base64_encoded_len(bytes.len(), url_safe)];
+    let written = base64_encode_into(bytes, url_safe, &mut buffer);
+    ascii_string(buffer, written)
 }
 
 fn base64_value(byte: u8, url_safe: bool) -> Option<u32> {
@@ -146,11 +202,10 @@ fn base64_value(byte: u8, url_safe: bool) -> Option<u32> {
     })
 }
 
-/// Decodes the canonical form of one base64 variant, and only that form.
-pub fn base64_decode(bytes: &[u8], url_safe: bool) -> Option<Vec<u8>> {
-    if bytes.is_empty() {
-        return Some(Vec::new());
-    }
+/// Decodes the canonical form of one base64 variant, and only that form, into
+/// `out`. Returns how many bytes it wrote, or `None` for malformed input or
+/// when `out` is too short.
+pub fn base64_decode_into(bytes: &[u8], url_safe: bool, out: &mut [u8]) -> Option<usize> {
     let content: &[u8] = if url_safe {
         // Unpadded alphabet: every length except `len % 4 == 1` is meaningful,
         // and `=` is not part of the alphabet at all.
@@ -165,26 +220,23 @@ pub fn base64_decode(bytes: &[u8], url_safe: bool) -> Option<Vec<u8>> {
         if !bytes.len().is_multiple_of(4) {
             return None;
         }
-        let padding = match bytes[bytes.len() - 1] {
-            b'=' => match bytes[bytes.len() - 2] {
-                b'=' => 2,
-                _ => 1,
-            },
+        let padding = match bytes {
+            [.., b'=', b'='] => 2,
+            [.., b'='] => 1,
             _ => 0,
         };
         let content = &bytes[..bytes.len() - padding];
         if padding == 1 && content.len() % 4 != 3 || padding == 2 && content.len() % 4 != 2 {
             return None;
         }
-        if content.contains(&b'=') {
-            return None;
-        }
         content
     };
-    let mut out = Vec::with_capacity(content.len() / 4 * 3);
+    let mut count = 0;
     let mut buffer: u32 = 0;
     let mut bits: u32 = 0;
     for &byte in content {
+        // `=` has no alphabet value, so padding anywhere but the end is rejected
+        // here.
         let value = base64_value(byte, url_safe)?;
         // Only the low `bits` bits are still pending; the rest were already
         // written out, so dropping them keeps the shift inside `u32`.
@@ -192,7 +244,8 @@ pub fn base64_decode(bytes: &[u8], url_safe: bool) -> Option<Vec<u8>> {
         bits += 6;
         if bits >= 8 {
             bits -= 8;
-            out.push((buffer >> bits) as u8);
+            *out.get_mut(count)? = (buffer >> bits) as u8;
+            count += 1;
         }
     }
     // Canonical encoding: the trailing bits that do not fill a byte must be
@@ -200,15 +253,29 @@ pub fn base64_decode(bytes: &[u8], url_safe: bool) -> Option<Vec<u8>> {
     if bits > 0 && buffer & ((1 << bits) - 1) != 0 {
         return None;
     }
+    Some(count)
+}
+
+/// Decodes the canonical form of one base64 variant, and only that form.
+pub fn base64_decode(bytes: &[u8], url_safe: bool) -> Option<Vec<u8>> {
+    // Three bytes per four characters, plus room for a final partial group.
+    let mut out = vec![0; bytes.len() / 4 * 3 + 3];
+    let count = base64_decode_into(bytes, url_safe, &mut out)?;
+    out.truncate(count);
     Some(out)
 }
 
-/// Encodes bytes as canonical uppercase RFC 4648 base32 with `=` padding.
-pub fn base32_encode(bytes: &[u8]) -> String {
-    // Eight characters per started group; a slice holds at most `isize::MAX`
-    // bytes, so the product cannot overflow `usize`.
-    let mut out = String::with_capacity(bytes.len().div_ceil(5) * 8);
-    for chunk in bytes.chunks(5) {
+/// Characters base32 needs for `len` bytes: eight per started group.
+pub fn base32_encoded_len(len: usize) -> usize {
+    len.div_ceil(5) * 8
+}
+
+/// Writes canonical uppercase RFC 4648 base32 with `=` padding into `out`.
+/// Returns how many characters it wrote, or `None` when `out` is too short.
+pub fn base32_encode_into(bytes: &[u8], out: &mut [u8]) -> Option<usize> {
+    let written = base32_encoded_len(bytes.len());
+    let out = out.get_mut(..written)?;
+    for (chunk, group) in bytes.chunks(5).zip(out.as_chunks_mut::<8>().0) {
         let bits = chunk.len() * 8;
         let characters = bits.div_ceil(5);
         let field = characters * 5;
@@ -219,15 +286,22 @@ pub fn base32_encode(bytes: &[u8]) -> String {
         // Left-align the chunk into a `field`-bit window so the low pad bits
         // stay zero: the encoding is canonical by construction.
         buffer <<= field - bits;
-        for index in 0..characters {
-            let value = ((buffer >> (field - 5 * (index + 1))) & 0x1f) as usize;
-            out.push(BASE32_ALPHABET[value] as char);
-        }
-        for _ in characters..8 {
-            out.push('=');
+        for (index, symbol) in group.iter_mut().enumerate() {
+            *symbol = if index < characters {
+                BASE32_ALPHABET[((buffer >> (field - 5 * (index + 1))) & 0x1f) as usize]
+            } else {
+                b'='
+            };
         }
     }
-    out
+    Some(written)
+}
+
+/// Encodes bytes as canonical uppercase RFC 4648 base32 with `=` padding.
+pub fn base32_encode(bytes: &[u8]) -> String {
+    let mut buffer = vec![0; base32_encoded_len(bytes.len())];
+    let written = base32_encode_into(bytes, &mut buffer);
+    ascii_string(buffer, written)
 }
 
 fn base32_value(byte: u8) -> Option<u32> {
@@ -238,29 +312,29 @@ fn base32_value(byte: u8) -> Option<u32> {
     }
 }
 
-/// Decodes canonical uppercase base32 with padding, and only that form.
-pub fn base32_decode(bytes: &[u8]) -> Option<Vec<u8>> {
+/// Decodes canonical uppercase base32 with padding, and only that form, into
+/// `out`. Returns how many bytes it wrote, or `None` for malformed input or
+/// when `out` is too short.
+pub fn base32_decode_into(bytes: &[u8], out: &mut [u8]) -> Option<usize> {
     if bytes.is_empty() {
-        return Some(Vec::new());
+        return Some(0);
     }
     if !bytes.len().is_multiple_of(8) {
         return None;
     }
     let padding = bytes.iter().rev().take_while(|&&byte| byte == b'=').count();
     let content = &bytes[..bytes.len() - padding];
-    if content.is_empty() || content.contains(&b'=') {
-        return None;
-    }
     // Valid group sizes cover one byte (2 chars), two (4), three (5), four
     // (7), and a full five-byte group (8). A padding count that leaves any
     // other residue is malformed.
-    if !matches!(content.len() % 8, 0 | 2 | 4 | 5 | 7) {
+    if content.is_empty() || !matches!(content.len() % 8, 0 | 2 | 4 | 5 | 7) {
         return None;
     }
-    let mut out = Vec::with_capacity(content.len() / 8 * 5);
+    let mut count = 0;
     let mut buffer: u64 = 0;
     let mut bits: u32 = 0;
     for &byte in content {
+        // `=` has no alphabet value, so padding in the middle is rejected here.
         let value = base32_value(byte)?;
         // Only the low `bits` bits are still pending; the rest were already
         // written out, so dropping them keeps the shift inside `u64`.
@@ -268,12 +342,22 @@ pub fn base32_decode(bytes: &[u8]) -> Option<Vec<u8>> {
         bits += 5;
         if bits >= 8 {
             bits -= 8;
-            out.push((buffer >> bits) as u8);
+            *out.get_mut(count)? = (buffer >> bits) as u8;
+            count += 1;
         }
     }
     if bits > 0 && buffer & ((1 << bits) - 1) != 0 {
         return None;
     }
+    Some(count)
+}
+
+/// Decodes canonical uppercase base32 with padding, and only that form.
+pub fn base32_decode(bytes: &[u8]) -> Option<Vec<u8>> {
+    // Five bytes per eight characters, plus room for a final partial group.
+    let mut out = vec![0; bytes.len() / 8 * 5 + 5];
+    let count = base32_decode_into(bytes, &mut out)?;
+    out.truncate(count);
     Some(out)
 }
 
@@ -305,33 +389,41 @@ fn radix_digit(byte: u8, base: u32) -> Option<u32> {
     (value < base).then_some(value)
 }
 
-fn radix_digits(mut magnitude: u64, base: u32, negative: bool) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    // 64 binary digits plus a sign is the longest spelling of any `i64` or `u64`.
-    let mut buffer = [0u8; 65];
-    let mut start = buffer.len();
+/// Writes the spelling of a signed integer in base 2, 8, 10, or 16 into the
+/// tail of `out`, with lowercase digits and a leading `-` for negative values.
+/// Returns the index where the spelling starts; it runs to the end of `out`.
+pub fn radix_format_i64_into(
+    value: i64,
+    base: i32,
+    out: &mut [u8; RADIX_MAX_LEN],
+) -> Result<usize, RadixFailure> {
+    if !valid_radix_base(base) {
+        return Err(RadixFailure::InvalidBase);
+    }
+    let base = base as u64;
+    let mut magnitude = value.unsigned_abs();
+    let mut start = RADIX_MAX_LEN;
     loop {
         start -= 1;
-        buffer[start] = DIGITS[(magnitude % base as u64) as usize];
-        magnitude /= base as u64;
+        out[start] = HEX_DIGITS[(magnitude % base) as usize];
+        magnitude /= base;
         if magnitude == 0 {
             break;
         }
     }
-    if negative {
+    if value < 0 {
         start -= 1;
-        buffer[start] = b'-';
+        out[start] = b'-';
     }
-    buffer[start..].iter().map(|&byte| byte as char).collect()
+    Ok(start)
 }
 
 /// Formats a signed integer in base 2, 8, 10, or 16 with lowercase digits and
 /// a leading `-` for negative values.
 pub fn radix_format_i64(value: i64, base: i32) -> Result<String, RadixFailure> {
-    if !valid_radix_base(base) {
-        return Err(RadixFailure::InvalidBase);
-    }
-    Ok(radix_digits(value.unsigned_abs(), base as u32, value < 0))
+    let mut buffer = [0u8; RADIX_MAX_LEN];
+    let start = radix_format_i64_into(value, base, &mut buffer)?;
+    Ok(String::from_utf8(buffer[start..].to_vec()).expect("radix digits are ASCII"))
 }
 
 /// Accumulates digits into a magnitude no larger than `limit`.
@@ -422,6 +514,7 @@ mod tests {
             "Zg===",
             "Zg=c",
             "Z===",
+            "=Zm9",
             "-_-_",
             "Z g=",
             "AAEC3q2+7z==",
@@ -447,9 +540,28 @@ mod tests {
             assert_eq!(base32_encode(bytes), encoded);
             assert_eq!(base32_decode(encoded.as_bytes()).unwrap(), bytes);
         }
-        for text in ["my======", "MZXW6YQ", "========", "MZXW7===", "MZ======"] {
+        for text in [
+            "my======",
+            "MZXW6YQ",
+            "========",
+            "MZXW7===",
+            "MZ======",
+            "MZXW6YQ=Y=",
+        ] {
             assert_eq!(base32_decode(text.as_bytes()), None, "`{text}`");
         }
+    }
+
+    #[test]
+    fn allocation_free_cores_refuse_a_short_buffer_instead_of_truncating() {
+        let mut two = [0u8; 2];
+        assert_eq!(hex_encode_into(&[0xab, 0xcd], &mut two), None);
+        assert_eq!(base64_encode_into(b"foo", false, &mut two), None);
+        assert_eq!(base32_encode_into(b"f", &mut two), None);
+        let mut one = [0u8; 1];
+        assert_eq!(hex_decode_into(b"abcd", &mut one), None);
+        assert_eq!(base64_decode_into(b"Zm8=", false, &mut one), None);
+        assert_eq!(base32_decode_into(b"MZXQ====", &mut one), None);
     }
 
     #[test]

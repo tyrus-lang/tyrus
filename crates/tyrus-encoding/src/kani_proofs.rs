@@ -5,119 +5,186 @@
 //! second promise is the one examples cannot settle, because the inputs that
 //! break it are the ones nobody thinks to write: a padding count that matches
 //! the length but not the residue, or trailing bits that are not zero. Each
-//! harness below states both promises as one property over every input in a
-//! bounded domain: `decode(text) == Some(bytes)` implies `encode(bytes) == text`,
-//! and `decode(encode(bytes)) == Some(bytes)`.
+//! codec gets one harness per promise.
 //!
-//! Text is modeled as symbolic bytes, never as a symbolic `&str`. The decoders
-//! take bytes for exactly this reason: `kani.md` records that constraining
-//! symbolic bytes to valid UTF-8 is the search that does not converge.
+//! Three rules keep the models small enough to finish, and each one is the fix
+//! for a harness that did not:
+//!
+//! * **No allocation.** The harnesses call the `*_into` cores with fixed-size
+//!   arrays. The first version went through `String` and `Vec`; the verifier
+//!   modeled the allocator with every symbolic length, symbolic execution
+//!   produced over 600,000 steps for the smallest codec, and the conversion to a
+//!   propositional formula exhausted the machine's memory before the solver ran.
+//! * **`assert!`, never `assert_eq!`.** A failing `assert_eq!` formats both
+//!   operands with `Debug`, which pulls the whole formatting machinery into the
+//!   model even though it is never reached.
+//! * **Bytes, never `&str`.** `kani.md` records that constraining symbolic bytes
+//!   to valid UTF-8 is the search that does not converge; the decoders take
+//!   bytes so the text never has to be one.
 //!
 //! Domains are one encoded group plus a partial one at most, which is where all
 //! of the padding and residue rules live; longer inputs repeat the same group
-//! logic. Run each harness with
-//! `cargo kani -p tyrus-encoding --harness <name>`.
+//! logic. Run one harness at a time, under a memory cap so the kernel stops the
+//! verifier instead of the editor if a model still grows too large:
+//!
+//! `systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0 cargo kani -p tyrus-encoding --harness <name>`
 
 use crate::*;
 
 /// Symbolic bytes of a symbolic length up to `N`.
-fn bounded_bytes<const N: usize>(storage: &[u8; N]) -> &[u8] {
+fn bounded<const N: usize>(storage: &[u8; N]) -> &[u8] {
     let len: usize = kani::any();
     kani::assume(len <= N);
     &storage[..len]
 }
 
-/// Hexadecimal: two bytes are two full pairs, and four symbolic text bytes
-/// cover every pair shape, including odd length and mixed-case digits.
 #[kani::proof]
-#[kani::unwind(6)]
-fn hex_decode_accepts_exactly_the_canonical_encoding() {
+#[kani::unwind(5)]
+fn hex_decode_inverts_hex_encode() {
     let storage: [u8; 2] = kani::any();
-    let bytes = bounded_bytes(&storage);
-    assert_eq!(
-        hex_decode(hex_encode(bytes).as_bytes()).as_deref(),
-        Some(bytes)
-    );
-
-    let text_storage: [u8; 4] = kani::any();
-    let text = bounded_bytes(&text_storage);
-    if let Some(decoded) = hex_decode(text) {
-        assert_eq!(hex_encode(&decoded).as_bytes(), text);
-    }
+    let bytes = bounded(&storage);
+    let mut text = [0u8; 4];
+    let Some(written) = hex_encode_into(bytes, &mut text) else {
+        panic!("four characters hold two bytes");
+    };
+    let mut decoded = [0u8; 2];
+    assert!(hex_decode_into(&text[..written], &mut decoded) == Some(bytes.len()));
+    assert!(decoded[..bytes.len()] == *bytes);
 }
 
-/// Base64, both alphabets: up to four bytes spans one full group and one
-/// partial group, and eight symbolic text bytes cover every padding count and
-/// residue the standard and URL-safe rules distinguish.
 #[kani::proof]
-#[kani::unwind(10)]
-fn base64_decode_accepts_exactly_the_canonical_encoding() {
-    let url_safe: bool = kani::any();
-
+#[kani::unwind(5)]
+fn hex_decode_accepts_only_what_hex_encode_produces() {
     let storage: [u8; 4] = kani::any();
-    let bytes = bounded_bytes(&storage);
-    let encoded = base64_encode(bytes, url_safe);
-    assert_eq!(
-        base64_decode(encoded.as_bytes(), url_safe).as_deref(),
-        Some(bytes)
-    );
-
-    let text_storage: [u8; 8] = kani::any();
-    let text = bounded_bytes(&text_storage);
-    if let Some(decoded) = base64_decode(text, url_safe) {
-        assert_eq!(base64_encode(&decoded, url_safe).as_bytes(), text);
+    let text = bounded(&storage);
+    let mut decoded = [0u8; 2];
+    if let Some(count) = hex_decode_into(text, &mut decoded) {
+        let mut again = [0u8; 4];
+        let Some(written) = hex_encode_into(&decoded[..count], &mut again) else {
+            panic!("four characters hold two bytes");
+        };
+        assert!(again[..written] == *text);
     }
 }
 
-/// Base32: one group of up to five bytes, and eight symbolic text bytes, the
-/// only length a non-empty canonical group can have.
 #[kani::proof]
-#[kani::unwind(10)]
-fn base32_decode_accepts_exactly_the_canonical_encoding() {
-    let storage: [u8; 5] = kani::any();
-    let bytes = bounded_bytes(&storage);
-    assert_eq!(
-        base32_decode(base32_encode(bytes).as_bytes()).as_deref(),
-        Some(bytes)
-    );
+#[kani::unwind(9)]
+fn base64_decode_inverts_base64_encode() {
+    let url_safe: bool = kani::any();
+    let storage: [u8; 4] = kani::any();
+    let bytes = bounded(&storage);
+    let mut text = [0u8; 8];
+    let Some(written) = base64_encode_into(bytes, url_safe, &mut text) else {
+        panic!("eight characters hold four bytes");
+    };
+    let mut decoded = [0u8; 4];
+    assert!(base64_decode_into(&text[..written], url_safe, &mut decoded) == Some(bytes.len()));
+    assert!(decoded[..bytes.len()] == *bytes);
+}
 
-    let text_storage: [u8; 8] = kani::any();
-    let text = bounded_bytes(&text_storage);
-    if let Some(decoded) = base32_decode(text) {
-        assert_eq!(base32_encode(&decoded).as_bytes(), text);
+#[kani::proof]
+#[kani::unwind(9)]
+fn base64_decode_accepts_only_what_base64_encode_produces() {
+    let url_safe: bool = kani::any();
+    let storage: [u8; 8] = kani::any();
+    let text = bounded(&storage);
+    let mut decoded = [0u8; 6];
+    if let Some(count) = base64_decode_into(text, url_safe, &mut decoded) {
+        let mut again = [0u8; 8];
+        let Some(written) = base64_encode_into(&decoded[..count], url_safe, &mut again) else {
+            panic!(
+                "eight characters of text decode to at most six bytes, which re-encode to eight"
+            );
+        };
+        assert!(again[..written] == *text);
     }
 }
 
-/// Radix: every `i64` in every supported base formats to text that parses back
-/// to the same value, including `i64::MIN`, whose magnitude has no positive
-/// `i64` counterpart. The unwind bound is 64 binary digits plus the sign.
+#[kani::proof]
+#[kani::unwind(9)]
+fn base32_decode_inverts_base32_encode() {
+    let storage: [u8; 5] = kani::any();
+    let bytes = bounded(&storage);
+    let mut text = [0u8; 8];
+    let Some(written) = base32_encode_into(bytes, &mut text) else {
+        panic!("eight characters hold five bytes");
+    };
+    let mut decoded = [0u8; 5];
+    assert!(base32_decode_into(&text[..written], &mut decoded) == Some(bytes.len()));
+    assert!(decoded[..bytes.len()] == *bytes);
+}
+
+#[kani::proof]
+#[kani::unwind(9)]
+fn base32_decode_accepts_only_what_base32_encode_produces() {
+    let storage: [u8; 8] = kani::any();
+    let text = bounded(&storage);
+    let mut decoded = [0u8; 5];
+    if let Some(count) = base32_decode_into(text, &mut decoded) {
+        let mut again = [0u8; 8];
+        let Some(written) = base32_encode_into(&decoded[..count], &mut again) else {
+            panic!("eight characters hold five bytes");
+        };
+        assert!(again[..written] == *text);
+    }
+}
+
+/// Every `i64` formats in `base` to text that parses back to the same value,
+/// including `i64::MIN`, whose magnitude has no positive `i64` counterpart.
+///
+/// One harness per base rather than a symbolic base: with a constant divisor the
+/// solver reasons about a fixed division instead of a symbolic one, and each
+/// base's unwind bound can be its own digit count.
+fn radix_round_trip(base: i32) {
+    let value: i64 = kani::any();
+    let mut buffer = [0u8; RADIX_MAX_LEN];
+    let Ok(start) = radix_format_i64_into(value, base, &mut buffer) else {
+        panic!("the base is supported");
+    };
+    assert!(radix_parse_i64(&buffer[start..], base) == Ok(value));
+}
+
+/// 64 binary digits, a sign, and one iteration to leave each loop.
 #[kani::proof]
 #[kani::unwind(67)]
-fn radix_parse_inverts_format_for_every_i64() {
-    let value: i64 = kani::any();
-    let base = match kani::any::<u8>() % 4 {
-        0 => 2,
-        1 => 8,
-        2 => 10,
-        _ => 16,
-    };
-    let text = radix_format_i64(value, base).expect("the base is supported");
-    assert_eq!(radix_parse_i64(text.as_bytes(), base), Ok(value));
+fn radix_parse_inverts_format_in_base_2() {
+    radix_round_trip(2);
 }
 
-/// Radix: parsing never panics and never wraps. Over short symbolic text in a
-/// symbolic base, the result is either a value within range or a failure; the
-/// verifier's own overflow checks cover the arithmetic in between.
+/// 22 octal digits, a sign, and one iteration to leave each loop.
+#[kani::proof]
+#[kani::unwind(25)]
+fn radix_parse_inverts_format_in_base_8() {
+    radix_round_trip(8);
+}
+
+/// 19 decimal digits, a sign, and one iteration to leave each loop.
+#[kani::proof]
+#[kani::unwind(22)]
+fn radix_parse_inverts_format_in_base_10() {
+    radix_round_trip(10);
+}
+
+/// 16 hexadecimal digits, a sign, and one iteration to leave each loop.
+#[kani::proof]
+#[kani::unwind(19)]
+fn radix_parse_inverts_format_in_base_16() {
+    radix_round_trip(16);
+}
+
+/// Parsing never panics and never wraps on arbitrary short text in an
+/// arbitrary base; the verifier's own overflow and bounds checks cover the
+/// arithmetic, and an unsupported base is always reported as such.
 #[kani::proof]
 #[kani::unwind(6)]
 fn radix_parse_is_total_on_arbitrary_text() {
     let storage: [u8; 4] = kani::any();
-    let text = bounded_bytes(&storage);
+    let text = bounded(&storage);
     let base: i32 = kani::any();
     let signed = radix_parse_i64(text, base);
     let unsigned = radix_parse_u64(text, base);
     if !valid_radix_base(base) {
-        assert_eq!(signed, Err(RadixFailure::InvalidBase));
-        assert_eq!(unsigned, Err(RadixFailure::InvalidBase));
+        assert!(signed == Err(RadixFailure::InvalidBase));
+        assert!(unsigned == Err(RadixFailure::InvalidBase));
     }
 }
