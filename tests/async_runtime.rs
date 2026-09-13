@@ -6693,3 +6693,136 @@ export async function main(): Promise<void> {
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "count 111\n");
 }
+
+/// The module loader renames every type a project file declares, and the
+/// `catch` clause's type was the one annotation it skipped. The generated code
+/// then looked the original name up and did not find it: a synchronous `catch`
+/// of an error interface the program declared made the compiler panic with
+/// "unknown interface", and an `async` one refused to bind it as a structured
+/// error.
+#[test]
+fn a_catch_names_an_error_interface_the_program_declared() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+interface WriteError {
+    code: string;
+    message: string;
+}
+
+function failNow(): i32 throws WriteError {
+    const failure: WriteError = { code: "ERR_WRITE_NOW", message: "cannot write now" };
+    throw failure;
+}
+
+async function failLater(): Promise<i32> throws WriteError {
+    await sleepAsync(1);
+    const failure: WriteError = { code: "ERR_WRITE_LATER", message: "cannot write later" };
+    throw failure;
+}
+
+export async function main(): Promise<void> {
+    try {
+        console.log(failNow());
+    } catch (error: WriteError) {
+        console.log("sync", error.code, error.message);
+    }
+    try {
+        const value: i32 = await failLater();
+        console.log("unreachable", value);
+    } catch (error: WriteError) {
+        console.log("async", error.code, error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "sync ERR_WRITE_NOW cannot write now\nasync ERR_WRITE_LATER cannot write later\n"
+    );
+}
+
+/// A TCP connection handed to `stream()` is a bounded byte duplex: closing the
+/// writable side shuts down only the write direction, so the peer reads
+/// end-of-file while this side can still read the answer, and the direct
+/// `read`/`write` of the `TcpStream` reject with `ERR_NET_STREAMED` afterwards.
+#[test]
+fn a_tcp_stream_becomes_a_half_closable_byte_duplex() {
+    let project = AsyncProject::new(
+        r#"import { NetError, TcpListener, TcpStream, tcpConnect, tcpListen } from "tyrus:net";
+import { DuplexStream, StreamError } from "tyrus:stream";
+
+async function exchange(client: DuplexStream<u8[], u8[]>, server: DuplexStream<u8[], u8[]>): Promise<string> throws StreamError {
+    await client.writable.write([112, 105, 110, 103]);
+    await client.writable.close();
+    const request: u8[]? = await server.readable.read();
+    const serverEnd: u8[]? = await server.readable.read();
+    await server.writable.write([111, 107]);
+    await server.writable.close();
+    const answer: u8[]? = await client.readable.read();
+    const clientEnd: u8[]? = await client.readable.read();
+    console.log("request", request?.length ?? 0, "server eof", !serverEnd);
+    console.log("answer", answer?.length ?? 0, "client eof", !clientEnd);
+    return "done";
+}
+
+export async function main(): Promise<void> {
+    try {
+        const listener: TcpListener = await tcpListen("127.0.0.1:0", 1000);
+        const address: string = listener.localAddress();
+        const client: TcpStream = await tcpConnect(address, 1000);
+        const server: TcpStream = await listener.accept(1000);
+        const clientStream: DuplexStream<u8[], u8[]> = await client.stream();
+        const serverStream: DuplexStream<u8[], u8[]> = await server.stream();
+        try {
+            const result: string = await exchange(clientStream, serverStream);
+            console.log(result);
+        } catch (error: StreamError) {
+            console.log("stream", error.code);
+        }
+        try {
+            const bytes: u8[] = await client.read(4);
+            console.log("unreachable", bytes.length);
+        } catch (error: NetError) {
+            console.log("direct", error.code);
+        }
+        listener.close();
+    } catch (error: NetError) {
+        console.log("net", error.code);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "request 4 server eof true\nanswer 2 client eof true\ndone\ndirect ERR_NET_STREAMED\n"
+    );
+}

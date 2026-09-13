@@ -5,7 +5,7 @@ description: Combine capacidades independentes de leitura e escrita.
 
 # DuplexStream
 
-`DuplexStream<TRead, TWrite>` agrupa um lado legível e um lado gravável sem conceder permissões extras a nenhuma capacidade.
+`DuplexStream<TRead, TWrite>` agrupa um lado legível e um lado gravável sem conceder permissões extras a nenhuma capacidade. Uma conexão TCP vira um por meio de `TcpStream.stream()`, como `DuplexStream<u8[], u8[]>`.
 
 <SignatureBlock>DuplexStream&lt;TRead, TWrite&gt;</SignatureBlock>
 

@@ -630,7 +630,7 @@ impl<'ctx> Codegen<'ctx> {
             .async_results
             .last()
             .copied()
-            .map(|promise| (promise, message.into()));
+            .map(|promise| (promise, crate::AsyncRejection::Message(message.into())));
         self.emit_recoverable_runtime_error_cleanups()?;
         self.emit_throw_value_in_async(
             error.into(),

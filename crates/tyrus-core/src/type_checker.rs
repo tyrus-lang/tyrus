@@ -12018,6 +12018,7 @@ impl TypeChecker {
                 "localAddress" => Some(Vec::new()),
                 "peerAddress" => Some(Vec::new()),
                 "close" => Some(Vec::new()),
+                "stream" => Some(Vec::new()),
                 _ => None,
             };
             let Some(expected) = expected else {
@@ -12067,6 +12068,16 @@ impl TypeChecker {
                     args: vec![Type::Void],
                 },
                 "localAddress" | "peerAddress" => Type::Str,
+                "stream" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Apply {
+                        name: "DuplexStream".to_string(),
+                        args: vec![
+                            Type::Array(Box::new(Type::U8)),
+                            Type::Array(Box::new(Type::U8)),
+                        ],
+                    }],
+                },
                 _ => Type::Void,
             };
             return optional_value_type(ValueType::Known(result), optional_receiver);

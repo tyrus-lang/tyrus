@@ -4123,10 +4123,17 @@ impl Renamer {
             }
             StmtKind::TryCatch {
                 try_body,
+                catch_type,
                 catch_body,
                 finally_body,
                 ..
             } => {
+                // The handler's type is an annotation like any other. Leaving it
+                // out kept the declared name while the declaration itself was
+                // renamed, so codegen could not find a program's own error
+                // interface: a panic in a synchronous `catch`, and a refused
+                // binding in an `async` one.
+                self.rename_type(catch_type);
                 self.rename_stmts(try_body);
                 self.rename_stmts(catch_body);
                 if let Some(stmts) = finally_body {

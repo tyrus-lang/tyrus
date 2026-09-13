@@ -2677,7 +2677,11 @@ async fn dropping_a_readable_http_response_cancels_its_retained_source() {
     let (stream, producer) = crate::stream::byte_readable_stream(64);
     let mut source = HttpResponse::empty();
     source.status = 200;
-    source.body = HttpBody::from_stream(stream);
+    // The response takes a reference of its own, exactly as the reply entry
+    // point does, so the route's reference released below is not a second
+    // release of the one the dropped response already gave back.
+    source.body =
+        HttpBody::from_stream(unsafe { crate::stream::tyrus_readable_stream_retain(stream) });
     let response =
         crate::http::finalize_response(source, ptr::null(), false, false, None, None, None);
 
@@ -2722,6 +2726,83 @@ async fn gzip_compresses_a_readable_stream_without_collecting_its_body() {
         .read_to_end(&mut text)
         .unwrap();
     assert_eq!(text, [vec![b'x'; 2048], vec![b'y'; 2048]].concat());
+}
+
+#[tokio::test]
+async fn dropping_a_compressed_readable_response_cancels_its_idle_source() {
+    let (stream, producer) = crate::stream::byte_readable_stream(64);
+    let mut source = HttpResponse::empty();
+    source.status = 200;
+    unsafe {
+        assert_eq!(
+            tyrus_http_reply_type(&mut source, TyrusString::literal("text/plain")),
+            0
+        );
+    }
+    source.body =
+        HttpBody::from_stream(unsafe { crate::stream::tyrus_readable_stream_retain(stream) });
+    let source_key: *const HttpResponse = &source;
+    let response =
+        crate::http::finalize_response(source, source_key, false, false, None, None, Some("gzip"));
+    assert_eq!(response.headers().get("content-encoding").unwrap(), "gzip");
+
+    // Nothing was written before the client left, so the transform between
+    // the route and the socket is idle on every stage. The cancellation must
+    // still reach the route's producer through the feeder task.
+    drop(response);
+    let code = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Err(error) = producer.write(vec![7]).await {
+                return error.code;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the route's producer learns that the compressed response is gone");
+    assert_eq!(code, "ERR_STREAM_CLOSED");
+    unsafe { crate::stream::tyrus_readable_stream_free(stream) };
+}
+
+#[tokio::test]
+async fn gzip_carries_a_stream_chunk_larger_than_the_transform_capacity() {
+    use std::io::Read;
+
+    // Pseudo-random bytes barely compress, so both the input chunk and the
+    // encoder output exceed the transform's 256 KiB side capacity.
+    let mut state = 0x2545_f491_u32;
+    let original: Vec<u8> = (0..600 * 1024)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        })
+        .collect();
+    let (stream, producer) = crate::stream::byte_readable_stream(1024 * 1024);
+    producer.write(original.clone()).await.unwrap();
+    producer.close();
+
+    let mut source = HttpResponse::empty();
+    source.status = 200;
+    unsafe {
+        assert_eq!(
+            tyrus_http_reply_type(&mut source, TyrusString::literal("text/plain")),
+            0
+        );
+    }
+    source.body = HttpBody::from_stream(stream);
+    let source_key: *const HttpResponse = &source;
+    let response =
+        crate::http::finalize_response(source, source_key, false, false, None, None, Some("gzip"));
+    let compressed = to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    let mut text = Vec::new();
+    flate2::read::GzDecoder::new(compressed.as_ref())
+        .read_to_end(&mut text)
+        .unwrap();
+    assert_eq!(text, original);
 }
 
 #[tokio::test]

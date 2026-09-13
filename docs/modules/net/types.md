@@ -125,6 +125,7 @@ async function useUdp(): Promise<void> throws NetError {
 | `shutdown` | `() => Promise<void>` | Closes the write side while retaining the read side. |
 | `localAddress` | `() => string` | Returns the local socket address. |
 | `peerAddress` | `() => string` | Returns the remote socket address. |
+| `stream` | `() => Promise<DuplexStream<u8[], u8[]>>` | Hands the connection to a bounded byte duplex; closing its writable side shuts down only the write direction. Afterwards `read`, `write` and `shutdown` reject with `ERR_NET_STREAMED`. |
 | `close` | `() => void` | Closes the stream and interrupts pending I/O. |
 
 ```tyrus

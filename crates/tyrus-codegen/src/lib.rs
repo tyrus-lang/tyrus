@@ -62,7 +62,7 @@ mod methods;
 mod process;
 mod repl_session;
 mod statements;
-use statements::ThrownValue;
+use statements::{AsyncRejection, ThrownValue};
 mod string_repr;
 mod strings;
 mod validators;

@@ -5,7 +5,7 @@ description: Pair independent readable and writable stream capabilities.
 
 # DuplexStream
 
-`DuplexStream<TRead, TWrite>` groups one readable side and one writable side without granting either capability extra permissions.
+`DuplexStream<TRead, TWrite>` groups one readable side and one writable side without granting either capability extra permissions. A TCP connection becomes one through `TcpStream.stream()`, as a `DuplexStream<u8[], u8[]>`.
 
 <SignatureBlock>DuplexStream&lt;TRead, TWrite&gt;</SignatureBlock>
 

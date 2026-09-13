@@ -742,11 +742,15 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_insert_value(error, message, 1, "algorithm.error.value.message")
             .map_err(|e| e.to_string())?;
-        let async_throw = self
-            .async_results
-            .last()
-            .copied()
-            .map(|promise| (promise, message));
+        let async_throw = self.async_results.last().copied().map(|promise| {
+            (
+                promise,
+                crate::AsyncRejection::Structured {
+                    code_index: 0,
+                    message_index: 1,
+                },
+            )
+        });
         self.emit_recoverable_runtime_error_cleanups()?;
         self.emit_throw_value_in_async(
             error.into_struct_value().into(),

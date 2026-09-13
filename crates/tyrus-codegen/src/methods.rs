@@ -1170,6 +1170,20 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     return Ok(self.context.bool_type().const_zero().into());
                 }
+                "stream" if args.is_empty() => {
+                    let duplex = self.declare_libc_fn(
+                        "tyrus_net_tcp_stream_duplex",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return self
+                        .builder
+                        .build_call(duplex, &[stream.into()], "net.tcpStream.stream")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or_else(|| "internal: TcpStream.stream returned nothing".to_string());
+                }
                 "read" if args.len() == 1 || args.len() == 2 => {
                     let max_bytes = self.emit_expr_as(&args[0], &Type::U32)?;
                     let timeout = if args.len() == 2 {
@@ -1186,7 +1200,7 @@ impl<'ctx> Codegen<'ctx> {
                         ],
                         Some(pointer.into()),
                     );
-                    return Ok(self
+                    let result = self
                         .builder
                         .build_call(
                             read,
@@ -1196,7 +1210,11 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap());
+                        .unwrap();
+                    if args.len() == 2 {
+                        self.release_borrowed_optional_argument(&args[1], timeout);
+                    }
+                    return Ok(result);
                 }
                 "write" if args.len() == 1 || args.len() == 2 => {
                     let array_ty = self.llvm_type(&Type::Array(Box::new(Type::U8)));
@@ -1216,7 +1234,7 @@ impl<'ctx> Codegen<'ctx> {
                         &[pointer.into(), pointer.into(), pointer.into()],
                         Some(pointer.into()),
                     );
-                    return Ok(self
+                    let result = self
                         .builder
                         .build_call(
                             write,
@@ -1226,7 +1244,11 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap());
+                        .unwrap();
+                    if args.len() == 2 {
+                        self.release_borrowed_optional_argument(&args[1], timeout);
+                    }
+                    return Ok(result);
                 }
                 "shutdown" if args.is_empty() => {
                     let shutdown = self.declare_libc_fn(
@@ -1612,7 +1634,7 @@ impl<'ctx> Codegen<'ctx> {
                         &[pointer.into(), pointer.into()],
                         Some(pointer.into()),
                     );
-                    return Ok(self
+                    let result = self
                         .builder
                         .build_call(
                             accept,
@@ -1622,7 +1644,11 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap());
+                        .unwrap();
+                    if args.len() == 1 {
+                        self.release_borrowed_optional_argument(&args[0], timeout);
+                    }
+                    return Ok(result);
                 }
                 "localAddress" if args.is_empty() => {
                     let address = self.declare_libc_fn(
@@ -1684,7 +1710,7 @@ impl<'ctx> Codegen<'ctx> {
                         ],
                         Some(pointer.into()),
                     );
-                    return Ok(self
+                    let result = self
                         .builder
                         .build_call(
                             send,
@@ -1694,7 +1720,11 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap());
+                        .unwrap();
+                    if args.len() == 3 {
+                        self.release_borrowed_optional_argument(&args[2], timeout);
+                    }
+                    return Ok(result);
                 }
                 "receiveFrom" if args.len() == 1 || args.len() == 2 => {
                     let max_bytes = self.emit_expr_as(&args[0], &Type::U32)?;
@@ -1712,7 +1742,7 @@ impl<'ctx> Codegen<'ctx> {
                         ],
                         Some(pointer.into()),
                     );
-                    return Ok(self
+                    let result = self
                         .builder
                         .build_call(
                             receive,
@@ -1722,7 +1752,11 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap());
+                        .unwrap();
+                    if args.len() == 2 {
+                        self.release_borrowed_optional_argument(&args[1], timeout);
+                    }
+                    return Ok(result);
                 }
                 "setBroadcast" if args.len() == 1 => {
                     let enabled = self.emit_expr_as(&args[0], &Type::Bool)?;

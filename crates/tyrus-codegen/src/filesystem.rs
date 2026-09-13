@@ -1135,11 +1135,15 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(error, message, 1, "fs.error.value.message")
             .map_err(|error| error.to_string())?
             .into_struct_value();
-        let async_throw = self
-            .async_results
-            .last()
-            .copied()
-            .map(|promise| (promise, message));
+        let async_throw = self.async_results.last().copied().map(|promise| {
+            (
+                promise,
+                crate::AsyncRejection::Structured {
+                    code_index: 0,
+                    message_index: 1,
+                },
+            )
+        });
         // The error path jumps straight to the active catch context, so it
         // never reaches the statement's ordinary end-of-expression cleanup.
         // Emit cleanup for this branch without consuming the bookkeeping that

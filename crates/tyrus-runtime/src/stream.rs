@@ -135,6 +135,22 @@ impl<T> SharedStream<T> {
         }
     }
 
+    /// Resolves once nothing will read this queue again, because its reader
+    /// closed or the queue failed. A writer that is waiting on its own source
+    /// uses this to stop without first producing a chunk nobody consumes.
+    async fn wait_for_reader_gone(&self) {
+        loop {
+            let notified = self.writable.notified();
+            {
+                let state = self.lock();
+                if state.reader_closed || state.failure.is_some() {
+                    return;
+                }
+            }
+            notified.await;
+        }
+    }
+
     async fn wait_for_adapter(&self) -> Result<(), StreamError> {
         loop {
             let notified = self.writable.notified();
@@ -633,6 +649,164 @@ pub(crate) async fn read_owned_byte_stream(
 /// will not consume another byte.
 pub(crate) fn close_owned_byte_stream(stream: &Arc<TyrusReadableStream>) {
     stream.inner.close();
+}
+
+/// Writes a byte chunk to an already-owned writable handle, split into pieces
+/// no larger than `piece_bytes` so a chunk above the queue capacity is carried
+/// rather than refused.
+pub(crate) async fn write_owned_byte_stream(
+    stream: &Arc<TyrusWritableStream>,
+    bytes: Vec<u8>,
+    piece_bytes: usize,
+) -> Result<(), StreamError> {
+    if bytes.len() <= piece_bytes {
+        let length = bytes.len();
+        return stream.inner.write(byte_payload(bytes)?, length).await;
+    }
+    for piece in bytes.chunks(piece_bytes) {
+        stream
+            .inner
+            .write(byte_payload(piece.to_vec())?, piece.len())
+            .await?;
+    }
+    Ok(())
+}
+
+/// Ends an owned writable side normally: its reader sees the end of data.
+pub(crate) fn close_owned_writable_stream(stream: &Arc<TyrusWritableStream>) {
+    stream.inner.close();
+}
+
+/// Ends an owned writable side with a failure. Dropping the handle would look
+/// like a normal end of data, which a transform would finish into a complete
+/// but truncated output.
+pub(crate) fn fail_owned_writable_stream(stream: &Arc<TyrusWritableStream>) {
+    stream.inner.shared.fail(StreamError::SOURCE_FAILED);
+}
+
+/// Resolves once the reader of an owned writable side is gone or failed.
+pub(crate) async fn owned_writable_reader_gone(stream: &Arc<TyrusWritableStream>) {
+    stream.inner.shared.wait_for_reader_gone().await;
+}
+
+impl TyrusTransformStream {
+    /// Independent references to both sides, as the ABI accessors hand out.
+    pub(crate) fn sides(&self) -> (Arc<TyrusReadableStream>, Arc<TyrusWritableStream>) {
+        (Arc::clone(&self.readable), Arc::clone(&self.writable))
+    }
+}
+
+/// A byte-to-byte transformation driven by the pump of a byte transform
+/// stream. It may produce any number of bytes per input chunk, including none,
+/// and a final tail once the input ends.
+pub(crate) trait ByteTransform: Send + 'static {
+    fn transform(&mut self, chunk: &[u8]) -> std::io::Result<Vec<u8>>;
+    fn finish(self: Box<Self>) -> std::io::Result<Vec<u8>>;
+}
+
+/// Composes a `TransformStream<u8[], u8[]>` from the two existing byte
+/// adapters and one pump task. Both sides are bounded by `capacity_bytes`, so
+/// a slow output reader stops the pump, which stops draining the input, which
+/// makes the input writer wait: backpressure crosses the transform. Output
+/// larger than the capacity is split into pieces instead of refused.
+pub(crate) fn byte_transform_stream(
+    capacity_bytes: usize,
+    transform: Box<dyn ByteTransform>,
+) -> Arc<TyrusTransformStream> {
+    let (writable, consumer) = byte_writable_stream(capacity_bytes);
+    let (readable, producer) = byte_readable_stream(capacity_bytes);
+    executor().spawn(pump_byte_transform(
+        consumer,
+        producer,
+        transform,
+        capacity_bytes,
+    ));
+    // Both adapters return one owned ABI reference, which the composite adopts.
+    Arc::new(TyrusTransformStream {
+        readable: unsafe { Arc::from_raw(readable) },
+        writable: unsafe { Arc::from_raw(writable) },
+    })
+}
+
+async fn write_byte_pieces(
+    producer: &ByteStreamProducer,
+    bytes: Vec<u8>,
+    piece_bytes: usize,
+) -> Result<(), StreamError> {
+    if bytes.len() <= piece_bytes {
+        return producer.write(bytes).await;
+    }
+    for piece in bytes.chunks(piece_bytes) {
+        producer.write(piece.to_vec()).await?;
+    }
+    Ok(())
+}
+
+async fn pump_byte_transform(
+    consumer: ByteStreamConsumer,
+    producer: ByteStreamProducer,
+    mut transform: Box<dyn ByteTransform>,
+    piece_bytes: usize,
+) {
+    loop {
+        // An idle input must not hide a closed output: without this branch a
+        // client that disconnects while the source is quiet would keep the
+        // source's producer writing into a transform nobody reads.
+        let next = tokio::select! {
+            next = consumer.read() => next,
+            () = producer.writable.shared.wait_for_reader_gone() => {
+                consumer.fail();
+                return;
+            }
+        };
+        match next {
+            Ok(Some(chunk)) => {
+                let output = match transform.transform(&chunk) {
+                    Ok(output) => output,
+                    Err(_) => {
+                        producer.fail();
+                        consumer.fail();
+                        return;
+                    }
+                };
+                if !output.is_empty()
+                    && write_byte_pieces(&producer, output, piece_bytes)
+                        .await
+                        .is_err()
+                {
+                    consumer.fail();
+                    return;
+                }
+            }
+            Ok(None) => {
+                match transform.finish() {
+                    Ok(tail) => {
+                        if !tail.is_empty()
+                            && write_byte_pieces(&producer, tail, piece_bytes)
+                                .await
+                                .is_err()
+                        {
+                            consumer.fail();
+                            return;
+                        }
+                        producer.close();
+                        consumer.close();
+                    }
+                    Err(_) => {
+                        producer.fail();
+                        consumer.fail();
+                    }
+                }
+                return;
+            }
+            Err(_) => {
+                // A failed input must reach the output as a failure, never as
+                // a clean end that would finish a truncated result.
+                producer.fail();
+                return;
+            }
+        }
+    }
 }
 
 pub(crate) async unsafe fn write_byte_stream(
@@ -1299,6 +1473,128 @@ mod tests {
             tyrus_readable_stream_free(pair.readable);
             tyrus_writable_stream_free(pair.writable);
         }
+    }
+
+    /// Emits the input only every second chunk, joined, and whatever is left
+    /// at the end, so input and output chunk counts differ.
+    struct PairingTransform {
+        held: Vec<u8>,
+    }
+
+    impl ByteTransform for PairingTransform {
+        fn transform(&mut self, chunk: &[u8]) -> std::io::Result<Vec<u8>> {
+            if self.held.is_empty() {
+                self.held = chunk.to_vec();
+                return Ok(Vec::new());
+            }
+            let mut output = std::mem::take(&mut self.held);
+            output.extend_from_slice(chunk);
+            Ok(output)
+        }
+
+        fn finish(self: Box<Self>) -> std::io::Result<Vec<u8>> {
+            Ok(self.held)
+        }
+    }
+
+    struct FailingTransform;
+
+    impl ByteTransform for FailingTransform {
+        fn transform(&mut self, _chunk: &[u8]) -> std::io::Result<Vec<u8>> {
+            Err(std::io::Error::other("transform failed"))
+        }
+
+        fn finish(self: Box<Self>) -> std::io::Result<Vec<u8>> {
+            Ok(Vec::new())
+        }
+    }
+
+    async fn read_all_chunks(readable: &Arc<TyrusReadableStream>) -> Vec<Vec<u8>> {
+        let mut chunks = Vec::new();
+        while let Some(chunk) = read_owned_byte_stream(readable).await.unwrap() {
+            chunks.push(chunk);
+        }
+        chunks
+    }
+
+    #[tokio::test]
+    async fn a_byte_transform_changes_the_chunk_count_and_flushes_its_tail() {
+        let transform = byte_transform_stream(64, Box::new(PairingTransform { held: Vec::new() }));
+        let (readable, writable) = transform.sides();
+        drop(transform);
+        let reader = tokio::spawn(async move { read_all_chunks(&readable).await });
+        for chunk in [b"ab".to_vec(), b"cd".to_vec(), b"e".to_vec()] {
+            write_owned_byte_stream(&writable, chunk, 64).await.unwrap();
+        }
+        close_owned_writable_stream(&writable);
+        assert_eq!(writable.inner.shared.wait_for_adapter().await, Ok(()));
+        assert_eq!(reader.await.unwrap(), vec![b"abcd".to_vec(), b"e".to_vec()]);
+    }
+
+    #[tokio::test]
+    async fn a_byte_transform_splits_output_larger_than_its_capacity() {
+        let transform = byte_transform_stream(8, Box::new(PairingTransform { held: Vec::new() }));
+        let (readable, writable) = transform.sides();
+        drop(transform);
+        let reader = tokio::spawn(async move { read_all_chunks(&readable).await });
+        write_owned_byte_stream(&writable, vec![1; 6], 8)
+            .await
+            .unwrap();
+        write_owned_byte_stream(&writable, vec![2; 6], 8)
+            .await
+            .unwrap();
+        close_owned_writable_stream(&writable);
+        let chunks = reader.await.unwrap();
+        assert!(chunks.iter().all(|chunk| chunk.len() <= 8));
+        assert_eq!(chunks.concat(), [vec![1; 6], vec![2; 6]].concat());
+    }
+
+    #[tokio::test]
+    async fn closing_a_transform_output_fails_its_idle_input() {
+        let transform = byte_transform_stream(64, Box::new(PairingTransform { held: Vec::new() }));
+        let (readable, writable) = transform.sides();
+        drop(transform);
+        close_owned_byte_stream(&readable);
+        // No chunk is written first: the pump must notice the closed output
+        // while it is waiting on the input.
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            owned_writable_reader_gone(&writable),
+        )
+        .await
+        .expect("the input learns that the output reader is gone");
+        assert!(write_owned_byte_stream(&writable, vec![1], 64)
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn a_failing_byte_transform_fails_its_output_instead_of_ending_it() {
+        let transform = byte_transform_stream(64, Box::new(FailingTransform));
+        let (readable, writable) = transform.sides();
+        drop(transform);
+        write_owned_byte_stream(&writable, vec![1], 64)
+            .await
+            .unwrap();
+        assert_eq!(
+            read_owned_byte_stream(&readable).await,
+            Err(StreamError::SOURCE_FAILED)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_transform_input_fails_its_output_instead_of_ending_it() {
+        let transform = byte_transform_stream(64, Box::new(PairingTransform { held: Vec::new() }));
+        let (readable, writable) = transform.sides();
+        drop(transform);
+        write_owned_byte_stream(&writable, b"held".to_vec(), 64)
+            .await
+            .unwrap();
+        fail_owned_writable_stream(&writable);
+        assert_eq!(
+            read_owned_byte_stream(&readable).await,
+            Err(StreamError::SOURCE_FAILED)
+        );
     }
 }
 

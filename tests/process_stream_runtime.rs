@@ -262,3 +262,77 @@ async function main(): Promise<void> {
     assert_eq!(fs::read(root.join("output.bin")).unwrap(), input);
     let _ = fs::remove_dir_all(root);
 }
+
+/// A recoverable native error that leaves an `async` function rejects its
+/// Promise with the error's `code` as well as its `message`. The rejection used
+/// to carry only the message, so the awaiting caller's `catch` could not bind a
+/// `ProcessError` from it and the error surfaced as uncaught.
+#[test]
+fn a_process_error_keeps_its_code_across_an_async_boundary() {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let name = format!("process-async-error-code-{suffix}");
+    let root = std::env::temp_dir().join(&name);
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        format!(
+            r#"{{
+  "project": {{
+    "name": "{name}",
+    "version": "0.1.0",
+    "authors": [],
+    "description": "Process error code across an async boundary"
+  }},
+  "dependencies": {{}}
+}}
+"#,
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"import { ChildProcess, ProcessError, exec } from "tyrus:process";
+
+async function start(): Promise<u32> throws ProcessError {
+    const child: ChildProcess = exec("tyrus-command-that-does-not-exist-anywhere");
+    return child.pid;
+}
+
+async function main(): Promise<void> {
+    try {
+        const pid: u32 = await start();
+        console.log("unreachable", pid);
+    } catch (error: ProcessError) {
+        console.log("caught", error.code.startsWith("ERR_PROCESS_"));
+    }
+}
+"#,
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = Command::new(root.join("target").join(&name))
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "run failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "caught true\n");
+    let _ = fs::remove_dir_all(root);
+}

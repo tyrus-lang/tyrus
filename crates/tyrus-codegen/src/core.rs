@@ -18425,7 +18425,7 @@ impl<'ctx> Codegen<'ctx> {
     /// is the point: the alternative that was tried filled whatever fields
     /// existed and produced a caught error holding garbage, which is worse than
     /// not compiling.
-    fn is_structured_error_binding(&self, ty: &Type) -> bool {
+    pub(super) fn is_structured_error_binding(&self, ty: &Type) -> bool {
         let Type::Named(name) = ty else {
             return false;
         };

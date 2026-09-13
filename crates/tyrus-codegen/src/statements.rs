@@ -14,6 +14,19 @@ pub(super) enum ThrownValue {
     Other,
 }
 
+/// How an uncaught throw inside an `async` function rejects its Promise.
+///
+/// `Message` carries only text, which is all a thrown `string` or `Error`
+/// has. `Structured` names where the thrown value keeps its `code` and
+/// `message`, so the rejection carries both: a caller awaiting the Promise
+/// then binds a `code`/`message` error to its `catch` as that type, instead of
+/// finding a rejection with no code and treating the throw as uncaught.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum AsyncRejection<'ctx> {
+    Message(BasicValueEnum<'ctx>),
+    Structured { code_index: u32, message_index: u32 },
+}
+
 #[derive(Debug, Clone)]
 struct DiscriminantNarrowing {
     name: String,
@@ -5610,22 +5623,40 @@ impl<'ctx> Codegen<'ctx> {
         expr: &Expr,
         value: BasicValueEnum<'ctx>,
         thrown: ThrownValue,
-    ) -> Result<Option<(PointerValue<'ctx>, BasicValueEnum<'ctx>)>, String> {
+    ) -> Result<Option<(PointerValue<'ctx>, AsyncRejection<'ctx>)>, String> {
         let Some(async_result) = self.async_results.last().copied() else {
             return Ok(None);
         };
-        let message: BasicValueEnum<'ctx> = match thrown {
-            ThrownValue::Str => value,
-            ThrownValue::Other if matches!(self.expr_type_hint(expr), Some(Type::Named(ref name)) if name == "Error") => {
-                self.builder
-                    .build_extract_value(value.into_struct_value(), 0, "async.throw.message")
-                    .map_err(|error| {
-                        format!("error: failed to read the message of a thrown `Error`: {error}")
-                    })?
+        let thrown_type = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty));
+        let rejection = match thrown {
+            ThrownValue::Str => AsyncRejection::Message(value),
+            ThrownValue::Other if matches!(&thrown_type, Some(Type::Named(name)) if name == "Error") => {
+                AsyncRejection::Message(
+                    self.builder
+                        .build_extract_value(value.into_struct_value(), 0, "async.throw.message")
+                        .map_err(|error| {
+                            format!(
+                                "error: failed to read the message of a thrown `Error`: {error}"
+                            )
+                        })?,
+                )
+            }
+            // The same shape the awaiting `catch` materializes (see
+            // `is_structured_error_binding`), so the two sides agree on where
+            // `code` and `message` are.
+            ThrownValue::Other
+                if thrown_type
+                    .as_ref()
+                    .is_some_and(|ty| self.is_structured_error_binding(ty)) =>
+            {
+                AsyncRejection::Structured {
+                    code_index: 0,
+                    message_index: 1,
+                }
             }
             _ => return Ok(None),
         };
-        Ok(Some((async_result, message)))
+        Ok(Some((async_result, rejection)))
     }
 
     pub(super) fn emit_throw_value(
@@ -5657,7 +5688,7 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         thrown: ThrownValue,
         fn_val: FunctionValue<'ctx>,
-        async_throw: Option<(PointerValue<'ctx>, BasicValueEnum<'ctx>)>,
+        async_throw: Option<(PointerValue<'ctx>, AsyncRejection<'ctx>)>,
         owned: IntValue<'ctx>,
     ) -> Result<(), String> {
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -5730,19 +5761,55 @@ impl<'ctx> Codegen<'ctx> {
         // the caller observes it through `await`. Only a throw outside any async
         // frame reaches the abort below.
         self.builder.position_at_end(uncaught_bb);
-        if let Some((async_result, message)) = async_throw {
-            let reject = self.declare_libc_fn(
-                "tyrus_promise_reject_pending",
-                &[ptr_ty.into(), self.string_abi_type()],
-                Some(i32_ty.into()),
-            );
-            self.builder
-                .build_call(
-                    reject,
-                    &[async_result.into(), message.into()],
-                    "async.throw.reject",
-                )
-                .unwrap();
+        if let Some((async_result, rejection)) = async_throw {
+            match rejection {
+                AsyncRejection::Message(message) => {
+                    let reject = self.declare_libc_fn(
+                        "tyrus_promise_reject_pending",
+                        &[ptr_ty.into(), self.string_abi_type()],
+                        Some(i32_ty.into()),
+                    );
+                    self.builder
+                        .build_call(
+                            reject,
+                            &[async_result.into(), message.into()],
+                            "async.throw.reject",
+                        )
+                        .unwrap();
+                }
+                AsyncRejection::Structured {
+                    code_index,
+                    message_index,
+                } => {
+                    // The runtime copies both strings into the rejection, so the
+                    // thrown value keeps owning what it held.
+                    let error = value.into_struct_value();
+                    let code = self
+                        .builder
+                        .build_extract_value(error, code_index, "async.throw.code")
+                        .map_err(|error| error.to_string())?;
+                    let message = self
+                        .builder
+                        .build_extract_value(error, message_index, "async.throw.message")
+                        .map_err(|error| error.to_string())?;
+                    let reject = self.declare_libc_fn(
+                        "tyrus_promise_reject_pending_structured",
+                        &[
+                            ptr_ty.into(),
+                            self.string_abi_type(),
+                            self.string_abi_type(),
+                        ],
+                        Some(i32_ty.into()),
+                    );
+                    self.builder
+                        .build_call(
+                            reject,
+                            &[async_result.into(), code.into(), message.into()],
+                            "async.throw.reject.structured",
+                        )
+                        .unwrap();
+                }
+            }
             let release = self
                 .context
                 .append_basic_block(fn_val, "async.throw.release");

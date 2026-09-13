@@ -47,12 +47,13 @@ A matriz inicial de suporte é Linux para parsing de endereços, resolução, TC
 | `TcpStream.shutdown` | `() => Promise<void>` | Desliga o lado de escrita do stream. |
 | `TcpStream.localAddress` | `() => string` | Retorna o endereço local do socket. |
 | `TcpStream.peerAddress` | `() => string` | Retorna o endereço remoto do socket. |
+| `TcpStream.stream` | `() => Promise<DuplexStream<u8[], u8[]>>` | Entrega a conexão a um duplex de bytes limitado. |
 | `TcpStream.close` | `() => void` | Fecha o stream e acorda I/O pendente. |
 | `TcpListener.accept` | `(timeoutMs?: u64) => Promise<TcpStream>` | Aceita a próxima conexão. |
 | `TcpListener.localAddress` | `() => string` | Retorna o endereço do socket em escuta. |
 | `TcpListener.close` | `() => void` | Fecha o listener e acorda um accept pendente. |
 
-Fechar um stream ou listener faz operações posteriores rejeitarem com `ERR_NET_CLOSED` e interrompe leituras ou accepts pendentes sem bloquear o executor. Um timeout rejeita com `ERR_NET_TIMEOUT`; as demais falhas usam um código `ERR_NET_*` dedicado.
+Fechar um stream ou listener faz operações posteriores rejeitarem com `ERR_NET_CLOSED` e interrompe leituras ou accepts pendentes sem bloquear o executor. Um timeout rejeita com `ERR_NET_TIMEOUT`; as demais falhas usam um código `ERR_NET_*` dedicado. `stream()` entrega a conexão a um `DuplexStream<u8[], u8[]>` cujos lados aplicam backpressure; fechar o lado de escrita encerra só a direção de escrita, então o outro lado lê fim de arquivo enquanto este ainda pode ler a resposta. A partir daí o duplex é dono do socket, e `read`, `write` e `shutdown` do próprio stream rejeitam com `ERR_NET_STREAMED`.
 
 ## UDP
 

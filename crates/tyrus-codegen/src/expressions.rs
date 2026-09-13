@@ -627,6 +627,35 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
+    /// Frees the `T?` box built for an argument a native call only borrows.
+    ///
+    /// Coercing a bare value into `T?` allocates the box in the caller, and
+    /// every native that takes an optional argument reads it before returning:
+    /// a timeout is copied before the operation is spawned. An argument that
+    /// already was a `T?` is a box its binding owns, and `null` builds none, so
+    /// neither is released here.
+    pub(super) fn release_borrowed_optional_argument(
+        &mut self,
+        argument: &Expr,
+        value: BasicValueEnum<'ctx>,
+    ) {
+        if matches!(argument.kind(), ExprKind::Null | ExprKind::None) {
+            return;
+        }
+        let source_is_optional = self
+            .expr_type_hint(argument)
+            .map(|hint| self.resolve_type(&hint))
+            .is_some_and(|hint| matches!(transparent_codegen_type(&hint), Type::Optional(_)));
+        if source_is_optional || !value.is_pointer_value() {
+            return;
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[value.into()], "native.optional.argument.release")
+            .unwrap();
+    }
+
     fn emit_promise_all_array_drop(
         &mut self,
         payload: &Type,
@@ -4264,6 +4293,9 @@ impl<'ctx> Codegen<'ctx> {
                             .try_as_basic_value()
                             .basic()
                             .unwrap();
+                        if args.len() == 2 {
+                            self.release_borrowed_optional_argument(&args[1], timeout);
+                        }
                         self.emit_native_string_argument_release(address, &args[0])?;
                         return Ok(promise);
                     }
@@ -4296,6 +4328,9 @@ impl<'ctx> Codegen<'ctx> {
                             .try_as_basic_value()
                             .basic()
                             .unwrap();
+                        if args.len() == 2 {
+                            self.release_borrowed_optional_argument(&args[1], timeout);
+                        }
                         self.emit_native_string_argument_release(address, &args[0])?;
                         return Ok(promise);
                     }
@@ -8422,6 +8457,10 @@ impl<'ctx> Codegen<'ctx> {
                 let mut compiled_arg_values =
                     Vec::with_capacity(expected_params.as_ref().map_or(args.len(), |p| p.len()));
                 let mut async_argument_cleanups = Vec::new();
+                // `T?` argument boxes the pending-result bookkeeping would not
+                // track (inside an async frame, or under optional chaining):
+                // released right after the call instead of never.
+                let mut borrowed_optional_boxes = Vec::new();
                 // Closure values created just to be passed — an inline arrow or a
                 // call result — own a reference no binding will release. The
                 // callee borrows them, or retains its own reference if it keeps
@@ -8500,11 +8539,18 @@ impl<'ctx> Codegen<'ctx> {
                                 && !source_is_optional
                                 && !matches!(argument.kind(), ExprKind::Null | ExprKind::None)
                             {
-                                self.record_owned_native_result_with(
-                                    value,
-                                    param_type.clone(),
-                                    crate::ReleasePlan::Value,
-                                );
+                                let tracked = (self.async_results.is_empty()
+                                    || self.async_temporaries_tracked > 0)
+                                    && self.optional_chain_depth == 0;
+                                if tracked {
+                                    self.record_owned_native_result_with(
+                                        value,
+                                        param_type.clone(),
+                                        crate::ReleasePlan::Value,
+                                    );
+                                } else if !async_callee {
+                                    borrowed_optional_boxes.push((argument.clone(), value));
+                                }
                             }
                         }
                         if async_callee {
@@ -8660,6 +8706,9 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                 };
 
+                for (argument, value) in borrowed_optional_boxes {
+                    self.release_borrowed_optional_argument(&argument, value);
+                }
                 for (value, ty, expression) in async_argument_cleanups {
                     self.emit_async_cleanup_source_expression(value, &ty, &expression)?;
                 }
@@ -15271,6 +15320,20 @@ impl<'ctx> Codegen<'ctx> {
                         _ => None,
                     };
                 }
+                if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "TcpStream")
+                    && method == "stream"
+                {
+                    return Some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Apply {
+                            name: "DuplexStream".to_string(),
+                            args: vec![
+                                Type::Array(Box::new(Type::U8)),
+                                Type::Array(Box::new(Type::U8)),
+                            ],
+                        }],
+                    });
+                }
                 // Stream methods answer with the same promises the checker
                 // gives them. Without a hint, an array literal of them had no
                 // element type: `Promise.all([a.pipeTo(b), c.pipeTo(d)])` failed
@@ -15660,6 +15723,28 @@ impl<'ctx> Codegen<'ctx> {
         }
         if matches!(transparent_codegen_type(object_type), Type::Str) && field == "length" {
             return Some(Type::Usize);
+        }
+        // The sides of a composite stream are typed by its arguments, the same
+        // way their emission reads them: without this a method called on
+        // `duplex.writable` had no receiver type and could not be dispatched.
+        if let Type::Apply { name, args } = transparent_codegen_type(object_type) {
+            let side = match (name.as_str(), args.as_slice(), field) {
+                ("DuplexStream", [read, _], "readable")
+                | ("TransformStream", [_, read], "readable") => {
+                    Some(("ReadableStream", read.clone()))
+                }
+                ("DuplexStream", [_, write], "writable")
+                | ("TransformStream", [write, _], "writable") => {
+                    Some(("WritableStream", write.clone()))
+                }
+                _ => None,
+            };
+            if let Some((stream, item)) = side {
+                return Some(Type::Apply {
+                    name: stream.to_string(),
+                    args: vec![item],
+                });
+            }
         }
         if matches!(transparent_codegen_type(object_type), Type::Regex) {
             return Some(match field {
@@ -16275,11 +16360,15 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(error, message, 1, &format!("{module}.error.value.message"))
             .map_err(|error| error.to_string())?
             .into_struct_value();
-        let async_throw = self
-            .async_results
-            .last()
-            .copied()
-            .map(|promise| (promise, message));
+        let async_throw = self.async_results.last().copied().map(|promise| {
+            (
+                promise,
+                crate::AsyncRejection::Structured {
+                    code_index: 0,
+                    message_index: 1,
+                },
+            )
+        });
         self.emit_recoverable_runtime_error_cleanups()?;
         self.emit_throw_value_in_async(
             error.into(),

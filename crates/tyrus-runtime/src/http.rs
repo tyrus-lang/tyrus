@@ -1863,70 +1863,87 @@ impl HttpResponseStreamEncoder {
     }
 }
 
-struct HttpResponseStreamBody {
-    source: Option<HttpResponseStreamSource>,
-    encoder: Option<HttpResponseStreamEncoder>,
+/// Bytes the compression transform holds on each side. A source or encoder
+/// chunk larger than this is split, never refused, so the bound limits memory
+/// and not the size of a chunk a route may produce.
+const RESPONSE_TRANSFORM_CAPACITY_BYTES: usize = 256 * 1024;
+
+impl crate::stream::ByteTransform for HttpResponseStreamEncoder {
+    fn transform(&mut self, chunk: &[u8]) -> std::io::Result<Vec<u8>> {
+        self.write_chunk(chunk)
+    }
+
+    fn finish(self: Box<Self>) -> std::io::Result<Vec<u8>> {
+        HttpResponseStreamEncoder::finish(*self)
+    }
+}
+
+/// Routes a response source through a `TransformStream<u8[], u8[]>` holding
+/// one continuous encoder. A feeder task moves source chunks into the
+/// transform input; the HTTP body reads the transform output. When the client
+/// disconnects, dropping that output reaches the pump, which fails the input,
+/// which stops the feeder, whose dropped source then closes the route's
+/// stream, even while every stage is idle.
+fn compressed_response_source(
+    mut source: HttpResponseStreamSource,
+    encoder: HttpResponseStreamEncoder,
+) -> HttpResponseStreamSource {
+    let transform =
+        crate::stream::byte_transform_stream(RESPONSE_TRANSFORM_CAPACITY_BYTES, Box::new(encoder));
+    let (readable, writable) = transform.sides();
+    drop(transform);
+    crate::executor::executor().spawn(async move {
+        loop {
+            let next = tokio::select! {
+                next = source.next() => next,
+                () = crate::stream::owned_writable_reader_gone(&writable) => return,
+            };
+            match next {
+                Ok(Some(bytes)) => {
+                    if crate::stream::write_owned_byte_stream(
+                        &writable,
+                        bytes,
+                        RESPONSE_TRANSFORM_CAPACITY_BYTES,
+                    )
+                    .await
+                    .is_err()
+                    {
+                        return;
+                    }
+                }
+                Ok(None) => {
+                    crate::stream::close_owned_writable_stream(&writable);
+                    return;
+                }
+                Err(_) => {
+                    crate::stream::fail_owned_writable_stream(&writable);
+                    return;
+                }
+            }
+        }
+    });
+    HttpResponseStreamSource::Readable(readable)
 }
 
 fn response_stream_body(
     source: HttpResponseStreamSource,
     encoding: Option<ResponseEncoding>,
 ) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> {
-    futures_util::stream::unfold(
-        HttpResponseStreamBody {
-            source: Some(source),
-            encoder: HttpResponseStreamEncoder::new(encoding),
-        },
-        |mut body| async move {
-            loop {
-                let Some(source) = body.source.as_mut() else {
-                    return None;
-                };
-                match source.next().await {
-                    Ok(Some(bytes)) => {
-                        let bytes = match body.encoder.as_mut() {
-                            Some(encoder) => encoder.write_chunk(&bytes),
-                            None => Ok(bytes),
-                        };
-                        match bytes {
-                            Ok(bytes) if bytes.is_empty() => continue,
-                            Ok(bytes) => return Some((Ok(Bytes::from(bytes)), body)),
-                            Err(error) => {
-                                return Some((
-                                    Err(error),
-                                    HttpResponseStreamBody {
-                                        source: None,
-                                        encoder: None,
-                                    },
-                                ))
-                            }
-                        }
-                    }
-                    Ok(None) => {
-                        body.source = None;
-                        let tail = match body.encoder.take() {
-                            Some(encoder) => encoder.finish(),
-                            None => Ok(Vec::new()),
-                        };
-                        return match tail {
-                            Ok(tail) if tail.is_empty() => None,
-                            Ok(tail) => Some((Ok(Bytes::from(tail)), body)),
-                            Err(error) => Some((Err(error), body)),
-                        };
-                    }
-                    Err(error) => {
-                        return Some((
-                            Err(error),
-                            HttpResponseStreamBody {
-                                source: None,
-                                encoder: None,
-                            },
-                        ));
-                    }
-                }
+    let source = match HttpResponseStreamEncoder::new(encoding) {
+        Some(encoder) => compressed_response_source(source, encoder),
+        None => source,
+    };
+    futures_util::stream::unfold(Some(source), |source| async move {
+        let mut source = source?;
+        loop {
+            match source.next().await {
+                Ok(Some(bytes)) if bytes.is_empty() => continue,
+                Ok(Some(bytes)) => return Some((Ok(Bytes::from(bytes)), Some(source))),
+                Ok(None) => return None,
+                Err(error) => return Some((Err(error), None)),
             }
-        },
-    )
+        }
+    })
 }
 
 /// Streaming responses use the same preference rules as buffered responses.
