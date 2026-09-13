@@ -70,7 +70,7 @@ impl Drop for CryptoProject {
 fn synchronous_primitives_survive_native_codegen_and_runtime() {
     let project = CryptoProject::new(
         r#"import { cipher, digest, hmac, jwt, rand, timingSafeEqual } from "tyrus:crypto";
-import { utf8 } from "tyrus:encoding";
+import { EncodingError, utf8 } from "tyrus:encoding";
 
 function check(value: boolean): void {
     console.log(value);
@@ -88,8 +88,12 @@ function exerciseRepeatedCleanup(input: u8[]): void throws Error {
 function runChecks(): void throws Error {
     const text: string = "cryptographic ✓";
     const encoded: u8[] = utf8.encode(text);
-    const decoded: string = utf8.decode(encoded);
-    check(timingSafeEqual(decoded, text));
+    try {
+        const decoded: string = utf8.decode(encoded);
+        check(timingSafeEqual(decoded, text));
+    } catch (error: EncodingError) {
+        console.error(error.code);
+    }
 
     const sha256: u8[] = digest.sha256(text);
     const sha384: u8[] = digest.sha384(encoded);

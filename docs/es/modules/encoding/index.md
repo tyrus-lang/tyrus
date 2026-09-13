@@ -5,7 +5,7 @@ description: Conversión explícita de UTF-8, UTF-16, hexadecimal, Base64, Base3
 
 # Encoding
 
-`tyrus:encoding` mantiene `string` en UTF-8 y expone conversión explícita en los límites de datos. Importe `utf8` para bytes UTF-8, `utf16` para unidades UTF-16 o secuencias de bytes little-endian y big-endian, `hex` para codificación hexadecimal canónica en minúsculas, `base64` y `base64Url` para base64 estándar o segura para URLs, `base32` para base32 canónica en mayúsculas, y `radix` para formato y análisis de enteros en las bases 2, 8, 10 y 16. Los decodificadores estrictos lanzan `EncodingError`; `decodeLossy`, `decodeLELossy` y `decodeBELossy` sustituyen entrada no válida por U+FFFD.
+`tyrus:encoding` mantiene `string` en UTF-8 y expone conversión explícita en los límites de datos. Importe `utf8` para bytes UTF-8, `utf16` para unidades UTF-16 o secuencias de bytes little-endian y big-endian, `hex` para codificación hexadecimal canónica en minúsculas, `base64` y `base64Url` para base64 estándar o segura para URLs, `base32` para base32 canónica en mayúsculas, y `radix` para formato y análisis de enteros en las bases 2, 8, 10 y 16. Los decodificadores estrictos y el análisis radix lanzan `EncodingError`, que el compilador exige capturar o declarar; los codificadores, `radix.format` y los decodificadores `decodeLossy`, `decodeLELossy` y `decodeBELossy` nunca lanzan, y los decodificadores lossy sustituyen entrada no válida por U+FFFD.
 
 ## API
 

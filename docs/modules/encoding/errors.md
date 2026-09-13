@@ -22,3 +22,5 @@ try {
 ```
 
 Use a lossy decoder when replacement with U+FFFD is the desired result, rather than catching an error.
+
+Import `EncodingError` by name before a `catch` clause names it. Only strict decoders and radix parsing throw, and the compiler requires each call to be inside a `try` that catches `EncodingError` or in a function that declares `throws EncodingError`. Encoders, lossy decoders, and `radix.format` never throw.

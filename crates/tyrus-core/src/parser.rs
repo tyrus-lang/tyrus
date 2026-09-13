@@ -2558,7 +2558,9 @@ impl Parser {
                 self.expect(&Token::LParen)?;
                 let catch_binding = self.expect_binding_ident(BindingKind::Catch)?;
                 self.expect(&Token::Colon)?;
+                let catch_type_start = self.start_span();
                 let catch_type = self.parse_type()?;
+                let catch_type_span = self.finish_span(catch_type_start);
                 self.expect(&Token::RParen)?;
                 let catch_body = self.parse_block()?;
                 let finally_body = if matches!(self.peek(), Some(Token::Finally)) {
@@ -2571,6 +2573,7 @@ impl Parser {
                     try_body,
                     catch_binding,
                     catch_type,
+                    catch_type_span,
                     catch_body,
                     finally_body,
                 }

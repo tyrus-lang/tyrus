@@ -1249,6 +1249,7 @@ impl<'ctx> Codegen<'ctx> {
             )))],
             catch_binding: caught.clone(),
             catch_type: thrown,
+            catch_type_span: tyrus_core::span::Span::DUMMY,
             catch_body,
             finally_body: None,
         }));

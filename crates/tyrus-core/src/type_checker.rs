@@ -4178,10 +4178,16 @@ impl TypeChecker {
                 try_body,
                 catch_binding,
                 catch_type,
+                catch_type_span,
                 catch_body,
                 finally_body,
             } => {
                 self.branch_depth += 1;
+                // A `catch` annotation naming no type used to pass silently and
+                // resurface as a misleading "no field `code`" on every use of the
+                // binding. It is reported once, on the type itself, and the
+                // binding takes the error type so those uses stay quiet.
+                let catch_type_known = self.check_type_name(catch_type, *catch_type_span);
                 self.try_catch_type.push(catch_type.clone());
                 self.check_block(try_body);
                 self.try_catch_type.pop();
@@ -4190,7 +4196,11 @@ impl TypeChecker {
                 self.declare(
                     catch_binding,
                     Symbol {
-                        ty: ValueType::Known(catch_type.clone()),
+                        ty: if catch_type_known {
+                            ValueType::Known(catch_type.clone())
+                        } else {
+                            ValueType::Error
+                        },
                         mutable: false,
                         kind: SymbolKind::Variable,
                         used: false,
@@ -11793,6 +11803,13 @@ impl TypeChecker {
                         method_span.unwrap_or(object.span),
                     );
                 }
+                if crate::encoding::encoding_method_throws(namespace, method) {
+                    self.check_unhandled_effect(
+                        &Type::Named("EncodingError".to_string()),
+                        &format!("call to `{method}`"),
+                        method_span.unwrap_or(object.span),
+                    );
+                }
             }
             return optional_value_type(ValueType::Known(return_type), optional_receiver);
         }
@@ -11824,15 +11841,31 @@ impl TypeChecker {
                 );
             }
             for (index, arg) in args.iter().enumerate() {
-                let actual = self.check_expr(arg);
-                if let Some(expected) = params.get(index) {
-                    self.require_assignable(expected, &actual, method, "E0308");
+                match params.get(index) {
+                    Some(expected) => {
+                        // Contextual typing, as a declaration gets: a literal
+                        // argument is checked against the parameter's type, so
+                        // `16` satisfies `2 | 8 | 10 | 16` instead of widening to
+                        // `integer literal` and failing the comparison.
+                        let actual = self.check_expr_as(arg, expected);
+                        self.require_assignable(expected, &actual, method, "E0308");
+                    }
+                    None => {
+                        self.check_expr(arg);
+                    }
                 }
             }
             if let ValueType::Known(Type::Named(namespace)) = &object_ty {
                 if crate::crypto::crypto_method_throws(namespace, method) {
                     self.check_unhandled_effect(
                         &Type::Named("Error".to_string()),
+                        &format!("call to `{method}`"),
+                        method_span.unwrap_or(object.span),
+                    );
+                }
+                if crate::encoding::encoding_method_throws(namespace, method) {
+                    self.check_unhandled_effect(
+                        &Type::Named("EncodingError".to_string()),
                         &format!("call to `{method}`"),
                         method_span.unwrap_or(object.span),
                     );
@@ -14096,16 +14129,31 @@ impl TypeChecker {
     /// and panic — a compiler crash, with no span, where a typo should have
     /// produced an error. The name is checked here, at the declaration that
     /// writes it.
-    fn check_type_name(&mut self, ty: &Type, span: Span) {
+    ///
+    /// A name a native module exports as an interface (`EncodingError`,
+    /// `CpuInfo`) is not ambient: it has to be imported like any other export,
+    /// so the help names the exact import instead of suggesting a typo.
+    ///
+    /// Returns whether every name in `ty` resolved.
+    fn check_type_name(&mut self, ty: &Type, span: Span) -> bool {
         let mut missing = Vec::new();
         self.collect_unknown_type_names(ty, &mut missing);
+        let resolved = missing.is_empty();
         for name in missing {
-            self.error_at(
-                "E0412",
-                format!("cannot find type `{name}` in this scope"),
-                span,
-            );
+            let message = format!("cannot find type `{name}` in this scope");
+            match crate::module_loader::native_interface_module(&name) {
+                Some(module) => self.error_at_with_help(
+                    "E0412",
+                    message,
+                    span,
+                    vec![format!(
+                        "`{name}` is exported by `{module}`; add `import {{ {name} }} from \"{module}\";`"
+                    )],
+                ),
+                None => self.error_at("E0412", message, span),
+            }
         }
+        resolved
     }
 
     fn collect_unknown_type_names(&self, ty: &Type, missing: &mut Vec<String>) {
@@ -14644,6 +14692,10 @@ impl TypeChecker {
                 );
                 ValueType::Error
             }
+        } else if matches!(object_ty, ValueType::Error) {
+            // The receiver's own diagnostic already explains the failure; a
+            // second one here would only repeat it on every use.
+            ValueType::Error
         } else {
             self.error(
                 "E0609",

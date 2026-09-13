@@ -5,12 +5,16 @@ use tyrus_core::ast::{Expr, ExprKind, OnFail, OnFailHandler, Stmt, StmtKind};
 use tyrus_core::type_checker::TupleSequence;
 
 /// What an uncaught throw is able to say about the value leaving the program.
-/// A string prints itself and a `ValidationError` can describe the rule it
-/// broke; anything else has no message to offer.
+/// A string prints itself, a `ValidationError` can describe the rule it broke,
+/// and a native module error names its stable code and message; anything else
+/// has no message to offer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThrownValue {
     Str,
     Validation,
+    /// A `<Module>Error` held by value as `{ code: string, message: string }`,
+    /// named by the interface it was thrown as.
+    Coded(&'static str),
     Other,
 }
 
@@ -2151,6 +2155,7 @@ impl<'ctx> Codegen<'ctx> {
                 try_body,
                 catch_binding,
                 catch_type,
+                catch_type_span: _,
                 catch_body,
                 finally_body,
             } => self.emit_try_catch(
@@ -5363,6 +5368,11 @@ impl<'ctx> Codegen<'ctx> {
         let thrown = match self.expr_type_hint(expr).as_ref() {
             Some(Type::Str) | None => ThrownValue::Str,
             Some(Type::Named(name)) if name == "ValidationError" => ThrownValue::Validation,
+            // Rethrowing a caught `EncodingError` keeps its code and message on
+            // the abort line, the same as the runtime throw that produced it.
+            Some(Type::Named(name)) if name == "EncodingError" => {
+                ThrownValue::Coded("EncodingError")
+            }
             Some(_) => ThrownValue::Other,
         };
         if let Some(completion) = self
@@ -5848,7 +5858,7 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.position_at_end(release);
             let owned_value = match thrown {
                 ThrownValue::Str => value,
-                ThrownValue::Other => self
+                ThrownValue::Other | ThrownValue::Coded(_) => self
                     .builder
                     .build_extract_value(value.into_struct_value(), 0, "async.throw.owned.message")
                     .map_err(|error| error.to_string())?,
@@ -5873,12 +5883,9 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
         let dprintf = self.declare_dprintf();
-        let fmt_str = self
-            .builder
-            .build_global_string_ptr("uncaught exception: %s\n", "throw.fmt")
-            .unwrap();
         let msg: BasicValueEnum<'ctx> = match thrown {
-            ThrownValue::Str => value,
+            ThrownValue::Str if self.is_string_value(value) => value,
+            ThrownValue::Str => self.const_string_abi("<error>", "throw.generic"),
             // A `ValidationError` knows the field, the rule and the reason, so
             // the abort line says them instead of `<error>`.
             ThrownValue::Validation => {
@@ -5929,24 +5936,48 @@ impl<'ctx> Codegen<'ctx> {
                             .to_string()
                     })?
             }
-            ThrownValue::Other => {
-                let s = self
-                    .const_string_abi("<error>", "throw.generic")
-                    .into_struct_value();
-                s.into()
-            }
+            ThrownValue::Other => self.const_string_abi("<error>", "throw.generic"),
+            // The code is printed ahead of the message, below.
+            ThrownValue::Coded(_) => self
+                .builder
+                .build_extract_value(value.into_struct_value(), 1, "throw.coded.message")
+                .map_err(|error| error.to_string())?,
         };
-        self.builder
-            .build_call(
-                dprintf,
-                &[
-                    i32_ty.const_int(2, false).into(),
-                    fmt_str.as_pointer_value().into(),
-                    msg.into(),
-                ],
-                "",
-            )
+        // A `string` carries no terminator, so every read is bounded by `%.*s`
+        // and the recorded byte count. `%s` ran past the end of the buffer and
+        // printed whatever followed it in memory: a thrown literal came out as
+        // `<error>zz<error>`, the bytes of the next literal in `.rodata`.
+        let bounded =
+            |text: BasicValueEnum<'ctx>| -> Result<[BasicMetadataValueEnum<'ctx>; 2], String> {
+                let text = text.into_struct_value();
+                let length = self.string_byte_len(text)?;
+                let precision = self
+                    .builder
+                    .build_int_truncate(length, i32_ty, "throw.print.precision")
+                    .map_err(|error| error.to_string())?;
+                Ok([precision.into(), self.string_data_ptr(text)?.into()])
+            };
+        let format = match thrown {
+            ThrownValue::Coded(name) => format!("uncaught exception: {name} (%.*s): %.*s\n"),
+            _ => "uncaught exception: %.*s\n".to_string(),
+        };
+        let fmt_str = self
+            .builder
+            .build_global_string_ptr(&format, "throw.fmt")
             .unwrap();
+        let mut args: Vec<BasicMetadataValueEnum<'ctx>> = vec![
+            i32_ty.const_int(2, false).into(),
+            fmt_str.as_pointer_value().into(),
+        ];
+        if let ThrownValue::Coded(_) = thrown {
+            let code = self
+                .builder
+                .build_extract_value(value.into_struct_value(), 0, "throw.coded.code")
+                .map_err(|error| error.to_string())?;
+            args.extend(bounded(code)?);
+        }
+        args.extend(bounded(msg)?);
+        self.builder.build_call(dprintf, &args, "").unwrap();
         let exit = self.declare_libc_fn("exit", &[i32_ty.into()], None);
         self.builder
             .build_call(exit, &[i32_ty.const_int(1, false).into()], "")

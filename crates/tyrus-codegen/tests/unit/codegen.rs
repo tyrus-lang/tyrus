@@ -1492,7 +1492,7 @@ fn releases_every_owned_temporal_string_result() {
 fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     let source = r#"
         import { argon2, cipher, digest, hmac, rand, timingSafeEqual } from "tyrus:crypto";
-        import { utf8 } from "tyrus:encoding";
+        import { EncodingError, utf8 } from "tyrus:encoding";
         function main(): void {
             try {
                 const bytes: u8[] = [0, 1, 2, 0, 255];
@@ -1503,7 +1503,12 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
                     24, 25, 26, 27, 28, 29, 30, 31
                 ];
                 const encoded: u8[] = utf8.encode("abc");
-                const decoded: string = utf8.decode(encoded);
+                try {
+                    const decoded: string = utf8.decode(encoded);
+                    console.log(decoded);
+                } catch (encodingError: EncodingError) {
+                    console.error(encodingError.code);
+                }
                 const textHash: u8[] = digest.sha256("abc");
                 const binaryHash: u8[] = digest.sha256(bytes);
                 const hash384: u8[] = digest.sha384(bytes);
@@ -1801,14 +1806,18 @@ fn evaluates_memory_layout_queries_at_compile_time() {
 #[test]
 fn emits_utf16_encoding_abi_for_aliased_namespaces() {
     let source = r#"
-        import { utf16 as windowsText } from "tyrus:encoding";
+        import { EncodingError, utf16 as windowsText } from "tyrus:encoding";
         function main(): void {
             const units: u16[] = windowsText.encode("A😀");
             const littleEndian: u8[] = windowsText.encodeLE("A😀");
             const bigEndian: u8[] = windowsText.encodeBE("A😀");
-            console.log(windowsText.decode(units));
-            console.log(windowsText.decodeLE(littleEndian));
-            console.log(windowsText.decodeBE(bigEndian));
+            try {
+                console.log(windowsText.decode(units));
+                console.log(windowsText.decodeLE(littleEndian));
+                console.log(windowsText.decodeBE(bigEndian));
+            } catch (error: EncodingError) {
+                console.error(error.code);
+            }
         }
     "#;
     let root = std::env::temp_dir().join(format!("tyrus-encoding-source-{}", std::process::id()));
@@ -14397,5 +14406,54 @@ fn emits_toggle_on_object_array() {
     assert!(
         ir.contains("tyrus_array_toggle(ptr"),
         "object toggle must be emitted with the 7-argument signature:\n{ir}"
+    );
+}
+
+#[test]
+fn encoding_guards_only_throwing_targets_and_bounds_uncaught_messages() {
+    let encoders = compile_to_ir(
+        r#"
+        import { base64, hex, radix, utf8 } from "tyrus:encoding";
+        function main(): void {
+            const bytes: u8[] = utf8.encode("abc");
+            console.log(hex.encode(bytes));
+            console.log(base64.encode(bytes));
+            console.log(utf8.decodeLossy(bytes));
+            console.log(radix.format(255, 16));
+        }
+    "#,
+        "encoding-non-throwing",
+    );
+    assert!(encoders.contains("tyrus_encoding_hex_encode"), "{encoders}");
+    assert!(
+        !encoders.contains("tyrus_encoding_take_error")
+            && !encoders.contains("tyrus_encoding_clear_error"),
+        "encoders, lossy decoders, and radix.format never throw, so they must not read the error slot:\n{encoders}"
+    );
+
+    let strict = compile_to_ir(
+        r#"
+        import { EncodingError, utf8 } from "tyrus:encoding";
+        function decode(bytes: u8[]): string throws EncodingError {
+            return utf8.decode(bytes);
+        }
+        function main(): void {
+            try {
+                console.log(decode([255]));
+            } catch (error: EncodingError) {
+                console.log(error.code);
+            }
+        }
+    "#,
+        "encoding-strict-throw",
+    );
+    assert!(strict.contains("tyrus_encoding_take_error"), "{strict}");
+    assert!(
+        strict.contains("uncaught exception: EncodingError (%.*s): %.*s"),
+        "an uncaught EncodingError must print its code and message:\n{strict}"
+    );
+    assert!(
+        !strict.contains("uncaught exception: %s"),
+        "a string has no terminator, so the abort line must bound every read:\n{strict}"
     );
 }

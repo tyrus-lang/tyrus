@@ -702,43 +702,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
-            // encodeUtf8(str_ptr, output) -> void
-            tyrus_core::crypto::ENCODE_UTF8_TARGET => {
-                if args.len() != 1 {
-                    return Err("error: `encodeUtf8` expects 1 argument".into());
-                }
-                let s = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
-                let fn_val = self.declare_libc_fn(
-                    "tyrus_crypto_encode_utf8",
-                    &[self.string_abi_type(), pointer.into()],
-                    None,
-                );
-                let output = self.allocate_crypto_array_output("crypto.encode_utf8.output");
-                self.builder
-                    .build_call(fn_val, &[s.into(), output.into()], "crypto.encode_utf8")
-                    .unwrap();
-                Ok(self.load_crypto_array_output(output))
-            }
-            // decodeUtf8(arr_ptr) -> *mut c_char
-            tyrus_core::crypto::DECODE_UTF8_TARGET => {
-                if args.len() != 1 {
-                    return Err("error: `decodeUtf8` expects 1 argument".into());
-                }
-                let (data, length) = self.emit_bytes_as_ptr_len(&args[0])?;
-                let fn_val = self.declare_libc_fn(
-                    "tyrus_crypto_decode_utf8",
-                    &[pointer.into(), self.usize_type().into()],
-                    Some(self.string_abi_type()),
-                );
-                let result = self
-                    .builder
-                    .build_call(fn_val, &[data.into(), length.into()], "crypto.decode_utf8")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap();
-                Ok(result)
-            }
             // HMAC: (data_str, key_str) -> *mut TyrusArray
             tyrus_core::crypto::HMAC_SHA256_TARGET
             | tyrus_core::crypto::HMAC_SHA384_TARGET
@@ -1342,8 +1305,7 @@ impl<'ctx> Codegen<'ctx> {
         if let Ok(value) = result {
             self.guard_crypto_runtime_error()?;
             let owned_type = match target {
-                tyrus_core::crypto::ENCODE_UTF8_TARGET
-                | tyrus_core::crypto::HMAC_SHA256_TARGET
+                tyrus_core::crypto::HMAC_SHA256_TARGET
                 | tyrus_core::crypto::HMAC_SHA384_TARGET
                 | tyrus_core::crypto::HMAC_SHA512_TARGET
                 | tyrus_core::crypto::DIGEST_SHA256_TARGET
@@ -1356,8 +1318,7 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::crypto::DIGEST_STREAM_DIGEST_TARGET => {
                     Some(Type::Array(Box::new(Type::U8)))
                 }
-                tyrus_core::crypto::DECODE_UTF8_TARGET
-                | tyrus_core::crypto::RAND_UUIDV7_TARGET
+                tyrus_core::crypto::RAND_UUIDV7_TARGET
                 | tyrus_core::crypto::RAND_UUIDV4_TARGET
                 | tyrus_core::crypto::RAND_ULID_TARGET
                 | tyrus_core::crypto::CIPHER_AES_DECRYPT_STR_TARGET
@@ -1596,11 +1557,6 @@ impl<'ctx> Codegen<'ctx> {
         let ty = self
             .expr_type_hint(arg)
             .or_else(|| match arg.kind() {
-                ExprKind::FnCall { callee, .. }
-                    if callee == tyrus_core::crypto::ENCODE_UTF8_TARGET =>
-                {
-                    Some(Type::Array(Box::new(Type::U8)))
-                }
                 ExprKind::MethodCall { object, method, .. }
                     if matches!(object.kind(), ExprKind::Ident(name) if name == "utf8")
                         && method == "encode" =>

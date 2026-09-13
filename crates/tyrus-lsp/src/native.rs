@@ -1749,7 +1749,7 @@ pub(super) fn native_namespace_member_documentation(
             "Encodes to the canonical uppercase base32 alphabet (`A`-`Z`, `2`-`7`) with mandatory `=` padding, or decodes it back. Lowercase letters, stray padding, and non-zero trailing bits throw `EncodingError` with `ERR_ENCODING_INVALID_BASE32`.",
         ),
         ("tyrus:encoding", "radix", "format") => Some(
-            "Formats the integer in the given base (2, 8, 10, or 16). Negative values keep a leading `-`; the signature is `format(value: i64, base: i32)`. Any other base throws `EncodingError` with `ERR_ENCODING_INVALID_RADIX`.",
+            "Formats the integer in the given base with lowercase digits. Negative values keep a leading `-`; the signature is `format(value: i64, base: 2 | 8 | 10 | 16)`, so any other base is a type error and `format` never throws.",
         ),
         ("tyrus:encoding", "radix", "parseI64" | "parseU64") => Some(
             "Parses a canonical integer in the given base (2, 8, 10, or 16). Only lowercase digits are accepted, `parseI64` allows one leading `-` and rejects `+`, and `parseU64` rejects any sign. Syntax errors throw `ERR_ENCODING_INVALID_RADIX` and overflow throws `ERR_ENCODING_INPUT_TOO_LARGE`.",

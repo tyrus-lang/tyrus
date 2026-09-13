@@ -3101,3 +3101,140 @@ fn invalid_typeof_category_anchors_on_the_literal_with_the_compared_typeof() {
         invalid[1].help
     );
 }
+
+/// What a file sees after `import { utf8, utf16 as wide, radix, EncodingError }
+/// from "tyrus:encoding"`: the namespaces by their types, and the error
+/// interface's fields.
+fn encoding_imports() -> (HashMap<String, Type>, HashMap<String, Vec<Field>>) {
+    let types = HashMap::from([
+        ("utf8".to_string(), Type::Named("Utf8Namespace".to_string())),
+        (
+            "wide".to_string(),
+            Type::Named("Utf16Namespace".to_string()),
+        ),
+        (
+            "radix".to_string(),
+            Type::Named("RadixNamespace".to_string()),
+        ),
+        (
+            "EncodingError".to_string(),
+            Type::Named("EncodingError".to_string()),
+        ),
+    ]);
+    let interfaces = HashMap::from([(
+        "EncodingError".to_string(),
+        crate::builtin_interfaces::encoding_error_fields(),
+    )]);
+    (types, interfaces)
+}
+
+#[test]
+fn encoding_strict_decoders_must_be_handled_and_encoders_need_not_be() {
+    // The unhandled call comes first and the same method is called again,
+    // handled, afterwards: the range must land on the first one.
+    let source = r#"import { EncodingError, radix, utf16 as wide, utf8 } from "tyrus:encoding";
+
+const main = (): void => {
+    const bytes: u8[] = utf8.encode("x");
+    console.log(utf8.decodeLossy(bytes));
+    console.log(radix.format(255, 16));
+    console.log(wide.decodeLE(bytes));
+    try {
+        console.log(utf8.decode(bytes));
+        console.log(radix.parseU64("ff", 16));
+        console.log(wide.decodeLE(bytes));
+    } catch (error: EncodingError) {
+        console.log(error.code);
+    }
+};
+"#;
+    let (types, interfaces) = encoding_imports();
+    let analysis = analyze_with_imports(source, &types, &interfaces, &HashMap::new());
+    let unhandled = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "unhandled-throw")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        unhandled.len(),
+        1,
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+    let start = source.find("decodeLE").unwrap();
+    assert_eq!(unhandled[0].range, start..start + "decodeLE".len());
+    assert!(unhandled[0].message.contains("`EncodingError`"));
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(
+                |diagnostic| diagnostic.severity == DiagnosticSeverity::Error
+                    && diagnostic.code != "unhandled-throw"
+            ),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn radix_base_accepts_only_the_supported_literal_bases() {
+    let source = "import { radix } from \"tyrus:encoding\";\nconst main = (): void => {\n    const base: i32 = 16;\n    console.log(radix.format(255, 16));\n    console.log(radix.format(255, 3));\n    console.log(radix.format(255, base));\n};\n";
+    let (types, interfaces) = encoding_imports();
+    let analysis = analyze_with_imports(source, &types, &interfaces, &HashMap::new());
+    let mismatches = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.code == "E0308" && diagnostic.message.contains("2 | 8 | 10 | 16")
+        })
+        .count();
+    assert_eq!(mismatches, 2, "diagnostics: {:#?}", analysis.diagnostics);
+}
+
+#[test]
+fn catch_annotation_naming_an_unimported_native_interface_points_at_the_type() {
+    let source = "const main = (): void => {\n    try {\n        console.log(1);\n    } catch (error: EncodingError) {\n        console.log(error.code);\n        console.log(error.message);\n    }\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0412")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let start = source.find("EncodingError").unwrap();
+    assert_eq!(diagnostic.range, start..start + "EncodingError".len());
+    assert_eq!(
+        diagnostic.message,
+        "cannot find type `EncodingError` in this scope"
+    );
+    assert!(
+        diagnostic
+            .help
+            .iter()
+            .any(|help| help.contains(r#"import { EncodingError } from "tyrus:encoding";"#)),
+        "help: {:?}",
+        diagnostic.help
+    );
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0609"),
+        "an unresolved catch type must not cascade into field errors: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn catch_annotation_naming_an_unknown_type_offers_no_import() {
+    let source = "const main = (): void => {\n    try {\n        console.log(1);\n    } catch (error: Bogus) {\n        console.log(error);\n    }\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0412")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let start = source.find("Bogus").unwrap();
+    assert_eq!(diagnostic.range, start..start + "Bogus".len());
+    assert!(diagnostic.help.is_empty(), "help: {:?}", diagnostic.help);
+}

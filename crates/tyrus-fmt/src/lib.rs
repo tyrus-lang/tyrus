@@ -331,6 +331,7 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
             try_body,
             catch_binding,
             catch_type,
+            catch_type_span: _,
             catch_body,
             finally_body,
         } => {

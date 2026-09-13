@@ -134,7 +134,7 @@ values.push(seed + 2);
 
 This matters because growing an array goes through a runtime call the optimizer cannot see through, so the allocation survives `--release` on its own. On a loop of 2 million iterations building a four-element array, the two forms measured **53.5 ms against 3.3 ms**.
 
-The rewrite is exact — same elements, same order, same length, and the array still grows afterwards. The run stops at the first statement that is not a `push` onto that array, and an element that reads the array being built is never moved ahead of it. Element types are limited to `Copy`.
+The rewrite is exact: same elements, same order, same length, and the array still grows afterwards. The run stops at the first statement that is not a `push` onto that array, and an element that reads the array being built is never moved ahead of it. Element types are limited to `Copy`.
 
 ### Release link-time optimization
 
@@ -1172,7 +1172,7 @@ const m: &mut i32 = &mut counter;
 // console.log(counter); // ERROR: cannot use while mutably borrowed
 ```
 
-Temporary borrows end at the end of the statement. A borrow stored in a binding ends at the last point that binding is mentioned — not at the closing brace — so the borrowed value becomes assignable again as soon as nothing can read the reference:
+Temporary borrows end at the end of the statement. A borrow stored in a binding ends at the last point that binding is mentioned, not at the closing brace, so the borrowed value becomes assignable again as soon as nothing can read the reference:
 
 ```typescript
 let name: string = "Ada";
@@ -1181,7 +1181,7 @@ name = "Grace"; // OK
 
 const borrowed: &string = &name;
 console.log(borrowed); // last mention of `borrowed`, so its borrow ends here
-name = "Linus"; // OK — the binding is still in scope, but nothing reads it again
+name = "Linus"; // OK: the binding is still in scope, but nothing reads it again
 ```
 
 A mention inside a loop body or captured by a closure keeps the borrow alive for as long as that construct can run, because the reference can still be read there:
@@ -1866,7 +1866,7 @@ OpenAPI, Swagger UI, Redis, and cache integrations are not part of this HTTP pha
 
 ### Encoding (`tyrus:encoding`)
 
-`string` remains UTF-8. Import `utf8` to encode or decode UTF-8 bytes, `utf16` to convert Unicode text to UTF-16 code units or explicitly little-endian and big-endian byte sequences, `hex` to encode byte arrays as canonical lowercase hexadecimal or decode complete hex digit pairs back to bytes, `base64` and `base64Url` for standard or URL-safe base64 byte encoding with canonical strict decoders, `base32` for canonical uppercase base32, and `radix` to format or parse integers in bases 2, 8, 10, and 16. Strict decoders throw `EncodingError`; lossy variants replace malformed input with U+FFFD.
+`string` remains UTF-8. Import `utf8` to encode or decode UTF-8 bytes, `utf16` to convert Unicode text to UTF-16 code units or explicitly little-endian and big-endian byte sequences, `hex` to encode byte arrays as canonical lowercase hexadecimal or decode complete hex digit pairs back to bytes, `base64` and `base64Url` for standard or URL-safe base64 byte encoding with canonical strict decoders, `base32` for canonical uppercase base32, and `radix` to format or parse integers in bases 2, 8, 10, and 16. Strict decoders and radix parsing throw `EncodingError`, which the compiler requires callers to catch or declare; encoders, lossy variants, and `radix.format` (whose `base` is typed `2 | 8 | 10 | 16`) never throw, and lossy variants replace malformed input with U+FFFD.
 
 ### Memory (`tyrus:memory`)
 

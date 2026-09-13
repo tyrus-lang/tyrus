@@ -5372,3 +5372,97 @@ fn invalid_typeof_category_quick_fix_replaces_only_an_unambiguous_literal() {
         "{fixed}"
     );
 }
+
+/// Applies single-line or multi-line LSP edits to an ASCII source, last edit
+/// first so earlier offsets stay valid.
+fn apply_quick_fix_edits(source: &str, edits: &[TextEdit]) -> String {
+    let offset = |position: Position| {
+        let line_start = source
+            .split_inclusive('\n')
+            .take(position.line as usize)
+            .map(str::len)
+            .sum::<usize>();
+        line_start + position.character as usize
+    };
+    let mut ordered = edits.to_vec();
+    ordered.sort_by_key(|edit| std::cmp::Reverse(offset(edit.range.start)));
+    let mut fixed = source.to_string();
+    for edit in ordered {
+        fixed.replace_range(
+            offset(edit.range.start)..offset(edit.range.end),
+            &edit.new_text,
+        );
+    }
+    fixed
+}
+
+fn type_name_diagnostic(source: &str, name: &str) -> Diagnostic {
+    let start = source.find(name).unwrap();
+    let line = source[..start].matches('\n').count() as u32;
+    let character = (start - source[..start].rfind('\n').map_or(0, |index| index + 1)) as u32;
+    Diagnostic {
+        range: Range {
+            start: Position { line, character },
+            end: Position {
+                line,
+                character: character + name.len() as u32,
+            },
+        },
+        code: Some(NumberOrString::String("E0412".to_string())),
+        message: format!("cannot find type `{name}` in this scope"),
+        ..Diagnostic::default()
+    }
+}
+
+#[test]
+fn unknown_native_interface_type_offers_an_import_quick_fix() {
+    let source = "import { utf8 } from \"tyrus:encoding\";\n\nconst main = (): void => {\n    try {\n        console.log(utf8.decode([255]));\n    } catch (error: EncodingError) {\n        console.log(error.code);\n    }\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let current_path = std::path::PathBuf::from("/workspace/src/main.tyr");
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        &current_path,
+        &[],
+        &[],
+        &[type_name_diagnostic(source, "EncodingError")],
+    );
+    let action = actions
+        .iter()
+        .find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Import `EncodingError` from `tyrus:encoding`" =>
+            {
+                Some(action)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing import quick fix: {actions:#?}"));
+    assert_eq!(action.is_preferred, Some(true));
+    let edits = &action.edit.as_ref().unwrap().changes.as_ref().unwrap()[&uri];
+    let fixed = apply_quick_fix_edits(source, edits);
+    assert!(
+        fixed.lines().any(|line| line.starts_with("import")
+            && line.contains("EncodingError")
+            && line.contains("\"tyrus:encoding\"")),
+        "fixed source:\n{fixed}"
+    );
+    assert!(fixed.contains("catch (error: EncodingError)"), "{fixed}");
+
+    let unknown = "const main = (): void => {\n    try {\n        console.log(1);\n    } catch (error: Bogus) {\n        console.log(error);\n    }\n};\n";
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        unknown,
+        &current_path,
+        &[],
+        &[],
+        &[type_name_diagnostic(unknown, "Bogus")],
+    );
+    assert!(
+        !actions.iter().any(|action| matches!(
+            action,
+            CodeActionOrCommand::CodeAction(action) if action.title.starts_with("Import")
+        )),
+        "a type no module exports must not get an import fix: {actions:#?}"
+    );
+}

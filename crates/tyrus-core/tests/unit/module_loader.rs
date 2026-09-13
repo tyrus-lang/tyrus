@@ -22,7 +22,7 @@ fn resolves_local_and_native_named_imports() {
         root.join("main.tyr"),
         r#"
             import { add as sum } from "./math";
-            import { readFileSync } from "tyrus:fs";
+            import { FsError, readFileSync } from "tyrus:fs";
             const result: i32 = sum(20, 22);
             try {
                 const text: string = readFileSync("message.txt");
@@ -1045,8 +1045,8 @@ fn encoding_base_namespaces_are_exported() {
         .find(|field| field.name == "format")
         .unwrap();
     assert!(
-        matches!(format.ty, Type::Function { params, .. } if params == vec![Type::I64, Type::I32]),
-        "`radix.format` must take (i64, i32)"
+        matches!(format.ty, Type::Function { params, .. } if params == vec![Type::I64, crate::encoding::radix_base_type()]),
+        "`radix.format` must take (i64, 2 | 8 | 10 | 16)"
     );
 }
 

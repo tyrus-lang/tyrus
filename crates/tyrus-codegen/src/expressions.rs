@@ -7447,9 +7447,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET
-                    | tyrus_core::crypto::ENCODE_UTF8_TARGET
-                    | tyrus_core::crypto::DECODE_UTF8_TARGET => {
+                    tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET => {
                         return self.emit_crypto_runtime_call(callee, args);
                     }
                     tyrus_core::algorithm::UNION_FIND_NEW_TARGET => {
@@ -10797,6 +10795,7 @@ impl<'ctx> Codegen<'ctx> {
                 )))],
                 catch_binding: caught,
                 catch_type: thrown,
+                catch_type_span: tyrus_core::span::Span::DUMMY,
                 catch_body,
                 finally_body: None,
             }),
@@ -14036,10 +14035,6 @@ impl<'ctx> Codegen<'ctx> {
                             Some(Type::Named("PlainTime".to_string()))
                         }
                         tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET => Some(Type::Bool),
-                        tyrus_core::crypto::ENCODE_UTF8_TARGET => {
-                            Some(Type::Array(Box::new(Type::U8)))
-                        }
-                        tyrus_core::crypto::DECODE_UTF8_TARGET => Some(Type::Str),
                         "tyrus_math_is_prime" | "tyrus_math_approx_equal" => Some(Type::Bool),
                         _ => None,
                     }
