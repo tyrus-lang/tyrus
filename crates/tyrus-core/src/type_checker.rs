@@ -1206,27 +1206,35 @@ impl TypeChecker {
                         Some("Promise"),
                     );
                 }
-                if specifier.local == "JoinHandle" {
+                // `JoinHandle`, `Sender` and `Receiver` are exported by
+                // `tyrus:task`, and an annotation that names one needs that
+                // import. What stays refused is importing the name from any
+                // other module, or aliasing another export to it: the name
+                // always means the native handle.
+                let from_task =
+                    |name: &str| import.source == "tyrus:task" && specifier.imported == name;
+                if specifier.local == "JoinHandle" && !from_task("JoinHandle") {
                     self.error_on_declaration(
                         "E3042",
-                        "`JoinHandle<T>` is a native task handle type returned by `spawn` and cannot be imported or aliased by user code".to_string(),
+                        "`JoinHandle<T>` is a native task handle type returned by `spawn`; import it only from `tyrus:task` and without an alias".to_string(),
                         Some("JoinHandle"),
                     );
                 }
-                if matches!(specifier.local.as_str(), "Sender" | "Receiver") {
+                if matches!(specifier.local.as_str(), "Sender" | "Receiver")
+                    && !from_task(&specifier.local)
+                {
                     self.error_on_declaration(
                         "E3040",
                         format!(
-                            "`{}<T>` is a native channel endpoint type returned by `channel` and cannot be imported or aliased by user code",
+                            "`{0}<T>` is a native channel endpoint type returned by `channel`; import it only from `tyrus:task` and without an alias",
                             specifier.local
                         ),
                         Some(&specifier.local),
                     );
                 }
-                // Unlike `Sender`/`Receiver`/`Promise`/`JoinHandle` (ambient
-                // types never imported by name — only their producing
-                // functions `channel`/`spawn` are), `Mutex` names its own
-                // constructor call (`Mutex<T>(value)`), so the legitimate
+                // `Promise` is the one ambient type here that is never
+                // imported by name. `Mutex` names its own constructor call
+                // (`Mutex<T>(value)`), so the legitimate
                 // `import { Mutex } from "tyrus:task";` must remain valid.
                 // Only block importing (or aliasing another export as) the
                 // name `Mutex` from anywhere else.
@@ -4203,6 +4211,9 @@ impl TypeChecker {
                     );
                 }
                 let actual = self.check_expr(expr);
+                // Only the innermost `catch` is considered, like in
+                // `check_unhandled_effect`: generated code hands every thrown
+                // value to it whatever type it names.
                 if let Some(expected) = self.try_catch_type.last().cloned() {
                     self.require_assignable(&expected, &actual, "throw", "E0308");
                 } else if let ValueType::Known(actual) = &actual {
@@ -8175,16 +8186,20 @@ impl TypeChecker {
         span: Span,
         synchronous: bool,
     ) {
-        // Any enclosing `try` of this function body can handle the effect, not
-        // only the innermost one: a throw that the inner `catch` does not name
-        // keeps unwinding to the next one out. Function and closure bodies
-        // start from an empty handler stack (`take_enclosing_try_handlers`), so
-        // this never reaches a `try` that belongs to another function.
-        let catching_try = self.try_catch_type.iter().rposition(|catch_type| {
+        // Only the innermost `catch` counts. Generated code delivers every
+        // error the `try` body throws, synchronous or a rejected Promise, to
+        // that `catch` whatever type it names: there is no typed dispatch that
+        // would pass an unnamed error on to an outer `try`. Accepting an outer
+        // `catch` here compiled programs whose inner `catch` then ran with the
+        // wrong error. Typed dispatch needs the error's nominal identity at
+        // runtime, which `error-type.md` introduces.
+        let catches = |catch_type: &Type| {
             catch_type == effect
                 || matches!(catch_type, Type::Union(types) if types.contains(effect))
-        });
-        let caught = catching_try.is_some();
+        };
+        let caught = self.try_catch_type.last().is_some_and(catches);
+        let caught_further_out = !caught && self.try_catch_type.iter().rev().skip(1).any(catches);
+        let catching_try = caught.then(|| self.try_catch_type.len() - 1);
         // A synchronous throw inside a suspending `try` now reaches the
         // handler: the lowering installs a jump target for each synchronous
         // stretch, valid for as long as the poll call that runs it. What no
@@ -8219,11 +8234,21 @@ impl TypeChecker {
             .last()
             .is_some_and(|types| types.contains(effect));
         if !caught && !propagated {
-            self.error_at(
-                "E3011",
-                format!("{operation} may throw `{effect}`; catch it or add `throws {effect}` to the enclosing function"),
-                span,
+            let message = format!(
+                "{operation} may throw `{effect}`; catch it or add `throws {effect}` to the enclosing function"
             );
+            if caught_further_out {
+                self.error_at_with_help(
+                    "E3011",
+                    message,
+                    span,
+                    vec![format!(
+                        "an outer `catch` names `{effect}`, but the innermost `catch` receives every error its `try` body throws, whatever type it names; move this call into a `try` whose `catch` names `{effect}`"
+                    )],
+                );
+            } else {
+                self.error_at("E3011", message, span);
+            }
         }
     }
 
@@ -21818,9 +21843,6 @@ fn is_builtin_type_name(name: &str) -> bool {
     matches!(
         name,
         "Promise"
-            | "JoinHandle"
-            | "Sender"
-            | "Receiver"
             | "Mutex"
             | "MutexGuard"
             | "RwLock"

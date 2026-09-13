@@ -4013,10 +4013,12 @@ fn exec_accepts_a_call_without_its_optional_argument_list() {
     assert!(arity.is_empty(), "unexpected arity diagnostic: {arity:#?}");
 }
 
-/// A throw that the inner `catch` does not name keeps unwinding to an outer
-/// `try` of the same function, so the outer `catch` handles it.
+/// Generated code hands every error of a `try` body to its own `catch`, whatever
+/// type that `catch` names, so an outer `catch` never receives it. The checker
+/// therefore still requires the innermost `catch` to accept the effect, and the
+/// help says why the outer one does not count.
 #[test]
-fn an_outer_catch_handles_an_effect_the_inner_catch_does_not_name() {
+fn an_inner_catch_that_does_not_name_the_effect_still_reports_it() {
     let source = r#"
         interface ReadError { code: string; message: string; }
         interface WriteError { code: string; message: string; }
@@ -4046,7 +4048,18 @@ fn an_outer_catch_handles_an_effect_the_inner_catch_does_not_name() {
         .into_iter()
         .filter(|diagnostic| diagnostic.code == "E3011")
         .collect();
-    assert!(unhandled.is_empty(), "unexpected E3011: {unhandled:#?}");
+    assert_eq!(unhandled.len(), 1, "expected one E3011: {unhandled:#?}");
+    assert!(
+        unhandled[0].message.contains("`WriteError`"),
+        "the diagnostic names the effect: {unhandled:#?}"
+    );
+    assert!(
+        unhandled[0]
+            .help
+            .iter()
+            .any(|help| help.contains("innermost `catch` receives every error")),
+        "the help explains why the outer catch does not count: {unhandled:#?}"
+    );
 }
 
 /// A closure body runs whenever the closure is called, possibly after the
@@ -4094,4 +4107,35 @@ fn a_union_of_interfaces_exposes_the_fields_they_share() {
         .filter(|diagnostic| diagnostic.code == "E0609")
         .collect();
     assert!(missing.is_empty(), "unexpected E0609: {missing:#?}");
+}
+
+/// A `throw` reaches the innermost `catch` whatever type it names, so a value
+/// that `catch` does not accept is refused even when an outer `catch` would.
+#[test]
+fn a_throw_the_innermost_catch_does_not_accept_is_refused() {
+    let source = r#"
+        interface ReadError { code: string; message: string; }
+        interface WriteError { code: string; message: string; }
+
+        const main = (): void => {
+            try {
+                try {
+                    const failure: WriteError = { code: "ERR_WRITE", message: "cannot write" };
+                    throw failure;
+                } catch (error: ReadError) {
+                    console.log(error.code);
+                }
+            } catch (error: WriteError) {
+                console.log(error.code);
+            }
+        };
+    "#;
+    let mismatches: Vec<_> = diagnostics(source)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E0308")
+        .collect();
+    assert!(
+        !mismatches.is_empty(),
+        "expected the throw to be compared with the innermost catch"
+    );
 }

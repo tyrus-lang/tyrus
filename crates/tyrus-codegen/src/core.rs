@@ -6198,9 +6198,19 @@ impl<'ctx> Codegen<'ctx> {
                 .get(path_index + 1)
                 .map(|(index, _)| *index)
                 .unwrap_or(body.len());
+            // The statements between two suspending statements belong to the
+            // `before` of the next path only. Giving them to the `after` of this
+            // path as well ran them twice, once when this path left the block
+            // and again when the next one entered it. Only the last path keeps
+            // an `after`: the rest of the block, like the top-level lowering.
+            let after = if path_index + 1 == nested.len() {
+                body[index + 1..next].to_vec()
+            } else {
+                Vec::new()
+            };
             contexts.push(AsyncControlContext::Block {
                 before: body[previous..*index].to_vec(),
-                after: body[index + 1..next].to_vec(),
+                after,
             });
             paths.extend(self.async_descend_control_statement(outer_index, statement, contexts)?);
             contexts.pop();
@@ -7780,6 +7790,21 @@ impl<'ctx> Codegen<'ctx> {
                                         );
                                     }
                                 }
+                            }
+                        }
+                        // Any other shape whose suspensions sit deeper in the try body,
+                        // most importantly a `try` nested in this one, goes through the
+                        // general control-flow descent, which stacks one `Try` context
+                        // per level. Returning no sites here left the inner `await`
+                        // unregistered, and codegen failed with "await codegen is not
+                        // implemented for continuation value".
+                        if lowerable_handlers {
+                            if let Some(sites) = self.async_descend_control_statement(
+                                outer_index,
+                                stmt,
+                                &mut Vec::new(),
+                            ) {
+                                return sites;
                             }
                         }
                         return Vec::new();

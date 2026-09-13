@@ -2527,14 +2527,10 @@ impl<'ctx> Codegen<'ctx> {
         raw_request: StructValue<'ctx>,
         source: &str,
     ) -> Result<StructValue<'ctx>, String> {
-        let index = match source {
-            "body" => 2,
-            "params" => 3,
-            "query" => 4,
-            "headers" => 5,
-            "cookies" => 6,
-            _ => return Err(format!("error: unsupported HTTP request source `{source}`")),
-        };
+        if !matches!(source, "body" | "params" | "query" | "headers" | "cookies") {
+            return Err(format!("error: unsupported HTTP request source `{source}`"));
+        }
+        let index = http_request_abi_index(source)?;
         self.builder
             .build_extract_value(raw_request, index, &format!("http.request.{source}"))
             .map_err(|error| error.to_string())
@@ -2622,7 +2618,11 @@ impl<'ctx> Codegen<'ctx> {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let stream = self
                 .builder
-                .build_extract_value(raw_request, 11, "http.request.body.stream.source")
+                .build_extract_value(
+                    raw_request,
+                    http_request_abi_index("bodyStream")?,
+                    "http.request.body.stream.source",
+                )
                 .map_err(|error| error.to_string())?
                 .into_pointer_value();
             let retain = self.declare_libc_fn(
@@ -2646,16 +2646,16 @@ impl<'ctx> Codegen<'ctx> {
         // lives only for this call.
         let (data_index, length_index, element, copier, label) = match ty {
             Type::Array(element) if matches!(**element, Type::U8) => (
-                7,
-                8,
+                http_request_abi_index("rawBody")?,
+                http_request_abi_index("rawBodyLength")?,
                 Type::U8,
                 "tyrus_http_request_body_bytes",
                 "http.request.body.bytes",
             ),
             Type::Array(element) if matches!(&**element, Type::Named(name) if name == "MultipartPart") => {
                 (
-                    9,
-                    10,
+                    http_request_abi_index("parts")?,
+                    http_request_abi_index("partsLength")?,
                     Type::Named("MultipartPart".to_string()),
                     "tyrus_http_request_multipart_parts",
                     "http.request.body.parts",
@@ -3802,5 +3802,48 @@ fn http_response_schema_name(schema: &Type, status: u16) -> Option<String> {
             names.next().cloned()
         }
         _ => None,
+    }
+}
+
+/// Where a field of the raw request the runtime lends sits in its struct.
+///
+/// The runtime's `HttpRequest` is `#[repr(C)]` in the order of
+/// `http_request_abi_fields`, so the position is read from that list rather
+/// than written as a number. Numbers written by hand drifted once already:
+/// `id` was added as the first field and every channel, the byte body, the
+/// multipart parts and the body stream were read one field too early.
+fn http_request_abi_index(name: &str) -> Result<u32, String> {
+    tyrus_core::builtin_interfaces::http_request_abi_fields()
+        .iter()
+        .position(|field| field.name == name)
+        .map(|index| index as u32)
+        .ok_or_else(|| format!("internal: the HTTP request ABI has no field `{name}`"))
+}
+
+#[cfg(test)]
+mod http_request_abi_tests {
+    use super::http_request_abi_index;
+
+    /// Every field code generation reads from the raw request resolves, in the
+    /// runtime's order: `id` first, then the channels, then the borrowed body
+    /// forms and the stream.
+    #[test]
+    fn every_raw_request_field_codegen_reads_has_its_runtime_position() {
+        let expected = [
+            ("id", 0),
+            ("body", 3),
+            ("params", 4),
+            ("query", 5),
+            ("headers", 6),
+            ("cookies", 7),
+            ("rawBody", 8),
+            ("rawBodyLength", 9),
+            ("parts", 10),
+            ("partsLength", 11),
+            ("bodyStream", 12),
+        ];
+        for (name, index) in expected {
+            assert_eq!(http_request_abi_index(name), Ok(index), "field `{name}`");
+        }
     }
 }

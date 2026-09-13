@@ -1,6 +1,6 @@
 ```tyrus
 import { NetError, resolve } from "tyrus:net";
-import { channel, spawn } from "tyrus:task";
+import { Sender, channel, spawn } from "tyrus:task";
 
 async function lookupAllInto(tx: Sender<string>, hosts: string[]): Promise<void> {
     for (let i: usize = 0; i < hosts.length; i = i + 1) {

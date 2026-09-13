@@ -3936,7 +3936,7 @@ async function main(): Promise<void> {
 #[test]
 fn channel_recv_resolves_to_none_once_every_sender_is_dropped() {
     let project = AsyncProject::new(
-        r#"import { channel } from "tyrus:task";
+        r#"import { Sender, channel } from "tyrus:task";
 import { drop } from "tyrus:memory";
 
 async function producer(tx: Sender<u64>): Promise<void> {
@@ -3975,10 +3975,48 @@ export async function main(): Promise<void> {
 /// Passing a `Sender` to an `async` function borrows it. The frame used to
 /// adopt the caller's reference and zero the caller's slot without the checker
 /// knowing, so the caller's next `send` dereferenced null and crashed.
+/// `Sender`, `Receiver` and `JoinHandle` are exported by `tyrus:task`. A binding
+/// whose type is only inferred needs no import, but an annotation that names one
+/// does, and the missing import is reported where the type is written, with the
+/// module that exports it.
+#[test]
+fn a_task_handle_type_named_without_its_import_is_refused_with_the_module() {
+    let project = AsyncProject::new(
+        r#"import { channel } from "tyrus:task";
+
+async function produce(tx: Sender<u64>): Promise<void> {
+    await tx.send(1);
+}
+
+export async function main(): Promise<void> {
+    const [tx, rx] = channel<u64>(2);
+    await produce(tx);
+    const value = await rx.recv();
+    console.log(value ?? 0);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "an annotation naming `Sender` without importing it must be refused"
+    );
+    let output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(output.contains("E0412"), "expected E0412:\n{output}");
+    assert!(
+        output.contains("import { Sender } from \"tyrus:task\""),
+        "expected the help to name the import:\n{output}"
+    );
+}
+
 #[test]
 fn channel_sender_stays_usable_after_an_async_call_borrows_it() {
     let project = AsyncProject::new(
-        r#"import { channel } from "tyrus:task";
+        r#"import { Sender, channel } from "tyrus:task";
 import { drop } from "tyrus:memory";
 
 async function produce(tx: Sender<u64>): Promise<void> {
@@ -4084,7 +4122,7 @@ export async function main(): Promise<void> {
 #[test]
 fn channel_moving_a_sender_into_a_spawned_task_delivers_every_value() {
     let project = AsyncProject::new(
-        r#"import { channel, spawn } from "tyrus:task";
+        r#"import { Sender, channel, spawn } from "tyrus:task";
 
 async function producer(tx: Sender<u64>): Promise<void> {
     for (let i: u64 = 0; i < 5; i = i + 1) {
@@ -5399,8 +5437,8 @@ import { sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     try {
-        writeFileSync("async-owned-string.txt", "hello");
-        const text: string = readFileSync("async-owned-string.txt");
+        writeFileSync("target/async-owned-string.txt", "hello");
+        const text: string = readFileSync("target/async-owned-string.txt");
         await sleepAsync(1);
         console.log(text, text.length);
     } catch (error: FsError) {
@@ -6547,4 +6585,111 @@ async function main(): Promise<void> {
         stderr.contains("changes the behaviour"),
         "the refusal suggests a fix without saying it means something different:\n{stderr}"
     );
+}
+
+/// An `await` inside a `try` nested in another `try` used to leave the
+/// suspension unregistered: the outer statement produced no await sites when
+/// its body had no direct suspension, and codegen failed with "await codegen is
+/// not implemented for continuation value". The nested body now descends like
+/// any other control-flow block, one `Try` context per level.
+#[test]
+fn an_await_inside_a_nested_try_suspends_and_resumes_in_place() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+async function fail(): Promise<i32> throws string {
+    await sleepAsync(1);
+    throw "boom";
+}
+
+export async function main(): Promise<void> {
+    let count: i32 = 0;
+    try {
+        try {
+            await sleepAsync(1);
+            count = count + 1;
+            await sleepAsync(1);
+            count = count + 1;
+        } catch (error: string) {
+            console.log("inner", error);
+        }
+        count = count + 10;
+        try {
+            const value: i32 = await fail();
+            console.log("unreachable", value);
+        } catch (error: string) {
+            console.log("caught", error);
+        }
+        count = count + 100;
+    } catch (error: string) {
+        console.log("outer", error);
+    }
+    console.log("count", count);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "caught boom\ncount 112\n"
+    );
+}
+
+/// Statements between two suspending statements of the same block run once.
+/// Each suspending statement is lowered as its own path with the block around
+/// it as context, and the statements between two paths were attached both as
+/// the `after` of the first path and the `before` of the next, so they ran
+/// twice: this loop printed `count 121`.
+#[test]
+fn statements_between_two_suspending_statements_run_once() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+export async function main(): Promise<void> {
+    let count: i32 = 0;
+    let round: i32 = 0;
+    while (round < 1) {
+        if (true) {
+            await sleepAsync(1);
+            count = count + 1;
+        }
+        count = count + 10;
+        if (true) {
+            await sleepAsync(1);
+            count = count + 100;
+        }
+        round = round + 1;
+    }
+    console.log("count", count);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "count 111\n");
 }

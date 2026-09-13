@@ -2806,6 +2806,12 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
                     throws: Vec::new(),
                 },
             ),
+            // The handle types `spawn` and `channel` produce. Like every other
+            // type a native module exports, naming one in an annotation needs
+            // the import; a binding whose type is only inferred does not.
+            task_handle_type_export("JoinHandle"),
+            task_handle_type_export("Sender"),
+            task_handle_type_export("Receiver"),
         ])),
         "tyrus:crypto" => Some(crate::crypto::crypto_builtins()),
         "tyrus:encoding" => Some(crate::encoding::encoding_builtins()),
@@ -2866,6 +2872,21 @@ pub const NATIVE_MODULES: &[&str] = &[
 /// program that writes `HttpError` without the import gets "cannot find type".
 /// That message is true but unhelpful: the name exists, it is just not here
 /// yet. This is what lets the diagnostic say which import would fix it.
+fn task_handle_type_export(name: &str) -> (String, ExportInfo) {
+    (
+        name.to_string(),
+        ExportInfo {
+            target: name.to_string(),
+            ty: Type::Named(name.to_string()),
+            interface_fields: Some(Vec::new()),
+            behavior_info: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: Vec::new(),
+        },
+    )
+}
+
 pub fn native_module_exporting(name: &str) -> Option<&'static str> {
     NATIVE_MODULES
         .iter()

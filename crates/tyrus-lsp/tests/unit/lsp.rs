@@ -5301,3 +5301,53 @@ fn every_http_export_is_known_to_editor_support() {
         );
     }
 }
+
+/// `Sender`, `Receiver` and `JoinHandle` are exported by `tyrus:task`, so an
+/// annotation naming one without the import gets the same one-edit fix as any
+/// other native type.
+#[test]
+fn an_unimported_task_handle_type_offers_its_import_as_a_quick_fix() {
+    let source = "import { channel } from \"tyrus:task\";\n\nasync function produce(tx: Sender<u64>): Promise<void> {\n    await tx.send(1);\n}\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let current_path = std::path::PathBuf::from("/workspace/src/main.tyr");
+    let diagnostic = Diagnostic {
+        range: Range {
+            start: Position {
+                line: 2,
+                character: 27,
+            },
+            end: Position {
+                line: 2,
+                character: 38,
+            },
+        },
+        code: Some(tower_lsp::lsp_types::NumberOrString::String(
+            "E0412".to_string(),
+        )),
+        message: "cannot find type `Sender` in this scope".to_string(),
+        ..Diagnostic::default()
+    };
+
+    let actions =
+        quick_fixes_for_diagnostics(&uri, source, &current_path, &[], &[], &[diagnostic.clone()]);
+    let action = actions
+        .iter()
+        .find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => Some(action),
+            _ => None,
+        })
+        .expect("the missing task handle type offers its import");
+    assert_eq!(action.title, "Import `Sender` from `tyrus:task`");
+    let edit = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("the fix edits this file");
+    assert_eq!(edit.len(), 1);
+    assert!(
+        edit[0].new_text.contains("Sender"),
+        "unexpected edit: {}",
+        edit[0].new_text
+    );
+}

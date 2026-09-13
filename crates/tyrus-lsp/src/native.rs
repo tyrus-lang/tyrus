@@ -49,6 +49,8 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         ("tyrus:http", "FetchOptions") => Some(Type::Named("FetchOptions".to_string())),
         ("tyrus:http", "HttpHeader") => Some(Type::Named("HttpHeader".to_string())),
         ("tyrus:http", "CorsOptions") => Some(Type::Named("CorsOptions".to_string())),
+        ("tyrus:http", "CsrfOptions") => Some(Type::Named("CsrfOptions".to_string())),
+        ("tyrus:http", "HttpAccessLog") => Some(Type::Named("HttpAccessLog".to_string())),
         ("tyrus:http", "FetchPolicyOptions") => Some(Type::Named("FetchPolicyOptions".to_string())),
         ("tyrus:http", "CookieOptions") => Some(Type::Named("CookieOptions".to_string())),
         // `styleText` is polymorphic (three syntaxes), so it carries the marker
@@ -669,6 +671,10 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             "interface MultipartPart { name: string, fileName: string?, contentType: string?, bytes: u8[] }",
         ),
         ("tyrus:http", "CorsOptions") => Some("interface CorsOptions"),
+        ("tyrus:http", "CsrfOptions") => Some("interface CsrfOptions { cookie: string, header: string }"),
+        ("tyrus:http", "HttpAccessLog") => Some(
+            "interface HttpAccessLog { readonly requestId: string, readonly method: string, readonly path: string, readonly status: HttpStatus, readonly duration: Duration }",
+        ),
         ("tyrus:http", "FetchPolicyOptions") => Some("interface FetchPolicyOptions"),
         ("tyrus:http", "CookieOptions") => Some("interface CookieOptions"),
         ("tyrus:stream", "ReadableStream") => Some("type ReadableStream<T>"),
@@ -734,6 +740,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:task", "joinAll") => Some("<T>(handles: JoinHandle<T>[]) => Promise<T[]>"),
         ("tyrus:task", "race") => Some("<T>(handles: JoinHandle<T>[]) => Promise<T>"),
         ("tyrus:task", "timeout") => Some("<T>(ms: u64, task: Promise<T>) => Promise<T>"),
+        ("tyrus:task", "JoinHandle") => Some("type JoinHandle<T>"),
+        ("tyrus:task", "Sender") => Some("type Sender<T>"),
+        ("tyrus:task", "Receiver") => Some("type Receiver<T>"),
         ("tyrus:os", "EOL") => Some("string"),
         ("tyrus:os", "platform") => Some("() => OsPlatform"),
         ("tyrus:os", "OsPlatform") => Some("enum OsPlatform"),
@@ -1306,6 +1315,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "HttpRequest"
             | "HttpResponse"
             | "CorsOptions"
+            | "CsrfOptions"
+            | "HttpAccessLog"
             | "CookieOptions"
             | "HttpCacheOptions"
             | "HttpReplyOptions"
@@ -1355,6 +1366,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:task", "sleep") => &["ms"][..],
         ("tyrus:task", "sleepAsync") => &["ms"][..],
         ("tyrus:task", "spawn") => &["task"][..],
+        ("tyrus:task", "JoinHandle" | "Sender" | "Receiver") => &[][..],
         ("tyrus:os", "EOL") => &[][..],
         ("tyrus:os", "platform") => &[][..],
         ("tyrus:os", "OsPlatform") => &[][..],
@@ -1531,6 +1543,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             Some(format!("const status: {local} = {local}.Ok;"))
         }
         ("tyrus:stream", "ReadableStream") => Some(format!("type Input = {local}<u8[]>;")),
+        ("tyrus:task", "JoinHandle") => Some(format!("const handle: {local}<i32> = spawn(async (): Promise<i32> => 1);")),
+        ("tyrus:task", "Sender") => Some(format!("async function produce(tx: {local}<i32>): Promise<void> {{ await tx.send(1); }}")),
+        ("tyrus:task", "Receiver") => Some(format!("async function drain(rx: {local}<i32>): Promise<i32> {{ const value = await rx.recv(); return value ?? 0; }}")),
         ("tyrus:stream", "WritableStream") => Some(format!("type Output = {local}<u8[]>;")),
         ("tyrus:stream", "DuplexStream") => {
             Some(format!("type Connection = {local}<u8[], u8[]>;"))
@@ -1600,6 +1615,8 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             "const headers: {local}[] = [{{ name: \"accept\", value: \"application/json\" }}];"
         )),
         ("tyrus:http", "CorsOptions") => Some(format!("const cors: {local} = {{ origin: [], methods: [], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 }};")),
+        ("tyrus:http", "CsrfOptions") => Some(format!("const csrf: {local} = {{ cookie: \"csrf_token\", header: \"x-csrf-token\" }};")),
+        ("tyrus:http", "HttpAccessLog") => Some(format!("const logAccess = (entry: {local}): void => {{ console.log(entry.method, entry.path); }};")),
         ("tyrus:http", "FetchPolicyOptions") => Some(format!("const policy: {local} = {{ allow: [], denyPrivate: true }};")),
         ("tyrus:http", "CookieOptions") => Some(format!("const options: {local} = {{ httpOnly: true, path: \"/\", sameSite: \"lax\" }};")),
         ("tyrus:utils", "figlet") => Some(format!("const banner: string = {local}(\"HELLO\", \"slant\");")),
@@ -2113,6 +2130,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:http", "HttpCacheOptions"),
         ("tyrus:http", "HttpReplyOptions"),
         ("tyrus:http", "CorsOptions"),
+        ("tyrus:http", "CsrfOptions"),
+        ("tyrus:http", "HttpAccessLog"),
         ("tyrus:http", "FetchPolicyOptions"),
         ("tyrus:http", "CookieOptions"),
         ("tyrus:stream", "ReadableStream"),
@@ -2136,6 +2155,9 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:task", "sleep"),
         ("tyrus:task", "sleepAsync"),
         ("tyrus:task", "spawn"),
+        ("tyrus:task", "JoinHandle"),
+        ("tyrus:task", "Sender"),
+        ("tyrus:task", "Receiver"),
         ("tyrus:crypto", "timingSafeEqual"),
         ("tyrus:crypto", "digest"),
         ("tyrus:crypto", "hmac"),
@@ -2350,11 +2372,12 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             ) => SymbolKind::TypeAlias,
             ("tyrus:stream", "StreamError") => SymbolKind::Interface,
             ("tyrus:process", "ChildProcess") => SymbolKind::TypeAlias,
+            ("tyrus:task", "JoinHandle" | "Sender" | "Receiver") => SymbolKind::TypeAlias,
             ("tyrus:process", "ProcessError") => SymbolKind::Interface,
             (
                 "tyrus:http",
-                "HttpRequest" | "HttpResponse" | "CorsOptions" | "FetchPolicyOptions"
-                | "CookieOptions",
+                "HttpRequest" | "HttpResponse" | "CorsOptions" | "CsrfOptions" | "HttpAccessLog"
+                | "FetchPolicyOptions" | "CookieOptions",
             ) => SymbolKind::Interface,
             ("tyrus:algorithm", "SuffixTree") => SymbolKind::TypeAlias,
             ("tyrus:algorithm", "Lca") => SymbolKind::TypeAlias,
