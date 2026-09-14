@@ -87,6 +87,16 @@ fn parse_env_file(content: &str) -> HashMap<String, String> {
         .collect()
 }
 
+/// Reads a variable the way the program sees it: the real process environment
+/// first, then the loaded `.env` file; a sealed env reads only its own values.
+/// Works before `tyrus_env_init` runs, when only the real environment answers.
+pub(crate) fn lookup(name: &str) -> Option<String> {
+    let state = state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    resolve(name, &state)
+}
+
 fn resolve(name: &str, state: &EnvState) -> Option<String> {
     resolve_with(name, state, |name| std::env::var(name).ok())
 }

@@ -40,14 +40,13 @@ fn certificate_directory() -> Option<PathBuf> {
     if let Some(directory) = std::env::var_os("TYRUS_DEV_HTTPS_DIR") {
         return Some(PathBuf::from(directory));
     }
-    directories::BaseDirs::new()
-        .map(|dirs| dirs.config_dir().join("tyrus").join("dev-https"))
+    directories::BaseDirs::new().map(|dirs| dirs.config_dir().join("tyrus").join("dev-https"))
 }
 
 /// The acceptor a server without `tls` serves with, when development HTTPS
 /// applies; `None` when it does not.
-pub(crate) fn development_acceptor(
-) -> Result<Option<Arc<tokio_rustls::TlsAcceptor>>, &'static str> {
+pub(crate) fn development_acceptor() -> Result<Option<Arc<tokio_rustls::TlsAcceptor>>, &'static str>
+{
     if !DEVELOPMENT_HTTPS.load(Ordering::Acquire) {
         return Ok(None);
     }
@@ -78,7 +77,8 @@ fn authority_params() -> CertificateParams {
 }
 
 fn write_private(path: &Path, contents: &str) -> Result<(), &'static str> {
-    std::fs::write(path, contents).map_err(|_| "a development certificate key could not be written")?;
+    std::fs::write(path, contents)
+        .map_err(|_| "a development certificate key could not be written")?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -99,7 +99,8 @@ pub(crate) fn acceptor_for(
     let ca_key = directory.join(CA_KEY);
     let created = !(ca_cert.is_file() && ca_key.is_file());
     let authority_key = if created {
-        let key = KeyPair::generate().map_err(|_| "the development authority key could not be generated")?;
+        let key = KeyPair::generate()
+            .map_err(|_| "the development authority key could not be generated")?;
         let certificate = authority_params()
             .self_signed(&key)
             .map_err(|_| "the development authority certificate could not be created")?;
@@ -110,18 +111,21 @@ pub(crate) fn acceptor_for(
     } else {
         let pem = std::fs::read_to_string(&ca_key)
             .map_err(|_| "the development authority key could not be read")?;
-        KeyPair::from_pem(&pem).map_err(|_| "the development authority key is not a readable key")?
+        KeyPair::from_pem(&pem)
+            .map_err(|_| "the development authority key is not a readable key")?
     };
     let issuer = Issuer::new(authority_params(), authority_key);
 
-    let leaf_key = KeyPair::generate().map_err(|_| "the development certificate key could not be generated")?;
+    let leaf_key = KeyPair::generate()
+        .map_err(|_| "the development certificate key could not be generated")?;
     let mut leaf = CertificateParams::new(vec![
         "localhost".to_string(),
         "127.0.0.1".to_string(),
         "::1".to_string(),
     ])
     .map_err(|_| "the development certificate names are invalid")?;
-    leaf.distinguished_name.push(DnType::CommonName, "localhost");
+    leaf.distinguished_name
+        .push(DnType::CommonName, "localhost");
     leaf.is_ca = IsCa::ExplicitNoCa;
     leaf.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     let leaf_certificate = leaf
@@ -186,7 +190,10 @@ mod tests {
         let directory = temp_directory("permissions");
         acceptor_for(&directory).unwrap();
         for key in [CA_KEY, LEAF_KEY] {
-            let mode = std::fs::metadata(directory.join(key)).unwrap().permissions().mode();
+            let mode = std::fs::metadata(directory.join(key))
+                .unwrap()
+                .permissions()
+                .mode();
             assert_eq!(mode & 0o777, 0o600, "{key}");
         }
         let _ = std::fs::remove_dir_all(&directory);

@@ -9,6 +9,9 @@
   "build": {
     "optimize": false
   },
+  "development": {
+    "https": false
+  },
   "runtime": {
     "workerThreads": 4
   },

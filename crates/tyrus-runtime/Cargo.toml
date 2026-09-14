@@ -79,6 +79,7 @@ getrandom.workspace = true
 aes-gcm.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true
+rcgen.workspace = true
 rustls.workspace = true
 tokio-rustls.workspace = true
 starship-battery.workspace = true

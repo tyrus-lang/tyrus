@@ -75,6 +75,7 @@ mod graph;
 mod hld;
 mod http;
 mod http_client;
+mod http_dev_tls;
 mod http_docs;
 mod http_multipart;
 mod http_tls;
