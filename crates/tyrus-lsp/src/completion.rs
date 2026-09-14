@@ -447,7 +447,15 @@ fn test_framework_completion_items(source: &str, offset: usize) -> Option<Vec<Co
         MATCHERS, MODULE, NOT_MODIFIER, REJECTS_MODIFIER, RESOLVES_MODIFIER,
     };
     let prefix = source.get(..offset)?.trim_end();
-    let before_dot = prefix.strip_suffix('.')?.trim_end();
+    let (before_dot, partial) = if let Some(before_dot) = prefix.strip_suffix('.') {
+        (before_dot.trim_end(), "")
+    } else {
+        let partial = trailing_identifier(prefix);
+        let before_dot = prefix[..prefix.len() - partial.len()]
+            .strip_suffix('.')?
+            .trim_end();
+        (before_dot, partial)
+    };
     let specifiers: Vec<(String, String)> = scan_imports(source)
         .into_iter()
         .filter(|import| import.source == MODULE)
@@ -526,6 +534,14 @@ fn test_framework_completion_items(source: &str, offset: usize) -> Option<Vec<Co
     Some(
         modifiers
             .iter()
+            .filter(|modifier| {
+                modifier_help(receiver, **modifier)
+                    .0
+                    .split('.')
+                    .nth(1)
+                    .and_then(|rest| rest.split('(').next())
+                    .is_some_and(|name| name.starts_with(partial))
+            })
             .map(|modifier| {
                 let (signature, summary) = modifier_help(receiver, *modifier);
                 let label = signature
@@ -3677,6 +3693,22 @@ mod tests {
             items[0].detail.as_deref(),
             Some("(modifier) describe.skip(name, callback)")
         );
+    }
+
+    #[test]
+    fn member_completion_filters_test_modifiers_while_typing() {
+        for (receiver, partial, expected) in [
+            ("test", "s", "skip"),
+            ("test", "t", "todo"),
+            ("test", "e", "each"),
+            ("it", "s", "skip"),
+            ("it", "t", "todo"),
+            ("it", "e", "each"),
+        ] {
+            let source =
+                format!("import {{ test, it }} from \"tyrus:test\";\n{receiver}.{partial}");
+            assert_eq!(test_completion_labels(&source).unwrap(), [expected]);
+        }
     }
 
     #[test]

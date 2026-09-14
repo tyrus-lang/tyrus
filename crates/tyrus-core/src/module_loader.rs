@@ -2256,6 +2256,13 @@ pub fn native_export_info(
     })
 }
 
+/// Runtime target of an exported native symbol. Editor analysis uses this
+/// alongside [`native_export_info`] so checks that depend on a builtin's
+/// identity keep working when the import has a local alias.
+pub fn native_export_target(source: &str, name: &str) -> Option<String> {
+    native_builtins(source).and_then(|builtins| builtins.get(name).map(|info| info.target.clone()))
+}
+
 pub fn native_export_enum(source: &str, name: &str) -> Option<ResolvedEnum> {
     native_builtins(source).and_then(|builtins| {
         builtins

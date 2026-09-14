@@ -10195,6 +10195,11 @@ impl TypeChecker {
                     .unwrap_or(name);
                 if crate::test::is_registrar_target(target) {
                     let target = target.to_string();
+                    // Registrar modifiers bypass the normal function-call
+                    // path below, which is where an identifier read would
+                    // normally be recorded. Keep the unused-import analysis
+                    // accurate for `test.skip`, `it.todo`, and friends.
+                    self.mark_used(name);
                     return self.check_test_modifier_call(&target, method, method_span, args);
                 }
             }
@@ -12925,6 +12930,10 @@ impl TypeChecker {
             );
             return None;
         };
+        // `assertThrows` validates the function through its declared effects
+        // instead of the ordinary expression-read path. The identifier is
+        // nevertheless evaluated by the assertion, so retain its import use.
+        self.mark_used(name);
         // Calling it is what the assertion does, so the arity must be zero.
         if let Some(Type::Function { params, .. }) = self
             .lookup(name)

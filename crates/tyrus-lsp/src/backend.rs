@@ -366,6 +366,7 @@ impl Backend {
             import_type_aliases,
             import_enums,
             import_throws,
+            import_targets,
         ) = self
             .add_import_diagnostics(uri, source, &mut analysis)
             .await;
@@ -375,6 +376,7 @@ impl Backend {
             || !import_type_aliases.is_empty()
             || !import_enums.is_empty()
             || !import_throws.is_empty()
+            || !import_targets.is_empty()
         {
             let import_diagnostics = analysis
                 .diagnostics
@@ -386,7 +388,7 @@ impl Backend {
                 source,
                 AnalyzeContext {
                     import_types: Some(&import_types),
-                    import_targets: None,
+                    import_targets: Some(&import_targets),
                     entry_point,
                     import_interfaces: Some(&import_interfaces),
                     import_behaviors: Some(&import_behaviors),
@@ -472,6 +474,7 @@ impl Backend {
         HashMap<String, Type>,
         HashMap<String, tyrus_core::ast::ResolvedEnum>,
         HashMap<String, Vec<Type>>,
+        HashMap<String, String>,
     ) {
         let mut import_types = HashMap::new();
         let mut import_interfaces = HashMap::new();
@@ -479,6 +482,7 @@ impl Backend {
         let mut import_type_aliases = HashMap::new();
         let mut import_enums = HashMap::new();
         let mut import_throws = HashMap::new();
+        let mut import_targets = HashMap::new();
         let Ok(document_path) = uri.to_file_path() else {
             return (
                 import_types,
@@ -487,6 +491,7 @@ impl Backend {
                 import_type_aliases,
                 import_enums,
                 import_throws,
+                import_targets,
             );
         };
         for import in analysis
@@ -529,6 +534,11 @@ impl Backend {
                     continue;
                 }
                 if let Some(ty) = native_import_type(source, imported) {
+                    if let Some(target) =
+                        tyrus_core::module_loader::native_export_target(source, imported)
+                    {
+                        import_targets.insert(import.name.clone(), target);
+                    }
                     let ty = if tyrus_core::module_loader::native_export_enum(source, imported)
                         .is_some()
                     {
@@ -702,6 +712,7 @@ impl Backend {
             import_type_aliases,
             import_enums,
             import_throws,
+            import_targets,
         )
     }
 

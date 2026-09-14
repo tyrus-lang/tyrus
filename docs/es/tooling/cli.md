@@ -82,7 +82,7 @@ Todo matcher se puede invertir con `.not`, como en `expect(value).not.toBe(0)`. 
 
 <!-- @include: ../../.fragments/tooling/cli/test-modifiers.md -->
 
-Un archivo de prueba es cualquier archivo cuyo nombre termina en `.test.tyr`, esté donde esté en el proyecto. `__tests__/` es la carpeta convencional para ellos, pero no obligatoria: una prueba también puede estar junto al código que cubre. `tyrus test` encuentra todos los archivos de prueba, omitiendo `target/` y los directorios ocultos, compila cada uno en su propio binario y lo ejecuta en su propio proceso, así que un archivo que falla de forma abrupta no detiene a los demás, y una ejecución con más de un archivo termina con un resumen combinado. Pasa un archivo para ejecutar solo ese archivo, o un directorio para ejecutar los archivos de prueba que contiene.
+Un archivo de prueba es cualquier archivo cuyo nombre termina en `.test.tyr`, esté donde esté en el proyecto. `__tests__/` es la carpeta convencional para ellos, pero no obligatoria: una prueba también puede estar junto al código que cubre. `tyrus test` encuentra todos los archivos de prueba, omitiendo `target/` y los directorios ocultos, compila cada uno en su propio binario y lo ejecuta en su propio proceso, así que un archivo que falla de forma abrupta no detiene a los demás, y una ejecución con más de un archivo termina con un resumen combinado. Un separador distingue el resultado de cada archivo de esos totales agregados; los conteos distintos de cero de passed, failed, skipped y todo aparecen en negrita verde, rojo, amarillo y gris, respectivamente. Pasa un archivo para ejecutar solo ese archivo, o un directorio para ejecutar los archivos de prueba que contiene.
 
 Solo un archivo de prueba puede importar `tyrus:test`. El import se rechaza en cualquier otro lugar (`E0434`), incluso en un módulo auxiliar que una prueba importe, así que el runner que el módulo arma nunca llega a un binario de producción.
 
@@ -96,7 +96,7 @@ Una prueba que falla imprime su mensaje debajo de su nombre, y el proceso termin
 
 ## Aserciones
 
-Tres aserciones son nativas del lenguaje y funcionan en cualquier lugar, incluidos los archivos de prueba: `assert(condition, message?)`, `assertEqual(a, b)` para valores escalares y `assertThrows(fn)`, que lanza cuando `fn` retorna sin lanzar, con `assertThrows(fn, expectedMessage)` comparando también la `string` lanzada. Dentro de una prueba, una aserción que falla reprueba la prueba con su mensaje.
+Tres aserciones son nativas del lenguaje y funcionan en cualquier lugar, incluidos los archivos de prueba: `assert(condition, message?)`, `assertEqual(a, b)` para valores escalares y `assertThrows(fn)`, que lanza cuando `fn` retorna sin lanzar, con `assertThrows(fn, expectedMessage)` comparando también la `string` lanzada. Dentro de un callback ejecutable de `it` o `test`, las aserciones nativas que fallan se recopilan para que la ejecución continúe; la prueba falla una vez, mostrando el número de fallos de aserción y un enlace de archivo, línea y columna para cada fallo en terminales compatibles. En otros lugares, una aserción que falla lanza normalmente.
 
 <!-- @include: ../../.fragments/tooling/cli/assertions.md -->
 

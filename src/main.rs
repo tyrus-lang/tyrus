@@ -1266,8 +1266,8 @@ fn cmd_build(
     };
 
     // A test binary never overwrites the program's own binary: `tyrus build`
-    // writes `target/<project>`, while a test file compiles to
-    // `target/test/<file stem>`. Sharing the path meant a `tyrus test` run
+    // writes `target/<project>`, while a test file compiles below
+    // `target/test/files/<file stem>`. Sharing the path meant a `tyrus test` run
     // silently replaced the artifact that profiling and leak checks measure.
     let (artifact_dir, artifact_stem) = if test_mode {
         // The path mirrors where the file sits, so two test files that share a
@@ -1281,9 +1281,14 @@ fn cmd_build(
             .map(|name| name.trim_end_matches(".tyr").trim_end_matches(".test"))
             .unwrap_or(project_name.as_str())
             .to_string();
+        // Keep directory components below a fixed `files/` segment. Without
+        // it, a prior `__tests__/assertions.test.tyr` artifact at
+        // `target/test/__tests__/assertions` collides with the directory
+        // needed after moving that test to
+        // `__tests__/assertions/assertions.test.tyr`.
         let test_dir = match relative.parent() {
-            Some(parent) => target_dir.join("test").join(parent),
-            None => target_dir.join("test"),
+            Some(parent) => target_dir.join("test/files").join(parent),
+            None => target_dir.join("test/files"),
         };
         fs::create_dir_all(&test_dir).unwrap();
         (test_dir, stem)
@@ -1670,6 +1675,47 @@ struct TestCounts {
     todo: u64,
 }
 
+const TEST_SUMMARY_SEPARATOR: &str = "----------------------------------------";
+
+/// Renders one status count without letting a zero inherit a success color.
+///
+/// The output is intentionally local to the number: each ANSI reset ends bold
+/// and color together, so wrapping an entire summary would lose its style at
+/// the first status.
+fn format_test_count(count: u64, label: &str, color_code: &str, color: bool) -> String {
+    let number = if color && count > 0 {
+        format!("\u{1b}[1;{color_code}m{count}\u{1b}[0m")
+    } else {
+        count.to_string()
+    };
+    format!("{number} {label}")
+}
+
+fn format_test_counts(counts: TestCounts, color: bool) -> String {
+    let mut summary = format!(
+        "Tests: {}, {}",
+        format_test_count(counts.passed, "passed", "32", color),
+        format_test_count(counts.failed, "failed", "31", color)
+    );
+    if counts.skipped > 0 {
+        summary.push_str(&format!(
+            ", {}",
+            format_test_count(counts.skipped, "skipped", "33", color)
+        ));
+    }
+    if counts.todo > 0 {
+        summary.push_str(&format!(
+            ", {}",
+            format_test_count(counts.todo, "todo", "90", color)
+        ));
+    }
+    summary
+}
+
+fn test_summary_color_enabled() -> bool {
+    std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal()
+}
+
 /// Parse the one-line `passed failed skipped todo` report the runtime writes.
 fn parse_test_report(text: &str) -> Option<TestCounts> {
     let mut fields = text
@@ -1772,6 +1818,9 @@ fn cmd_test(dir: &Path, args: &[String]) {
             .display()
             .to_string();
         let binary = build_test_entry(dir, entry);
+        environment.retain(|(name, _)| *name != "TYRUS_TEST_SOURCE");
+        let source = entry.canonicalize().unwrap_or_else(|_| entry.clone());
+        environment.push(("TYRUS_TEST_SOURCE", source.to_string_lossy().into_owned()));
         if !single {
             println!("\n{display}");
             // Flush before the child writes to the same terminal, so the header
@@ -1832,18 +1881,15 @@ fn cmd_test(dir: &Path, args: &[String]) {
         }
         return;
     }
-    println!();
+    let color = test_summary_color_enabled();
+    println!("\n{TEST_SUMMARY_SEPARATOR}");
     println!(
-        "Test files: {files_passed} passed, {files_failed} failed ({})",
-        entries.len()
+        "Test files: {}, {} ({})",
+        format_test_count(files_passed, "passed", "32", color),
+        format_test_count(files_failed, "failed", "31", color),
+        entries.len(),
     );
-    let mut tests = format!("Tests: {} passed, {} failed", total.passed, total.failed);
-    if total.skipped > 0 {
-        tests.push_str(&format!(", {} skipped", total.skipped));
-    }
-    if total.todo > 0 {
-        tests.push_str(&format!(", {} todo", total.todo));
-    }
+    let tests = format_test_counts(total, color);
     println!("{tests} ({:.2}s)", elapsed.as_secs_f64());
     if files_failed > 0 {
         process::exit(1);
@@ -1872,7 +1918,7 @@ struct FileRun {
 /// Run every test file at `jobs` at a time, then report them in discovery
 /// order whatever order they finished in.
 fn run_test_files_in_parallel(dir: &Path, entries: &[PathBuf], jobs: usize) {
-    let color = std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal();
+    let color = test_summary_color_enabled();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let runs: Vec<std::sync::Mutex<Option<FileRun>>> = (0..entries.len())
         .map(|_| std::sync::Mutex::new(None))
@@ -1951,18 +1997,14 @@ fn run_test_files_in_parallel(dir: &Path, entries: &[PathBuf], jobs: usize) {
         );
         process::exit(1);
     }
-    println!();
+    println!("\n{TEST_SUMMARY_SEPARATOR}");
     println!(
-        "Test files: {files_passed} passed, {files_failed} failed ({})",
-        entries.len()
+        "Test files: {}, {} ({})",
+        format_test_count(files_passed, "passed", "32", color),
+        format_test_count(files_failed, "failed", "31", color),
+        entries.len(),
     );
-    let mut tests = format!("Tests: {} passed, {} failed", total.passed, total.failed);
-    if total.skipped > 0 {
-        tests.push_str(&format!(", {} skipped", total.skipped));
-    }
-    if total.todo > 0 {
-        tests.push_str(&format!(", {} todo", total.todo));
-    }
+    let tests = format_test_counts(total, color);
     println!("{tests} ({:.2}s)", elapsed.as_secs_f64());
     if files_failed > 0 {
         process::exit(1);
@@ -2191,6 +2233,28 @@ mod tests {
         assert_eq!(super::parse_test_report("3 1 2 4 5"), None);
         assert_eq!(super::parse_test_report("3 x 2 4"), None);
         assert_eq!(super::parse_test_report(""), None);
+    }
+
+    #[test]
+    fn test_summary_colors_only_nonzero_status_counts() {
+        let counts = super::TestCounts {
+            passed: 21,
+            failed: 1,
+            skipped: 1,
+            todo: 1,
+        };
+        assert_eq!(
+            super::format_test_counts(counts, false),
+            "Tests: 21 passed, 1 failed, 1 skipped, 1 todo"
+        );
+        assert_eq!(
+            super::format_test_counts(counts, true),
+            "Tests: \u{1b}[1;32m21\u{1b}[0m passed, \u{1b}[1;31m1\u{1b}[0m failed, \u{1b}[1;33m1\u{1b}[0m skipped, \u{1b}[1;90m1\u{1b}[0m todo"
+        );
+        assert_eq!(
+            super::format_test_count(0, "failed", "31", true),
+            "0 failed"
+        );
     }
 
     #[test]

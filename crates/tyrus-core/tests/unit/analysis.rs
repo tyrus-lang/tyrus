@@ -432,6 +432,81 @@ fn reports_unused_import_and_unknown_function() {
 }
 
 #[test]
+fn test_registrar_modifier_calls_count_as_import_uses() {
+    use std::collections::HashMap;
+
+    let source = concat!(
+        "import { it, test } from \"tyrus:test\";\n\n",
+        "test.skip(\"later\", () => {});\n",
+        "test.todo(\"unicode initials\");\n",
+        "it.each(\"clamps\", [-5, 0, 5], (value: i32) => {});\n",
+    );
+    let registrar_type = Type::Function {
+        params: vec![Type::Str, Type::Unknown],
+        ret: Box::new(Type::Void),
+    };
+    let import_types = HashMap::from([
+        ("it".to_string(), registrar_type.clone()),
+        ("test".to_string(), registrar_type),
+    ]);
+    let import_targets = HashMap::from([
+        ("it".to_string(), "__tyrus_test_it".to_string()),
+        ("test".to_string(), "__tyrus_test_test".to_string()),
+    ]);
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            import_types: Some(&import_types),
+            import_targets: Some(&import_targets),
+            ..AnalyzeContext::default()
+        },
+    );
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "W0001"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn assert_throws_calls_count_as_import_uses() {
+    use std::collections::HashMap;
+
+    let source = concat!(
+        "import { alwaysRejects } from \"./bank\";\n\n",
+        "assertThrows(alwaysRejects);\n",
+        "assertThrows(alwaysRejects, \"insufficient funds\");\n",
+    );
+    let import_types = HashMap::from([(
+        "alwaysRejects".to_string(),
+        Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        },
+    )]);
+    let import_throws = HashMap::from([("alwaysRejects".to_string(), vec![Type::Str])]);
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            import_types: Some(&import_types),
+            import_throws: Some(&import_throws),
+            ..AnalyzeContext::default()
+        },
+    );
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "W0001"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn undeclared_initializer_identifier_points_to_its_initializer_use() {
     let source = "const u8MIN = u8MIN;\nconsole.log(u8MIN);\n";
     let analysis = analyze(source);

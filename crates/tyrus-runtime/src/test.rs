@@ -27,9 +27,69 @@
 
 use crate::promise::{wait_until_settled, TyrusPromise, TYRUS_PROMISE_REJECTED};
 use std::ffi::c_void;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tyrus_string::TyrusString;
+
+/// Assertion failures collected while one runnable test callback executes.
+/// This must not be thread-local: the runner itself is an `atexit` handler,
+/// after Rust may already have destroyed thread-local storage. Tests execute
+/// serially, and the mutex also covers async continuations safely.
+fn assertion_failures() -> &'static Mutex<Vec<String>> {
+    static FAILURES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    FAILURES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Start a fresh assertion-failure collection for one generated test wrapper.
+#[no_mangle]
+pub extern "C" fn tyrus_test_begin_assertions() {
+    assertion_failures().lock().unwrap().clear();
+}
+
+/// Record a failed built-in assertion without unwinding out of its test.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_test_record_assertion_failure(message: TyrusString, offset: u64) {
+    let detail = format_assertion_failure(message.as_str(), offset as usize);
+    assertion_failures().lock().unwrap().push(detail);
+}
+
+fn take_assertion_failures() -> Option<String> {
+    let mut failures = assertion_failures().lock().unwrap();
+    if failures.is_empty() {
+        return None;
+    }
+    let count = failures.len();
+    let details = failures.drain(..).collect::<Vec<_>>().join("\n");
+    Some(format!("__tyrus_assertions__:{count}\n{details}"))
+}
+
+fn format_assertion_failure(message: &str, offset: usize) -> String {
+    let Some(source) = std::env::var_os("TYRUS_TEST_SOURCE").map(std::path::PathBuf::from) else {
+        return message.to_string();
+    };
+    let Ok(contents) = std::fs::read_to_string(&source) else {
+        return message.to_string();
+    };
+    let offset = offset.min(contents.len());
+    let prefix = &contents[..offset];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let column = prefix
+        .rsplit('\n')
+        .next()
+        .map_or(0, |line| line.chars().count())
+        + 1;
+    let display = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| source.strip_prefix(cwd).ok().map(Path::to_path_buf))
+        .unwrap_or_else(|| source.clone());
+    let location = format!("{}:{line}:{column}", display.display());
+    // Keep this as plain `path:line:column` text. Terminals and editor
+    // integrations already recognize that convention and select their native
+    // file-link action and shortcut. Wrapping it in an OSC 8 `file://` URI
+    // bypasses that resolver and can make the link unusable.
+    format!("{location} {message}")
+}
 
 /// How a test or suite was registered: plainly, with `.skip`, or with `.only`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -209,6 +269,9 @@ unsafe fn invoke_closure(closure: &TestClosure) -> Result<(), String> {
                 return Err(text);
             }
             let _ = crate::promise::tyrus_promise_free(promise);
+        }
+        if let Some(failures) = take_assertion_failures() {
+            return Err(failures);
         }
         Ok(())
     }
@@ -418,6 +481,17 @@ impl Palette {
 
     fn bold(&self, text: &str) -> String {
         self.paint("1", text)
+    }
+
+    /// A nonzero test count is both colored and bold; zero remains neutral so
+    /// a successful count never obscures a failure in the same summary.
+    fn summary_count(&self, count: u32, color: &str) -> String {
+        let text = count.to_string();
+        if count == 0 {
+            text
+        } else {
+            self.paint(&format!("1;{color}"), &text)
+        }
     }
 }
 
@@ -666,27 +740,22 @@ pub unsafe fn run_registered_suites() -> bool {
     runner.todo = selection.todo;
     runner.line(0, "");
 
-    // Each count is painted on its own rather than wrapping the whole line: a
-    // nested `\e[0m` closes every attribute, so bolding the outside of an
-    // already-colored string would end the bold at the first colored run.
     let mut summary = format!(
         "{} passed, {} failed",
-        runner
-            .palette
-            .bold(&runner.palette.green(&runner.passed.to_string())),
-        if runner.failed == 0 {
-            runner.palette.bold(&runner.failed.to_string())
-        } else {
-            runner
-                .palette
-                .bold(&runner.palette.red(&runner.failed.to_string()))
-        }
+        runner.palette.summary_count(runner.passed, "32"),
+        runner.palette.summary_count(runner.failed, "31")
     );
     if runner.skipped > 0 {
-        summary.push_str(&format!(", {} skipped", runner.skipped));
+        summary.push_str(&format!(
+            ", {} skipped",
+            runner.palette.summary_count(runner.skipped, "33")
+        ));
     }
     if runner.todo > 0 {
-        summary.push_str(&format!(", {} todo", runner.todo));
+        summary.push_str(&format!(
+            ", {} todo",
+            runner.palette.summary_count(runner.todo, "90")
+        ));
     }
     // The summary always reads in seconds: it is the number a reader compares
     // between runs, and `0ms` vs `1ms` is not that number.
@@ -971,9 +1040,25 @@ unsafe fn run_one_test(
         Some(message) => {
             runner.failed += 1;
             let label = runner.palette.red("✗");
-            runner.line(indent, &format!("{label} {display}"));
-            let detail = runner.palette.red(&message);
-            runner.line(indent + 1, &detail);
+            let (assertion_count, details) = message
+                .strip_prefix("__tyrus_assertions__:")
+                .and_then(|message| message.split_once('\n'))
+                .and_then(|(count, details)| {
+                    count.parse::<usize>().ok().map(|count| (count, details))
+                })
+                .unwrap_or((0, message.as_str()));
+            let suffix = if assertion_count == 0 {
+                String::new()
+            } else {
+                format!(
+                    " ({assertion_count} assertion failure{})",
+                    if assertion_count == 1 { "" } else { "s" }
+                )
+            };
+            runner.line(indent, &format!("{label} {display}{suffix}"));
+            for detail in details.lines() {
+                runner.line(indent + 1, &runner.palette.red(detail));
+            }
         }
         None => {
             runner.passed += 1;
@@ -993,4 +1078,29 @@ unsafe fn run_one_test(
     // The result line belongs next to the output of the test that produced it,
     // not after whatever the next hook prints, so it goes out now.
     runner.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_counts_color_only_nonzero_values() {
+        let palette = Palette { color: true };
+        assert_eq!(palette.summary_count(3, "32"), "\u{1b}[1;32m3\u{1b}[0m");
+        assert_eq!(palette.summary_count(0, "31"), "0");
+        assert_eq!(palette.summary_count(2, "33"), "\u{1b}[1;33m2\u{1b}[0m");
+        assert_eq!(palette.summary_count(1, "90"), "\u{1b}[1;90m1\u{1b}[0m");
+    }
+
+    #[test]
+    fn assertion_failures_keep_each_detail_on_its_own_line() {
+        let message = "__tyrus_assertions__:2\nfirst\nsecond";
+        let (count, details) = message
+            .strip_prefix("__tyrus_assertions__:")
+            .and_then(|message| message.split_once('\n'))
+            .unwrap();
+        assert_eq!(count, "2");
+        assert_eq!(details.lines().collect::<Vec<_>>(), vec!["first", "second"]);
+    }
 }

@@ -81,6 +81,7 @@ impl<'ctx> Codegen<'ctx> {
             mutable_string_ownership: vec![HashMap::new()],
             string_array_ownership: vec![HashMap::new()],
             pending_closure_drop_fn: None,
+            capture_test_assertions: false,
             contained_arrays: tyrus_core::escape_analysis::ContainedArrays::default(),
             constant_global_arrays: tyrus_core::escape_analysis::ConstantGlobalArrays::default(),
             checked_indexes: tyrus_core::bounds_check::CheckedIndexes::default(),

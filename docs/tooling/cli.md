@@ -82,7 +82,7 @@ Every matcher can be inverted with `.not`, as in `expect(value).not.toBe(0)`. Th
 
 <!-- @include: ../.fragments/tooling/cli/test-modifiers.md -->
 
-A test file is any file whose name ends in `.test.tyr`, wherever it is in the project. `__tests__/` is the conventional folder for them, but not a required one: a test can also sit next to the code it covers. `tyrus test` finds every test file, skipping `target/` and hidden directories, compiles each one into its own binary and runs it in its own process, so a file that crashes does not stop the others, and a run with more than one file ends with a combined summary. Pass a file to run only that file, or a directory to run the test files under it.
+A test file is any file whose name ends in `.test.tyr`, wherever it is in the project. `__tests__/` is the conventional folder for them, but not a required one: a test can also sit next to the code it covers. `tyrus test` finds every test file, skipping `target/` and hidden directories, compiles each one into its own binary and runs it in its own process, so a file that crashes does not stop the others, and a run with more than one file ends with a combined summary. A separator distinguishes each file result from those aggregate totals; nonzero passed, failed, skipped, and todo counts are bold green, red, yellow, and gray respectively. Pass a file to run only that file, or a directory to run the test files under it.
 
 Only a test file may import `tyrus:test`. The import is rejected anywhere else (`E0434`), including in a helper module a test imports, so the runner the module arms never reaches a production binary.
 
@@ -96,7 +96,7 @@ A failed test prints its message under its name, and the process exits with stat
 
 ## Assertions
 
-Three assertions are built into the language and work anywhere, including test files: `assert(condition, message?)`, `assertEqual(a, b)` for scalar values, and `assertThrows(fn)`, which throws when `fn` returns without throwing, with `assertThrows(fn, expectedMessage)` also comparing the thrown `string`. Inside a test, a failed assertion fails the test with its message.
+Three assertions are built into the language and work anywhere, including test files: `assert(condition, message?)`, `assertEqual(a, b)` for scalar values, and `assertThrows(fn)`, which throws when `fn` returns without throwing, with `assertThrows(fn, expectedMessage)` also comparing the thrown `string`. Inside a runnable `it` or `test` callback, failed built-in assertions are collected so execution continues; the test fails once, showing the number of assertion failures and a file, line, and column link for each failure in compatible terminals. Elsewhere, a failed assertion throws normally.
 
 <!-- @include: ../.fragments/tooling/cli/assertions.md -->
 

@@ -198,6 +198,48 @@ const main = (): void => {};
     fs::remove_dir_all(root).unwrap();
 }
 
+/// Built-in assertions in one runnable test report every failure while keeping
+/// the test count honest: the callback is one failed test, not two. Each
+/// detail starts with a terminal-linkable source location.
+#[test]
+fn built_in_assertions_accumulate_failures_with_source_locations() {
+    let root = project("test-runner-assertion-collection");
+    write(
+        &root,
+        "__tests__/suite.test.tyr",
+        r#"import { it } from "tyrus:test";
+
+function double(value: i32): i32 { return value * 2; }
+
+it("doubles", () => {
+    assertEqual(double(21), 41);
+    assert(double(0) === 1, "doubling zero stays zero");
+});
+
+const main = (): void => {};
+"#,
+    );
+
+    let output = tyrus_test(&root, &[]);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "{}",
+        describe_failure(&output)
+    );
+    let text = stdout(&output);
+    assert!(text.contains("✗ doubles (2 assertion failures)"), "{text}");
+    assert!(
+        text.contains("assertEqual failed: values are not equal"),
+        "{text}"
+    );
+    assert!(text.contains("doubling zero stays zero"), "{text}");
+    assert!(text.contains("__tests__/suite.test.tyr:6:5"), "{text}");
+    assert!(text.contains("__tests__/suite.test.tyr:7:5"), "{text}");
+    assert!(report(&output).ends_with("0 passed, 1 failed"), "{text}");
+    fs::remove_dir_all(root).unwrap();
+}
+
 /// The value under test is evaluated exactly once, on the passing path and on
 /// the failing one: the message reads the value the comparison used rather
 /// than evaluating the expression again. An assertion inside a hot loop must
@@ -399,6 +441,33 @@ fn finds_test_files_by_name_and_narrows_by_path() {
     fs::remove_dir_all(empty).unwrap();
 }
 
+/// A test may move from a flat path to a nested folder without an executable
+/// from its previous artifact path blocking creation of the new directory.
+#[test]
+fn nested_test_artifact_path_does_not_collide_with_a_flat_test_artifact() {
+    let root = project("test-runner-nested-artifact");
+    fs::create_dir_all(root.join("target/test/__tests__")).unwrap();
+    fs::write(
+        root.join("target/test/__tests__/assertions"),
+        "stale assertions.test.tyr executable",
+    )
+    .unwrap();
+    write(
+        &root,
+        "__tests__/assertions/assertions.test.tyr",
+        "import { it, expect } from \"tyrus:test\";\n\nit(\"runs from a nested folder\", () => { expect(1).toBe(1); });\n",
+    );
+
+    let output = tyrus_test(&root, &["__tests__/assertions/assertions.test.tyr"]);
+    assert!(output.status.success(), "{}", describe_failure(&output));
+    assert!(
+        root.join("target/test/files/__tests__/assertions/assertions")
+            .is_file(),
+        "nested test artifact was not created"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
 /// `*.test.tyr` files are discovered wherever they are and each runs as its
 /// own binary; the run ends with a combined summary. `src/main.tyr` is not a
 /// test file and is never run by `tyrus test`.
@@ -435,6 +504,10 @@ it("fails", () => { expect("a").toBe("b"); });
     let math = text.find("src/math.test.tyr").expect(&text);
     let strings = text.find("tests/strings/text.test.tyr").expect(&text);
     assert!(math < strings, "{text}");
+    assert!(
+        text.contains("----------------------------------------\nTest files:"),
+        "{text}"
+    );
     assert!(text.contains("Test files: 1 passed, 1 failed"), "{text}");
     assert!(text.ends_with("Tests: 2 passed, 1 failed"), "{text}");
 
@@ -1226,7 +1299,7 @@ it("matches", () => { expect("hello").toMatch("llo"); });
         describe_failure(&output)
     );
 
-    let ir = fs::read_to_string(root.join("target/test/__tests__/suite.ll"))
+    let ir = fs::read_to_string(root.join("target/test/files/__tests__/suite.ll"))
         .expect("the compiler writes the module next to the test binary");
     assert!(
         ir.contains("declare i64 @tyrus_string_index_of({ ptr, i64 }, { ptr, i64 }, i64)"),

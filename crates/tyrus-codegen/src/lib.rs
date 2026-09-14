@@ -242,6 +242,10 @@ pub struct Codegen<'ctx> {
     string_array_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
     /// Destructor emitted together with the most recent closure expression.
     pending_closure_drop_fn: Option<FunctionValue<'ctx>>,
+    /// True while emitting the body of a runnable test callback. Assertions in
+    /// that body report their failures to the test runner and execution
+    /// continues, so one test can show every failed assertion.
+    capture_test_assertions: bool,
     /// The array declarations whose buffers never leave their scope, from
     /// `tyrus_core::escape_analysis`.
     contained_arrays: tyrus_core::escape_analysis::ContainedArrays,

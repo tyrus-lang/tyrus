@@ -148,6 +148,12 @@ impl<'ctx> Codegen<'ctx> {
             params: Vec::new(),
             ret: Box::new(callback_return.clone()),
         };
+        // Only ordinary tests collect assertion failures. Hooks and describe
+        // callbacks keep their normal throwing behavior, and skipped/todo
+        // tests never execute their callback.
+        let capture_assertions = kind == Some(0);
+        let was_capturing_assertions = self.capture_test_assertions;
+        self.capture_test_assertions = capture_assertions;
         let closure = match callback.kind() {
             ExprKind::ArrowFn {
                 params,
@@ -166,6 +172,7 @@ impl<'ctx> Codegen<'ctx> {
             )?,
             _ => self.emit_expr_as(callback, &callback_type)?,
         };
+        self.capture_test_assertions = was_capturing_assertions;
         // `emit_async_arrow_fn` records an environment destructor expecting a
         // `mark_owned_closure` consumer; this registration owns the context
         // itself, so consume and discard it to keep the field clean.
@@ -175,7 +182,7 @@ impl<'ctx> Codegen<'ctx> {
         let context = self.heap_alloc(closure_ty.into(), "test.context")?;
         self.builder.build_store(context, closure).unwrap();
 
-        let wrapper = self.emit_test_wrapper(closure_ty, &callback_return)?;
+        let wrapper = self.emit_test_wrapper(closure_ty, &callback_return, capture_assertions)?;
         let drop_fn =
             self.declare_libc_fn("tyrus_drop_promise_closure_context", &[ptr_ty.into()], None);
 
@@ -213,6 +220,7 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         closure_ty: StructType<'ctx>,
         callback_return: &Type,
+        capture_assertions: bool,
     ) -> Result<FunctionValue<'ctx>, String> {
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_ty = self.context.i32_type();
@@ -318,6 +326,12 @@ impl<'ctx> Codegen<'ctx> {
 
         // ── Normal path: call the closure and relay a returned promise ───────
         self.builder.position_at_end(body_bb);
+        if capture_assertions {
+            let begin = self.declare_libc_fn("tyrus_test_begin_assertions", &[], None);
+            self.builder
+                .build_call(begin, &[], "test.wrapper.begin_assertions")
+                .map_err(|error| error.to_string())?;
+        }
         let context_value = context_value.into_struct_value();
         let function_ptr = self
             .builder

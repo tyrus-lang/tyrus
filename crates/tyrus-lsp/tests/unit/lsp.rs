@@ -5178,6 +5178,46 @@ fn test_modifier_diagnostic_publishes_the_member_range_and_help_to_lsp() {
     );
 }
 
+/// Native imports must preserve their runtime target during editor analysis.
+/// Their function type alone is insufficient to recognize registrar modifiers.
+#[test]
+fn test_registrar_modifiers_are_valid_with_lsp_import_targets() {
+    use std::collections::HashMap;
+    use tyrus_core::analysis::{analyze_with_context, AnalyzeContext};
+    use tyrus_core::test::{test_type, IT_TARGET, TEST_TARGET};
+
+    let source = concat!(
+        "import { it, test } from \"tyrus:test\";\n\n",
+        "it.skip(\"later\", () => {});\n",
+        "test.todo(\"unicode initials\");\n",
+        "test.each(\"clamps\", [-5, 0, 5], (value: i32) => {});\n",
+    );
+    let import_types = HashMap::from([
+        ("it".to_string(), test_type()),
+        ("test".to_string(), test_type()),
+    ]);
+    let import_targets = HashMap::from([
+        ("it".to_string(), IT_TARGET.to_string()),
+        ("test".to_string(), TEST_TARGET.to_string()),
+    ]);
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            import_types: Some(&import_types),
+            import_targets: Some(&import_targets),
+            ..AnalyzeContext::default()
+        },
+    );
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0599"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
 /// Hovering a matcher, a chain modifier, or a registrar modifier shows its
 /// signature and what it does, from the same catalog completion reads.
 #[test]

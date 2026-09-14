@@ -7963,7 +7963,7 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(result) = self.emit_float_predicate_builtin(callee, args)? {
                         return Ok(result);
                     }
-                    if let Some(result) = self.emit_assert_builtin(callee, args)? {
+                    if let Some(result) = self.emit_assert_builtin(callee, args, expr.span)? {
                         return Ok(result);
                     }
                     if let Some(result) = self.emit_print_builtin(callee, args)? {
@@ -10658,14 +10658,16 @@ impl<'ctx> Codegen<'ctx> {
     /// Emits `String(x)`, `Number(s)`, `parseInt(s)` and `parseFloat(s)`.
     /// Returns `Ok(None)` for any other callee so normal call handling proceeds.
     /// Emits `assert(cond, message?)` and `assertEqual(a, b)`: on failure they
-    /// `throw` a string (caught by the `tyrus test` harness).
+    /// throw a string, except in a runnable test callback where the test
+    /// runner records the failure and continues with the remaining assertions.
     fn emit_assert_builtin(
         &mut self,
         callee: &str,
         args: &[Expr],
+        span: tyrus_core::span::Span,
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
         if callee == "assertThrows" {
-            return self.emit_assert_throws(args).map(Some);
+            return self.emit_assert_throws(args, span).map(Some);
         }
         let (condition, default_message): (Expr, &str) = match callee {
             "assert" => (args[0].clone(), "assertion failed"),
@@ -10694,9 +10696,34 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_conditional_branch(passed, cont, fail)
             .unwrap();
-        // Failure path throws the message; `emit_throw` terminates this block.
+        // In a runnable test, keep executing so all failed assertions can be
+        // reported together. Everywhere else, an assertion still throws.
         self.builder.position_at_end(fail);
-        self.emit_throw(&message, function)?;
+        if self.capture_test_assertions && !span.is_dummy() {
+            let message = self.emit_expr_as(&message, &Type::Str)?.into_struct_value();
+            let owns_message = self.forget_owned_native_result(message.into());
+            let offset = self.context.i64_type().const_int(span.start as u64, false);
+            let record = self.declare_libc_fn(
+                "tyrus_test_record_assertion_failure",
+                &[self.string_abi_type(), self.context.i64_type().into()],
+                None,
+            );
+            self.builder
+                .build_call(
+                    record,
+                    &[message.into(), offset.into()],
+                    "assert.record_failure",
+                )
+                .map_err(|error| error.to_string())?;
+            if owns_message {
+                self.emit_string_release(message)?;
+            }
+            self.builder
+                .build_unconditional_branch(cont)
+                .map_err(|error| error.to_string())?;
+        } else {
+            self.emit_throw(&message, function)?;
+        }
         self.builder.position_at_end(cont);
         Ok(Some(self.context.i32_type().const_zero().into()))
     }
@@ -10728,7 +10755,11 @@ impl<'ctx> Codegen<'ctx> {
     /// `catch`, and after the block an `assert` requires it. When a message is
     /// given, the caught `string` is compared inside the `catch`, which is the
     /// only place the value is in scope.
-    fn emit_assert_throws(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
+    fn emit_assert_throws(
+        &mut self,
+        args: &[Expr],
+        span: tyrus_core::span::Span,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
         let function = self
             .builder
             .get_insert_block()
@@ -10759,7 +10790,7 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(expected) = args.get(1) {
             // The message check runs inside the `catch`, where the thrown
             // value is bound, and fails with the same assertion machinery.
-            catch_body.push(Stmt::synthetic(StmtKind::Expr(Expr::synthetic(
+            catch_body.push(Stmt::synthetic(StmtKind::Expr(Expr::new(
                 ExprKind::FnCall {
                     callee: "assert".to_string(),
                     type_args: Vec::new(),
@@ -10774,6 +10805,7 @@ impl<'ctx> Codegen<'ctx> {
                         ))),
                     ],
                 },
+                span,
             ))));
         }
 
@@ -10799,16 +10831,19 @@ impl<'ctx> Codegen<'ctx> {
                 catch_body,
                 finally_body: None,
             }),
-            Stmt::synthetic(StmtKind::Expr(Expr::synthetic(ExprKind::FnCall {
-                callee: "assert".to_string(),
-                type_args: Vec::new(),
-                args: vec![
-                    Expr::synthetic(ExprKind::Ident(flag)),
-                    Expr::synthetic(ExprKind::StrLit(format!(
-                        "assertThrows failed: `{name}` did not throw"
-                    ))),
-                ],
-            }))),
+            Stmt::synthetic(StmtKind::Expr(Expr::new(
+                ExprKind::FnCall {
+                    callee: "assert".to_string(),
+                    type_args: Vec::new(),
+                    args: vec![
+                        Expr::synthetic(ExprKind::Ident(flag)),
+                        Expr::synthetic(ExprKind::StrLit(format!(
+                            "assertThrows failed: `{name}` did not throw"
+                        ))),
+                    ],
+                },
+                span,
+            ))),
         ];
 
         // The generated bindings live in their own scope so repeated calls and
