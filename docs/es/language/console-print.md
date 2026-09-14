@@ -35,14 +35,24 @@ La decisión de colorear se toma una vez por proceso a partir de la detección d
 `print` y `console.log` compilan exactamente a la misma secuencia de escrituras. Ninguno es más rápido que el otro, elige el que se lea mejor en el punto de llamada.
 :::
 
-## printError y printWarn
+## printError
 
-`printError` y `printWarn` son funciones globales ambiente que se comportan exactamente igual que `console.error` y `console.warn`: los mismos tipos de argumento aceptados, los mismos argumentos unidos por espacio, el mismo `\n` final y el mismo destino (stderr). En una terminal, `printError` colorea toda su línea de rojo y `printWarn` de amarillo, con la misma precedencia de color que usan `console.error`/`console.warn`.
+`printError` es una función global ambiente que se comporta exactamente igual que `console.error`: los mismos tipos de argumento aceptados, los mismos argumentos unidos por espacio, el mismo `\n` final y el mismo destino (stderr). En una terminal, colorea toda su línea de rojo, con la misma precedencia de color que usa `console.error`.
 
-<!-- @include: ../../.fragments/language/console-print/print-error-warn.md -->
+<!-- @include: ../../.fragments/language/console-print/print-error.md -->
 
-::: tip printError y printWarn comparten los caminos de console.error y console.warn
-`printError` y `printWarn` compilan exactamente a la misma emisión que `console.error` y `console.warn`. Usa el que se lea mejor en el punto de llamada.
+::: tip printError comparte el camino de console.error
+`printError` compila exactamente a la misma emisión que `console.error`. Usa el que se lea mejor en el punto de llamada.
+:::
+
+## printWarn
+
+`printWarn` es una función global ambiente que se comporta exactamente igual que `console.warn`: los mismos tipos de argumento aceptados, los mismos argumentos unidos por espacio, el mismo `\n` final y el mismo destino (stderr). En una terminal, colorea toda su línea de amarillo, con la misma precedencia de color que usa `console.warn`.
+
+<!-- @include: ../../.fragments/language/console-print/print-warn.md -->
+
+::: tip printWarn comparte el camino de console.warn
+`printWarn` compila exactamente a la misma emisión que `console.warn`. Usa el que se lea mejor en el punto de llamada.
 :::
 
 ## printRaw

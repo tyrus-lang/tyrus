@@ -15,6 +15,15 @@ pub struct ConsoleMember {
     pub description: &'static str,
 }
 
+/// An ambient global output function available without an import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrintFunction {
+    /// Function name as typed at a call site.
+    pub name: &'static str,
+    /// Short human description shown next to the completion.
+    pub description: &'static str,
+}
+
 /// Members of the built-in `console` namespace, in display order.
 pub const CONSOLE_MEMBERS: &[ConsoleMember] = &[
     ConsoleMember {
@@ -31,6 +40,30 @@ pub const CONSOLE_MEMBERS: &[ConsoleMember] = &[
     },
 ];
 
+/// Ambient output functions, in display order.
+pub const PRINT_FUNCTIONS: &[PrintFunction] = &[
+    PrintFunction {
+        name: "print",
+        description: "write a line to stdout",
+    },
+    PrintFunction {
+        name: "printError",
+        description: "write an error line to stderr",
+    },
+    PrintFunction {
+        name: "printWarn",
+        description: "write a warning line to stderr",
+    },
+    PrintFunction {
+        name: "printRaw",
+        description: "write to stdout without a newline",
+    },
+    PrintFunction {
+        name: "printCR",
+        description: "update the current stdout line",
+    },
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -44,6 +77,25 @@ mod tests {
                 !member.description.is_empty(),
                 "{} lacks a description",
                 member.name
+            );
+        }
+    }
+
+    #[test]
+    fn print_functions_are_documented_and_ordered() {
+        let names: Vec<&str> = PRINT_FUNCTIONS
+            .iter()
+            .map(|function| function.name)
+            .collect();
+        assert_eq!(
+            names,
+            vec!["print", "printError", "printWarn", "printRaw", "printCR"]
+        );
+        for function in PRINT_FUNCTIONS {
+            assert!(
+                !function.description.is_empty(),
+                "{} lacks a description",
+                function.name
             );
         }
     }

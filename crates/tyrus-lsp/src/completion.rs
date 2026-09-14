@@ -2012,7 +2012,7 @@ pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
 }
 
 pub(super) fn global_builtin_completion_items() -> Vec<CompletionItem> {
-    vec![CompletionItem {
+    let mut items = vec![CompletionItem {
         label: "parseDecimal".to_string(),
         kind: Some(CompletionItemKind::FUNCTION),
         detail: Some("(text: string) => decimal?".to_string()),
@@ -2034,7 +2034,22 @@ pub(super) fn global_builtin_completion_items() -> Vec<CompletionItem> {
         insert_text_format: Some(InsertTextFormat::SNIPPET),
         sort_text: Some("0_function_isNaN".to_string()),
         ..CompletionItem::default()
-    }]
+    }];
+    items.extend(
+        tyrus_core::completion_common::PRINT_FUNCTIONS
+            .iter()
+            .map(|function| CompletionItem {
+                label: function.name.to_string(),
+                kind: Some(CompletionItemKind::FUNCTION),
+                detail: Some(function.description.to_string()),
+                documentation: Some(Documentation::String(function.description.to_string())),
+                insert_text: Some(format!("{}($0);", function.name)),
+                insert_text_format: Some(InsertTextFormat::SNIPPET),
+                sort_text: Some(format!("0_function_{}", function.name)),
+                ..CompletionItem::default()
+            }),
+    );
+    items
 }
 
 pub(super) fn validator_completion_items(

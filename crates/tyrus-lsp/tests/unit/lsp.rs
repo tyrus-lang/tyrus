@@ -498,6 +498,31 @@ fn is_nan_builtin_has_completion_hover_and_signature_metadata() {
 }
 
 #[test]
+fn print_builtins_have_global_completion_items() {
+    use crate::completion::global_builtin_completion_items;
+
+    let items = global_builtin_completion_items();
+    for (name, detail) in [
+        ("print", "write a line to stdout"),
+        ("printError", "write an error line to stderr"),
+        ("printWarn", "write a warning line to stderr"),
+        ("printRaw", "write to stdout without a newline"),
+        ("printCR", "update the current stdout line"),
+    ] {
+        let item = items
+            .iter()
+            .find(|item| item.label == name)
+            .unwrap_or_else(|| panic!("missing completion for `{name}`"));
+        let expected_insert_text = format!("{name}($0);");
+        assert_eq!(item.detail.as_deref(), Some(detail));
+        assert_eq!(
+            item.insert_text.as_deref(),
+            Some(expected_insert_text.as_str())
+        );
+    }
+}
+
+#[test]
 fn async_hover_markdown_shows_inferred_promise_return() {
     let source = "async function load(value: i32) { return value + 1; }\n";
     let analysis = analyze(source);

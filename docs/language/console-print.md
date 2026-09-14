@@ -35,14 +35,24 @@ Whether to colorize is decided once per process from `stderr`'s own terminal det
 `print` and `console.log` compile down to the exact same sequence of writes. Neither is faster than the other, pick whichever reads better at the call site.
 :::
 
-## printError and printWarn
+## printError
 
-`printError` and `printWarn` are ambient global functions that behave exactly like `console.error` and `console.warn`: the same accepted argument types, the same space-joined arguments, the same trailing `\n`, and the same destination (stderr). In a terminal, `printError` colors its whole line red and `printWarn` yellow, with the same color precedence `console.error`/`console.warn` use.
+`printError` is an ambient global function that behaves exactly like `console.error`: the same accepted argument types, the same space-joined arguments, the same trailing `\n`, and the same destination (stderr). In a terminal, it colors its whole line red with the same color precedence `console.error` uses.
 
-<!-- @include: ../.fragments/language/console-print/print-error-warn.md -->
+<!-- @include: ../.fragments/language/console-print/print-error.md -->
 
-::: tip printError and printWarn share console.error and console.warn code paths
-`printError` and `printWarn` compile down to the exact same emission as `console.error` and `console.warn`. Reach for whichever reads better at the call site.
+::: tip printError shares the console.error code path
+`printError` compiles down to the exact same emission as `console.error`. Reach for whichever reads better at the call site.
+:::
+
+## printWarn
+
+`printWarn` is an ambient global function that behaves exactly like `console.warn`: the same accepted argument types, the same space-joined arguments, the same trailing `\n`, and the same destination (stderr). In a terminal, it colors its whole line yellow with the same color precedence `console.warn` uses.
+
+<!-- @include: ../.fragments/language/console-print/print-warn.md -->
+
+::: tip printWarn shares the console.warn code path
+`printWarn` compiles down to the exact same emission as `console.warn`. Reach for whichever reads better at the call site.
 :::
 
 ## printRaw

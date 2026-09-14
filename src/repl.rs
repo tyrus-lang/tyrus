@@ -967,10 +967,25 @@ fn code_completions(trimmed: &str, pos: usize) -> Vec<Suggestion> {
         })
         .collect();
 
+    for function in tyrus_core::completion_common::PRINT_FUNCTIONS {
+        if function.name.starts_with(partial) {
+            suggestions.push(Suggestion {
+                value: format!("{}(", function.name),
+                description: Some(function.description.to_string()),
+                extra: None,
+                style: None,
+                span: Span::new(word_abs_start, pos),
+                append_whitespace: false,
+                display_override: None,
+                match_indices: None,
+            });
+        }
+    }
+
     if "console.log".starts_with(partial) {
         suggestions.push(Suggestion {
             value: "console.log(".to_string(),
-            description: Some("keyword".to_string()),
+            description: Some("write to stdout".to_string()),
             extra: None,
             style: None,
             span: Span::new(word_abs_start, pos),
@@ -2039,6 +2054,26 @@ mod tests {
         assert!(
             suggestions.iter().any(|s| s.value.starts_with("string")),
             "expected `string` in results"
+        );
+    }
+
+    #[test]
+    fn completer_suggests_print_builtins() {
+        let mut c = make_completer();
+        let suggestions = c.suggestions_for("pri", 3);
+        let values: Vec<&str> = suggestions
+            .iter()
+            .map(|suggestion| suggestion.value.as_str())
+            .collect();
+        assert_eq!(
+            values,
+            vec![
+                "print(",
+                "printError(",
+                "printWarn(",
+                "printRaw(",
+                "printCR("
+            ]
         );
     }
 
