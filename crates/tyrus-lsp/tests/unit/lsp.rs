@@ -4,8 +4,8 @@ use crate::backend::{
     is_lint_owned_analysis_diagnostic, InitializationOptions,
 };
 use crate::server::{
-    inferred_type_inlay_hint, is_valid_inlay_argument_range, quick_fix_code_lenses,
-    quick_fixes_for_diagnostics,
+    inferred_type_inlay_hint, is_valid_inlay_argument_range, parameter_inlay_label,
+    quick_fix_code_lenses, quick_fixes_for_diagnostics,
 };
 use tyrus_core::doc_comments::DocComment;
 use tyrus_core::span::Span;
@@ -3950,6 +3950,17 @@ fn inserts_function_calls_as_snippets() {
     );
     assert_eq!(item.insert_text_format, Some(InsertTextFormat::SNIPPET));
 
+    let analysis = analyze("const readPair = ([first, second]: i32[]): i32 => first + second;");
+    let item = symbol_completion_item(analysis.symbol_named("readPair").unwrap());
+    assert_eq!(
+        item.insert_text.as_deref(),
+        Some("readPair(${1:[first, second]})")
+    );
+
+    let analysis = analyze("const readPoint = ({x, y}: Point): i32 => x + y;");
+    let item = symbol_completion_item(analysis.symbol_named("readPoint").unwrap());
+    assert_eq!(item.insert_text.as_deref(), Some("readPoint(${1:{x, y}})"));
+
     let mut native = CompletionItem {
         label: "writeFileSync".to_string(),
         kind: Some(CompletionItemKind::FUNCTION),
@@ -3975,6 +3986,13 @@ fn inserts_function_calls_as_snippets() {
         native.insert_text.as_deref(),
         Some("writeFileSync(${1:path}, ${2:data}, ${3:encoding});$0")
     );
+}
+
+#[test]
+fn suppresses_parameter_inlay_hints_for_destructuring_patterns() {
+    assert_eq!(parameter_inlay_label("value"), Some("value"));
+    assert_eq!(parameter_inlay_label("[first, second]"), None);
+    assert_eq!(parameter_inlay_label("{x, y}"), None);
 }
 
 #[test]

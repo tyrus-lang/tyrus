@@ -15,6 +15,13 @@ system_runtime_target_dir="${project_dir}/target/tyrus-system-runtime"
 
 cd "${project_dir}"
 
+echo "==> Building the runtime staticlib for tests"
+# `cargo test` builds the runtime as an rlib and may leave the canonical
+# staticlib untouched. Integration tests compile generated programs against
+# `target/debug/libtyrus_runtime.a`, so refresh it before any test can link a
+# stale ABI after a runtime change or branch switch.
+cargo build --package tyrus-runtime
+
 echo "==> Running tests"
 test_log="$(mktemp)"
 set +e

@@ -2,7 +2,7 @@
 
 use super::*;
 use std::collections::HashSet;
-use tyrus_core::ast::{Expr, ExprKind, ValidatorDecorator};
+use tyrus_core::ast::{Expr, ExprKind, ParamPattern, ValidatorDecorator};
 use tyrus_core::doc_comments::{
     declaration_doc_anchor, doc_comment_before_decl, extract_doc_comments,
 };
@@ -3353,18 +3353,22 @@ pub(super) fn symbol_completion_item(symbol: &Symbol) -> CompletionItem {
     let parameters = symbol
         .parameters
         .iter()
-        .map(|parameter| {
-            parameter
-                .pattern
-                .binding_names()
-                .first()
-                .copied()
-                .unwrap_or("param")
-                .to_string()
-        })
+        .map(|parameter| parameter_pattern_argument(&parameter.pattern))
         .collect::<Vec<_>>();
     apply_function_snippet(&mut item, &symbol.name, &parameters);
     item
+}
+
+/// Renders a parameter pattern as a valid call-site argument for completion.
+///
+/// Destructuring binds multiple local names but accepts one aggregate argument,
+/// so completing only its first binding would create an undeclared reference.
+pub(super) fn parameter_pattern_argument(pattern: &ParamPattern) -> String {
+    match pattern {
+        ParamPattern::Name(name) => name.clone(),
+        ParamPattern::Array(bindings) => format!("[{}]", bindings.join(", ")),
+        ParamPattern::Object(bindings) => format!("{{{}}}", bindings.join(", ")),
+    }
 }
 
 /// When `offset` sits inside an object literal that is the value of a typed

@@ -1460,15 +1460,7 @@ fn parameter_names(symbol: &Symbol) -> Vec<String> {
     symbol
         .parameters
         .iter()
-        .map(|parameter| {
-            parameter
-                .pattern
-                .binding_names()
-                .first()
-                .copied()
-                .unwrap_or("param")
-                .to_string()
-        })
+        .map(|parameter| crate::completion::parameter_pattern_argument(&parameter.pattern))
         .collect()
 }
 

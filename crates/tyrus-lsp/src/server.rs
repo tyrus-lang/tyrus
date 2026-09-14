@@ -696,15 +696,7 @@ impl LanguageServer for Backend {
                 let parameters = symbol
                     .parameters
                     .iter()
-                    .map(|parameter| {
-                        parameter
-                            .pattern
-                            .binding_names()
-                            .first()
-                            .copied()
-                            .unwrap_or("param")
-                            .to_string()
-                    })
+                    .map(|parameter| parameter_pattern_argument(&parameter.pattern))
                     .collect::<Vec<_>>();
                 apply_function_snippet_with_terminator(
                     &mut item,
@@ -844,7 +836,9 @@ impl LanguageServer for Backend {
             ) {
                 if is_valid_inlay_argument_range(&source, first_arg, visible_start, visible_end) {
                     if let Some(text) = source.get(piped.clone()) {
-                        push_hint(first_arg.start, format!("{name}: {text},"));
+                        if let Some(label) = parameter_inlay_label(name) {
+                            push_hint(first_arg.start, format!("{label}: {text},"));
+                        }
                     }
                 }
             }
@@ -854,7 +848,9 @@ impl LanguageServer for Backend {
                 .zip(parameters.iter().skip(call.arg_offset))
             {
                 if is_valid_inlay_argument_range(&source, argument, visible_start, visible_end) {
-                    push_hint(argument.start, format!("{parameter}:"));
+                    if let Some(label) = parameter_inlay_label(parameter) {
+                        push_hint(argument.start, format!("{label}:"));
+                    }
                 }
             }
         }
@@ -1009,6 +1005,13 @@ impl LanguageServer for Backend {
             data: encode_semantic_tokens(&source, entries),
         })))
     }
+}
+
+/// A destructuring pattern describes names introduced inside the callee, not a
+/// single name for the aggregate argument at the call site. Parameter hints
+/// would therefore be misleading, so omit them for those arguments.
+pub(crate) fn parameter_inlay_label(parameter: &str) -> Option<&str> {
+    (!parameter.starts_with(['[', '{'])).then_some(parameter)
 }
 
 fn automatic_data_hover_at(
