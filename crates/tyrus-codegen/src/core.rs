@@ -123,6 +123,7 @@ impl<'ctx> Codegen<'ctx> {
             interned_strings: std::cell::RefCell::new(HashMap::new()),
             fn_conditionally_owned_returns: HashSet::new(),
             fn_throws: HashMap::new(),
+            throw_frames: Vec::new(),
             next_assert_throws_id: 0,
             async_functions: HashSet::new(),
             fn_param_metadata: HashMap::new(),
@@ -5459,6 +5460,7 @@ impl<'ctx> Codegen<'ctx> {
             std::mem::replace(&mut self.non_zero_vars, vec![HashSet::new()]);
         self.type_substitutions.push(substitutions);
         self.return_types.push(ret_type.clone());
+        self.push_throw_frame(self.fn_throws.get(name).cloned().unwrap_or_default());
         self.push_scope();
 
         let result = (|| -> Result<(), String> {
@@ -5612,6 +5614,7 @@ impl<'ctx> Codegen<'ctx> {
 
         self.pop_scope();
         self.return_types.pop();
+        self.pop_throw_frame();
         self.type_substitutions.pop();
         self.vars = previous_vars;
         self.owned_closure_vars = previous_owned_closures;
@@ -5708,6 +5711,12 @@ impl<'ctx> Codegen<'ctx> {
 
                 self.push_scope();
                 self.return_types.push(ret_type.clone());
+                self.push_throw_frame(
+                    self.fn_throws
+                        .get(name.as_str())
+                        .cloned()
+                        .unwrap_or_default(),
+                );
 
                 // Allocate and store each parameter.
                 // Default values are resolved at the call site, so the function
@@ -5883,6 +5892,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.pending_owned_native_results.clear();
                 self.pop_scope();
                 self.return_types.pop();
+                self.pop_throw_frame();
                 Ok(())
             }
 
@@ -10729,7 +10739,10 @@ impl<'ctx> Codegen<'ctx> {
         let scope_depth = self.owned_native_vars.len().saturating_sub(1);
         self.catch_context_restores
             .push((catch_top, previous, scope_depth));
+        // A throw in this stretch is caught as this `catch` type.
+        self.push_throw_catch_target(catch_type);
         Ok(Some(AsyncSynchronousCatch {
+            context_slot,
             catch_top,
             previous,
             error_slot,
@@ -10778,6 +10791,20 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_store(entry.catch_top, entry.previous)
             .unwrap();
+        // A `finally` that suspends cannot run on this jump; the value is
+        // passed on without it.
+        let forward_finally: &[Stmt] = if first_await_in_block(finally_body).is_some() {
+            &[]
+        } else {
+            finally_body
+        };
+        self.emit_receive_thrown_cell(
+            entry.context_slot,
+            catch_type,
+            entry.error_slot,
+            forward_finally,
+            poll,
+        )?;
         // The value stays where the throw left it: that storage belongs to this
         // poll frame, which is the same frame the handler runs on. Binding it
         // directly is what the synchronous `catch` does, and it keeps one
@@ -10874,6 +10901,7 @@ impl<'ctx> Codegen<'ctx> {
     /// was thrown.
     fn end_async_synchronous_catch_stretch(&mut self, entry: &AsyncSynchronousCatch<'ctx>) {
         self.catch_context_restores.pop();
+        self.pop_throw_catch_target();
         if !self.current_block_terminated() {
             self.builder
                 .build_store(entry.catch_top, entry.previous)
@@ -10988,6 +11016,7 @@ impl<'ctx> Codegen<'ctx> {
         let catch_scope_depth = self.owned_native_vars.len().saturating_sub(1);
         self.catch_context_restores
             .push((catch_top, previous, catch_scope_depth));
+        self.push_throw_catch_target(&group.catch_type);
         for statement in try_body {
             if self.current_block_terminated() {
                 break;
@@ -10995,6 +11024,7 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_stmt(statement, poll)?;
         }
         self.catch_context_restores.pop();
+        self.pop_throw_catch_target();
         self.pop_scope();
         if !group.finally_body.is_empty() {
             self.finally_scopes.pop();
@@ -11014,6 +11044,18 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(catch_block);
         self.builder.build_store(catch_top, previous).unwrap();
+        let forward_finally = if first_await_in_block(&group.finally_body).is_some() {
+            Vec::new()
+        } else {
+            group.finally_body.clone()
+        };
+        self.emit_receive_thrown_cell(
+            context_slot,
+            &error_type,
+            error_slot,
+            &forward_finally,
+            poll,
+        )?;
         let error = self
             .builder
             .build_load(
@@ -16166,6 +16208,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(poll_entry);
         self.push_scope();
         self.return_types.push(payload_type.clone());
+        self.push_throw_frame(self.fn_throws.get(name).cloned().unwrap_or_default());
         let async_result = poll.get_nth_param(1).unwrap().into_pointer_value();
         self.async_results.push(async_result);
         self.async_await_values.push(HashMap::new());
@@ -17127,6 +17170,7 @@ impl<'ctx> Codegen<'ctx> {
         self.async_results.pop();
         self.async_await_values.pop();
         self.return_types.pop();
+        self.pop_throw_frame();
         self.pop_scope();
 
         let function = *self
@@ -18356,6 +18400,14 @@ impl<'ctx> Codegen<'ctx> {
             self.store_var(binding, slot, resolved);
             return Ok(AsyncErrorCleanup::Aggregate(aggregate));
         }
+        if self.catch_binding_reads_thrown_cell(&resolved) {
+            return self.emit_async_error_binding_from_cell(
+                dependency,
+                binding,
+                &resolved,
+                destination,
+            );
+        }
         let error_message = self.declare_libc_fn(
             "tyrus_promise_error_message",
             &[pointer.into()],
@@ -18481,6 +18533,214 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
+    /// Whether an awaiting `catch` binds from the thrown value a rejection
+    /// carries: every type the rejection's text cannot express.
+    fn catch_binding_reads_thrown_cell(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Str => false,
+            Type::Named(name) if name == "Error" || name == "AggregateError" => false,
+            Type::Union(variants) => !Self::union_is_payload_free(variants),
+            other => !self.is_structured_error_binding(other),
+        }
+    }
+
+    /// Binds an awaiting `catch` from the value the rejection carries, chosen by
+    /// its type tag; a variant of the union receives the copy.
+    ///
+    /// A rejection without a value, such as one a native operation produced
+    /// with only a code and a message, fills the first variant shaped like
+    /// that. Anything else is a value this `catch` was never going to be able to
+    /// hold, and the program stops saying so.
+    fn emit_async_error_binding_from_cell(
+        &mut self,
+        dependency: PointerValue<'ctx>,
+        binding: &str,
+        resolved: &Type,
+        destination: Option<PointerValue<'ctx>>,
+    ) -> Result<AsyncErrorCleanup<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: async catch outside a function")?;
+        let slot = destination.unwrap_or_else(|| {
+            self.builder
+                .build_alloca(self.llvm_type(resolved), binding)
+                .unwrap()
+        });
+        let thrown_tag = self.declare_libc_fn(
+            "tyrus_promise_error_thrown_tag",
+            &[pointer.into()],
+            Some(i64_type.into()),
+        );
+        let tag = self
+            .builder
+            .build_call(thrown_tag, &[dependency.into()], "async.catch.tag")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let thrown_data = self.declare_libc_fn(
+            "tyrus_promise_error_thrown_data",
+            &[pointer.into()],
+            Some(pointer.into()),
+        );
+        let data = self
+            .builder
+            .build_call(thrown_data, &[dependency.into()], "async.catch.data")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let variants = match resolved {
+            Type::Union(variants) => Some(variants.clone()),
+            _ => None,
+        };
+        let candidates = variants.clone().unwrap_or_else(|| vec![resolved.clone()]);
+        let done = self
+            .context
+            .append_basic_block(function, "async.catch.bound");
+        for (index, candidate) in candidates.iter().enumerate() {
+            let matched = self
+                .context
+                .append_basic_block(function, "async.catch.thrown");
+            let next = self
+                .context
+                .append_basic_block(function, "async.catch.thrown.next");
+            let is_candidate = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    tag,
+                    i64_type.const_int(self.thrown_type_tag(candidate), false),
+                    "async.catch.is_thrown",
+                )
+                .unwrap();
+            self.builder
+                .build_conditional_branch(is_candidate, matched, next)
+                .unwrap();
+            self.builder.position_at_end(matched);
+            let value = self
+                .builder
+                .build_load(self.llvm_type(candidate), data, "async.catch.thrown.value")
+                .unwrap();
+            match &variants {
+                Some(variants) => {
+                    let copy = self
+                        .builder
+                        .build_alloca(self.llvm_type(candidate), "async.catch.thrown.copy")
+                        .unwrap();
+                    self.emit_async_clone_value_into(copy, value, candidate)?;
+                    let copied = self
+                        .builder
+                        .build_load(self.llvm_type(candidate), copy, "async.catch.thrown.copied")
+                        .unwrap();
+                    self.store_union_variant(variants, slot, index as u8, copied)?;
+                }
+                None => self.emit_async_clone_value_into(slot, value, candidate)?,
+            }
+            self.builder.build_unconditional_branch(done).unwrap();
+            self.builder.position_at_end(next);
+        }
+        match candidates
+            .iter()
+            .enumerate()
+            .find(|(_, candidate)| self.is_structured_error_binding(candidate))
+        {
+            Some((index, candidate)) => {
+                let candidate = candidate.clone();
+                let error_message = self.declare_libc_fn(
+                    "tyrus_promise_error_message",
+                    &[pointer.into()],
+                    Some(self.string_abi_type()),
+                );
+                let message = self
+                    .builder
+                    .build_call(error_message, &[dependency.into()], "async.catch.message")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_struct_value();
+                let message = self
+                    .emit_string_clone(message, "async.catch.message.clone")?
+                    .into_struct_value();
+                let error_code = self.declare_libc_fn(
+                    "tyrus_promise_error_code",
+                    &[pointer.into()],
+                    Some(self.string_abi_type()),
+                );
+                let code = self
+                    .builder
+                    .build_call(error_code, &[dependency.into()], "async.catch.code")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_struct_value();
+                let absent = self.string_is_null(code)?;
+                let code = self
+                    .builder
+                    .build_select(
+                        absent,
+                        self.const_string_abi("ERR_RUNTIME", "async.catch.code.default")
+                            .into_struct_value(),
+                        code,
+                        "async.catch.code.or.default",
+                    )
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value();
+                let code = self
+                    .emit_string_clone(code, "async.catch.code.clone")?
+                    .into_struct_value();
+                let shaped = self
+                    .builder
+                    .build_insert_value(
+                        self.llvm_type(&candidate).into_struct_type().const_zero(),
+                        code,
+                        0,
+                        "async.catch.shaped.code",
+                    )
+                    .map_err(|error| error.to_string())?;
+                let shaped = self
+                    .builder
+                    .build_insert_value(shaped, message, 1, "async.catch.shaped.message")
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value();
+                match &variants {
+                    Some(variants) => {
+                        self.store_union_variant(variants, slot, index as u8, shaped.into())?
+                    }
+                    None => {
+                        self.builder.build_store(slot, shaped).unwrap();
+                    }
+                }
+                self.builder.build_unconditional_branch(done).unwrap();
+            }
+            None => {
+                self.emit_runtime_panic(
+                    "tyrus runtime error: a rejected value reached a `catch` that does not handle its type",
+                );
+                if !self.current_block_terminated() {
+                    self.builder.build_unreachable().unwrap();
+                }
+            }
+        }
+        self.builder.position_at_end(done);
+        if destination.is_some() {
+            self.mark_async_frame_slot_initialized(slot, true);
+        }
+        self.store_var(binding, slot, resolved.clone());
+        Ok(AsyncErrorCleanup::Value {
+            slot,
+            ty: resolved.clone(),
+        })
+    }
+
     /// Whether an async `catch` binding is a structured error this code can
     /// fill: exactly a `code` string followed by a `message` string.
     ///
@@ -18527,6 +18787,16 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_call(drop, &[(*aggregate).into()], "")
                     .unwrap();
+            }
+            AsyncErrorCleanup::Value { slot, ty } => {
+                let function = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent())
+                    .expect("a caught value is released inside a function");
+                let ty = ty.clone();
+                self.emit_async_drop_value_in_place(function, *slot, &ty)
+                    .expect("releasing a caught value is always emittable");
             }
         }
     }
@@ -19844,7 +20114,10 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
-    fn emit_async_object_payload_drop(&mut self, ty: &Type) -> Result<FunctionValue<'ctx>, String> {
+    pub(super) fn emit_async_object_payload_drop(
+        &mut self,
+        ty: &Type,
+    ) -> Result<FunctionValue<'ctx>, String> {
         let symbol = format!(
             "__tyrus_drop_async_payload_{}",
             mangle_type(&self.resolve_type(ty))
@@ -22819,6 +23092,9 @@ enum AsyncErrorCleanup<'ctx> {
     },
     /// An aggregate error, owned by the runtime that built it.
     Aggregate(PointerValue<'ctx>),
+    /// A value copied out of the thrown cell a rejection carries, released
+    /// through the drop glue of its type.
+    Value { slot: PointerValue<'ctx>, ty: Type },
 }
 
 enum AsyncSegmentFlow {
@@ -22956,6 +23232,7 @@ struct AsyncCatchAwaitSite {
 /// The jump target installed for the synchronous stretch of a suspending
 /// `try`, and what the catch block needs to read the thrown value back.
 struct AsyncSynchronousCatch<'ctx> {
+    context_slot: PointerValue<'ctx>,
     catch_top: PointerValue<'ctx>,
     previous: PointerValue<'ctx>,
     error_slot: PointerValue<'ctx>,

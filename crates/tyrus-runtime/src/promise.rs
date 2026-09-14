@@ -102,7 +102,34 @@ struct PromiseError {
     message: CString,
     code: Option<CString>,
     errors: Vec<CString>,
+    /// The value that was thrown, when generated code attached it: an awaiting
+    /// `catch` that names its type reads every field instead of only the text.
+    /// Shared, because every Promise a failure propagates to carries the same
+    /// value.
+    thrown: Option<Arc<ThrownCell>>,
 }
+
+/// A thrown value and the identity of its type, owned by the rejection.
+struct ThrownCell {
+    tag: u64,
+    data: *mut c_void,
+    drop_data: TyrusPromiseDrop,
+}
+
+impl Drop for ThrownCell {
+    fn drop(&mut self) {
+        if !self.data.is_null() {
+            if let Some(drop_data) = self.drop_data {
+                unsafe { drop_data(self.data) };
+            }
+        }
+    }
+}
+
+// The value is only read by generated code under the Promise's own lock, and
+// released once, by the last rejection that shares it.
+unsafe impl Send for ThrownCell {}
+unsafe impl Sync for ThrownCell {}
 
 impl PromiseError {
     fn single(message: impl Into<String>) -> Box<Self> {
@@ -110,6 +137,7 @@ impl PromiseError {
             message: cstring_lossy(message),
             code: None,
             errors: Vec::new(),
+            thrown: None,
         })
     }
 
@@ -118,6 +146,7 @@ impl PromiseError {
             message,
             code: None,
             errors: Vec::new(),
+            thrown: None,
         })
     }
 
@@ -126,6 +155,7 @@ impl PromiseError {
             message: cstring_lossy(message),
             code: Some(cstring_lossy(code)),
             errors: Vec::new(),
+            thrown: None,
         })
     }
 
@@ -134,6 +164,7 @@ impl PromiseError {
             message: cstring_lossy("All promises were rejected"),
             code: None,
             errors: messages.into_iter().map(cstring_lossy).collect(),
+            thrown: None,
         })
     }
 }
@@ -382,6 +413,71 @@ pub(crate) unsafe fn settled<K: Send + 'static>(
             .state
             .code()
     }
+}
+
+/// Attaches the value a `throw` rejected `promise` with.
+///
+/// Takes ownership of `data`, released through `drop_data` together with the
+/// rejection. A Promise that is not rejected (it was cancelled while unwinding,
+/// or had already settled) releases it at once.
+///
+/// # Safety
+///
+/// `promise` must be a valid Promise handle, and `data` a value `drop_data`
+/// releases.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_attach_thrown(
+    promise: *mut TyrusPromise,
+    tag: u64,
+    data: *mut c_void,
+    drop_data: TyrusPromiseDrop,
+) {
+    let cell = Arc::new(ThrownCell {
+        tag,
+        data,
+        drop_data,
+    });
+    let mut state = promise_data(promise_ref(promise));
+    if state.state == PromiseState::Rejected {
+        if let Some(error) = state.error.as_mut() {
+            error.thrown = Some(cell);
+            return;
+        }
+    }
+    drop(state);
+    drop(cell);
+}
+
+/// The type identity of the value a rejection carries, or 0 when it carries
+/// none.
+///
+/// # Safety
+///
+/// `promise` must be a valid Promise handle.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_error_thrown_tag(promise: *const TyrusPromise) -> u64 {
+    promise_data(promise_ref(promise))
+        .error
+        .as_ref()
+        .and_then(|error| error.thrown.as_ref())
+        .map_or(0, |cell| cell.tag)
+}
+
+/// The value a rejection carries, lent for as long as the Promise lives, or
+/// null when it carries none.
+///
+/// # Safety
+///
+/// `promise` must be a valid Promise handle.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_error_thrown_data(
+    promise: *const TyrusPromise,
+) -> *const c_void {
+    promise_data(promise_ref(promise))
+        .error
+        .as_ref()
+        .and_then(|error| error.thrown.as_ref())
+        .map_or(std::ptr::null(), |cell| cell.data.cast_const())
 }
 
 /// Create a pending Promise handle.
@@ -953,6 +1049,34 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::thread;
+
+    #[test]
+    fn a_rejection_keeps_the_thrown_value_until_it_is_released() {
+        let drops = Arc::new(AtomicUsize::new(0));
+        let promise = tyrus_promise_pending();
+        unsafe {
+            tyrus_promise_reject_pending(promise, TyrusString::literal("boom"));
+            tyrus_promise_attach_thrown(promise, 7, drop_tracked_i32(42, &drops), Some(count_drop));
+            assert_eq!(tyrus_promise_error_thrown_tag(promise), 7);
+            let data = tyrus_promise_error_thrown_data(promise).cast::<DropTrackedI32>();
+            assert_eq!((*data).value, 42);
+            assert_eq!(drops.load(Ordering::SeqCst), 0);
+            tyrus_promise_free(promise);
+        }
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_thrown_value_attached_to_a_promise_that_is_not_rejected_is_released_at_once() {
+        let drops = Arc::new(AtomicUsize::new(0));
+        let promise = tyrus_promise_pending();
+        unsafe {
+            tyrus_promise_attach_thrown(promise, 7, drop_tracked_i32(42, &drops), Some(count_drop));
+            assert_eq!(drops.load(Ordering::SeqCst), 1);
+            assert_eq!(tyrus_promise_error_thrown_tag(promise), 0);
+            tyrus_promise_free(promise);
+        }
+    }
 
     struct CountsDrop(Arc<AtomicUsize>);
 

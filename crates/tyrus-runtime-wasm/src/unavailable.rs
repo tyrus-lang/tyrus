@@ -1015,6 +1015,49 @@ pub unsafe extern "C" fn tyrus_promise_clone_aggregate_error(
 
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_attach_thrown(
+    _promise: *mut TyrusPromise,
+    _tag: u64,
+    _data: *mut c_void,
+    _drop_data: TyrusPromiseDrop,
+) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `attachThrown` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_error_thrown_tag(_promise: *const TyrusPromise) -> u64 {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `errorThrownTag` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_error_thrown_data(
+    _promise: *const TyrusPromise,
+) -> *const c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `errorThrownData` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_error_code(_promise: *const TyrusPromise) -> TyrusString {
     // SAFETY: the message is a static C string literal.
     unsafe {

@@ -11828,6 +11828,8 @@ impl<'ctx> Codegen<'ctx> {
             std::mem::replace(&mut self.string_array_ownership, vec![HashMap::new()]);
         let outer_async_results = std::mem::take(&mut self.async_results);
         self.return_types.push(ret_type.clone());
+        // A throw inside the closure is not caught by a `try` around it.
+        self.push_throw_frame(Vec::new());
         self.builder.position_at_end(entry);
 
         let result: Result<(), String> = (|| {
@@ -12025,6 +12027,7 @@ impl<'ctx> Codegen<'ctx> {
         self.string_array_ownership = outer_string_array_ownership;
         self.async_results = outer_async_results;
         self.return_types.pop();
+        self.pop_throw_frame();
         if let Some(block) = outer_block {
             self.builder.position_at_end(block);
         }
@@ -16497,6 +16500,7 @@ impl<'ctx> Codegen<'ctx> {
             function,
             async_throw,
             self.context.bool_type().const_zero(),
+            &error_type,
         )?;
 
         self.builder.position_at_end(success);
@@ -16579,6 +16583,7 @@ impl<'ctx> Codegen<'ctx> {
             function,
             None,
             self.context.bool_type().const_zero(),
+            &error_type,
         )?;
         self.builder.position_at_end(success);
         Ok(())

@@ -1642,8 +1642,13 @@ impl<'ctx> Codegen<'ctx> {
         // its catch binding owns it until normal catch cleanup or rethrow.
         self.emit_recoverable_runtime_error_cleanups()
             .expect("validation failure cleanup emission failed");
-        self.emit_throw_value(error.into(), ThrownValue::Validation, function)
-            .expect("validation throw emission failed");
+        self.emit_throw_value(
+            error.into(),
+            ThrownValue::Validation,
+            function,
+            &Type::Named("ValidationError".to_string()),
+        )
+        .expect("validation throw emission failed");
         self.builder.position_at_end(valid);
     }
 

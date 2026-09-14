@@ -2643,6 +2643,7 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.position_at_end(entry);
             self.push_scope();
             self.return_types.push(response_ty.clone());
+            self.push_throw_frame(Vec::new());
             let alloca = self
                 .builder
                 .build_alloca(self.llvm_type(&request_ty), param_name)
@@ -2684,6 +2685,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
             self.return_types.pop();
+            self.pop_throw_frame();
             self.pop_scope();
             Ok(())
         })();

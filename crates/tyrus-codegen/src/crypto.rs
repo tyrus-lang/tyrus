@@ -647,6 +647,7 @@ impl<'ctx> Codegen<'ctx> {
             function,
             async_throw,
             self.context.bool_type().const_zero(),
+            &error_type,
         )?;
 
         self.builder.position_at_end(success);

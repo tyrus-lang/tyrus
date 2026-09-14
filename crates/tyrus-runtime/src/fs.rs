@@ -166,7 +166,7 @@ pub unsafe extern "C" fn tyrus_fs_read_file(path: TyrusString) -> *mut TyrusProm
         executor().spawn(async move {
             let p = addr as *mut TyrusPromise;
             unsafe {
-                reject_promise(p, "ERR_FS_INVALID_PATH".to_string());
+                reject_promise(p, "ERR_FS_INVALID_PATH");
                 crate::tyrus_promise_free(p);
             }
         });
@@ -185,7 +185,7 @@ pub unsafe extern "C" fn tyrus_fs_read_file(path: TyrusString) -> *mut TyrusProm
                 crate::tyrus_promise_free(p);
             },
             _ => unsafe {
-                reject_promise(p, "ERR_FS_READ_FAILED".to_string());
+                reject_promise(p, "ERR_FS_READ_FAILED");
                 crate::tyrus_promise_free(p);
             },
         }
@@ -205,7 +205,7 @@ pub unsafe extern "C" fn tyrus_fs_write_file(
         executor().spawn(async move {
             let p = addr as *mut TyrusPromise;
             unsafe {
-                reject_promise(p, "ERR_FS_INVALID_PATH".to_string());
+                reject_promise(p, "ERR_FS_INVALID_PATH");
                 crate::tyrus_promise_free(p);
             }
         });
@@ -218,7 +218,7 @@ pub unsafe extern "C" fn tyrus_fs_write_file(
         executor().spawn(async move {
             let p = addr as *mut TyrusPromise;
             unsafe {
-                reject_promise(p, "ERR_FS_INVALID_DATA".to_string());
+                reject_promise(p, "ERR_FS_INVALID_DATA");
                 crate::tyrus_promise_free(p);
             }
         });
@@ -238,7 +238,7 @@ pub unsafe extern "C" fn tyrus_fs_write_file(
                 crate::tyrus_promise_free(p);
             },
             _ => unsafe {
-                reject_promise(p, "ERR_FS_WRITE_FAILED".to_string());
+                reject_promise(p, "ERR_FS_WRITE_FAILED");
                 crate::tyrus_promise_free(p);
             },
         }
@@ -368,7 +368,7 @@ pub unsafe extern "C" fn tyrus_fs_append_file(
         executor().spawn(async move {
             let p = addr as *mut TyrusPromise;
             unsafe {
-                reject_promise(p, "ERR_FS_INVALID_PATH".to_string());
+                reject_promise(p, "ERR_FS_INVALID_PATH");
                 crate::tyrus_promise_free(p);
             }
         });
@@ -381,7 +381,7 @@ pub unsafe extern "C" fn tyrus_fs_append_file(
         executor().spawn(async move {
             let p = addr as *mut TyrusPromise;
             unsafe {
-                reject_promise(p, "ERR_FS_INVALID_DATA".to_string());
+                reject_promise(p, "ERR_FS_INVALID_DATA");
                 crate::tyrus_promise_free(p);
             }
         });
@@ -409,7 +409,7 @@ pub unsafe extern "C" fn tyrus_fs_append_file(
                 crate::tyrus_promise_free(p);
             },
             _ => unsafe {
-                reject_promise(p, "ERR_FS_APPEND_FAILED".to_string());
+                reject_promise(p, "ERR_FS_APPEND_FAILED");
                 crate::tyrus_promise_free(p);
             },
         }
@@ -1567,13 +1567,13 @@ fn executor() -> &'static tokio::runtime::Runtime {
 unsafe fn fulfill_string(promise: *mut TyrusPromise, value: String) {
     let string = alloc_string(&value);
     if string.is_null() {
-        reject_promise(promise, "ERR_FS_ALLOCATION_FAILED".to_string());
+        reject_promise(promise, "ERR_FS_ALLOCATION_FAILED");
         return;
     }
     let slot = crypto_malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
     if slot.is_null() {
         string.release();
-        reject_promise(promise, "ERR_FS_ALLOCATION_FAILED".to_string());
+        reject_promise(promise, "ERR_FS_ALLOCATION_FAILED");
         return;
     }
     slot.write(string);
@@ -1587,7 +1587,7 @@ unsafe fn fulfill_string(promise: *mut TyrusPromise, value: String) {
 unsafe fn fulfill_void(promise: *mut TyrusPromise) {
     let slot = crypto_malloc(1).cast::<u8>();
     if slot.is_null() {
-        reject_promise(promise, "ERR_FS_ALLOCATION_FAILED".to_string());
+        reject_promise(promise, "ERR_FS_ALLOCATION_FAILED");
         return;
     }
     slot.write(0);
@@ -1598,9 +1598,27 @@ unsafe fn fulfill_void(promise: *mut TyrusPromise) {
     );
 }
 
-unsafe fn reject_promise(promise: *mut TyrusPromise, message: String) {
-    let message = alloc_string(&message);
-    crate::tyrus_promise_reject_pending(promise, message);
+/// Rejects `promise` with an `FsError`: the stable `code`, and the same
+/// readable message the synchronous call reports for it.
+///
+/// This used to reject with the code as the message and no code at all, so an
+/// awaiting `catch (error: FsError)` read `ERR_RUNTIME` from `error.code` and
+/// found the code in `error.message`.
+unsafe fn reject_promise(promise: *mut TyrusPromise, code: &'static str) {
+    let message = match code {
+        "ERR_FS_INVALID_PATH" => "path must be a valid string",
+        "ERR_FS_INVALID_DATA" => "data must be a valid string",
+        "ERR_FS_READ_FAILED" => "failed to read file",
+        "ERR_FS_WRITE_FAILED" => "failed to write file",
+        "ERR_FS_APPEND_FAILED" => "failed to append to file",
+        "ERR_FS_ALLOCATION_FAILED" => "failed to allocate the result",
+        _ => "file operation failed",
+    };
+    crate::tyrus_promise_reject_pending_structured(
+        promise,
+        TyrusString::literal(code),
+        TyrusString::literal(message),
+    );
 }
 
 #[cfg(test)]

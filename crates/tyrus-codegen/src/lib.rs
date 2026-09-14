@@ -316,6 +316,10 @@ pub struct Codegen<'ctx> {
     /// Types each function declares with `throws`. Only `assertThrows` needs
     /// it, to know which type its generated `catch` must bind.
     fn_throws: HashMap<String, Vec<Type>>,
+    /// One frame per function being emitted: what it declares it throws, and
+    /// the `catch` type of every `try` open around the current position. A
+    /// `throw` builds its value as the type it will be caught as.
+    throw_frames: Vec<crate::statements::ThrowFrame>,
     /// Counter making each `assertThrows` call site's generated bindings
     /// unique within a function.
     next_assert_throws_id: usize,
