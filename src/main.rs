@@ -1815,6 +1815,12 @@ mod tests {
 
     #[test]
     fn init_creates_project_config_with_defaults() {
+        // `cmd_init` reports on stdout, and file descriptor 1 belongs to the
+        // whole process: printed while a JIT test is capturing it, the report
+        // lands in that test's output. `jit_variable_and_arithmetic` failed
+        // that way once in a parallel run, so this test takes the same lock the
+        // capturing tests hold.
+        let _guard = crate::compile::acquire_jit_lock();
         let root = std::env::temp_dir().join(format!("tyrus-init-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();

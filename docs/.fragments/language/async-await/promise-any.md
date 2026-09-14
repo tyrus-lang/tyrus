@@ -1,6 +1,6 @@
 ```tyrus
 async function primarySource(): Promise<string> {
-    const error: Error = { message: "primary down" };
+    const error: Error = { message: "primary down", code: "ERR_PRIMARY_DOWN" };
     throw error;
 }
 

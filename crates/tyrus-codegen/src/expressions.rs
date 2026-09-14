@@ -1115,6 +1115,10 @@ impl<'ctx> Codegen<'ctx> {
                         let (_, error_align) = self.type_layout(&Type::Named("Error".to_string()));
                         let rejected_reason_offset =
                             payload_offset + status_size.div_ceil(error_align) * error_align;
+                        // `Error` is `message` then `code`; the runtime writes the
+                        // code a rejection without one has at this offset.
+                        let rejected_code_offset = rejected_reason_offset
+                            + status_size.div_ceil(error_align) * error_align;
                         let drop_array =
                             self.emit_promise_settled_array_drop(&payload, &settled)?;
                         for value in [
@@ -1123,12 +1127,14 @@ impl<'ctx> Codegen<'ctx> {
                             payload_offset,
                             fulfilled_value_offset,
                             rejected_reason_offset,
+                            rejected_code_offset,
                         ] {
                             call_args.push(self.usize_type().const_int(value as u64, false).into());
                         }
                         call_args.push(drop_array.as_global_value().as_pointer_value().into());
                         vec![
                             pointer.into(),
+                            self.usize_type().into(),
                             self.usize_type().into(),
                             self.usize_type().into(),
                             self.usize_type().into(),
@@ -1539,6 +1545,17 @@ impl<'ctx> Codegen<'ctx> {
                         message,
                         0,
                         "promise.catch.error",
+                    )
+                    .map_err(|error| error.to_string())?;
+                // The callback receives only the rejection's text, so the
+                // code is the one a rejection that named none has.
+                let error = self
+                    .builder
+                    .build_insert_value(
+                        error,
+                        self.const_string_abi("ERR_RUNTIME", "promise.catch.error.code"),
+                        1,
+                        "promise.catch.error.code",
                     )
                     .map_err(|error| error.to_string())?
                     .into_struct_value();

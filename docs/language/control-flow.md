@@ -89,6 +89,10 @@ Use [`switch`](./switch.md) for literal dispatch over primitive values. Use [`ma
 
 <!-- @include: ../.fragments/language/control-flow/try-catch-finally.md -->
 
+A `catch` without a type binds `Error`, the interface with `message` and `code` that recoverable errors use, so `error.message` and `error.code` are available without an annotation. A thrown `string` or any other type still needs its type written, as in `catch (error: string)`.
+
+<!-- @include: ../.fragments/language/control-flow/catch-error.md -->
+
 The `finally` block runs before control leaves `try` or `catch`, including through `return`, `throw`, `break`, or `continue`.
 
 ::: warning Avoid unsafe finally flow

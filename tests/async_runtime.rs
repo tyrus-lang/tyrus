@@ -137,7 +137,7 @@ fn onfail_handles_an_await_rejection_before_an_outer_finally() {
             console.log(ready.message);
         };
         console.log(ready);
-        const value = await Promise.reject<i32>({ message: "boom" }) onfail {
+        const value = await Promise.reject<i32>({ message: "boom", code: "ERR_BOOM" }) onfail {
             console.log(value.message);
         };
         console.log(value);
@@ -171,7 +171,7 @@ fn onfail_handles_an_await_rejection_before_an_outer_finally() {
 fn onfail_rejects_a_non_void_async_function_after_handling_the_error() {
     let project = AsyncProject::new(
         r#"async function work(): Promise<i32> throws Error {
-    const value = await Promise.reject<i32>({ message: "boom" }) onfail {
+    const value = await Promise.reject<i32>({ message: "boom", code: "ERR_BOOM" }) onfail {
         console.log(value.message);
     };
     return value;
@@ -275,7 +275,7 @@ async function rejectSelectedCase(): Promise<void> {
     switch ("reject") {
         case "reject": {
             await Promise.resolve<void>();
-            await Promise.reject<void>({ message: "switch rejected" });
+            await Promise.reject<void>({ message: "switch rejected", code: "ERR_SWITCH_REJECTED" });
             break;
         }
         default: {
@@ -285,7 +285,7 @@ async function rejectSelectedCase(): Promise<void> {
 }
 
 async function rejectSubject(): Promise<void> {
-    switch (await Promise.reject<string>({ message: "subject rejected" })) {
+    switch (await Promise.reject<string>({ message: "subject rejected", code: "ERR_SUBJECT_REJECTED" })) {
         default: {
             break;
         }
@@ -603,7 +603,7 @@ async function nestedSwitches(): Promise<void> {
     console.log("nested loops");
     try {
         switch ("try") {
-            case await Promise.reject<string>({ message: "nested switch rejected" }): {
+            case await Promise.reject<string>({ message: "nested switch rejected", code: "ERR_NESTED_SWITCH_REJECTED" }): {
                 break;
             }
             default: {
@@ -685,7 +685,7 @@ fn rejected_try_can_suspend_repeatedly_inside_catch_and_run_finally_once() {
     let project = AsyncProject::new(
         r#"async function flow(): Promise<void> {
     try {
-        await Promise.reject<void>({ message: "boom" });
+        await Promise.reject<void>({ message: "boom", code: "ERR_BOOM" });
     } catch (error: Error) {
         const first: string = await Promise.resolve<string>("first");
         const second: string = await Promise.resolve<string>(first);
@@ -728,7 +728,7 @@ async function main(): Promise<void> {
 fn synchronous_try_can_enter_a_suspending_catch_and_run_finally_once() {
     let project = AsyncProject::new(
         r#"function failSynchronously(): void throws Error {
-    const error: Error = { message: "sync failure" };
+    const error: Error = { message: "sync failure", code: "ERR_SYNC_FAILURE" };
     throw error;
 }
 
@@ -738,7 +738,7 @@ async function catchStep(label: string): Promise<string> {
 
 async function maybeReject(shouldReject: boolean): Promise<void> throws Error {
     if (shouldReject) {
-        const error: Error = { message: "catch failure" };
+        const error: Error = { message: "catch failure", code: "ERR_CATCH_FAILURE" };
         throw error;
     }
 }
@@ -818,7 +818,7 @@ fn suspending_if_try_can_enter_a_suspending_catch() {
     let project = AsyncProject::new(
         r#"async function step(shouldFail: boolean): Promise<void> throws Error {
     if (shouldFail) {
-        const error: Error = { message: "if failure" };
+        const error: Error = { message: "if failure", code: "ERR_IF_FAILURE" };
         throw error;
     }
 }
@@ -880,7 +880,7 @@ fn suspending_switch_try_can_suspend_in_catch_and_finally() {
         r#"async function pause(): Promise<void> { return; }
 
 async function fail(): Promise<void> throws Error {
-    const error: Error = { message: "boom" };
+    const error: Error = { message: "boom", code: "ERR_BOOM" };
     throw error;
 }
 
@@ -930,7 +930,7 @@ fn suspending_switch_try_routes_return_through_suspending_finally() {
         r#"async function pause(): Promise<void> { return; }
 
 async function fail(): Promise<void> throws Error {
-    const error: Error = { message: "boom" };
+    const error: Error = { message: "boom", code: "ERR_BOOM" };
     throw error;
 }
 
@@ -1078,7 +1078,7 @@ fn suspending_if_try_runs_a_suspending_finally_once() {
     let project = AsyncProject::new(
         r#"async function step(shouldFail: boolean): Promise<void> throws Error {
     if (shouldFail) {
-        const error: Error = { message: "if failure" };
+        const error: Error = { message: "if failure", code: "ERR_IF_FAILURE" };
         throw error;
     }
 }
@@ -1133,9 +1133,9 @@ fn async_finally_preserves_pending_rejection_and_overrides_it_when_finally_rejec
     let project = AsyncProject::new(
         r#"async function preserve(): Promise<void> {
     try {
-        await Promise.reject<void>({ message: "try-failed" });
+        await Promise.reject<void>({ message: "try-failed", code: "ERR_TRY_FAILED" });
     } catch (error: Error) {
-        await Promise.reject<void>({ message: "catch-failed" });
+        await Promise.reject<void>({ message: "catch-failed", code: "ERR_CATCH_FAILED" });
     } finally {
         await Promise.resolve();
         console.log("preserve-cleanup");
@@ -1144,11 +1144,11 @@ fn async_finally_preserves_pending_rejection_and_overrides_it_when_finally_rejec
 
 async function overrideFailure(): Promise<void> {
     try {
-        await Promise.reject<void>({ message: "try-failed" });
+        await Promise.reject<void>({ message: "try-failed", code: "ERR_TRY_FAILED" });
     } catch (error: Error) {
-        await Promise.reject<void>({ message: "catch-failed" });
+        await Promise.reject<void>({ message: "catch-failed", code: "ERR_CATCH_FAILED" });
     } finally {
-        await Promise.reject<void>({ message: "finally-failed" });
+        await Promise.reject<void>({ message: "finally-failed", code: "ERR_FINALLY_FAILED" });
     }
 }
 
@@ -1191,7 +1191,7 @@ async function main(): Promise<void> {
 fn await_inside_an_if_within_a_try_routes_rejection_to_catch_and_runs_finally() {
     let project = AsyncProject::new(
         r#"function step(shouldFail: boolean): Promise<void> {
-    return shouldFail ? Promise.reject<void>({ message: "boom" }) : Promise.resolve();
+    return shouldFail ? Promise.reject<void>({ message: "boom", code: "ERR_BOOM" }) : Promise.resolve();
 }
 
 async function run(shouldFail: boolean): Promise<void> {
@@ -1384,7 +1384,7 @@ async function main(): Promise<void> {
 
     const settled = await Promise.allSettled<Profile>([
         profile("margaret"),
-        Promise.reject<Profile>({ message: "no profile" }),
+        Promise.reject<Profile>({ message: "no profile", code: "ERR_NO_PROFILE" }),
     ]);
     await Promise.resolve<void>();
     console.log(settled.length);
@@ -2109,7 +2109,7 @@ async function main(): Promise<void> {
 fn await_in_both_branches_of_an_if_selects_the_branch_and_converges() {
     let project = AsyncProject::new(
         r#"function step(shouldFail: boolean): Promise<void> {
-    return shouldFail ? Promise.reject<void>({ message: "boom" }) : Promise.resolve();
+    return shouldFail ? Promise.reject<void>({ message: "boom", code: "ERR_BOOM" }) : Promise.resolve();
 }
 
 async function run(flag: boolean): Promise<void> {
@@ -2330,7 +2330,7 @@ async function recovered(flag: boolean): Promise<void> {
         try {
             if (flag) {
                 await Promise.resolve();
-                await Promise.reject<void>({ message: "branch failure" });
+                await Promise.reject<void>({ message: "branch failure", code: "ERR_BRANCH_FAILURE" });
             } else {
                 await Promise.resolve<string>("kept separate");
                 await Promise.resolve();
@@ -2388,7 +2388,7 @@ async function value(input: i32): Promise<i32> {
 }
 
 async function rejectedCondition(): Promise<boolean> throws Error {
-    const error: Error = { message: "condition failed" };
+    const error: Error = { message: "condition failed", code: "ERR_CONDITION_FAILED" };
     throw error;
 }
 
@@ -3304,7 +3304,7 @@ fn recursive_async_try_preserves_return_rejection_and_finally_completion() {
     let project = AsyncProject::new(
         r#"async function step(shouldFail: boolean): Promise<void> throws Error {
     if (shouldFail) {
-        const failure: Error = { message: "boom" };
+        const failure: Error = { message: "boom", code: "ERR_BOOM" };
         throw failure;
     }
 }
@@ -3362,7 +3362,7 @@ fn recursive_async_finally_preserves_all_completion_modes_and_sibling_identity()
         r#"async function pause(): Promise<void> { return; }
 
 async function fail(): Promise<void> throws Error {
-    const failure: Error = { message: "recursive finally failure" };
+    const failure: Error = { message: "recursive finally failure", code: "ERR_RECURSIVE_FINALLY_FAILURE" };
     throw failure;
 }
 
@@ -3505,7 +3505,7 @@ fn recursive_async_catch_resumes_multiple_times_and_runs_finally_once() {
     let project = AsyncProject::new(
         r#"async function step(shouldFail: boolean): Promise<void> throws Error {
     if (shouldFail) {
-        const failure: Error = { message: "recursive catch failure" };
+        const failure: Error = { message: "recursive catch failure", code: "ERR_RECURSIVE_CATCH_FAILURE" };
         throw failure;
     }
 }
@@ -3686,7 +3686,7 @@ fn recursive_switch_try_preserves_dispatch_rejection_and_loop_control() {
     let project = AsyncProject::new(
         r#"async function step(shouldFail: boolean): Promise<void> throws Error {
     if (shouldFail) {
-        const failure: Error = { message: "boom" };
+        const failure: Error = { message: "boom", code: "ERR_BOOM" };
         throw failure;
     }
 }
@@ -3846,7 +3846,7 @@ async function transferred(): Promise<i32> {
 
 async function failed(): Promise<void> throws Error {
     try {
-        const failure: Error = { message: "completion failure" };
+        const failure: Error = { message: "completion failure", code: "ERR_COMPLETION_FAILURE" };
         throw failure;
     } catch (error: Error) {
         throw error;
@@ -4258,7 +4258,7 @@ fn join_all_propagates_the_first_rejection() {
         r#"import { spawn, joinAll } from "tyrus:task";
 
 async function failing(): Promise<i32> throws Error {
-    const error: Error = { message: "task failed" };
+    const error: Error = { message: "task failed", code: "ERR_TASK_FAILED" };
     throw error;
 }
 
@@ -4414,7 +4414,7 @@ fn timeout_propagates_a_thrown_error_from_the_task() {
         r#"import { timeout } from "tyrus:task";
 
 async function failingTask(): Promise<i32> throws Error {
-    const error: Error = { message: "boom" };
+    const error: Error = { message: "boom", code: "ERR_BOOM" };
     throw error;
 }
 
@@ -6884,4 +6884,54 @@ export async function main(): Promise<void> {
         String::from_utf8_lossy(&output.stdout),
         "echo hi\necho hi\ndone 3\n"
     );
+}
+
+#[test]
+fn an_unannotated_catch_binds_the_thrown_error_code_and_message() {
+    // `catch (error)` binds `Error`, and the code that was thrown survives both
+    // a synchronous throw and the rejection of an awaited async function.
+    let project = AsyncProject::new(
+        r#"function failSynchronously(): void throws Error {
+    const error: Error = { message: "sync failure", code: "ERR_SYNC" };
+    throw error;
+}
+
+async function failAsynchronously(): Promise<void> throws Error {
+    const error: Error = { message: "async failure", code: "ERR_ASYNC" };
+    throw error;
+}
+
+async function main(): Promise<void> {
+    try {
+        failSynchronously();
+    } catch (error) {
+        console.log(error.code, error.message);
+    }
+    try {
+        await failAsynchronously();
+    } catch (error) {
+        console.log(error.code, error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "ERR_SYNC sync failure\nERR_ASYNC async failure\n"
+    );
+    assert!(output.stderr.is_empty());
 }

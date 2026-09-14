@@ -781,15 +781,10 @@ async fn serve(
     let promise = unsafe { handler(borrowed as *const WebSocketHandle) };
     if !promise.is_null() {
         let held = crate::promise::PromiseReference(promise as usize);
-        let waiting =
-            crate::promise::PromiseReference(
-                unsafe { crate::tyrus_promise_retain(promise) } as usize
-            );
-        let mut settled = tokio::task::spawn_blocking(move || {
-            let state = unsafe { crate::wait_until_settled(waiting.0 as *mut TyrusPromise) };
-            drop(waiting);
-            state
-        });
+        // Waited for without a thread, so the number of open sockets is
+        // bounded by memory and not by the blocking pool; `held` keeps the
+        // Promise alive for as long as this wait reads it.
+        let mut settled = std::pin::pin!(unsafe { crate::promise::settled(promise, ()) });
         let going_away = async move {
             // Reduced to a flag here: the `Ref` a `watch` hands back is a read
             // guard, and holding it across the close below would make this
@@ -806,7 +801,7 @@ async fn serve(
                 settled.await
             }
         };
-        if !matches!(state, Ok(state) if state == crate::TYRUS_PROMISE_FULFILLED) {
+        if state != crate::TYRUS_PROMISE_FULFILLED {
             let reason = unsafe {
                 let message = crate::tyrus_promise_error_message(held.0 as *mut TyrusPromise);
                 if message.is_null() {

@@ -1,6 +1,6 @@
 ```tyrus
 async function riskyOperation(): Promise<string> {
-    const error: Error = { message: "network timeout" };
+    const error: Error = { message: "network timeout", code: "ERR_NETWORK_TIMEOUT" };
     throw error;
 }
 

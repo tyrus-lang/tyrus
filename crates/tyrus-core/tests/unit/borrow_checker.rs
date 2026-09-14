@@ -846,7 +846,7 @@ fn call_returning_a_non_function_is_still_not_callable() {
 #[test]
 fn native_promise_static_methods_are_not_treated_as_undeclared_variables() {
     let errors = errors_for(
-        "async function main(): Promise<void> { const failure: Error = { message: \"boom\" }; await Promise.reject(failure); }",
+        "async function main(): Promise<void> { const failure: Error = { message: \"boom\", code: \"ERR_BOOM\" }; await Promise.reject(failure); }",
     );
     assert!(errors.is_empty(), "unexpected errors: {errors:?}");
 }

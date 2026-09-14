@@ -66,6 +66,7 @@ struct TypedAllSettledContext {
     payload_offset: usize,
     fulfilled_value_offset: usize,
     rejected_reason_offset: usize,
+    rejected_code_offset: usize,
     drop_array: TyrusPromiseDrop,
 }
 
@@ -187,6 +188,11 @@ unsafe extern "C" fn materialize_typed_all_settled(
             *target
                 .add(context.rejected_reason_offset)
                 .cast::<TyrusString>() = std::mem::replace(&mut item.error, TyrusString::null());
+            // `Error` carries a `code`; a settled list keeps only the text, so
+            // the reason gets the code a rejection without one has.
+            *target
+                .add(context.rejected_code_offset)
+                .cast::<TyrusString>() = TyrusString::literal("ERR_RUNTIME");
         }
     }
     let array = Box::new(TyrusArray {
@@ -543,6 +549,7 @@ pub unsafe extern "C" fn tyrus_promise_all_settled_typed(
     payload_offset: usize,
     fulfilled_value_offset: usize,
     rejected_reason_offset: usize,
+    rejected_code_offset: usize,
     drop_array: TyrusPromiseDrop,
 ) -> *mut TyrusPromise {
     if element_size == 0 || result_size == 0 {
@@ -557,6 +564,7 @@ pub unsafe extern "C" fn tyrus_promise_all_settled_typed(
         payload_offset,
         fulfilled_value_offset,
         rejected_reason_offset,
+        rejected_code_offset,
         drop_array,
     });
     let output = crate::promise_chains::tyrus_promise_then(
@@ -625,9 +633,13 @@ mod tests {
             // bytes, not a pointer's eight — so every offset past it moved when
             // the representation changed, and this test overflowed its own slot
             // until it did too.
-            const RESULT_SIZE: usize = 40;
+            //
+            // The rejected payload is an `Error`, `message` then `code`, so the
+            // widest variant ends at 24 + 16 + 16.
+            const RESULT_SIZE: usize = 56;
             const STATUS_OFFSET: usize = 8;
             const PAYLOAD_OFFSET: usize = 24;
+            const REASON_CODE_OFFSET: usize = 40;
             let settled = tyrus_promise_all_settled_typed(
                 settled_inputs.as_ptr(),
                 settled_inputs.len(),
@@ -636,6 +648,7 @@ mod tests {
                 STATUS_OFFSET,
                 PAYLOAD_OFFSET,
                 PAYLOAD_OFFSET,
+                REASON_CODE_OFFSET,
                 Some(drop_test_array),
             );
             assert_eq!(crate::tyrus_async_block_on(settled), 0);
@@ -649,6 +662,8 @@ mod tests {
             let reason = &*second.add(PAYLOAD_OFFSET).cast::<TyrusString>();
             assert_eq!(reason.as_str(), "expected");
             std::ptr::read(reason as *const TyrusString).release();
+            let code = &*second.add(REASON_CODE_OFFSET).cast::<TyrusString>();
+            assert_eq!(code.as_str(), "ERR_RUNTIME");
             free(array.data);
             tyrus_promise_free(settled);
             for input in settled_inputs {

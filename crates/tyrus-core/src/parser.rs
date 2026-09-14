@@ -2592,10 +2592,19 @@ impl Parser {
                 self.expect(&Token::Catch)?;
                 self.expect(&Token::LParen)?;
                 let catch_binding = self.expect_binding_ident(BindingKind::Catch)?;
-                self.expect(&Token::Colon)?;
-                let __catch_type_start = self.start_span();
-                let catch_type = self.parse_type()?;
-                let catch_type_span = self.finish_span(__catch_type_start);
+                // `catch (error)` binds `Error`. The empty span at the end of the
+                // binding marks the type as not written: the formatter keeps the
+                // source as it was, and a diagnostic about the type anchors at
+                // the binding instead of at the start of the file.
+                let (catch_type, catch_type_span) = if matches!(self.peek(), Some(Token::Colon)) {
+                    self.advance();
+                    let __catch_type_start = self.start_span();
+                    let catch_type = self.parse_type()?;
+                    (catch_type, self.finish_span(__catch_type_start))
+                } else {
+                    let end = self.previous_span().end;
+                    (Type::Named("Error".to_string()), Span::new(end, end))
+                };
                 self.expect(&Token::RParen)?;
                 let catch_body = self.parse_block()?;
                 let finally_body = if matches!(self.peek(), Some(Token::Finally)) {

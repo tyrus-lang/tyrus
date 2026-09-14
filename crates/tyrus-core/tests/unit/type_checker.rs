@@ -1725,7 +1725,7 @@ fn accepts_abrupt_completions_through_suspending_finally() {
             return total;
         }
         async function throwsThroughFinally(): Promise<void> throws Error {
-            try { throw { message: "boom" }; } catch (error: Error) { throw error; } finally { await pause(); }
+            try { throw { message: "boom", code: "ERR_BOOM" }; } catch (error: Error) { throw error; } finally { await pause(); }
         }
     "#;
     assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
@@ -1753,7 +1753,7 @@ fn accepts_recursive_async_try_with_synchronous_handlers() {
 fn accepts_recursive_async_try_with_a_suspending_catch() {
     let source = r#"
         async function step(shouldFail: boolean): Promise<void> throws Error {
-            if (shouldFail) { const failure: Error = { message: "boom" }; throw failure; }
+            if (shouldFail) { const failure: Error = { message: "boom", code: "ERR_BOOM" }; throw failure; }
         }
         async function pause(): Promise<void> {}
         async function run(): Promise<i32> {
@@ -1804,7 +1804,7 @@ fn accepts_recursive_async_try_with_a_suspending_finally() {
 fn accepts_switches_inside_recursive_async_control_flow() {
     let source = r#"
         async function step(shouldFail: boolean): Promise<void> throws Error {
-            if (shouldFail) { const failure: Error = { message: "boom" }; throw failure; }
+            if (shouldFail) { const failure: Error = { message: "boom", code: "ERR_BOOM" }; throw failure; }
         }
         async function run(shouldFail: boolean): Promise<i32> {
             let result: i32 = 0;
@@ -2094,7 +2094,7 @@ fn types_native_promise_static_and_instance_methods() {
         function testCapability(): void {
             const capability = Promise.withResolvers<i32>();
             capability.resolve(42);
-            capability.reject({ message: "expected" });
+            capability.reject({ message: "expected", code: "ERR_EXPECTED" });
         }
         async function main(): Promise<void> {
             const direct = Promise.resolve(21);
@@ -2106,7 +2106,7 @@ fn types_native_promise_static_and_instance_methods() {
             const settled = Promise.allSettled([ready(), ready()]);
             const fastest = Promise.race([ready(), ready()]);
             const first = Promise.any([ready(), ready()]);
-            const explicitlyRejected = Promise.reject<i32>({ message: "expected" });
+            const explicitlyRejected = Promise.reject<i32>({ message: "expected", code: "ERR_EXPECTED" });
             await finalized;
             await combined;
             await settled;
@@ -2123,7 +2123,7 @@ fn types_native_promise_static_and_instance_methods() {
 fn reports_async_specific_return_diagnostics() {
     assert_error(
         "async function load(): Promise<i32> { return \"wrong\"; }",
-        "async-return-type-mismatch",
+        "E3296",
     );
     assert_error(
         "async function load(flag: boolean): Promise<i32> { if (flag) { return 42; } }",
@@ -2168,7 +2168,7 @@ fn promise_reject_requires_a_native_error_reason() {
     assert_error("const rejected = Promise.reject(42);", "E0308");
     assert_eq!(
         diagnostics(
-            "const failure: Error = { message: \"boom\" }; const rejected = Promise.reject(failure);"
+            "const failure: Error = { message: \"boom\", code: \"ERR_BOOM\" }; const rejected = Promise.reject(failure);"
         ),
         Vec::<CheckDiagnostic>::new()
     );
@@ -4240,5 +4240,52 @@ fn docs_options_are_checked_and_an_unknown_one_is_refused() {
     assert_error(
         "const app: HttpRouter = __tyrus_http_createRouter();\napp.docs({ title: 1 });",
         "E0308",
+    );
+}
+
+#[test]
+fn a_catch_without_an_annotation_handles_an_error_and_reads_its_code() {
+    let source = r#"
+        function risky(): void throws Error {
+            const failure: Error = { message: "boom", code: "ERR_BOOM" };
+            throw failure;
+        }
+        function run(): string {
+            try {
+                risky();
+            } catch (error) {
+                return error.code + ": " + error.message;
+            }
+            return "";
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn a_catch_without_an_annotation_does_not_handle_a_thrown_string() {
+    // `catch (error)` binds `Error`; a `string` needs `catch (error: string)`.
+    let source = r#"
+        function risky(): void throws string {
+            throw "boom";
+        }
+        function run(): void {
+            try {
+                risky();
+            } catch (error) {
+                console.log(error.message);
+            }
+        }
+    "#;
+    assert_error(source, "E3011");
+}
+
+#[test]
+fn an_async_return_literal_missing_a_field_names_the_field() {
+    // The same `E2741` a synchronous `return` reports, instead of a bare
+    // mismatch that does not say which field is absent.
+    assert_error(
+        "async function reason(): Promise<Error> { return { message: \"async failure\" }; }",
+        "E2741",
     );
 }

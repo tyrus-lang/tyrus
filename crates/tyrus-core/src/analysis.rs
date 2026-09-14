@@ -732,7 +732,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 range = precise;
             }
         }
-        if diagnostic.code == "async-return-type-mismatch" {
+        if diagnostic.code == "E3296" {
             if let Some(annotation) = locate_async_return_annotation_before(&tokens, range.start) {
                 related.push(AnalysisRelatedInformation {
                     range: annotation,
@@ -2626,7 +2626,7 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
         "E3003" => subject
             .filter(|ty| !ty.starts_with("Promise<"))
             .map(|ty| format!("change the return type to `Promise<{ty}>`")),
-        "async-return-type-mismatch" => subject
+        "E3296" => subject
             .map(|ty| format!("return a value assignable to `{ty}`"))
             .or_else(|| Some("return a value matching the declared promise payload type".to_string())),
         "E3004" => subject

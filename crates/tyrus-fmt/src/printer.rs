@@ -1549,7 +1549,7 @@ impl Printer {
                 try_body,
                 catch_binding,
                 catch_type,
-                catch_type_span: _,
+                catch_type_span,
                 catch_body,
                 finally_body,
             } => {
@@ -1563,8 +1563,13 @@ impl Printer {
                 self.push_space();
                 self.push("(");
                 self.push(catch_binding);
-                self.push(": ");
-                self.push(&format!("{catch_type}"));
+                // An unannotated `catch (error)` is parsed with `Error` and an
+                // empty annotation span; printing the type would rewrite what
+                // the author wrote.
+                if catch_type_span.start != catch_type_span.end {
+                    self.push(": ");
+                    self.push(&format!("{catch_type}"));
+                }
                 self.push(")");
                 self.open_block();
                 self.print_body(catch_body);
@@ -3846,6 +3851,19 @@ const value: used = Local();
             result,
             "import { Renamed as Local, used } from \"mod\";\n\nconst value: used = Local();\n"
         );
+    }
+
+    #[test]
+    fn keeps_a_catch_without_an_annotation_as_it_was_written() {
+        // `catch (error)` is parsed as `Error`; writing the type back would
+        // change the source the author wrote.
+        let unannotated =
+            fmt("const main = (): void => { try { risky(); } catch (error) { report(error); } };");
+        assert!(unannotated.contains("catch (error) {"), "{unannotated}");
+        let annotated = fmt(
+            "const main = (): void => { try { risky(); } catch (error: Error) { report(error); } };",
+        );
+        assert!(annotated.contains("catch (error: Error) {"), "{annotated}");
     }
 
     #[test]

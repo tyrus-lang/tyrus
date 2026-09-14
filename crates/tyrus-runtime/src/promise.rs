@@ -3,6 +3,8 @@
 use super::*;
 pub use crate::abi::{TyrusPromiseCancelHook, TyrusPromiseDrop};
 use std::ffi::CString;
+use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use tyrus_string::TyrusString;
 
@@ -46,7 +48,7 @@ struct PromiseData {
     /// Promise that settles successfully — the overwhelming majority — would
     /// otherwise carry that space for a value it never stores.
     error: Option<Box<PromiseError>>,
-    waiters: Vec<(unsafe extern "C" fn(*mut c_void), *mut c_void)>,
+    waiters: Vec<Waiter>,
     /// The reason a cancellation was asked for, while the work is still
     /// unwinding.
     ///
@@ -157,6 +159,17 @@ impl PromiseData {
 
 unsafe impl Send for PromiseData {}
 
+/// A callback run once when the Promise settles, and the context it receives.
+struct Waiter {
+    wake: unsafe extern "C" fn(*mut c_void),
+    context: *mut c_void,
+    /// Frees `context` when the Promise is released without ever settling, so
+    /// a waiter that is never woken does not leak what it holds. `None` for a
+    /// waiter registered by generated code, whose context is a frame the
+    /// Promise does not own.
+    release: Option<unsafe extern "C" fn(*mut c_void)>,
+}
+
 impl TyrusPromise {
     fn pending() -> Self {
         Self {
@@ -232,6 +245,11 @@ impl Drop for PromiseData {
                     drop_value(self.value);
                 }
             }
+            for waiter in std::mem::take(&mut self.waiters) {
+                if let Some(release) = waiter.release {
+                    release(waiter.context);
+                }
+            }
         }
     }
 }
@@ -266,9 +284,9 @@ fn promise_data(promise: &TyrusPromise) -> MutexGuard<'_, PromiseData> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn wake_all(waiters: Vec<(unsafe extern "C" fn(*mut c_void), *mut c_void)>) {
-    for (wake, context) in waiters {
-        unsafe { wake(context) };
+fn wake_all(waiters: Vec<Waiter>) {
+    for waiter in waiters {
+        unsafe { (waiter.wake)(waiter.context) };
     }
 }
 
@@ -282,6 +300,88 @@ pub(crate) unsafe fn wait_until_settled(promise: *mut TyrusPromise) -> i32 {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
     }
     data.state.code()
+}
+
+/// What a waiter registered by [`settled`] and the future it returned share.
+struct SettleSignal {
+    settled: AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+struct SettleWaiter<K> {
+    signal: Arc<SettleSignal>,
+    _keep_alive: K,
+}
+
+unsafe extern "C" fn wake_settle_waiter<K>(context: *mut c_void) {
+    let waiter = Box::from_raw(context.cast::<SettleWaiter<K>>());
+    waiter.signal.settled.store(true, Ordering::Release);
+    // A permit is stored when nobody is waiting yet, so a settlement that lands
+    // between the future's check and its next wait is not lost.
+    waiter.signal.notify.notify_one();
+}
+
+unsafe extern "C" fn release_settle_waiter<K>(context: *mut c_void) {
+    drop(Box::from_raw(context.cast::<SettleWaiter<K>>()));
+}
+
+/// Waits for `promise` to settle without occupying a thread, and yields its
+/// state.
+///
+/// Waiting with [`wait_until_settled`] from `spawn_blocking` held one thread
+/// of the blocking pool for as long as the Promise stayed pending, so a server
+/// could keep only as many handlers suspended as that pool had threads: a
+/// WebSocket connection, which lives as long as its handler, was capped by
+/// threads and not by memory.
+///
+/// `keep_alive` is held until the Promise settles or is released, which can be
+/// after the returned future is dropped. That is what a caller that stops
+/// waiting needs: a request that missed its clock stops awaiting, but the
+/// handler keeps writing to what it was given until its Promise settles.
+///
+/// # Safety
+///
+/// `promise` must be a valid handle, and the caller must keep it alive for as
+/// long as the returned future is polled.
+pub(crate) unsafe fn settled<K: Send + 'static>(
+    promise: *mut TyrusPromise,
+    keep_alive: K,
+) -> impl Future<Output = i32> + Send + 'static {
+    let signal = Arc::new(SettleSignal {
+        settled: AtomicBool::new(false),
+        notify: tokio::sync::Notify::new(),
+    });
+    let context = Box::into_raw(Box::new(SettleWaiter {
+        signal: Arc::clone(&signal),
+        _keep_alive: keep_alive,
+    }))
+    .cast::<c_void>();
+    let registered = {
+        let mut data = promise_data(promise_ref(promise));
+        if data.state == PromiseState::Pending {
+            data.waiters.push(Waiter {
+                wake: wake_settle_waiter::<K>,
+                context,
+                release: Some(release_settle_waiter::<K>),
+            });
+            true
+        } else {
+            false
+        }
+    };
+    if !registered {
+        wake_settle_waiter::<K>(context);
+    }
+    // An address rather than a pointer, so the future stays `Send`.
+    let promise = promise as usize;
+    async move {
+        while !signal.settled.load(Ordering::Acquire) {
+            signal.notify.notified().await;
+        }
+        promise_data(promise_ref(promise as *const TyrusPromise))
+            .state
+            .code()
+    }
 }
 
 /// Create a pending Promise handle.
@@ -614,7 +714,11 @@ pub unsafe extern "C" fn tyrus_promise_on_settle(
     {
         let mut data = promise_data(promise);
         if data.state == PromiseState::Pending {
-            data.waiters.push((wake, context));
+            data.waiters.push(Waiter {
+                wake,
+                context,
+                release: None,
+            });
             return 1;
         }
     }
@@ -849,6 +953,71 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::thread;
+
+    struct CountsDrop(Arc<AtomicUsize>);
+
+    impl Drop for CountsDrop {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn block_on<F: Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a test runtime")
+            .block_on(future)
+    }
+
+    #[test]
+    fn settled_waits_for_a_settlement_made_on_another_thread() {
+        let promise = tyrus_promise_pending();
+        let waiting = unsafe { settled(promise, ()) };
+        let address = promise as usize;
+        let settler = thread::spawn(move || {
+            thread::sleep(std::time::Duration::from_millis(20));
+            unsafe {
+                tyrus_promise_fulfill(address as *mut TyrusPromise, std::ptr::null_mut(), None)
+            };
+        });
+        assert_eq!(block_on(waiting), TYRUS_PROMISE_FULFILLED);
+        settler.join().unwrap();
+        unsafe { tyrus_promise_free(promise) };
+    }
+
+    #[test]
+    fn settled_on_a_settled_promise_resolves_at_once() {
+        let promise = tyrus_promise_pending();
+        unsafe { tyrus_promise_cancel_pending(promise, TyrusString::null()) };
+        let drops = Arc::new(AtomicUsize::new(0));
+        let waiting = unsafe { settled(promise, CountsDrop(Arc::clone(&drops))) };
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(block_on(waiting), TYRUS_PROMISE_CANCELLED);
+        unsafe { tyrus_promise_free(promise) };
+    }
+
+    #[test]
+    fn a_dropped_wait_keeps_what_it_holds_until_the_promise_settles() {
+        let promise = tyrus_promise_pending();
+        let drops = Arc::new(AtomicUsize::new(0));
+        drop(unsafe { settled(promise, CountsDrop(Arc::clone(&drops))) });
+        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        unsafe {
+            tyrus_promise_fulfill(promise, std::ptr::null_mut(), None);
+        }
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        unsafe { tyrus_promise_free(promise) };
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_promise_released_while_pending_releases_what_its_waiters_hold() {
+        let promise = tyrus_promise_pending();
+        let drops = Arc::new(AtomicUsize::new(0));
+        drop(unsafe { settled(promise, CountsDrop(Arc::clone(&drops))) });
+        unsafe { tyrus_promise_free(promise) };
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+    }
 
     struct DropTrackedI32 {
         value: i32,

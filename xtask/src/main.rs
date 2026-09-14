@@ -71,6 +71,8 @@ fn kebab_diagnostic_code_literals(source: &str) -> BTreeSet<String> {
         "self.error_at_with_subject(",
         "self.error_with_help(",
         "code: ",
+        // A code compared by name elsewhere is a code that was emitted.
+        "diagnostic.code == ",
     ];
     let mut codes = BTreeSet::new();
     for emitter in EMITTERS {
@@ -85,16 +87,33 @@ fn kebab_diagnostic_code_literals(source: &str) -> BTreeSet<String> {
                 continue;
             };
             let literal = &literal[..end];
-            if literal.contains('-')
-                && literal
-                    .bytes()
-                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-            {
+            if is_kebab_code(literal) {
+                codes.insert(literal.to_string());
+            }
+        }
+    }
+    // A code chosen before it is emitted: `let code = if async { "a-b" } else {
+    // "E0308" };` and then `self.error(code, ...)`. The literal is not next to
+    // any emitter, which is how `async-return-type-mismatch` outlived the
+    // migration, so every literal in the binding's initializer counts.
+    let mut rest = source;
+    while let Some(index) = rest.find("let code = ") {
+        rest = &rest[index + "let code = ".len()..];
+        let initializer = &rest[..rest.find(';').unwrap_or(rest.len())];
+        for literal in initializer.split('"').skip(1).step_by(2) {
+            if is_kebab_code(literal) {
                 codes.insert(literal.to_string());
             }
         }
     }
     codes
+}
+
+fn is_kebab_code(literal: &str) -> bool {
+    literal.contains('-')
+        && literal
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 /// Rejects a diagnostic emitted with a kebab-case code.
@@ -720,6 +739,21 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_a_kebab_code_chosen_before_it_is_emitted_or_compared_by_name() {
+        let source = r#"
+            let code = if is_async { "async-return-type-mismatch" } else { "E0308" };
+            self.error(code, message, None);
+            if diagnostic.code == "old-style-code" {}
+            let code = if is_async { "E3296" } else { "E0308" };
+        "#;
+        let codes = kebab_diagnostic_code_literals(source);
+        assert_eq!(
+            codes.into_iter().collect::<Vec<_>>(),
+            vec!["async-return-type-mismatch", "old-style-code"]
+        );
+    }
 
     #[test]
     fn all_artifacts_are_in_sync_with_the_lexicon() {

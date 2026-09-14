@@ -3420,7 +3420,7 @@ async function main(): Promise<void> {
     await load();
     console.log("done");
     try {
-        const failure: Error = { message: "async failure" };
+        const failure: Error = { message: "async failure", code: "ERR_ASYNC_FAILURE" };
         await Promise.reject(failure);
     } catch (error: Error) {
         console.log(error.message);
@@ -3568,7 +3568,7 @@ const divide = (a: f64, b: f64): f64 => {
 
 #### `try / catch`
 
-The catch clause must declare an explicit type annotation. The compiler emits a type error (`E0308`) when the thrown type is not assignable to the catch type.
+The catch clause names the type it binds. Without an annotation, `catch (error)` binds `Error`, the `{ message, code }` interface recoverable errors use, so `error.message` and `error.code` are available directly; a thrown `string` or any other type needs its type written, as in `catch (e: string)`. The compiler emits a type error (`E0308`) when the thrown type is not assignable to the catch type.
 
 ```typescript
 try {

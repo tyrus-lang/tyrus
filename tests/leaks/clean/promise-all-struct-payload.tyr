@@ -18,7 +18,7 @@ const main = async (): Promise<void> => {
         total += profiles[0].name.length + profiles[1].aliases[0].length;
         const settled = await Promise.allSettled<Profile>([
             profile("margaret"),
-            Promise.reject<Profile>({ message: "no profile" }),
+            Promise.reject<Profile>({ message: "no profile", code: "ERR_NO_PROFILE" }),
         ]);
         await Promise.resolve<void>();
         total += settled.length;

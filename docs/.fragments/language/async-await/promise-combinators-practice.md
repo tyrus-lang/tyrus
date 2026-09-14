@@ -9,7 +9,7 @@ async function fetchWithTimeout(url: string, timeoutMs: u64): Promise<string> {
 
     const timeoutOp = async (): Promise<string> => {
         await sleepAsync(timeoutMs);
-        throw { message: `timeout after ${timeoutMs}ms` };
+        throw { message: `timeout after ${timeoutMs}ms`, code: "ERR_TIMEOUT" };
     };
 
     return await Promise.race<string>([fetchOp(), timeoutOp()]);

@@ -1781,7 +1781,7 @@ fn recursive_switch_try_awaits_are_accepted_by_lsp_analysis() {
 
 #[test]
 fn recursive_suspending_catches_are_accepted_by_lsp_analysis() {
-    let source = "async function step(shouldFail: boolean): Promise<void> throws Error { if (shouldFail) { const failure: Error = { message: \"boom\" }; throw failure; } }\nasync function pause(): Promise<void> { return; }\nasync function run(): Promise<void> { let index: i32 = 0; while (index < 1) { index += 1; try { await step(true); } catch (error: Error) { await pause(); await pause(); console.log(error.message); } finally { console.log(\"cleanup\"); } } }\n";
+    let source = "async function step(shouldFail: boolean): Promise<void> throws Error { if (shouldFail) { const failure: Error = { message: \"boom\", code: \"ERR_BOOM\" }; throw failure; } }\nasync function pause(): Promise<void> { return; }\nasync function run(): Promise<void> { let index: i32 = 0; while (index < 1) { index += 1; try { await step(true); } catch (error: Error) { await pause(); await pause(); console.log(error.message); } finally { console.log(\"cleanup\"); } } }\n";
     let analysis = analyze(source);
     assert!(
         !analysis
@@ -1861,7 +1861,7 @@ fn async_return_diagnostics_publish_precise_ranges_and_related_information() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-return-type-mismatch")
+        .find(|diagnostic| diagnostic.code == "E3296")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.tyr").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
@@ -3264,7 +3264,7 @@ fn promise_instance_completion_lists_native_methods() {
 
 #[test]
 fn promise_calls_expose_native_signature_help_metadata() {
-    let source = "const failure: Error = { message: \"boom\" }; Promise.reject(failure);";
+    let source = "const failure: Error = { message: \"boom\", code: \"ERR_BOOM\" }; Promise.reject(failure);";
     let analysis = analyze(source);
     let call = analysis
         .call_sites

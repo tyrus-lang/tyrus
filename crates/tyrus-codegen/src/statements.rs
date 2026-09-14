@@ -5630,16 +5630,13 @@ impl<'ctx> Codegen<'ctx> {
         let thrown_type = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty));
         let rejection = match thrown {
             ThrownValue::Str => AsyncRejection::Message(value),
+            // `Error` is `message` then `code`: both travel, so an awaiting
+            // `catch (error)` reads the code that was thrown.
             ThrownValue::Other if matches!(&thrown_type, Some(Type::Named(name)) if name == "Error") => {
-                AsyncRejection::Message(
-                    self.builder
-                        .build_extract_value(value.into_struct_value(), 0, "async.throw.message")
-                        .map_err(|error| {
-                            format!(
-                                "error: failed to read the message of a thrown `Error`: {error}"
-                            )
-                        })?,
-                )
+                AsyncRejection::Structured {
+                    code_index: 1,
+                    message_index: 0,
+                }
             }
             // The same shape the awaiting `catch` materializes (see
             // `is_structured_error_binding`), so the two sides agree on where

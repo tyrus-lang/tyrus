@@ -11810,6 +11810,26 @@ impl<'ctx> Codegen<'ctx> {
                                 ));
                             }
                         };
+                        // A preserved throw keeps only its text, so an `Error` bound
+                        // here gets the code a rejection that named none has.
+                        let catch_message = if matches!(&resolved_catch_type, Type::Named(name) if name == "Error")
+                        {
+                            self.builder
+                                .build_insert_value(
+                                    catch_message.into_struct_value(),
+                                    self.const_string_abi(
+                                        "ERR_RUNTIME",
+                                        "async.switch.catch.error.code",
+                                    ),
+                                    1,
+                                    "async.switch.catch.error.code",
+                                )
+                                .map_err(|error| error.to_string())?
+                                .into_struct_value()
+                                .into()
+                        } else {
+                            catch_message
+                        };
                         self.builder.build_store(error_slot, catch_message).unwrap();
                         self.mark_async_frame_value_initialized(&catch_group.storage_name, true);
                         self.store_var(&catch_group.catch_binding, error_slot, resolved_catch_type);
@@ -18357,7 +18377,8 @@ impl<'ctx> Codegen<'ctx> {
         // two strings, and filled it with whatever happened to be there. The
         // layout is the only thing that says this code can fill it correctly.
         let structured = self.is_structured_error_binding(&resolved);
-        let net_code = if structured {
+        let binds_error = matches!(&resolved, Type::Named(name) if name == "Error");
+        let net_code = if structured || binds_error {
             let error_code = self.declare_libc_fn(
                 "tyrus_promise_error_code",
                 &[pointer.into()],
@@ -18371,6 +18392,24 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .unwrap()
                 .into_struct_value();
+            // A rejection that named no code answers null, which is absence and
+            // not text; an `Error` gets the code the runtime gives such a
+            // rejection. Chosen before the clone, so a null is never shared.
+            let code = if binds_error {
+                let absent = self.string_is_null(code)?;
+                self.builder
+                    .build_select(
+                        absent,
+                        self.const_string_abi("ERR_RUNTIME", "async.error.code.default")
+                            .into_struct_value(),
+                        code,
+                        "async.error.code.or.default",
+                    )
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value()
+            } else {
+                code
+            };
             // Lent by the runtime, like the message: cloned here because the
             // frame outlives the promise it came from.
             Some(
@@ -18381,19 +18420,26 @@ impl<'ctx> Codegen<'ctx> {
             None
         };
         let value: BasicValueEnum<'ctx> = match &resolved {
-            Type::Named(name) if name == "Error" => self
-                .builder
-                .build_insert_value(
-                    self.llvm_type(&resolved).into_struct_type().const_zero(),
-                    owned_message,
-                    0,
-                    "async.error",
-                )
-                .map_err(|error| {
-                    format!("error: failed to construct async `Error` binding: {error}")
-                })?
-                .into_struct_value()
-                .into(),
+            Type::Named(name) if name == "Error" => {
+                let error = self
+                    .builder
+                    .build_insert_value(
+                        self.llvm_type(&resolved).into_struct_type().const_zero(),
+                        owned_message,
+                        0,
+                        "async.error",
+                    )
+                    .map_err(|error| {
+                        format!("error: failed to construct async `Error` binding: {error}")
+                    })?;
+                let code =
+                    net_code.ok_or_else(|| "error: missing async `Error` code".to_string())?;
+                self.builder
+                    .build_insert_value(error, code, 1, "async.error.code")
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value()
+                    .into()
+            }
             Type::Str => owned_message,
             Type::Named(_) if structured => {
                 let code =

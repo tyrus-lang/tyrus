@@ -2998,3 +2998,53 @@ fn parses_onfail_expression_as_a_variable_declaration_handler() {
         })
     ));
 }
+
+#[test]
+fn a_catch_without_an_annotation_binds_error_with_an_empty_type_span() {
+    let source = "try { risky(); } catch (error) { report(error); }";
+    // Spans come from the source, which the token-only `parse` helper does not have.
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let Item::Stmt(Stmt {
+        kind:
+            StmtKind::TryCatch {
+                catch_binding,
+                catch_type,
+                catch_type_span,
+                ..
+            },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected try/catch");
+    };
+    assert_eq!(catch_binding, "error");
+    assert!(matches!(catch_type, Type::Named(name) if name == "Error"));
+    // Empty, and right after the binding: nothing about the type points at
+    // the start of the file, and the formatter can tell it was not written.
+    let binding_end = source.find("error)").unwrap() + "error".len();
+    assert_eq!(catch_type_span.start, binding_end);
+    assert_eq!(catch_type_span.end, binding_end);
+}
+
+#[test]
+fn a_catch_annotation_keeps_the_span_of_the_written_type() {
+    let source = "try { risky(); } catch (error: Error) { report(error); }";
+    // Spans come from the source, which the token-only `parse` helper does not have.
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let Item::Stmt(Stmt {
+        kind: StmtKind::TryCatch {
+            catch_type_span, ..
+        },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected try/catch");
+    };
+    assert_eq!(&source[catch_type_span.start..catch_type_span.end], "Error");
+}

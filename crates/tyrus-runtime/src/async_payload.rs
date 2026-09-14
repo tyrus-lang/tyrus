@@ -13,6 +13,9 @@ struct TyrusArray {
 #[repr(C)]
 pub struct TyrusAsyncError {
     message: TyrusString,
+    /// The layout of `Error`: `message`, then `code`. An aggregate's children
+    /// carry only text, so each gets the code a rejection without one has.
+    code: TyrusString,
 }
 
 #[repr(C)]
@@ -52,6 +55,7 @@ pub unsafe extern "C" fn tyrus_promise_clone_aggregate_error(
                     allocated
                 }
             },
+            code: TyrusString::literal("ERR_RUNTIME"),
         })
         .collect::<Vec<_>>();
     let array = TyrusAsyncErrorArray {
@@ -83,6 +87,7 @@ pub unsafe extern "C" fn tyrus_drop_async_aggregate_error(
         );
         for error in errors {
             error.message.release();
+            error.code.release();
         }
     }
 }

@@ -591,7 +591,8 @@ mod tests {
             "const main = (): void => { let x: i32 = 10; let y: i32 = 20; console.log(x + y); };\n";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(program_output(result.unwrap().trim()), "30");
+        let raw = result.unwrap();
+        assert_eq!(program_output(raw.trim()), "30", "raw capture was {raw:?}");
     }
 
     #[test]
@@ -605,7 +606,8 @@ const main = (): void => { console.log(add(40, 2)); };
 ";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(program_output(result.unwrap().trim()), "42");
+        let raw = result.unwrap();
+        assert_eq!(program_output(raw.trim()), "42", "raw capture was {raw:?}");
     }
 
     #[test]
@@ -622,7 +624,12 @@ const main = (): void => {
 ";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(program_output(result.unwrap().trim()), "42\n42");
+        let raw = result.unwrap();
+        assert_eq!(
+            program_output(raw.trim()),
+            "42\n42",
+            "raw capture was {raw:?}"
+        );
     }
 
     #[test]
@@ -643,7 +650,12 @@ const main = (): void => {
 ";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(program_output(result.unwrap().trim()), "45\n45");
+        let raw = result.unwrap();
+        assert_eq!(
+            program_output(raw.trim()),
+            "45\n45",
+            "raw capture was {raw:?}"
+        );
     }
 
     #[test]
@@ -665,7 +677,12 @@ const main = (): void => {
             "const main = (): void => { console.log(\"hello\"); console.log(\"world\"); };\n";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(program_output(result.unwrap().trim()), "hello\nworld");
+        let raw = result.unwrap();
+        assert_eq!(
+            program_output(raw.trim()),
+            "hello\nworld",
+            "raw capture was {raw:?}"
+        );
     }
 
     #[test]
@@ -676,7 +693,12 @@ const main = (): void => {
         let source = "const main = (): void => { const byte = 10u8; const money = 5.0d; print(byte, money); };\n";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(program_output(result.unwrap().trim()), "10 5");
+        let raw = result.unwrap();
+        assert_eq!(
+            program_output(raw.trim()),
+            "10 5",
+            "raw capture was {raw:?}"
+        );
     }
 
     #[test]
@@ -710,7 +732,12 @@ const main = (): void => {
 "#;
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(program_output(result.unwrap().trim()), "30\n256");
+        let raw = result.unwrap();
+        assert_eq!(
+            program_output(raw.trim()),
+            "30\n256",
+            "raw capture was {raw:?}"
+        );
     }
 
     #[test]

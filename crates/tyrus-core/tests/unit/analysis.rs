@@ -2052,7 +2052,7 @@ fn async_return_mismatch_points_at_value_with_declared_payload_and_help() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-return-type-mismatch")
+        .find(|diagnostic| diagnostic.code == "E3296")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let value_start = source.find("\"wrong\"").unwrap();
     let annotation_start = source.find("Promise<i32>").unwrap();

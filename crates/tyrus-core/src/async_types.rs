@@ -17,7 +17,13 @@ fn field(name: &str, ty: Type) -> Field {
 
 pub fn error_interfaces() -> HashMap<String, Vec<Field>> {
     HashMap::from([
-        ("Error".to_string(), vec![field("message", Type::Str)]),
+        // `message` stays first so the layout generated code already reads
+        // (`message` at index 0) is unchanged; `code` is the stable identifier a
+        // handler compares without parsing the text.
+        (
+            "Error".to_string(),
+            vec![field("message", Type::Str), field("code", Type::Str)],
+        ),
         (
             "AggregateError".to_string(),
             vec![

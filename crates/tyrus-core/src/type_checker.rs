@@ -3751,12 +3751,12 @@ impl TypeChecker {
                         // a union), matching how variable annotations coerce.
                         let actual = self.check_expr_as(expr, &expected);
                         let code = if self.async_function_stack.last().copied().unwrap_or(false) {
-                            "async-return-type-mismatch"
+                            "E3296"
                         } else {
                             "E0308"
                         };
                         self.span_stack.push(expr.span);
-                        let direct_promise_payload = if code == "async-return-type-mismatch" {
+                        let direct_promise_payload = if code == "E3296" {
                             match &actual {
                                 ValueType::Known(actual_ty) => promise_payload(actual_ty),
                                 _ => None,
@@ -3768,7 +3768,15 @@ impl TypeChecker {
                             || direct_promise_payload.is_some_and(|payload| {
                                 self.is_assignable(&expected, &ValueType::Known(payload.clone()))
                             });
-                        if code == "async-return-type-mismatch" && !assignable {
+                        if code == "E3296"
+                            && !assignable
+                            && (self.missing_object_field(&expected, &actual).is_some()
+                                || self.excess_object_field(&expected, &actual).is_some())
+                        {
+                            // A literal missing or adding a field says which one,
+                            // the same as a synchronous `return` does.
+                            self.require_assignable(&expected, &actual, "return", code);
+                        } else if code == "E3296" && !assignable {
                             let expected_subject = expected.to_string();
                             self.error(
                                 code,
@@ -3792,11 +3800,7 @@ impl TypeChecker {
                         if !matches!(transparent_type(&expected), Type::Optional(_)) {
                             let is_async =
                                 self.async_function_stack.last().copied().unwrap_or(false);
-                            let code = if is_async {
-                                "async-return-type-mismatch"
-                            } else {
-                                "E0069"
-                            };
+                            let code = if is_async { "E3296" } else { "E0069" };
                             let message = if is_async {
                                 format!(
                                     "async return type mismatch: expected `{expected}`, found `void`"

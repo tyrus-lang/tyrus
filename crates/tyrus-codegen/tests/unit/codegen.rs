@@ -3773,7 +3773,7 @@ fn emits_async_try_catch_finally_for_rejected_await() {
     let source = r#"
         async function main(): Promise<void> {
             try {
-                const failure: Error = { message: "boom" };
+                const failure: Error = { message: "boom", code: "ERR_BOOM" };
                 console.log("before");
                 await Promise.reject(failure);
                 console.log("unreachable");
@@ -3841,8 +3841,8 @@ fn emits_ordered_aggregate_error_binding_for_promise_any() {
     let source = r#"
         async function main(): Promise<void> {
             try {
-                const first: Error = { message: "first" };
-                const second: Error = { message: "second" };
+                const first: Error = { message: "first", code: "ERR_FIRST" };
+                const second: Error = { message: "second", code: "ERR_SECOND" };
                 await Promise.any([Promise.reject(first), Promise.reject(second)]);
             } catch (error: AggregateError) {
                 console.log(error.message);
@@ -4692,13 +4692,13 @@ fn emits_the_complete_native_promise_library_surface() {
                 console.log(values.length);
             });
             await Promise.race<i32>([Promise.resolve(42), Promise.resolve(7)]);
-            await Promise.any<i32>([Promise.reject<i32>({ message: "skip" }), Promise.resolve(42)]);
-            await Promise.allSettled<i32>([Promise.resolve(42), Promise.reject<i32>({ message: "expected" })]).then((results): void => {
+            await Promise.any<i32>([Promise.reject<i32>({ message: "skip", code: "ERR_SKIP" }), Promise.resolve(42)]);
+            await Promise.allSettled<i32>([Promise.resolve(42), Promise.reject<i32>({ message: "expected", code: "ERR_EXPECTED" })]).then((results): void => {
                 console.log(results.length);
             });
             await Promise.resolve(21).then((value: i32): i32 => value * 2);
             await Promise.resolve(42).then((value: i32): Promise<i32> => Promise.resolve(value));
-            await Promise.reject<i32>({ message: "boom" }).catch((error: Error): i32 => 42);
+            await Promise.reject<i32>({ message: "boom", code: "ERR_BOOM" }).catch((error: Error): i32 => 42);
             await Promise.resolve(42).finally((): void => {});
             await capabilityPromise();
         }
@@ -11593,7 +11593,7 @@ fn joins_the_try_continuation_when_the_catch_returns() {
     let source = r#"
         async function verify(): Promise<void> {
             try {
-                const failure: Error = { message: "failure" };
+                const failure: Error = { message: "failure", code: "ERR_FAILURE" };
                 await Promise.reject(failure);
             } catch (error: Error) {
                 console.log(error.message);
@@ -11669,7 +11669,7 @@ fn lowers_multiple_awaits_inside_an_async_catch_with_owned_error_storage() {
     let source = r#"
         async function run(): Promise<void> {
             try {
-                await Promise.reject<void>({ message: "boom" });
+                await Promise.reject<void>({ message: "boom", code: "ERR_BOOM" });
             } catch (error: Error) {
                 const first: string = await Promise.resolve<string>("first");
                 const second: string = await Promise.resolve<string>(first);
@@ -11707,7 +11707,7 @@ fn lowers_multiple_awaits_inside_an_async_catch_with_owned_error_storage() {
 fn lowers_awaits_in_a_catch_when_the_try_does_not_suspend() {
     let source = r#"
         function fail(): void throws Error {
-            const error: Error = { message: "boom" };
+            const error: Error = { message: "boom", code: "ERR_BOOM" };
             throw error;
         }
 
@@ -11758,7 +11758,7 @@ fn lowers_awaits_in_catch_after_a_suspending_if_try_body() {
     let source = r#"
         async function step(shouldFail: boolean): Promise<void> throws Error {
             if (shouldFail) {
-                const error: Error = { message: "boom" };
+                const error: Error = { message: "boom", code: "ERR_BOOM" };
                 throw error;
             }
         }
@@ -11804,7 +11804,7 @@ fn lowers_multiple_awaits_inside_async_finally_with_pending_completion_state() {
     // and runs on both the fulfilled and rejected completion of the try.
     let source = r#"
         function step(shouldFail: boolean): Promise<void> {
-            return shouldFail ? Promise.reject<void>({ message: "boom" }) : Promise.resolve();
+            return shouldFail ? Promise.reject<void>({ message: "boom", code: "ERR_BOOM" }) : Promise.resolve();
         }
 
         async function run(shouldFail: boolean): Promise<void> {
@@ -11849,7 +11849,7 @@ fn lowers_multiple_awaits_inside_async_finally_with_pending_completion_state() {
 fn lowers_async_finally_after_a_suspending_if_try_body() {
     let source = r#"
         function step(shouldFail: boolean): Promise<void> {
-            return shouldFail ? Promise.reject<void>({ message: "boom" }) : Promise.resolve();
+            return shouldFail ? Promise.reject<void>({ message: "boom", code: "ERR_BOOM" }) : Promise.resolve();
         }
 
         async function run(shouldFail: boolean): Promise<void> {
@@ -11900,7 +11900,7 @@ fn lowers_await_inside_both_if_branches_within_a_try_body() {
     // and the `finally` runs once where success and recovery converge.
     let source = r#"
         function step(shouldFail: boolean): Promise<void> {
-            return shouldFail ? Promise.reject<void>({ message: "boom" }) : Promise.resolve();
+            return shouldFail ? Promise.reject<void>({ message: "boom", code: "ERR_BOOM" }) : Promise.resolve();
         }
 
         async function run(shouldFail: boolean): Promise<void> {
@@ -12174,7 +12174,7 @@ fn rejects_the_promise_when_an_async_function_throws() {
     // Promise the caller is awaiting.
     let source = r#"
         async function failing(): Promise<void> throws Error {
-            const boom: Error = { message: "boom" };
+            const boom: Error = { message: "boom", code: "ERR_BOOM" };
             throw boom;
         }
 

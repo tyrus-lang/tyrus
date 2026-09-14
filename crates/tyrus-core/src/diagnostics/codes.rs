@@ -334,6 +334,7 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E3293", "Shapeless body in the wrong place", Type),
     diagnostic!("E3294", "Server policy written in the wrong place", Type),
     diagnostic!("E3295", "Request method written twice", Type),
+    diagnostic!("E3296", "Async return type mismatch", Type),
 ];
 
 pub fn codes() -> &'static [DiagnosticCode] {

@@ -2212,7 +2212,7 @@ pub(super) fn native_promise_hover_at(
     if name == "Error" {
         return Some((
             token.range.clone(),
-            "Native asynchronous error type.\n\n```tyrus\ninterface Error {\n    readonly message: string;\n}\n```"
+            "Recoverable error type bound by `catch (error)` when no type is written.\n\n```tyrus\ninterface Error {\n    readonly message: string;\n    readonly code: string;\n}\n```"
                 .to_string(),
         ));
     }

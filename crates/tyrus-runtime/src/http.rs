@@ -1441,27 +1441,14 @@ async fn invoke(
         // written after that never runs. It used to be written after it, three
         // times over, so every timed-out request leaked its handler's Promise.
         let held = crate::promise::PromiseReference(promise_address);
-        // The waiting task holds its own reference to the slot *and* to the
-        // Promise. `spawn_blocking` is not cancelled when the future awaiting it
-        // is dropped, so both outlive a request that was timed out or cancelled,
-        // and both are read for exactly as long as the handler can still write.
-        //
-        // The Promise reference is the one that was missing. Nothing was
-        // releasing the caller's, so the allocation stayed alive by accident and
-        // `wait_until_settled` kept working on it; releasing it properly turned
-        // that accident into a use-after-free, with this thread locking a mutex
-        // inside a Promise the task's own drop had just freed.
+        // The Promise's waiter list holds a reference to the slot, not this
+        // future: a request that was timed out or cancelled drops the future at
+        // the await below, and the handler can still write to the slot until
+        // its Promise settles. The wait itself occupies no thread, so a slow
+        // handler costs its frame and not a thread of the blocking pool.
         let writing = Arc::clone(&slot);
-        let waiting = unsafe {
-            crate::promise::PromiseReference(tyrus_promise_retain(
-                promise_address as *mut TyrusPromise,
-            ) as usize)
-        };
-        let mut settled = tokio::task::spawn_blocking(move || {
-            let state = unsafe { wait_until_settled(waiting.0 as *mut TyrusPromise) };
-            drop(writing);
-            drop(waiting);
-            state
+        let mut settled = std::pin::pin!(unsafe {
+            crate::promise::settled(promise_address as *mut TyrusPromise, writing)
         });
         // Opening a writable reply is the hand-off point: wait for either the
         // handler to settle normally or for that hand-off, then return the
@@ -1490,17 +1477,7 @@ async fn invoke(
             );
         }
         let promise = held.0 as *mut TyrusPromise;
-        let state = match settled.expect("the handler settlement is present") {
-            Ok(state) => state,
-            Err(error) => {
-                return omit_body_for_head(
-                    internal_server_error_response(&format!(
-                        "async handler wait task failed: {error}"
-                    )),
-                    is_head,
-                );
-            }
-        };
+        let state = settled.expect("the handler settlement is present");
         if state != TYRUS_PROMISE_FULFILLED {
             let reason = unsafe {
                 let message = tyrus_promise_error_message(promise);

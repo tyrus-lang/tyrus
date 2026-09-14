@@ -624,6 +624,15 @@ impl<'ctx> Codegen<'ctx> {
                 0,
                 "crypto.error.value",
             )
+            .map_err(|error| error.to_string())?;
+        let error = self
+            .builder
+            .build_insert_value(
+                error,
+                self.const_string_abi("ERR_CRYPTO", "crypto.error.code"),
+                1,
+                "crypto.error.value.code",
+            )
             .map_err(|error| error.to_string())?
             .into_struct_value();
         let async_throw = self
