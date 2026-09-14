@@ -1093,14 +1093,27 @@ impl ReplTerminalMode {
             return Err(std::io::Error::last_os_error());
         }
         let original = unsafe { original.assume_init() };
-        let mut active = original;
-        unsafe { libc::cfmakeraw(&mut active) };
-        active.c_iflag |= libc::INLCR;
+        let active = raw_input_attributes(original);
         if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &active) } == -1 {
             return Err(std::io::Error::last_os_error());
         }
         Ok(Self { fd, original })
     }
+}
+
+/// Enables raw input without changing terminal output processing.
+///
+/// `cfmakeraw` clears `c_oflag`, including `OPOST`. That makes a newline move
+/// down without returning to column zero, which garbles the multi-line banner
+/// and every subsequent REPL message. The REPL needs raw input only, so retain
+/// the terminal's existing output flags.
+#[cfg(unix)]
+fn raw_input_attributes(original: libc::termios) -> libc::termios {
+    let mut active = original;
+    unsafe { libc::cfmakeraw(&mut active) };
+    active.c_iflag |= libc::INLCR;
+    active.c_oflag = original.c_oflag;
+    active
 }
 
 #[cfg(unix)]
@@ -1938,6 +1951,18 @@ mod tests {
             "expected multi-line FIGlet art, got: {text:?}"
         );
         assert!(text.chars().all(|character| character != '\t'));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn raw_input_attributes_preserve_terminal_output_processing() {
+        let mut original: libc::termios = unsafe { std::mem::zeroed() };
+        original.c_oflag = libc::OPOST;
+
+        let active = raw_input_attributes(original);
+
+        assert_eq!(active.c_oflag, original.c_oflag);
+        assert_ne!(active.c_iflag & libc::INLCR, 0);
     }
 
     #[test]
