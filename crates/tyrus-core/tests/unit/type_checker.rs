@@ -4433,3 +4433,68 @@ fn is_refuses_a_type_an_error_can_never_be() {
     "#;
     assert_error(source, "E0308");
 }
+
+#[test]
+fn is_on_an_error_caught_from_an_awaited_rejection_is_refused() {
+    let source = r#"
+        interface WriteError extends Error { path: string; }
+        async function write(): Promise<void> throws WriteError {
+            const failure: WriteError = { message: "disk is full", code: "ERR_WRITE", path: "a.txt" };
+            throw failure;
+        }
+        async function run(): Promise<string> {
+            try {
+                await write();
+            } catch (error) {
+                if (error is WriteError) {
+                    return error.path;
+                }
+                return error.code;
+            }
+            return "";
+        }
+    "#;
+    assert_error(source, "E3297");
+}
+
+#[test]
+fn a_throwing_function_is_refused_where_the_function_type_does_not_declare_it() {
+    let source = r#"
+        function failText(): void throws string {
+            throw "boom";
+        }
+        const run = (action: () => void): void => {
+            action();
+        };
+        const main = (): void => {
+            run(failText);
+        };
+    "#;
+    assert_error(source, "E3298");
+}
+
+#[test]
+fn a_function_type_that_declares_throws_requires_handling_its_call() {
+    let handled = r#"
+        function failText(): void throws string {
+            throw "boom";
+        }
+        const run = (action: () => void throws string): void => {
+            try {
+                action();
+            } catch (error: string) {
+                console.log(error);
+            }
+        };
+        const main = (): void => {
+            run(failText);
+        };
+    "#;
+    assert_eq!(diagnostics(handled), Vec::<CheckDiagnostic>::new());
+    let unhandled = r#"
+        const run = (action: () => void throws string): void => {
+            action();
+        };
+    "#;
+    assert_error(unhandled, "E3011");
+}

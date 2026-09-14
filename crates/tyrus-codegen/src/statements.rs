@@ -5788,7 +5788,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Whether a `catch (error)` takes a value of interface `name`: a native
     /// module error, or an interface of this program that extends `Error`.
-    fn interface_extends_error(&self, name: &str) -> bool {
+    pub(super) fn interface_extends_error(&self, name: &str) -> bool {
         name != "Error"
             && (tyrus_core::builtin_interfaces::native_error_extends_error(name)
                 || self.error_subtypes.contains(name))

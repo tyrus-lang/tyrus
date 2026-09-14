@@ -80,6 +80,9 @@ pub(super) fn transparent_codegen_type(ty: &Type) -> &Type {
         Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner) => {
             transparent_codegen_type(inner)
         }
+        // What a function type throws is checked, not represented: the value
+        // is the function itself.
+        Type::Throws { function, .. } => transparent_codegen_type(function),
         _ => ty,
     }
 }

@@ -860,10 +860,24 @@ impl Parser {
             }
             self.expect(&Token::Arrow)?;
             let ret = self.parse_type()?;
-            return Ok(Type::Function {
+            let function = Type::Function {
                 params,
                 ret: Box::new(ret),
-            });
+            };
+            // `(path: string) => string throws FsError`: what the function may
+            // throw is part of its type, the way it is part of a declaration.
+            if matches!(self.peek(), Some(Token::Throws)) {
+                self.advance();
+                let effects = match self.parse_type()? {
+                    Type::Union(effects) => effects,
+                    effect => vec![effect],
+                };
+                return Ok(Type::Throws {
+                    function: Box::new(function),
+                    effects,
+                });
+            }
+            return Ok(function);
         }
 
         // &mut T or &T

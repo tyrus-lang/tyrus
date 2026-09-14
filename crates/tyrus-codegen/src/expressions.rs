@@ -900,20 +900,58 @@ impl<'ctx> Codegen<'ctx> {
                             "error: `Promise.reject` expects an `Error` or message".to_string()
                         );
                     };
-                    let message = match self.expr_type_hint(error).map(|ty| self.resolve_type(&ty))
+                    let error_type = self.expr_type_hint(error).map(|ty| self.resolve_type(&ty));
+                    // An `Error` rejects with its `code` as well as its message, so
+                    // an awaiting `catch (error)` reads the code that was given
+                    // instead of `ERR_RUNTIME`.
+                    if matches!(&error_type, Some(Type::Named(name)) if name == "Error")
+                        || (error_type.is_none() && matches!(error.kind(), ExprKind::ObjectLit(_)))
                     {
-                        Some(Type::Named(name)) if name == "Error" || name == "AggregateError" => {
+                        let value = self
+                            .emit_expr_as(error, &Type::Named("Error".to_string()))?
+                            .into_struct_value();
+                        let message = self
+                            .builder
+                            .build_extract_value(value, 0, "promise.reject.message")
+                            .unwrap();
+                        let code = self
+                            .builder
+                            .build_extract_value(value, 1, "promise.reject.code")
+                            .unwrap();
+                        let pending = self.declare_libc_fn(
+                            "tyrus_promise_pending",
+                            &[],
+                            Some(pointer.into()),
+                        );
+                        let promise = self
+                            .builder
+                            .build_call(pending, &[], "promise.reject.pending")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        let reject = self.declare_libc_fn(
+                            "tyrus_promise_reject_pending_structured",
+                            &[
+                                pointer.into(),
+                                self.string_abi_type(),
+                                self.string_abi_type(),
+                            ],
+                            Some(self.context.i32_type().into()),
+                        );
+                        self.builder
+                            .build_call(
+                                reject,
+                                &[promise.into(), code.into(), message.into()],
+                                "promise.reject.structured",
+                            )
+                            .unwrap();
+                        return Ok(promise);
+                    }
+                    let message = match error_type {
+                        Some(Type::Named(name)) if name == "AggregateError" => {
                             let value = self
                                 .emit_expr_as(error, &Type::Named(name))?
-                                .into_struct_value();
-                            self.builder
-                                .build_extract_value(value, 0, "promise.reject.message")
-                                .unwrap()
-                                .into_struct_value()
-                        }
-                        None if matches!(error.kind(), ExprKind::ObjectLit(_)) => {
-                            let value = self
-                                .emit_expr_as(error, &Type::Named("Error".to_string()))?
                                 .into_struct_value();
                             self.builder
                                 .build_extract_value(value, 0, "promise.reject.message")

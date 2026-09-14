@@ -4117,6 +4117,9 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn resolve_type(&self, ty: &Type) -> Type {
+        if let Type::Throws { function, .. } = ty {
+            return self.resolve_type(function);
+        }
         let substituted = match self.type_substitutions.last() {
             Some(substitutions) => substitute_type(ty, substitutions),
             None => ty.clone(),
@@ -8431,6 +8434,12 @@ impl<'ctx> Codegen<'ctx> {
                         });
                     }
                     self.push_scope();
+                    self.emit_async_forward_unhandled_rejection(
+                        dependency,
+                        dependency_pointer,
+                        async_result,
+                        &group.catch_type,
+                    )?;
                     self.emit_async_error_binding(
                         dependency,
                         &group.catch_binding,
@@ -8491,6 +8500,12 @@ impl<'ctx> Codegen<'ctx> {
                     });
                 }
                 self.push_scope();
+                self.emit_async_forward_unhandled_rejection(
+                    dependency,
+                    dependency_pointer,
+                    async_result,
+                    catch_type,
+                )?;
                 let error_cleanup =
                     self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
                 self.builder
@@ -8592,6 +8607,12 @@ impl<'ctx> Codegen<'ctx> {
                             "internal: async catch error has no frame slot".to_string()
                         })?;
                     self.push_scope();
+                    self.emit_async_forward_unhandled_rejection(
+                        dependency,
+                        dependency_pointer,
+                        async_result,
+                        &group.catch_type,
+                    )?;
                     self.emit_async_error_binding(
                         dependency,
                         &group.catch_binding,
@@ -8646,6 +8667,12 @@ impl<'ctx> Codegen<'ctx> {
                         });
                     }
                     self.push_scope();
+                    self.emit_async_forward_unhandled_rejection(
+                        dependency,
+                        dependency_pointer,
+                        async_result,
+                        catch_type,
+                    )?;
                     let error_cleanup =
                         self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
                     // A direct async catch binding owns the clone materialized
@@ -8777,6 +8804,12 @@ impl<'ctx> Codegen<'ctx> {
                             "internal: async switch catch error has no frame slot".to_string()
                         })?;
                     self.push_scope();
+                    self.emit_async_forward_unhandled_rejection(
+                        dependency,
+                        dependency_pointer,
+                        async_result,
+                        &group.catch_type,
+                    )?;
                     self.emit_async_error_binding(
                         dependency,
                         &group.catch_binding,
@@ -8831,6 +8864,12 @@ impl<'ctx> Codegen<'ctx> {
                         });
                     }
                     self.push_scope();
+                    self.emit_async_forward_unhandled_rejection(
+                        dependency,
+                        dependency_pointer,
+                        async_result,
+                        catch_type,
+                    )?;
                     let error_cleanup =
                         self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
                     self.builder
@@ -8892,6 +8931,12 @@ impl<'ctx> Codegen<'ctx> {
                             "internal: async catch error has no frame slot".to_string()
                         })?;
                     self.push_scope();
+                    self.emit_async_forward_unhandled_rejection(
+                        dependency,
+                        dependency_pointer,
+                        async_result,
+                        &group.catch_type,
+                    )?;
                     self.emit_async_error_binding(
                         dependency,
                         &group.catch_binding,
@@ -8947,6 +8992,12 @@ impl<'ctx> Codegen<'ctx> {
                     });
                 }
                 self.push_scope();
+                self.emit_async_forward_unhandled_rejection(
+                    dependency,
+                    dependency_pointer,
+                    async_result,
+                    &context.catch_type,
+                )?;
                 let error_cleanup = self.emit_async_error_binding(
                     dependency,
                     &context.catch_binding,
@@ -18362,6 +18413,119 @@ impl<'ctx> Codegen<'ctx> {
             payload_type,
             None,
         );
+    }
+
+    /// Fails this async function with an awaited rejection whose thrown value
+    /// is not a type the `catch` takes, instead of running the handler with it:
+    /// the same path an `await` outside any `try` takes. A rejection that carries
+    /// no value (only text, as native operations and `Error` produce) is handled
+    /// as before, since there is no type to compare.
+    fn emit_async_forward_unhandled_rejection(
+        &mut self,
+        dependency: PointerValue<'ctx>,
+        dependency_pointer: PointerValue<'ctx>,
+        async_result: PointerValue<'ctx>,
+        catch_type: &Type,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: async catch outside a function")?;
+        let thrown_tag = self.declare_libc_fn(
+            "tyrus_promise_error_thrown_tag",
+            &[pointer.into()],
+            Some(i64_type.into()),
+        );
+        let tag = self
+            .builder
+            .build_call(thrown_tag, &[dependency.into()], "async.catch.forward.tag")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let resolved = self.resolve_type(catch_type);
+        let variants = match &resolved {
+            Type::Union(variants) => variants.clone(),
+            other => vec![other.clone()],
+        };
+        let mut accepted = Vec::new();
+        for variant in &variants {
+            accepted.push(self.thrown_type_tag(variant));
+            if matches!(variant, Type::Named(name) if name == "Error") {
+                let mut subtypes = self
+                    .interfaces
+                    .keys()
+                    .filter(|name| self.interface_extends_error(name))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                subtypes.sort();
+                for subtype in subtypes {
+                    accepted.push(self.thrown_type_tag(&Type::Named(subtype)));
+                }
+            }
+        }
+        let mut handled = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                tag,
+                i64_type.const_zero(),
+                "async.catch.forward.untyped",
+            )
+            .unwrap();
+        for tag_value in accepted {
+            let matches = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    tag,
+                    i64_type.const_int(tag_value, false),
+                    "async.catch.forward.accepted",
+                )
+                .unwrap();
+            handled = self
+                .builder
+                .build_or(handled, matches, "async.catch.forward.handled")
+                .unwrap();
+        }
+        let handle = self
+            .context
+            .append_basic_block(function, "async.catch.handle");
+        let forward = self
+            .context
+            .append_basic_block(function, "async.catch.forward");
+        self.builder
+            .build_conditional_branch(handled, handle, forward)
+            .unwrap();
+        self.builder.position_at_end(forward);
+        let propagate = self.declare_libc_fn(
+            "tyrus_promise_propagate_failure",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        self.builder
+            .build_call(
+                propagate,
+                &[dependency.into(), async_result.into()],
+                "async.catch.forward.propagate",
+            )
+            .unwrap();
+        let promise_free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+        self.builder
+            .build_call(promise_free, &[dependency.into()], "")
+            .unwrap();
+        self.builder
+            .build_store(dependency_pointer, pointer.const_null())
+            .unwrap();
+        self.builder
+            .build_return(Some(&self.context.i32_type().const_int(1, false)))
+            .unwrap();
+        self.builder.position_at_end(handle);
+        Ok(())
     }
 
     fn emit_async_error_binding(

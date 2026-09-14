@@ -396,6 +396,9 @@ pub struct TypeChecker {
     try_body_suspends: Vec<bool>,
     /// Whether the `catch` of the enclosing `try` contains an `await`.
     try_catch_suspends: Vec<bool>,
+    /// `catch (error)` bindings whose `try` suspends: the rejection an awaiting
+    /// `catch` receives does not keep the subtype, so `is` cannot tell it.
+    error_bindings_without_kept_type: Vec<String>,
     /// Registrations owned by each lexical scope. This mirrors `scopes`, so the
     /// checker and future lowering share the same lexical finalizer model.
     finalizer_scopes: Vec<Vec<FinalizerRegistration>>,
@@ -520,6 +523,7 @@ impl TypeChecker {
             awaited_operand: None,
             try_body_suspends: Vec::new(),
             try_catch_suspends: Vec::new(),
+            error_bindings_without_kept_type: Vec::new(),
             finalizer_scopes: vec![Vec::new()],
             finalizer_contexts: Vec::new(),
             branch_depth: 0,
@@ -4344,8 +4348,17 @@ impl TypeChecker {
                         array_len: None,
                     },
                 );
+                let loses_kept_type = matches!(catch_type, Type::Named(name) if name == "Error")
+                    && first_await_in_block(try_body).is_some();
+                if loses_kept_type {
+                    self.error_bindings_without_kept_type
+                        .push(catch_binding.clone());
+                }
                 for stmt in catch_body {
                     self.check_stmt(stmt);
+                }
+                if loses_kept_type {
+                    self.error_bindings_without_kept_type.pop();
                 }
                 self.pop_scope();
 
@@ -4513,6 +4526,12 @@ impl TypeChecker {
             | Type::SortedSet(inner)
             | Type::SkipList(inner)
             | Type::Range(inner) => self.mark_type_names_used(inner),
+            Type::Throws { function, effects } => {
+                self.mark_type_names_used(function);
+                for effect in effects {
+                    self.mark_type_names_used(effect);
+                }
+            }
             Type::Result { success, error } => {
                 self.mark_type_names_used(success);
                 self.mark_type_names_used(error);
@@ -5676,7 +5695,7 @@ impl TypeChecker {
                 // Return array with single element type (inference will fill the rest)
                 ValueType::Array(vec![element_type])
             }
-            ExprKind::Ident(name) => self.read_symbol(name),
+            ExprKind::Ident(name) => self.function_value_type(name),
             ExprKind::FieldAccess { object, field } => {
                 // `process` is the compiler-provided environment namespace
                 // unless a user declaration shadows it.
@@ -6513,6 +6532,22 @@ impl TypeChecker {
 
     fn check_is(&mut self, expr: &Expr, ty: &Type) -> ValueType {
         let expr_ty = self.check_expr(expr);
+        if let ExprKind::Ident(name) = expr.kind() {
+            if self.error_bindings_without_kept_type.contains(name) && self.type_extends_error(ty) {
+                self.error_at_with_help(
+                    "E3297",
+                    format!(
+                        "`{name} is {ty}` cannot tell the type of an error caught from an awaited rejection"
+                    ),
+                    expr.span,
+                    vec![
+                        format!("catch `{ty}` by name instead, as in `catch ({name}: {ty})`"),
+                        format!("or move the `await` out of this `try`, so `catch ({name})` keeps the type it was thrown as"),
+                    ],
+                );
+                return ValueType::Known(Type::Bool);
+            }
+        }
         // The `is` operator is a compile-time type check that always returns bool.
         // Type narrowing is handled separately in if-condition analysis.
         // For now, we validate that the expression type and the checked type
@@ -6962,7 +6997,12 @@ impl TypeChecker {
                 return result;
             }
         }
-        let callee_ty = self.read_symbol(callee);
+        let callee_ty = match self.read_symbol(callee) {
+            // Its effects were checked above; the call itself only needs the
+            // function's shape.
+            ValueType::Known(Type::Throws { function, .. }) => ValueType::Known(*function),
+            other => other,
+        };
         if let ValueType::Known(Type::GenericFunction {
             type_params,
             params,
@@ -8180,7 +8220,17 @@ impl TypeChecker {
     }
 
     fn check_call_effects(&mut self, callee: &str, args: &[Expr], span: Span) {
-        let effects = self.fn_throws.get(callee).cloned().unwrap_or_default();
+        let mut effects = self.fn_throws.get(callee).cloned().unwrap_or_default();
+        // A value of a function type that declares `throws` (a parameter, a
+        // local holding a function) has no declaration of its own to read.
+        if effects.is_empty() {
+            if let Some(ValueType::Known(Type::Throws {
+                effects: declared, ..
+            })) = self.lookup(callee).map(|symbol| symbol.ty.clone())
+            {
+                effects = declared;
+            }
+        }
         for effect in effects {
             if effect == Type::Named("ValidationError".to_string())
                 && self.decorated_call_is_compile_time_validated(callee, args)
@@ -8207,9 +8257,9 @@ impl TypeChecker {
         let returns_promise = self
             .lookup(callee)
             .and_then(|symbol| value_type_to_type(&symbol.ty))
-            .is_some_and(
-                |ty| matches!(ty, Type::Function { ret, .. } if promise_payload(&ret).is_some()),
-            );
+            .is_some_and(|ty| {
+                matches!(transparent_type(&ty), Type::Function { ret, .. } if promise_payload(ret).is_some())
+            });
         !returns_promise
     }
 
@@ -8309,6 +8359,23 @@ impl TypeChecker {
             } else {
                 self.error_at("E3011", message, span);
             }
+        }
+    }
+
+    /// A named function used as a value carries what it declares it throws, so
+    /// passing it where a function type does not declare that is refused. A
+    /// call to it by name reads its declaration directly and is unaffected.
+    fn function_value_type(&mut self, name: &str) -> ValueType {
+        let value = self.read_symbol(name);
+        let effects = self.fn_throws.get(name).cloned().unwrap_or_default();
+        match value {
+            ValueType::Known(function @ Type::Function { .. }) if !effects.is_empty() => {
+                ValueType::Known(Type::Throws {
+                    function: Box::new(function),
+                    effects,
+                })
+            }
+            other => other,
         }
     }
 
@@ -13664,6 +13731,33 @@ impl TypeChecker {
         code: &'static str,
         prefer_declaration: bool,
     ) {
+        if let ValueType::Known(Type::Throws { effects, .. }) = actual {
+            let declared = match expected {
+                Type::Throws { effects, .. } => effects.clone(),
+                _ => Vec::new(),
+            };
+            let undeclared = effects
+                .iter()
+                .filter(|effect| !declared.contains(effect))
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            if !undeclared.is_empty()
+                && matches!(
+                    transparent_type(expected),
+                    Type::Function { .. } | Type::GenericFunction { .. }
+                )
+            {
+                let undeclared = undeclared.join(" | ");
+                self.error_on_declaration(
+                    "E3298",
+                    format!(
+                        "a function that throws `{undeclared}` cannot be used as `{expected}`, which does not declare it; write the type as `{expected} throws {undeclared}`"
+                    ),
+                    Some(subject),
+                );
+                return;
+            }
+        }
         if let Some(extra) = self.excess_object_field(expected, actual) {
             self.error(
                 "E2353",
@@ -14563,6 +14657,12 @@ impl TypeChecker {
                 }
                 self.collect_unknown_type_names(ret, missing);
             }
+            Type::Throws { function, effects } => {
+                self.collect_unknown_type_names(function, missing);
+                for effect in effects {
+                    self.collect_unknown_type_names(effect, missing);
+                }
+            }
             Type::Object(fields) => {
                 for field in fields {
                     self.collect_unknown_type_names(&field.ty, missing);
@@ -14614,6 +14714,31 @@ impl TypeChecker {
     }
 
     fn is_assignable(&self, expected: &Type, actual: &ValueType) -> bool {
+        // A function that throws fits a function type only if that type
+        // declares every effect; one that throws nothing fits either kind.
+        if let ValueType::Known(Type::Throws { function, effects }) = actual {
+            match expected {
+                Type::Throws {
+                    function: expected_function,
+                    effects: expected_effects,
+                } => {
+                    return effects.iter().all(|effect| expected_effects.contains(effect))
+                        && self
+                            .is_assignable(expected_function, &ValueType::Known((**function).clone()));
+                }
+                _ if matches!(
+                    transparent_type(expected),
+                    Type::Function { .. } | Type::GenericFunction { .. }
+                ) =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        if let Type::Throws { function, .. } = expected {
+            return self.is_assignable(function, actual);
+        }
         // Resolve type aliases on the actual side so that, e.g., a value whose
         // type is `Result` (an alias for `A | B`) can be assigned to a variable
         // annotated with the same expanded union type.
@@ -20219,6 +20344,7 @@ fn is_supported_http_scalar_type(ty: &Type) -> bool {
 fn transparent_type(ty: &Type) -> &Type {
     match ty {
         Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner) => transparent_type(inner),
+        Type::Throws { function, .. } => transparent_type(function),
         _ => ty,
     }
 }

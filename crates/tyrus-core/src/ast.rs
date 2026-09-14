@@ -138,6 +138,14 @@ pub enum Type {
         params: Vec<Type>,
         ret: Box<Type>,
     },
+    /// `(T) => R throws E`: a function type that declares what it may throw.
+    /// A wrapper rather than a field of `Function`, so every function type
+    /// that throws nothing (the native module tables among them) is unchanged,
+    /// and code that only needs the shape looks through it.
+    Throws {
+        function: Box<Type>,
+        effects: Vec<Type>,
+    },
     /// Inline object type: { field: Type; ... }
     Object(Vec<Field>),
     /// Union type: A | B | C
@@ -296,6 +304,14 @@ impl std::fmt::Display for Type {
                     .collect::<Vec<_>>()
                     .join(", ");
                 write!(f, "({params}) => {ret}")
+            }
+            Type::Throws { function, effects } => {
+                let effects = effects
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                write!(f, "{function} throws {effects}")
             }
             Type::GenericFunction {
                 type_params,

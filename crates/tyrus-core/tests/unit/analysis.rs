@@ -3121,3 +3121,34 @@ export function main() {
         .iter()
         .any(|d| d.code == "E0310" && d.range == symbol.declaration));
 }
+
+#[test]
+fn is_on_an_awaited_caught_error_points_at_the_binding_with_help() {
+    let source = "interface WriteError extends Error { path: string; }\nasync function write(): Promise<void> throws WriteError {\n    const failure: WriteError = { message: \"disk is full\", code: \"ERR_WRITE\", path: \"a.txt\" };\n    throw failure;\n}\nasync function run(): Promise<boolean> {\n    try {\n        await write();\n    } catch (error) {\n        return error is WriteError;\n    }\n    return false;\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3297")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let binding = source.find("error is WriteError").unwrap();
+    assert_eq!(diagnostic.range, binding..binding + "error".len());
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("catch (error: WriteError)")));
+}
+
+#[test]
+fn a_throwing_function_argument_is_reported_on_the_argument() {
+    let source = "function failText(): void throws string {\n    throw \"boom\";\n}\nconst run = (action: () => void): void => {\n    action();\n};\nconst main = (): void => {\n    run(failText);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3298")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let argument = source.rfind("failText").unwrap();
+    assert_eq!(diagnostic.range, argument..argument + "failText".len());
+    assert!(diagnostic.message.contains("throws string"));
+}

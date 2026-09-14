@@ -208,3 +208,4 @@
 | `E3294` | Server policy written in the wrong place | Type checking |
 | `E3295` | Request method written twice | Type checking |
 | `E3296` | Async return type mismatch | Type checking |
+| `E3297` | `is` on an error caught from an awaited rejection | Type checking |

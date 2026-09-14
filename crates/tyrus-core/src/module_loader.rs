@@ -4458,6 +4458,12 @@ impl Renamer {
             | Type::SortedSet(inner)
             | Type::SkipList(inner)
             | Type::Range(inner) => self.rename_type(inner),
+            Type::Throws { function, effects } => {
+                self.rename_type(function);
+                for effect in effects {
+                    self.rename_type(effect);
+                }
+            }
             Type::Result { success, error } => {
                 self.rename_type(success);
                 self.rename_type(error);

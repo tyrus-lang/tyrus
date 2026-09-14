@@ -3070,3 +3070,17 @@ fn not_is_after_an_identifier_is_a_negated_type_check_and_not_an_unwrap() {
     assert!(matches!(expr.kind(), ExprKind::Ident(name) if name == "value"));
     assert!(matches!(ty, Type::Str));
 }
+
+#[test]
+fn a_function_type_can_declare_what_it_throws() {
+    let program = parse("type Load = (path: string) => string throws FsError | StreamError;");
+    let Item::TypeAlias { ty, .. } = &program.items[0] else {
+        panic!("expected a type alias, found {:?}", program.items[0]);
+    };
+    let Type::Throws { function, effects } = ty else {
+        panic!("expected a throwing function type, found {ty:?}");
+    };
+    assert!(matches!(function.as_ref(), Type::Function { .. }));
+    assert_eq!(effects.len(), 2);
+    assert_eq!(ty.to_string(), "(string) => string throws FsError | StreamError");
+}

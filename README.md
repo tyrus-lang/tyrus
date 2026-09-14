@@ -3595,7 +3595,7 @@ try {
 
 #### Nested `try` blocks
 
-A thrown value carries its type, and a `catch` only takes a value of the type it names: a synchronous `throw` or a call that throws is handled by the innermost enclosing `catch` that names its type, and a `catch` that names another type is skipped after its `finally` runs. A rejected `await` is still handled only by the innermost `catch` around it, and the compiler requires that `catch` to name the rejection type.
+A thrown value carries its type, and a `catch` only takes a value of the type it names: a synchronous `throw` or a call that throws is handled by the innermost enclosing `catch` that names its type, and a `catch` that names another type is skipped after its `finally` runs. A rejected `await` is still handled only by the innermost `catch` around it, and the compiler requires that `catch` to name the rejection type unless the function declares it with `throws`; in that case a rejection the `catch` does not name fails the function without running that handler.
 
 ```typescript
 try {
