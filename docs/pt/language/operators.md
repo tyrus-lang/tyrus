@@ -86,6 +86,10 @@ Dentro do branch `true`, o compilador estreita `value` para `string`. Fora dele,
 
 `is`/`not is` também funcionam em condições de `while` e atribuições booleanas. A checagem roda em runtime comparando a tag de tipo da union contra o tipo alvo.
 
+Um erro capturado mantém o tipo com que foi lançado, então `is` também distingue erros. Em `catch (error)`, `error is ConfigError` é `true` quando o valor lançado era um `ConfigError` (um erro de módulo como `FsError`, ou uma interface que estende `Error`), e dentro desse branch `error` tem todos os campos do subtipo. Um `catch (error: A | B)` estreita para a variante do mesmo jeito.
+
+<!-- @include: ../../.fragments/language/operators/is-caught-error.md -->
+
 ## Type Assertions
 
 <!-- @include: ../../.fragments/language/operators/type-assertions.md -->

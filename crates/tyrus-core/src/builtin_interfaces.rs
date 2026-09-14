@@ -723,6 +723,30 @@ pub fn steiner_tree_info_fields() -> Vec<Field> {
 /// Whether one import-required native interface extends another. Native
 /// interfaces have no source `Item::InterfaceDecl`, so their inheritance must
 /// travel with the same shared metadata as their fields.
+/// The recoverable errors of native modules that are `Error`s: each carries a
+/// stable `code` and a readable `message`, so `catch (error)` handles it.
+///
+/// Kept apart from [`interface_extends`] on purpose: that relation makes a value
+/// assignable anywhere, and these layouts are not `Error`'s (`code` comes
+/// first), so the relation is applied only where a `catch` projects the fields
+/// by name.
+pub fn native_error_extends_error(name: &str) -> bool {
+    matches!(
+        name,
+        "AlgorithmError"
+            | "EncodingError"
+            | "FsError"
+            | "HttpError"
+            | "JsonError"
+            | "MemoryError"
+            | "NetError"
+            | "OsError"
+            | "ProcessError"
+            | "StreamError"
+            | "TemporalError"
+    )
+}
+
 pub fn interface_extends(interface: &str, base: &str) -> bool {
     matches!(
         (interface, base),

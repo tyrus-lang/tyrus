@@ -86,6 +86,10 @@ Inside the `true` branch, the compiler narrows `value` to `string`. Outside, it 
 
 `is`/`not is` also work in `while` conditions and boolean assignments. The check runs at runtime by comparing the union's type tag against the target type.
 
+A caught error keeps the type it was thrown as, so `is` also tells errors apart. In `catch (error)`, `error is ConfigError` is `true` when the value thrown was a `ConfigError` (a module error such as `FsError`, or an interface that extends `Error`), and inside that branch `error` has every field of the subtype. A `catch (error: A | B)` narrows to the variant the same way.
+
+<!-- @include: ../.fragments/language/operators/is-caught-error.md -->
+
 ## Type Assertions
 
 <!-- @include: ../.fragments/language/operators/type-assertions.md -->

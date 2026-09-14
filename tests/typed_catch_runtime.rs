@@ -293,3 +293,174 @@ async function main(): Promise<void> {
         "ERR_WRITE notes.txt\nERR_QUOTA quota exceeded\n"
     );
 }
+
+#[test]
+fn an_outer_catch_handles_what_an_inner_catch_does_not_name() {
+    let project = CatchProject::new(
+        r#"interface ReadError { code: string; message: string; }
+interface WriteError { code: string; message: string; }
+
+function write(): i32 throws WriteError {
+    const failure: WriteError = { code: "ERR_WRITE", message: "cannot write" };
+    throw failure;
+}
+
+const main = (): void => {
+    try {
+        try {
+            console.log(write());
+        } catch (error: ReadError) {
+            console.log("read", error.code);
+        } finally {
+            console.log("inner finally");
+        }
+    } catch (error: WriteError) {
+        console.log("write", error.code);
+    }
+    try {
+        try {
+            throw { code: "ERR_THROWN", message: "thrown" };
+        } catch (error: string) {
+            console.log("string", error);
+        }
+    } catch (error: WriteError) {
+        console.log("thrown", error.code);
+    }
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "inner finally\nwrite ERR_WRITE\nthrown ERR_THROWN\n"
+    );
+}
+
+#[test]
+fn a_catch_without_an_annotation_takes_native_errors_and_error_subtypes() {
+    let project = CatchProject::new(
+        r#"import { readFileSync } from "tyrus:fs";
+
+interface WriteError extends Error {
+    path: string;
+}
+
+function write(): void throws WriteError {
+    const failure: WriteError = { message: "disk is full", code: "ERR_WRITE", path: "a.txt" };
+    throw failure;
+}
+
+const main = (): void => {
+    try {
+        const text: string = readFileSync("missing-file.txt");
+        console.log(text);
+    } catch (error) {
+        console.log(error.code, error.message);
+    }
+    try {
+        write();
+    } catch (error) {
+        console.log(error.code, error.message);
+    }
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "ERR_FS_READ_FAILED failed to read file\nERR_WRITE disk is full\n"
+    );
+}
+
+#[test]
+fn is_narrows_a_union_catch_binding_to_the_variant_that_was_thrown() {
+    // `is` compares the variant tag, and the branch reads the fields only that
+    // variant has. It used to stop the compiler with a panic in `emit_is`.
+    let project = CatchProject::new(
+        r#"interface ReadError {
+    code: string;
+    message: string;
+}
+
+interface ParseError {
+    code: string;
+    message: string;
+    line: i32;
+}
+
+function parse(): void throws ParseError {
+    const failure: ParseError = { code: "ERR_PARSE", message: "bad token", line: 7 };
+    throw failure;
+}
+
+const main = (): void => {
+    try {
+        parse();
+    } catch (error: ReadError | ParseError) {
+        console.log(error.code);
+        if (error is ParseError) {
+            console.log("parse at", error.line);
+        } else {
+            console.log("read", error.message);
+        }
+        if (error not is ParseError) {
+            console.log("unreachable");
+        }
+    }
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "ERR_PARSE\nparse at 7\n"
+    );
+}
+
+#[test]
+fn is_on_a_caught_error_reads_the_subtype_that_was_thrown() {
+    let project = CatchProject::new(
+        r#"import { FsError, readFileSync } from "tyrus:fs";
+
+interface WriteError extends Error {
+    path: string;
+}
+
+function write(): void throws WriteError {
+    const failure: WriteError = { message: "disk is full", code: "ERR_WRITE", path: "a.txt" };
+    throw failure;
+}
+
+const main = (): void => {
+    try {
+        write();
+    } catch (error) {
+        if (error is WriteError) {
+            console.log("write", error.path);
+        } else {
+            console.log("other", error.code);
+        }
+    }
+    try {
+        const text: string = readFileSync("missing-file.txt");
+        console.log(text);
+    } catch (error) {
+        if (error is WriteError) {
+            console.log("write", error.path);
+        } else if (error is FsError) {
+            console.log("fs", error.code);
+        }
+    }
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "write a.txt\nfs ERR_FS_READ_FAILED\n"
+    );
+}

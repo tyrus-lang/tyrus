@@ -3048,3 +3048,25 @@ fn a_catch_annotation_keeps_the_span_of_the_written_type() {
     };
     assert_eq!(&source[catch_type_span.start..catch_type_span.end], "Error");
 }
+
+#[test]
+fn not_is_after_an_identifier_is_a_negated_type_check_and_not_an_unwrap() {
+    let program = parse("const negated = value not is string;");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected variable declaration");
+    };
+    let ExprKind::Not(inner) = value.kind() else {
+        panic!("expected `not`, found {:?}", value.kind());
+    };
+    let ExprKind::Is { expr, ty } = inner.kind() else {
+        panic!("expected `is`, found {:?}", inner.kind());
+    };
+    assert!(matches!(expr.kind(), ExprKind::Ident(name) if name == "value"));
+    assert!(matches!(ty, Type::Str));
+}

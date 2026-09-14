@@ -124,6 +124,8 @@ impl<'ctx> Codegen<'ctx> {
             fn_conditionally_owned_returns: HashSet::new(),
             fn_throws: HashMap::new(),
             throw_frames: Vec::new(),
+            error_subtypes: std::collections::HashSet::new(),
+            catch_error_subtypes: Vec::new(),
             next_assert_throws_id: 0,
             async_functions: HashSet::new(),
             fn_param_metadata: HashMap::new(),
@@ -4899,6 +4901,9 @@ impl<'ctx> Codegen<'ctx> {
                 } else {
                     fields.clone()
                 };
+                if type_params.is_empty() && generic_defs.interface_extends(name, "Error") {
+                    self.error_subtypes.insert(name.clone());
+                }
                 self.register_interface(name.clone(), merged);
             }
             if let Item::EnumDecl {
@@ -10804,6 +10809,7 @@ impl<'ctx> Codegen<'ctx> {
             entry.error_slot,
             forward_finally,
             poll,
+            None,
         )?;
         // The value stays where the throw left it: that storage belongs to this
         // poll frame, which is the same frame the handler runs on. Binding it
@@ -11055,6 +11061,7 @@ impl<'ctx> Codegen<'ctx> {
             error_slot,
             &forward_finally,
             poll,
+            None,
         )?;
         let error = self
             .builder

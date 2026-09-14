@@ -3486,10 +3486,11 @@ impl Parser {
                     expr = ExprKind::Try(Box::new(expr)).spanned(self.finish_span(__start));
                 }
                 // expr!  (unwrap nullable). `Bang` immediately followed by
-                // `in` is `not in` instead (`not` lexes to the same token as
-                // `!`), handled by `parse_comparison`; postfix unwrap must not
-                // swallow it first.
-                Some(Token::Bang) if !matches!(self.peek2(), Some(Token::In)) => {
+                // `in` or `is` is `not in` / `not is` instead (`not` lexes to
+                // the same token as `!`), handled by `parse_comparison`;
+                // postfix unwrap must not swallow it first. Missing `is` here
+                // made `value not is string` an unwrap of `value`.
+                Some(Token::Bang) if !matches!(self.peek2(), Some(Token::In | Token::Is)) => {
                     self.advance();
                     expr = ExprKind::Unwrap(Box::new(expr)).spanned(self.finish_span(__start));
                 }

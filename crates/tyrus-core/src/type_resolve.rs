@@ -1281,6 +1281,24 @@ impl GenericDefs {
 
     /// The inheritance-merged fields of a named interface (own fields plus every
     /// supertype's), or `None` if `name` is not a (non-generic) interface.
+    /// Whether interface `name` inherits from `base`, directly or through its
+    /// supertypes.
+    pub fn interface_extends(&self, name: &str, base: &str) -> bool {
+        fn walk(defs: &GenericDefs, name: &str, base: &str, depth: usize) -> bool {
+            if depth > 64 {
+                return false;
+            }
+            let Some(def) = defs.interfaces.get(name) else {
+                return false;
+            };
+            def.extends.iter().any(|supertype| match supertype {
+                Type::Named(parent) => parent == base || walk(defs, parent, base, depth + 1),
+                _ => false,
+            })
+        }
+        walk(self, name, base, 0)
+    }
+
     pub fn interface_fields(&self, name: &str, diags: &mut Vec<ResolveDiag>) -> Option<Vec<Field>> {
         let def = self.interfaces.get(name)?;
         // A generic interface cannot be referenced by name without arguments.
@@ -1314,7 +1332,13 @@ impl GenericDefs {
             let resolved = self.resolve_depth(&substitute(supertype, map), diags, depth + 1);
             let super_fields = match &resolved {
                 Type::Object(fields) => fields.clone(),
-                Type::Named(name) => self.interface_fields(name, diags).unwrap_or_default(),
+                // `Error` is built in rather than declared, so its fields come
+                // from the same table the checker registers it from.
+                Type::Named(name) => self.interface_fields(name, diags).unwrap_or_else(|| {
+                    crate::async_types::error_interfaces()
+                        .remove(name.as_str())
+                        .unwrap_or_default()
+                }),
                 _ => {
                     diags.push(ResolveDiag {
                         code: "E3203",

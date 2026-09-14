@@ -3595,7 +3595,7 @@ try {
 
 #### Nested `try` blocks
 
-Inner `throw` statements are caught by the innermost enclosing `catch`. Each try block maintains its own independent catch frame on the stack.
+A thrown value carries its type, and a `catch` only takes a value of the type it names: a synchronous `throw` or a call that throws is handled by the innermost enclosing `catch` that names its type, and a `catch` that names another type is skipped after its `finally` runs. A rejected `await` is still handled only by the innermost `catch` around it, and the compiler requires that `catch` to name the rejection type.
 
 ```typescript
 try {
@@ -4010,6 +4010,8 @@ function handle(value: string | number): void {
 ```
 
 `is`/`not is` also work in `while` conditions and boolean assignments. The check runs at runtime by comparing the union's type tag against the target type.
+
+A caught error keeps the type it was thrown as, so `is` also tells errors apart: in `catch (error)`, `error is FsError` is `true` when the value thrown was an `FsError` (any native module error, or an interface that extends `Error`), and inside that branch `error` has every field of the subtype. A `catch (error: A | B)` narrows to the variant the same way. Narrowing a caught `Error` works in a synchronous `catch`; an `Error` bound by a `catch` that awaits a rejection cannot tell its original type yet, so catch the union of the error types there.
 
 ---
 

@@ -4013,12 +4013,11 @@ fn exec_accepts_a_call_without_its_optional_argument_list() {
     assert!(arity.is_empty(), "unexpected arity diagnostic: {arity:#?}");
 }
 
-/// Generated code hands every error of a `try` body to its own `catch`, whatever
-/// type that `catch` names, so an outer `catch` never receives it. The checker
-/// therefore still requires the innermost `catch` to accept the effect, and the
-/// help says why the outer one does not count.
+/// A synchronous error carries its type and an inner `catch` that does not
+/// name it passes it on, so an outer `catch` that names the effect handles a
+/// call the inner one does not.
 #[test]
-fn an_inner_catch_that_does_not_name_the_effect_still_reports_it() {
+fn an_outer_catch_that_names_the_effect_handles_a_synchronous_call() {
     let source = r#"
         interface ReadError { code: string; message: string; }
         interface WriteError { code: string; message: string; }
@@ -4048,6 +4047,45 @@ fn an_inner_catch_that_does_not_name_the_effect_still_reports_it() {
         .into_iter()
         .filter(|diagnostic| diagnostic.code == "E3011")
         .collect();
+    assert!(
+        unhandled.is_empty(),
+        "the outer catch handles it: {unhandled:#?}"
+    );
+}
+
+/// A rejected `await` is still bound by the innermost `catch`: the asynchronous
+/// lowering does not pass a rejection on, and the help says so.
+#[test]
+fn an_awaited_rejection_still_needs_the_innermost_catch() {
+    let source = r#"
+        interface ReadError { code: string; message: string; }
+        interface WriteError { code: string; message: string; }
+
+        async function read(): Promise<i32> throws ReadError {
+            return 1;
+        }
+
+        async function write(): Promise<i32> throws WriteError {
+            return 2;
+        }
+
+        async function main(): Promise<void> {
+            try {
+                try {
+                    console.log(await read());
+                    console.log(await write());
+                } catch (error: ReadError) {
+                    console.log(error.code);
+                }
+            } catch (error: WriteError) {
+                console.log(error.code);
+            }
+        }
+    "#;
+    let unhandled: Vec<_> = diagnostics(source)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E3011")
+        .collect();
     assert_eq!(unhandled.len(), 1, "expected one E3011: {unhandled:#?}");
     assert!(
         unhandled[0].message.contains("`WriteError`"),
@@ -4057,7 +4095,7 @@ fn an_inner_catch_that_does_not_name_the_effect_still_reports_it() {
         unhandled[0]
             .help
             .iter()
-            .any(|help| help.contains("innermost `catch` receives every error")),
+            .any(|help| help.contains("reaches only the innermost `catch`")),
         "the help explains why the outer catch does not count: {unhandled:#?}"
     );
 }
@@ -4109,10 +4147,10 @@ fn a_union_of_interfaces_exposes_the_fields_they_share() {
     assert!(missing.is_empty(), "unexpected E0609: {missing:#?}");
 }
 
-/// A `throw` reaches the innermost `catch` whatever type it names, so a value
-/// that `catch` does not accept is refused even when an outer `catch` would.
+/// A thrown value carries its type, so an outer `catch` that accepts it handles
+/// a `throw` the innermost `catch` does not.
 #[test]
-fn a_throw_the_innermost_catch_does_not_accept_is_refused() {
+fn a_throw_an_outer_catch_accepts_is_handled_by_it() {
     let source = r#"
         interface ReadError { code: string; message: string; }
         interface WriteError { code: string; message: string; }
@@ -4132,12 +4170,36 @@ fn a_throw_the_innermost_catch_does_not_accept_is_refused() {
     "#;
     let mismatches: Vec<_> = diagnostics(source)
         .into_iter()
-        .filter(|diagnostic| diagnostic.code == "E0308")
+        .filter(|diagnostic| matches!(diagnostic.code, "E0308" | "E3011"))
         .collect();
     assert!(
-        !mismatches.is_empty(),
-        "expected the throw to be compared with the innermost catch"
+        mismatches.is_empty(),
+        "the outer catch accepts it: {mismatches:#?}"
     );
+}
+
+/// With no `catch` that accepts the value and no `throws` declaring it, the
+/// `throw` is still compared with the innermost `catch`.
+#[test]
+fn a_throw_no_catch_accepts_is_refused() {
+    let source = r#"
+        interface ReadError { code: string; message: string; }
+        interface WriteError { code: string; message: string; }
+
+        const main = (): void => {
+            try {
+                const failure: WriteError = { code: "ERR_WRITE", message: "cannot write" };
+                throw failure;
+            } catch (error: ReadError) {
+                console.log(error.code);
+            }
+        };
+    "#;
+    let mismatches: Vec<_> = diagnostics(source)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E0308")
+        .collect();
+    assert!(!mismatches.is_empty(), "expected the throw to be refused");
 }
 
 const WEBSOCKET_PRELUDE: &str = "interface WebSocket {}\ninterface WebSocketMessage { binary: boolean; text: string; bytes: u8[]; }\ninterface HttpError { code: string; message: string; }\n";
@@ -4288,4 +4350,86 @@ fn an_async_return_literal_missing_a_field_names_the_field() {
         "async function reason(): Promise<Error> { return { message: \"async failure\" }; }",
         "E2741",
     );
+}
+
+#[test]
+fn a_catch_without_an_annotation_handles_a_native_module_error() {
+    // A native module error is an `Error`, so `catch (error)` handles the
+    // effect and reads its `code`.
+    let source = r#"
+        interface FsError { code: string; message: string; }
+        function readFileSync(path: string): string throws FsError {
+            return path;
+        }
+        function run(): string {
+            try {
+                return readFileSync("config.json");
+            } catch (error) {
+                return error.code;
+            }
+        }
+    "#;
+    let unhandled: Vec<_> = diagnostics(source)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E3011")
+        .collect();
+    assert!(unhandled.is_empty(), "{unhandled:#?}");
+}
+
+#[test]
+fn an_interface_that_extends_error_is_handled_by_a_catch_without_an_annotation() {
+    let source = r#"
+        interface WriteError extends Error { path: string; }
+        function write(): void throws WriteError {
+            const failure: WriteError = { message: "disk is full", code: "ERR_WRITE", path: "a.txt" };
+            throw failure;
+        }
+        function run(): string {
+            try {
+                write();
+            } catch (error) {
+                return error.code;
+            }
+            return "";
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn is_narrows_a_caught_error_to_its_subtype() {
+    let source = r#"
+        interface WriteError extends Error { path: string; }
+        function write(): void throws WriteError {
+            const failure: WriteError = { message: "disk is full", code: "ERR_WRITE", path: "a.txt" };
+            throw failure;
+        }
+        function run(): string {
+            try {
+                write();
+            } catch (error) {
+                if (error is WriteError) {
+                    return error.path;
+                }
+                return error.code;
+            }
+            return "";
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn is_refuses_a_type_an_error_can_never_be() {
+    let source = r#"
+        interface Point { x: i32; y: i32; }
+        function run(): boolean {
+            try {
+                return false;
+            } catch (error) {
+                return error is Point;
+            }
+        }
+    "#;
+    assert_error(source, "E0308");
 }

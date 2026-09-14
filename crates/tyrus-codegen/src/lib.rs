@@ -320,6 +320,13 @@ pub struct Codegen<'ctx> {
     /// the `catch` type of every `try` open around the current position. A
     /// `throw` builds its value as the type it will be caught as.
     throw_frames: Vec<crate::statements::ThrowFrame>,
+    /// Interfaces of this program that extend `Error`, which a `catch (error)`
+    /// takes with their `message` and `code`.
+    error_subtypes: std::collections::HashSet<String>,
+    /// For each `catch (error)` whose body is being emitted, where the type tag
+    /// and the whole value of an `Error` subtype were kept, so `error is S`
+    /// can answer and narrow.
+    catch_error_subtypes: Vec<crate::statements::ErrorSubtypeStorage<'ctx>>,
     /// Counter making each `assertThrows` call site's generated bindings
     /// unique within a function.
     next_assert_throws_id: usize,

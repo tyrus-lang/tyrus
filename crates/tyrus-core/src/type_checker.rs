@@ -4216,17 +4216,37 @@ impl TypeChecker {
                     );
                 }
                 let actual = self.check_expr(expr);
-                // Only the innermost `catch` is considered, like in
-                // `check_unhandled_effect`: generated code hands every thrown
-                // value to it whatever type it names.
-                if let Some(expected) = self.try_catch_type.last().cloned() {
-                    self.require_assignable(&expected, &actual, "throw", "E0308");
+                // A thrown value carries its type, and a `catch` that does not
+                // name it passes it on: any `catch` of this function that
+                // accepts it handles it, and so does a `throws` clause that
+                // declares it. With neither, the value is compared with the
+                // innermost `catch`, which is where a reader looks first.
+                let open_catches = self.try_catch_type.clone();
+                let thrown_is_error =
+                    matches!(&actual, ValueType::Known(actual) if self.type_extends_error(actual));
+                let accepting = open_catches
+                    .iter()
+                    .rev()
+                    .find(|expected| {
+                        (thrown_is_error
+                            && matches!(expected, Type::Named(name) if name == "Error"))
+                            || self.is_assignable(expected, &actual)
+                    })
+                    .cloned();
+                let propagated = matches!(&actual, ValueType::Known(actual) if self
+                    .current_throws
+                    .last()
+                    .is_some_and(|types| types.contains(actual)));
+                if let Some(expected) = accepting {
+                    if !thrown_is_error {
+                        self.require_assignable(&expected, &actual, "throw", "E0308");
+                    }
+                } else if let Some(expected) = open_catches.last().cloned() {
+                    if !propagated {
+                        self.require_assignable(&expected, &actual, "throw", "E0308");
+                    }
                 } else if let ValueType::Known(actual) = &actual {
-                    if !self
-                        .current_throws
-                        .last()
-                        .is_some_and(|types| types.contains(actual))
-                    {
+                    if !propagated {
                         self.error(
                             "E3011",
                             format!("thrown error `{actual}` must be caught or declared with `throws {actual}`"),
@@ -6511,11 +6531,29 @@ impl TypeChecker {
                     );
                 }
             }
+            ValueType::Known(Type::Named(name))
+                if name == "Error"
+                    && !matches!(ty, Type::Named(target) if target == "Error")
+                    && !self.type_extends_error(ty) =>
+            {
+                self.error(
+                    "E0308",
+                    format!("`Error` can never be of type `{ty}`"),
+                    expression_subject(expr),
+                );
+            }
             ValueType::Unknown => {}
             ValueType::Error => return ValueType::Error,
             _ => {}
         }
         ValueType::Known(Type::Bool)
+    }
+
+    /// The type an `Error` has where `is target` holds, when `target` is one of
+    /// its subtypes.
+    fn narrowed_error_subtype(&self, current: &Type, target: &Type) -> Option<Type> {
+        (matches!(current, Type::Named(name) if name == "Error") && self.type_extends_error(target))
+            .then(|| target.clone())
     }
 
     /// The collection type a context expects, with a name resolved through the
@@ -8202,20 +8240,29 @@ impl TypeChecker {
         span: Span,
         synchronous: bool,
     ) {
-        // Only the innermost `catch` counts. Generated code delivers every
-        // error the `try` body throws, synchronous or a rejected Promise, to
-        // that `catch` whatever type it names: there is no typed dispatch that
-        // would pass an unnamed error on to an outer `try`. Accepting an outer
-        // `catch` here compiled programs whose inner `catch` then ran with the
-        // wrong error. Typed dispatch needs the error's nominal identity at
-        // runtime, which `error-type.md` introduces.
+        // A synchronous error carries its type, and a `catch` that does not
+        // name it passes it on, so the innermost `try` of this function whose
+        // `catch` names the effect is the one that handles it. A rejected
+        // `await` is still bound by the innermost `catch` alone: the
+        // asynchronous lowering does not pass a rejection on to an outer `try`.
+        let effect_is_error = self.type_extends_error(effect);
         let catches = |catch_type: &Type| {
             catch_type == effect
                 || matches!(catch_type, Type::Union(types) if types.contains(effect))
+                || (effect_is_error && matches!(catch_type, Type::Named(name) if name == "Error"))
         };
-        let caught = self.try_catch_type.last().is_some_and(catches);
+        let awaited = self.awaited_operand == Some(span);
+        let dispatched = synchronous && !awaited;
+        let catching_try = if dispatched {
+            self.try_catch_type.iter().rposition(catches)
+        } else {
+            self.try_catch_type
+                .len()
+                .checked_sub(1)
+                .filter(|index| catches(&self.try_catch_type[*index]))
+        };
+        let caught = catching_try.is_some();
         let caught_further_out = !caught && self.try_catch_type.iter().rev().skip(1).any(catches);
-        let catching_try = caught.then(|| self.try_catch_type.len() - 1);
         // A synchronous throw inside a suspending `try` now reaches the
         // handler: the lowering installs a jump target for each synchronous
         // stretch, valid for as long as the poll call that runs it. What no
@@ -8223,13 +8270,10 @@ impl TypeChecker {
         // a later poll call, on a stack frame this one no longer has. That
         // combination stays refused, because the alternative is a program whose
         // `catch` is written, is read as covering the call, and never runs.
-        let awaited = self.awaited_operand == Some(span);
-        let unreachable_handler = catching_try
-            .filter(|_| synchronous && !awaited)
-            .is_some_and(|index| {
-                self.try_body_suspends.get(index).copied().unwrap_or(false)
-                    && self.try_catch_suspends.get(index).copied().unwrap_or(false)
-            });
+        let unreachable_handler = catching_try.filter(|_| dispatched).is_some_and(|index| {
+            self.try_body_suspends.get(index).copied().unwrap_or(false)
+                && self.try_catch_suspends.get(index).copied().unwrap_or(false)
+        });
         if unreachable_handler {
             self.error_at_with_help(
                 "E3084",
@@ -8259,13 +8303,21 @@ impl TypeChecker {
                     message,
                     span,
                     vec![format!(
-                        "an outer `catch` names `{effect}`, but the innermost `catch` receives every error its `try` body throws, whatever type it names; move this call into a `try` whose `catch` names `{effect}`"
+                        "an outer `catch` names `{effect}`, but a rejected `await` reaches only the innermost `catch`, which does not pass it on; move this call into a `try` whose `catch` names `{effect}`"
                     )],
                 );
             } else {
                 self.error_at("E3011", message, span);
             }
         }
+    }
+
+    /// Whether a value of `ty` is an `Error` a `catch (error)` handles: a native
+    /// module error, or an interface that extends `Error`.
+    fn type_extends_error(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Named(name) if name != "Error"
+            && (crate::builtin_interfaces::native_error_extends_error(name)
+                || self.generic_defs.interface_extends(name, "Error")))
     }
 
     /// The variants of a union with every named interface replaced by its
@@ -12719,7 +12771,12 @@ impl TypeChecker {
             if *narrow_in_then == then_branch {
                 if let Some(symbol) = self.lookup(name).cloned() {
                     if let ValueType::Known(current_ty) = &symbol.ty {
-                        if let Some(narrowed_ty) = narrowed_is_type(current_ty, target_type, true) {
+                        // `error is FsError` on an `Error` narrows to the subtype:
+                        // a caught `Error` keeps the value it was.
+                        let narrowed = self
+                            .narrowed_error_subtype(current_ty, target_type)
+                            .or_else(|| narrowed_is_type(current_ty, target_type, true));
+                        if let Some(narrowed_ty) = narrowed {
                             self.declare(
                                 name,
                                 Symbol {

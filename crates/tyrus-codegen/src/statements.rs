@@ -14,6 +14,16 @@ pub(super) enum ThrownValue {
     Other,
 }
 
+/// Where a `catch (error)` kept what the projection to `Error` drops: the type
+/// tag of the value that arrived and, for each `Error` subtype, a slot the
+/// whole value is written to when it is that subtype.
+#[derive(Clone)]
+pub(crate) struct ErrorSubtypeStorage<'ctx> {
+    pub(crate) binding: String,
+    pub(crate) tag_slot: PointerValue<'ctx>,
+    pub(crate) slots: Vec<(String, PointerValue<'ctx>)>,
+}
+
 /// What a `throw` needs to know about the function it is in.
 pub(crate) struct ThrowFrame {
     /// The types the function declares with `throws`.
@@ -325,7 +335,7 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(error_block);
         self.builder.build_store(catch_top, previous).unwrap();
-        self.emit_receive_thrown_cell(ctx_slot, &exception, error_slot, &[], fn_val)?;
+        self.emit_receive_thrown_cell(ctx_slot, &exception, error_slot, &[], fn_val, None)?;
         self.push_scope();
         let error = self.builder.build_load(error_ty, error_slot, name).unwrap();
         let handler_slot = self.entry_alloca(error_ty, name)?;
@@ -3548,6 +3558,7 @@ impl<'ctx> Codegen<'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
         let typeof_narrowing = Self::detect_typeof_narrowing(cond);
+        let is_narrowing = Self::detect_is_narrowing(cond);
         let optional_narrowing = Self::detect_optional_presence_narrowing(cond);
         let optional_path_narrowing =
             codegen_expression_path(cond).filter(|path| path.contains('.'));
@@ -3590,6 +3601,13 @@ impl<'ctx> Codegen<'ctx> {
         if let Some((name, type_name, type_in_then)) = &typeof_narrowing {
             if let Some(concrete) = self.typeof_branch_type(name, type_name, *type_in_then) {
                 self.store_concrete_type(name, concrete);
+            }
+        }
+        if let Some((name, target, target_in_then)) = &is_narrowing {
+            if !self.apply_error_subtype_narrowing(name, target, *target_in_then) {
+                if let Some(concrete) = self.is_branch_type(name, target, *target_in_then) {
+                    self.store_concrete_type(name, concrete);
+                }
             }
         }
         if let Some(name) = &optional_narrowing {
@@ -3653,6 +3671,13 @@ impl<'ctx> Codegen<'ctx> {
             if let Some((name, type_name, type_in_then)) = &typeof_narrowing {
                 if let Some(concrete) = self.typeof_branch_type(name, type_name, !*type_in_then) {
                     self.store_concrete_type(name, concrete);
+                }
+            }
+            if let Some((name, target, target_in_then)) = &is_narrowing {
+                if !self.apply_error_subtype_narrowing(name, target, !*target_in_then) {
+                    if let Some(concrete) = self.is_branch_type(name, target, !*target_in_then) {
+                        self.store_concrete_type(name, concrete);
+                    }
                 }
             }
             if let Some(narrowing) = &discriminant_narrowing {
@@ -3754,6 +3779,15 @@ impl<'ctx> Codegen<'ctx> {
                 self.typeof_branch_type(&name, &type_name, type_in_then == in_then)
             {
                 self.store_concrete_type(&name, concrete);
+            }
+        }
+        if let Some((name, target, target_in_then)) = Self::detect_is_narrowing(cond) {
+            if !self.apply_error_subtype_narrowing(&name, &target, target_in_then == in_then) {
+                if let Some(concrete) =
+                    self.is_branch_type(&name, &target, target_in_then == in_then)
+                {
+                    self.store_concrete_type(&name, concrete);
+                }
             }
         }
         if let Some(narrowing) = self.detect_discriminant_narrowing(cond) {
@@ -4015,6 +4049,157 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| format!("union tag or: {error}"))?;
         }
         Ok(condition)
+    }
+
+    /// The slots a `catch (error)` keeps its `Error` subtypes in, allocated in
+    /// the function's entry block; `None` for any other catch type.
+    fn error_subtype_storage(
+        &mut self,
+        binding: &str,
+        catch_type: &Type,
+    ) -> Result<Option<ErrorSubtypeStorage<'ctx>>, String> {
+        if !matches!(self.resolve_type(catch_type), Type::Named(name) if name == "Error") {
+            return Ok(None);
+        }
+        let tag_slot = self.entry_alloca(self.context.i64_type(), "catch.error.tag")?;
+        let mut names = self
+            .interfaces
+            .keys()
+            .filter(|name| self.interface_extends_error(name))
+            .cloned()
+            .collect::<Vec<_>>();
+        names.sort();
+        let mut slots = Vec::new();
+        for name in names {
+            let subtype = Type::Named(name.clone());
+            if self.struct_field_index(&subtype, "message").is_none()
+                || self.struct_field_index(&subtype, "code").is_none()
+            {
+                continue;
+            }
+            let slot = self.entry_alloca(self.llvm_type(&subtype), "catch.error.subtype")?;
+            slots.push((name, slot));
+        }
+        Ok(Some(ErrorSubtypeStorage {
+            binding: binding.to_string(),
+            tag_slot,
+            slots,
+        }))
+    }
+
+    /// `error is S` on a `catch (error)` binding: compares the kept type tag.
+    /// `None` when `name` is not such a binding, so the ordinary `is` runs.
+    pub(super) fn emit_error_subtype_is(
+        &mut self,
+        name: &str,
+        target: &Type,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        let binds_error = matches!(
+            self.load_var(name).map(|(_, ty)| self.resolve_type(&ty)),
+            Some(Type::Named(bound)) if bound == "Error"
+        );
+        if !binds_error {
+            return Ok(None);
+        }
+        let resolved = self.resolve_type(target);
+        if matches!(&resolved, Type::Named(target) if target == "Error") {
+            return Ok(Some(self.context.bool_type().const_int(1, false).into()));
+        }
+        let Some(storage) = self
+            .catch_error_subtypes
+            .iter()
+            .rev()
+            .find(|storage| storage.binding == name)
+            .cloned()
+        else {
+            return Err(format!(
+                "error: `{name} is {resolved}` needs the value a synchronous `catch ({name})` keeps; an `Error` from an awaited rejection or from anywhere else cannot tell its original type yet, so catch the union of the error types instead"
+            ));
+        };
+        let tag = self
+            .builder
+            .build_load(self.context.i64_type(), storage.tag_slot, "is.error.tag")
+            .unwrap()
+            .into_int_value();
+        let matches = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                tag,
+                self.context
+                    .i64_type()
+                    .const_int(self.thrown_type_tag(&resolved), false),
+                "is.error.subtype",
+            )
+            .unwrap();
+        Ok(Some(matches.into()))
+    }
+
+    /// Rebinds a `catch (error)` binding to the kept value of `target` in the
+    /// branch where `error is target` holds. Answers whether it did.
+    fn apply_error_subtype_narrowing(&mut self, name: &str, target: &Type, holds: bool) -> bool {
+        if !holds {
+            return false;
+        }
+        let binds_error = matches!(
+            self.load_var(name).map(|(_, ty)| self.resolve_type(&ty)),
+            Some(Type::Named(bound)) if bound == "Error"
+        );
+        if !binds_error {
+            return false;
+        }
+        let Some(storage) = self
+            .catch_error_subtypes
+            .iter()
+            .rev()
+            .find(|storage| storage.binding == name)
+            .cloned()
+        else {
+            return false;
+        };
+        let resolved = self.resolve_type(target);
+        let Type::Named(target_name) = &resolved else {
+            return false;
+        };
+        let Some((_, slot)) = storage.slots.iter().find(|(kept, _)| kept == target_name) else {
+            return false;
+        };
+        self.store_var(name, *slot, resolved.clone());
+        true
+    }
+
+    /// `x is T` / `x not is T` on a local: the name, the type checked, and
+    /// whether the check holds in the `then` branch.
+    fn detect_is_narrowing(cond: &Expr) -> Option<(String, Type, bool)> {
+        let (inner, holds_in_then) = match cond.kind() {
+            ExprKind::Not(inner) => (inner.as_ref(), false),
+            _ => (cond, true),
+        };
+        let ExprKind::Is { expr, ty } = inner.kind() else {
+            return None;
+        };
+        let ExprKind::Ident(name) = expr.kind() else {
+            return None;
+        };
+        Some((name.clone(), ty.clone(), holds_in_then))
+    }
+
+    /// The type a union local has in a branch of `x is T`: the variants `T`
+    /// matches when the check holds, the others when it does not. Uses the
+    /// same match as `emit_is`, so the branch reads the variant the tag chose.
+    fn is_branch_type(&self, name: &str, target: &Type, holds_in_branch: bool) -> Option<Type> {
+        let current_ty = self.current_union_flow_type(name)?;
+        match transparent_codegen_type(&current_ty) {
+            Type::Union(variants) => {
+                let narrowed = variants
+                    .iter()
+                    .filter(|variant| self.types_assignable(variant, target) == holds_in_branch)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                Self::type_from_narrowed_variants(narrowed)
+            }
+            _ => None,
+        }
     }
 
     fn typeof_branch_type(
@@ -5601,6 +5786,14 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Whether a `catch (error)` takes a value of interface `name`: a native
+    /// module error, or an interface of this program that extends `Error`.
+    fn interface_extends_error(&self, name: &str) -> bool {
+        name != "Error"
+            && (tyrus_core::builtin_interfaces::native_error_extends_error(name)
+                || self.error_subtypes.contains(name))
+    }
+
     pub(super) fn thrown_type_tag(&self, ty: &Type) -> u64 {
         thrown_type_tag_of(&self.resolve_type(ty).to_string())
     }
@@ -5649,6 +5842,11 @@ impl<'ctx> Codegen<'ctx> {
     fn thrown_expr_type(&self, expr: &Expr) -> Type {
         let hint = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty));
         let object_literal = matches!(expr.kind(), ExprKind::ObjectLit(_));
+        if hint.is_none() {
+            if let Some(target) = self.object_literal_throw_target(expr) {
+                return target;
+            }
+        }
         match (hint, self.throw_target()) {
             (Some(hint), _) => hint,
             (None, Some(Type::Union(variants))) if object_literal => variants
@@ -5659,6 +5857,46 @@ impl<'ctx> Codegen<'ctx> {
             (None, Some(target)) if object_literal => target,
             (None, _) => Type::Str,
         }
+    }
+
+    /// The interface an object literal is thrown as: the first one, from the
+    /// innermost `catch` outwards and then the function's `throws`, whose
+    /// fields are exactly the literal's. An outer `catch` may be the one that
+    /// handles the value when the inner one names another type.
+    fn object_literal_throw_target(&self, expr: &Expr) -> Option<Type> {
+        let ExprKind::ObjectLit(fields) = expr.kind() else {
+            return None;
+        };
+        let mut names = fields
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        let frame = self.throw_frames.last()?;
+        for candidate in frame.catches.iter().rev().chain(frame.throws.iter()) {
+            let resolved = self.resolve_type(candidate);
+            let variants = match &resolved {
+                Type::Union(variants) => variants.clone(),
+                other => vec![other.clone()],
+            };
+            for variant in variants {
+                let Type::Named(name) = &variant else {
+                    continue;
+                };
+                let Some(declared) = self.interfaces.get(name) else {
+                    continue;
+                };
+                let mut declared = declared
+                    .iter()
+                    .map(|field| field.name.as_str())
+                    .collect::<Vec<_>>();
+                declared.sort_unstable();
+                if declared == names {
+                    return Some(variant);
+                }
+            }
+        }
+        None
     }
 
     /// Throws the live variant of a union, so a `catch` naming that variant
@@ -6561,6 +6799,7 @@ impl<'ctx> Codegen<'ctx> {
         error_slot: PointerValue<'ctx>,
         forward_finally: &[Stmt],
         fn_val: FunctionValue<'ctx>,
+        subtype_storage: Option<&ErrorSubtypeStorage<'ctx>>,
     ) -> Result<(), String> {
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let i64_ty = self.context.i64_type();
@@ -6574,6 +6813,9 @@ impl<'ctx> Codegen<'ctx> {
             .build_load(i64_ty, tag_field, "catch.tag")
             .unwrap()
             .into_int_value();
+        if let Some(storage) = subtype_storage {
+            self.builder.build_store(storage.tag_slot, tag).unwrap();
+        }
         let cell_field = self
             .builder
             .build_struct_gep(ctx_ty, context_slot, 5, "catch.cell_field")
@@ -6617,6 +6859,90 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_unconditional_branch(forward).unwrap();
             }
             _ => {
+                // `catch (error)` also takes every `Error` subtype, projected to
+                // its `message` and `code` by field name, since a subtype lays
+                // them out in its own order.
+                if matches!(&resolved, Type::Named(name) if name == "Error") {
+                    let mut subtypes = self
+                        .interfaces
+                        .keys()
+                        .filter(|name| self.interface_extends_error(name))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    subtypes.sort();
+                    for subtype in subtypes {
+                        let subtype = Type::Named(subtype);
+                        let (Some(message_index), Some(code_index)) = (
+                            self.struct_field_index(&subtype, "message"),
+                            self.struct_field_index(&subtype, "code"),
+                        ) else {
+                            continue;
+                        };
+                        let projected = self
+                            .context
+                            .append_basic_block(fn_val, "catch.error.subtype");
+                        let next = self
+                            .context
+                            .append_basic_block(fn_val, "catch.error.subtype.next");
+                        let is_subtype = self
+                            .builder
+                            .build_int_compare(
+                                IntPredicate::EQ,
+                                tag,
+                                i64_ty.const_int(self.thrown_type_tag(&subtype), false),
+                                "catch.is_error_subtype",
+                            )
+                            .unwrap();
+                        self.builder
+                            .build_conditional_branch(is_subtype, projected, next)
+                            .unwrap();
+                        self.builder.position_at_end(projected);
+                        let value = self
+                            .builder
+                            .build_load(self.llvm_type(&subtype), cell, "catch.error.subtype.value")
+                            .unwrap()
+                            .into_struct_value();
+                        // Kept whole, so `error is S` can read what the
+                        // projection below drops.
+                        if let (Some(storage), Type::Named(subtype_name)) =
+                            (subtype_storage, &subtype)
+                        {
+                            if let Some((_, slot)) =
+                                storage.slots.iter().find(|(name, _)| name == subtype_name)
+                            {
+                                self.builder.build_store(*slot, value).unwrap();
+                            }
+                        }
+                        let message = self
+                            .builder
+                            .build_extract_value(
+                                value,
+                                message_index,
+                                "catch.error.subtype.message",
+                            )
+                            .unwrap();
+                        let code = self
+                            .builder
+                            .build_extract_value(value, code_index, "catch.error.subtype.code")
+                            .unwrap();
+                        let error = self
+                            .builder
+                            .build_insert_value(
+                                self.llvm_type(&resolved).into_struct_type().const_zero(),
+                                message,
+                                0,
+                                "catch.error.projected.message",
+                            )
+                            .unwrap();
+                        let error = self
+                            .builder
+                            .build_insert_value(error, code, 1, "catch.error.projected.code")
+                            .unwrap();
+                        self.builder.build_store(error_slot, error).unwrap();
+                        self.builder.build_unconditional_branch(accepted).unwrap();
+                        self.builder.position_at_end(next);
+                    }
+                }
                 let matched = self.context.append_basic_block(fn_val, "catch.exact");
                 let is_type = self
                     .builder
@@ -6889,12 +7215,14 @@ impl<'ctx> Codegen<'ctx> {
         // Restore tyrus.catch.top first so that a throw inside catch targets
         // the outer frame rather than re-entering this one.
         self.builder.build_store(catch_top_ptr, prev).unwrap();
+        let subtype_storage = self.error_subtype_storage(catch_binding, catch_type)?;
         self.emit_receive_thrown_cell(
             ctx_slot,
             catch_type,
             err_slot,
             finally_body.unwrap_or_default(),
             fn_val,
+            subtype_storage.as_ref(),
         )?;
         if let Some(body) = finally_body {
             self.finally_scopes.push(FinallyScope {
@@ -6914,6 +7242,10 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         self.builder.build_store(e_slot, e_val).unwrap();
         self.store_var(catch_binding, e_slot, catch_type.clone());
+        let keeps_subtypes = subtype_storage.is_some();
+        if let Some(storage) = subtype_storage {
+            self.catch_error_subtypes.push(storage);
+        }
         let owns_validation_issues =
             matches!(catch_type, Type::Named(name) if name == "ValidationError");
         if owns_validation_issues {
@@ -6967,6 +7299,9 @@ impl<'ctx> Codegen<'ctx> {
         }
         if tracks_owned_rethrow {
             self.catch_error_owned_slots.pop();
+        }
+        if keeps_subtypes {
+            self.catch_error_subtypes.pop();
         }
         if let Some(completion) = self.async_finally_completion_scopes.last_mut() {
             completion.intercept_throw = false;

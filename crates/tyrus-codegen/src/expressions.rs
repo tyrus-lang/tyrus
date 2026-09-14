@@ -9125,6 +9125,11 @@ impl<'ctx> Codegen<'ctx> {
     /// `expr is Type` — runtime type tag check for union types.
     /// Returns `true` if the runtime variant matches the target type.
     fn emit_is(&mut self, expr: &Expr, ty: &Type) -> Result<BasicValueEnum<'ctx>, String> {
+        if let ExprKind::Ident(name) = expr.kind() {
+            if let Some(answer) = self.emit_error_subtype_is(name, ty)? {
+                return Ok(answer);
+            }
+        }
         let expr_ty = self.expr_type_hint(expr);
         let resolved = expr_ty.as_ref().map(|t| self.resolve_type(t));
         let bool_ty = self.context.bool_type();
@@ -9135,9 +9140,22 @@ impl<'ctx> Codegen<'ctx> {
                 let target_idx = variants.iter().position(|v| self.types_assignable(v, ty));
                 match target_idx {
                     Some(idx) => {
-                        // Load the union tag and compare
+                        // Load the union tag and compare. A union local arrives
+                        // loaded, as the value itself rather than a pointer to it,
+                        // so it is placed in a slot to read the tag from.
                         let emitted = self.emit_expr(expr)?;
-                        let union_ptr = emitted.into_pointer_value();
+                        let union_ptr = if emitted.is_pointer_value() {
+                            emitted.into_pointer_value()
+                        } else {
+                            let slot = self
+                                .builder
+                                .build_alloca(emitted.get_type(), "is.union")
+                                .map_err(|e| format!("is slot: {e}"))?;
+                            self.builder
+                                .build_store(slot, emitted)
+                                .map_err(|e| format!("is store: {e}"))?;
+                            slot
+                        };
                         let tag = self.load_union_tag(variants, union_ptr)?;
                         let cmp = self
                             .builder
@@ -9171,7 +9189,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Whether `candidate` is assignable to `target` for the purpose of `is` checks.
-    fn types_assignable(&self, candidate: &Type, target: &Type) -> bool {
+    pub(super) fn types_assignable(&self, candidate: &Type, target: &Type) -> bool {
         match (
             transparent_codegen_type(candidate),
             transparent_codegen_type(target),
