@@ -836,6 +836,16 @@ impl Printer {
                 self.print_type(error);
                 self.push(">");
             }
+            Type::Throws { function, effects } => {
+                self.print_type(function);
+                self.push(" throws ");
+                for (index, effect) in effects.iter().enumerate() {
+                    if index > 0 {
+                        self.push(" | ");
+                    }
+                    self.print_type(effect);
+                }
+            }
             Type::Function { params, ret } => {
                 self.push("(");
                 let mut first = true;
@@ -3075,6 +3085,12 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::Ref(t) => 1 + type_inline_len(t),
         Type::MutRef(t) => 5 + type_inline_len(t),
         Type::Optional(t) => type_inline_len(t) + 1,
+        Type::Throws { function, effects } => {
+            type_inline_len(function)
+                + " throws ".len()
+                + effects.iter().map(type_inline_len).sum::<usize>()
+                + effects.len().saturating_sub(1) * " | ".len()
+        }
         Type::Function { params, ret } => {
             let inner: usize = params.iter().map(type_inline_len).sum();
             let commas = 2 * (params.len().saturating_sub(1));
@@ -3850,6 +3866,15 @@ const value: used = Local();
         assert_eq!(
             result,
             "import { Renamed as Local, used } from \"mod\";\n\nconst value: used = Local();\n"
+        );
+    }
+
+    #[test]
+    fn prints_what_a_function_type_throws() {
+        assert_eq!(
+            fmt("type Load = (path: string) => string throws FsError | StreamError;"),
+            // A function type keeps its parameter types, not their names.
+            "type Load = (string) => string throws FsError | StreamError;\n"
         );
     }
 

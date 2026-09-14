@@ -1728,7 +1728,7 @@ impl BorrowChecker {
                         self.error(format!("error: use of moved value: `{callee}`"));
                     } else if var.availability == Availability::Dropped {
                         self.error(format!("error: use of dropped value: `{callee}`"));
-                    } else if !matches!(var.ty, Type::Function { .. }) {
+                    } else if !matches!(var.ty, Type::Function { .. } | Type::Throws { .. }) {
                         self.error(format!("error: `{callee}` is not callable"));
                     }
                 }

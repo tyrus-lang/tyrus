@@ -174,6 +174,13 @@ pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) 
         Type::Ref(inner) => Type::Ref(Box::new(substitute_type(inner, substitutions))),
         Type::MutRef(inner) => Type::MutRef(Box::new(substitute_type(inner, substitutions))),
         Type::Optional(inner) => Type::Optional(Box::new(substitute_type(inner, substitutions))),
+        Type::Throws { function, effects } => Type::Throws {
+            function: Box::new(substitute_type(function, substitutions)),
+            effects: effects
+                .iter()
+                .map(|effect| substitute_type(effect, substitutions))
+                .collect(),
+        },
         Type::Function { params, ret } => Type::Function {
             params: params
                 .iter()
@@ -247,6 +254,7 @@ pub(super) fn infer_codegen_generics(
 pub(super) fn mangle_type(ty: &Type) -> String {
     match ty {
         Type::Infer => "inferred".to_string(),
+        Type::Throws { function, .. } => mangle_type(function),
         Type::I8 => "i8".to_string(),
         Type::I16 => "i16".to_string(),
         Type::I32 => "i32".to_string(),
@@ -453,6 +461,7 @@ pub(super) fn is_functional_array_method(method: &str) -> bool {
 /// separate answer.
 pub(super) fn native_collection_handle(ty: &Type) -> bool {
     match ty {
+        Type::Throws { function, .. } => native_collection_handle(function),
         Type::Map(_, _)
         | Type::Set(_)
         | Type::BinaryHeap(_)

@@ -180,31 +180,6 @@ const main = (): void => {
     );
 }
 
-const run = (action: () => void): void => {
-    try {
-        action();
-    } catch (error: Error) {
-        console.log("wrong catch", error.message);
-    } finally {
-        console.log("inner finally");
-    }
-};
-
-const main = (): void => {
-    run(failText);
-};
-"#,
-    );
-    let output = project.build_and_run();
-    assert!(!output.status.success(), "{output:?}");
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "inner finally\n");
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        stderr.contains("a thrown value reached no `catch` that handles its type"),
-        "{stderr}"
-    );
-}
-
 #[test]
 fn an_awaited_union_catch_reads_the_code_of_a_native_rejection() {
     // A native async operation rejects with a code and a message and no value

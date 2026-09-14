@@ -3150,5 +3150,5 @@ fn a_throwing_function_argument_is_reported_on_the_argument() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let argument = source.rfind("failText").unwrap();
     assert_eq!(diagnostic.range, argument..argument + "failText".len());
-    assert!(diagnostic.message.contains("throws string"));
+    assert!(diagnostic.message.contains("throws `string`"));
 }

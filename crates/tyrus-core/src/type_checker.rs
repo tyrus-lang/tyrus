@@ -4873,6 +4873,38 @@ impl TypeChecker {
                 .unwrap_or_else(|| expected.clone()),
             _ => expected.clone(),
         };
+        // A function that throws is refused where the function type it is used
+        // as does not declare what it throws: whoever calls a value of that type
+        // is never told to handle it.
+        if matches!(
+            transparent_type(&resolved),
+            Type::Function { .. } | Type::GenericFunction { .. }
+        ) {
+            let declared = match &resolved {
+                Type::Throws { effects, .. } => effects.clone(),
+                _ => Vec::new(),
+            };
+            let undeclared = self
+                .expression_function_effects(expr)
+                .into_iter()
+                .filter(|effect| !declared.contains(effect))
+                .map(|effect| effect.to_string())
+                .collect::<Vec<_>>();
+            if !undeclared.is_empty() {
+                let undeclared = undeclared.join(" | ");
+                let shown = transparent_type(&resolved).to_string();
+                self.error_at_with_help(
+                    "E3298",
+                    format!(
+                        "a function that throws `{undeclared}` cannot be used as `{shown}`, which does not declare it"
+                    ),
+                    expr.span,
+                    vec![format!(
+                        "write the type as `{shown} throws {undeclared}` and handle the call where it is made"
+                    )],
+                );
+            }
+        }
         // Hooked on the expected type rather than on the `cors(...)` call site so
         // that `const cors: CorsOptions = { ... }` is checked too: the example
         // that names the value is the one a program is most likely to copy.
@@ -5695,7 +5727,7 @@ impl TypeChecker {
                 // Return array with single element type (inference will fill the rest)
                 ValueType::Array(vec![element_type])
             }
-            ExprKind::Ident(name) => self.function_value_type(name),
+            ExprKind::Ident(name) => self.read_symbol(name),
             ExprKind::FieldAccess { object, field } => {
                 // `process` is the compiler-provided environment namespace
                 // unless a user declaration shadows it.
@@ -8362,20 +8394,37 @@ impl TypeChecker {
         }
     }
 
-    /// A named function used as a value carries what it declares it throws, so
-    /// passing it where a function type does not declare that is refused. A
-    /// call to it by name reads its declaration directly and is unaffected.
-    fn function_value_type(&mut self, name: &str) -> ValueType {
-        let value = self.read_symbol(name);
-        let effects = self.fn_throws.get(name).cloned().unwrap_or_default();
-        match value {
-            ValueType::Known(function @ Type::Function { .. }) if !effects.is_empty() => {
-                ValueType::Known(Type::Throws {
-                    function: Box::new(function),
-                    effects,
-                })
+    /// What a function used as a value may throw at the point it is called: a
+    /// named function's `throws`, the `throws` a function type declares, or an
+    /// arrow function's own `throws`. An `async` function throws nothing where
+    /// it is called (its error becomes a rejection), so it contributes none.
+    fn expression_function_effects(&self, expr: &Expr) -> Vec<Type> {
+        match expr.kind() {
+            ExprKind::Ident(name) => {
+                let symbol_type = self
+                    .lookup(name)
+                    .and_then(|symbol| value_type_to_type(&symbol.ty));
+                if let Some(Type::Throws { effects, .. }) = &symbol_type {
+                    return effects.clone();
+                }
+                let names_a_function = symbol_type.as_ref().is_some_and(|ty| {
+                    matches!(
+                        transparent_type(ty),
+                        Type::Function { .. } | Type::GenericFunction { .. }
+                    )
+                });
+                if names_a_function && !self.async_fns.contains(name) {
+                    self.fn_throws.get(name).cloned().unwrap_or_default()
+                } else {
+                    Vec::new()
+                }
             }
-            other => other,
+            ExprKind::ArrowFn {
+                is_async: false,
+                throws,
+                ..
+            } => throws.clone(),
+            _ => Vec::new(),
         }
     }
 
@@ -14722,9 +14771,13 @@ impl TypeChecker {
                     function: expected_function,
                     effects: expected_effects,
                 } => {
-                    return effects.iter().all(|effect| expected_effects.contains(effect))
-                        && self
-                            .is_assignable(expected_function, &ValueType::Known((**function).clone()));
+                    return effects
+                        .iter()
+                        .all(|effect| expected_effects.contains(effect))
+                        && self.is_assignable(
+                            expected_function,
+                            &ValueType::Known((**function).clone()),
+                        );
                 }
                 _ if matches!(
                     transparent_type(expected),

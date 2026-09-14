@@ -8798,6 +8798,12 @@ impl<'ctx> Codegen<'ctx> {
                     let (slot, ty) = self
                         .load_var(callee)
                         .ok_or_else(|| format!("error: call to unknown function `{callee}`"))?;
+                    // What a function value throws was checked; the call only
+                    // needs its shape.
+                    let ty = match ty {
+                        Type::Throws { function, .. } => *function,
+                        other => other,
+                    };
                     let Type::Function {
                         ref params,
                         ref ret,

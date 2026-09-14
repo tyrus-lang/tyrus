@@ -3082,5 +3082,8 @@ fn a_function_type_can_declare_what_it_throws() {
     };
     assert!(matches!(function.as_ref(), Type::Function { .. }));
     assert_eq!(effects.len(), 2);
-    assert_eq!(ty.to_string(), "(string) => string throws FsError | StreamError");
+    assert_eq!(
+        ty.to_string(),
+        "(string) => string throws FsError | StreamError"
+    );
 }

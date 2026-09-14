@@ -3716,6 +3716,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         match ty {
             Type::Infer => unreachable!("contextual type reached LLVM code generation"),
+            Type::Throws { function, .. } => self.llvm_type(function),
             Type::I8 => self.context.i8_type().into(),
             Type::I16 => self.context.i16_type().into(),
             Type::I32 => self.context.i32_type().into(),
@@ -4002,6 +4003,7 @@ impl<'ctx> Codegen<'ctx> {
 
     pub(super) fn type_layout(&self, ty: &Type) -> (usize, usize) {
         match transparent_codegen_type(&self.resolve_type(ty)) {
+            Type::Throws { function, .. } => self.type_layout(function),
             Type::Bool => (1, 1),
             Type::I8 | Type::U8 => (1, 1),
             Type::I16 | Type::U16 => (2, 2),
@@ -21817,6 +21819,13 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
 
 fn validate_codegen_type(ty: &Type) -> Result<(), String> {
     match ty {
+        Type::Throws { function, effects } => {
+            validate_codegen_type(function)?;
+            for effect in effects {
+                validate_codegen_type(effect)?;
+            }
+            Ok(())
+        }
         Type::Apply { name, args }
             if matches!(
                 name.as_str(),

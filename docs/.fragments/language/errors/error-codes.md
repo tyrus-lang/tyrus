@@ -209,3 +209,4 @@
 | `E3295` | Request method written twice | Type checking |
 | `E3296` | Async return type mismatch | Type checking |
 | `E3297` | `is` on an error caught from an awaited rejection | Type checking |
+| `E3298` | Throwing function passed where its type does not declare the effect | Type checking |

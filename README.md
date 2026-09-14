@@ -1330,6 +1330,8 @@ const add5 = makeAdder(5); // inferred as `(i32) => i32`
 console.log(add5(3)); // 8
 ```
 
+A function type can declare what the function may throw: `(string) => i32 throws string`. A call through a value of that type has to catch or propagate those errors, like a direct call, and a function that throws cannot be passed where the function type does not declare it (`E3298`). An `async` function reports its errors as a rejection instead, so it fits a function type without `throws`.
+
 Parameters can be annotated as mutable:
 
 ```typescript

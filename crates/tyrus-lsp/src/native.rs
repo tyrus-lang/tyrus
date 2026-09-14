@@ -2002,6 +2002,7 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 Type::Named(name) => name.to_ascii_lowercase(),
                 Type::Generic(name) => name.to_ascii_lowercase(),
                 Type::GenericFunction { .. } => "callback".to_string(),
+                Type::Throws { .. } => "callback".to_string(),
                 Type::Array(_) => "[]".to_string(),
                 Type::Tuple(elements) => format!(
                     "[{}]",
