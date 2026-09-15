@@ -421,14 +421,6 @@ fn rejects_semantically_invalid_programs() {
             "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; headerTimeout?: string; maxHeaderSize?: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { maxHeaderSize: '1kb' });",
             "E3112",
         ),
-        // A `catch` the generated code cannot reach is refused rather than
-        // built. A synchronous throw in a suspending `try` is caught now, so
-        // what is left is the `catch` that suspends: it resumes on a later poll
-        // call, which no jump from the throwing one can reach.
-        (
-            "const boom = (): void throws string => { throw 'boom'; }; const wait = async (): Promise<void> => {}; const main = async (): Promise<void> => { try { boom(); await wait(); } catch (error: string) { await wait(); console.log(error); } };",
-            "E3084",
-        ),
         // An enum whose members carry payloads has no single value to be on the
         // wire, and the refusal names the field rather than only the schema.
         (

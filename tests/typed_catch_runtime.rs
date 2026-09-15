@@ -1160,3 +1160,553 @@ async function main(): Promise<void> {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "caller true\n");
 }
+
+#[test]
+fn a_synchronous_error_in_a_suspending_switch_reaches_the_catch_around_it() {
+    // A `try` whose suspension sits in a `switch` has no jump target of its
+    // own: the error thrown after the `await`, in a `case` that does not
+    // suspend, and after the `switch` left the function as a rejection and
+    // skipped the `catch` written around it.
+    let project = CatchProject::new(
+        r#"import { FsError, readFileSync } from "tyrus:fs";
+import { OsError } from "tyrus:os";
+
+async function pause(): Promise<void> { return; }
+
+async function afterTheAwait(mode: i32): Promise<void> {
+    try {
+        switch (mode) {
+            case 1: {
+                await pause();
+                readFileSync("./tyrus-file-that-does-not-exist.txt");
+                break;
+            }
+            case 2: {
+                await pause();
+                throw "boom".toUpperCase();
+            }
+            default: {
+                readFileSync("./tyrus-file-that-does-not-exist.txt");
+                break;
+            }
+        }
+        console.log("unreachable", mode);
+    } catch (error: FsError | string) {
+        if (error is FsError) {
+            console.log("fs", mode, error.code);
+        } else {
+            console.log("text", mode, error);
+        }
+    }
+}
+
+async function afterTheSwitch(): Promise<void> {
+    try {
+        switch (true) {
+            case true: { await pause(); break; }
+        }
+        readFileSync("./tyrus-file-that-does-not-exist.txt");
+    } catch (error) {
+        console.log("after switch", error is FsError, error is OsError, error.code);
+    }
+}
+
+async function main(): Promise<void> {
+    await afterTheAwait(1);
+    await afterTheAwait(2);
+    await afterTheAwait(3);
+    await afterTheSwitch();
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "fs 1 ERR_FS_READ_FAILED\ntext 2 BOOM\nfs 3 ERR_FS_READ_FAILED\nafter switch true false ERR_FS_READ_FAILED\n"
+    );
+}
+
+#[test]
+fn a_synchronous_error_in_a_suspending_if_reaches_the_catch_around_it() {
+    let project = CatchProject::new(
+        r#"import { FsError, readFileSync } from "tyrus:fs";
+
+async function pause(): Promise<void> { return; }
+
+async function read(mode: i32): Promise<void> {
+    try {
+        if (mode === 1) {
+            await pause();
+            readFileSync("./tyrus-file-that-does-not-exist.txt");
+        }
+        readFileSync("./tyrus-other-file-that-does-not-exist.txt");
+    } catch (error: FsError) {
+        console.log("fs", mode, error.code);
+    }
+}
+
+async function text(mode: i32): Promise<void> {
+    try {
+        if (mode === 1) {
+            await pause();
+            throw "boom".toUpperCase();
+        }
+        console.log("no text", mode);
+    } catch (error: string) {
+        console.log("text", mode, error);
+    }
+}
+
+async function main(): Promise<void> {
+    await read(1);
+    await read(2);
+    await text(1);
+    await text(2);
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "fs 1 ERR_FS_READ_FAILED\nfs 2 ERR_FS_READ_FAILED\ntext 1 BOOM\nno text 2\n"
+    );
+}
+
+#[test]
+fn a_synchronous_error_a_suspending_catch_does_not_name_runs_the_finally_once_and_leaves() {
+    let project = CatchProject::new(
+        r#"import { FsError, readFileSync } from "tyrus:fs";
+
+async function pause(): Promise<void> { return; }
+
+async function run(mode: i32): Promise<void> throws FsError {
+    try {
+        switch (mode) {
+            case 1: {
+                await pause();
+                readFileSync("./tyrus-file-that-does-not-exist.txt");
+                break;
+            }
+            default: {
+                throw "text " + "error";
+            }
+        }
+        console.log("unreachable");
+    } catch (error: string) {
+        console.log("caught", error);
+    } finally {
+        console.log("finally", mode);
+    }
+    console.log("after", mode);
+}
+
+async function main(): Promise<void> {
+    try {
+        await run(2);
+        await run(1);
+    } catch (error: FsError) {
+        console.log("caller", error.code, error.message);
+    }
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "caught text error\nfinally 2\nafter 2\nfinally 1\ncaller ERR_FS_READ_FAILED failed to read file\n"
+    );
+}
+
+#[test]
+fn a_throw_inside_the_catch_of_a_nested_suspending_try_reaches_the_outer_catch() {
+    // The inner `finally` ran twice (the recovery pushed it again over the copy
+    // the site had open), and the value thrown by the inner `catch` failed the
+    // function instead of reaching the outer `catch`. Both the synchronous
+    // error and the awaited rejection take that path.
+    let project = CatchProject::new(
+        r#"import { FsError, readFile, readFileSync } from "tyrus:fs";
+
+async function pause(): Promise<void> { return; }
+
+async function run(synchronous: boolean): Promise<void> {
+    try {
+        try {
+            if (synchronous) {
+                await pause();
+                readFileSync("./tyrus-file-that-does-not-exist.txt");
+            } else {
+                await readFile("./tyrus-file-that-does-not-exist.txt");
+            }
+            console.log("unreachable");
+        } catch (error: FsError) {
+            console.log("inner", error.code);
+            throw "from inner catch";
+        } finally {
+            console.log("inner finally");
+        }
+        console.log("unreachable after inner");
+    } catch (error: string) {
+        console.log("outer", error);
+    }
+}
+
+async function main(): Promise<void> {
+    await run(true);
+    await run(false);
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "inner ERR_FS_READ_FAILED\ninner finally\nouter from inner catch\ninner ERR_FS_READ_FAILED\ninner finally\nouter from inner catch\n"
+    );
+}
+
+#[test]
+fn thrown_interfaces_from_a_suspending_if_reach_the_union_catch_whole() {
+    let project = CatchProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+interface Limit {
+    name: string;
+    maximum: i32;
+}
+
+interface Missing {
+    key: string;
+}
+
+function check(value: i32): void throws Limit | Missing {
+    if (value > 10) {
+        const limit: Limit = { name: "value", maximum: 10 };
+        throw limit;
+    }
+    if (value < 0) {
+        const missing: Missing = { key: "value" };
+        throw missing;
+    }
+}
+
+async function run(value: i32): Promise<void> {
+    try {
+        if (value !== 5) {
+            await pause();
+            check(value);
+        }
+        console.log("ok", value);
+    } catch (error: Limit | Missing) {
+        if (error is Limit) {
+            console.log("limit", error.name, error.maximum);
+        } else {
+            console.log("missing", error.key);
+        }
+    }
+}
+
+async function main(): Promise<void> {
+    await run(20);
+    await run(-1);
+    await run(5);
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "limit value 10\nmissing value\nok 5\n"
+    );
+}
+
+#[test]
+fn stream_http_and_net_rejections_are_errors_that_is_can_name() {
+    let project = CatchProject::new(
+        r#"import { HttpError, fetch } from "tyrus:http";
+import { NetError, TcpListener, TcpStream, tcpConnect, tcpListen } from "tyrus:net";
+import { DuplexStream, StreamError } from "tyrus:stream";
+
+async function checkHttp(): Promise<void> {
+    try {
+        const response = await fetch.get("http://127.0.0.1:1/");
+        console.log("http reached", response.status());
+    } catch (error) {
+        console.log("http", error is HttpError, error is NetError, error.code.startsWith("ERR_HTTP_"));
+    }
+}
+
+async function checkNet(): Promise<void> {
+    try {
+        const stream = await tcpConnect("127.0.0.1:1", 1000);
+        stream.close();
+    } catch (error) {
+        console.log("net", error is NetError, error is HttpError, error.code);
+    }
+}
+
+async function checkStream(): Promise<void> {
+    try {
+        const listener: TcpListener = await tcpListen("127.0.0.1:0", 1000);
+        const client: TcpStream = await tcpConnect(listener.localAddress(), 1000);
+        const server: TcpStream = await listener.accept(1000);
+        const duplex: DuplexStream<u8[], u8[]> = await client.stream();
+        await duplex.writable.close();
+        await duplex.writable.write([1, 2]);
+        console.log("stream wrote after close");
+        server.close();
+        listener.close();
+    } catch (error) {
+        console.log("stream", error is StreamError, error is NetError, error.code);
+    }
+}
+
+async function main(): Promise<void> {
+    await checkHttp();
+    await checkNet();
+    await checkStream();
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "http true false true\nnet true false ERR_NET_CONNECTION_REFUSED\nstream true false ERR_STREAM_CLOSED\n"
+    );
+}
+
+#[test]
+fn a_thrown_string_keeps_its_type_through_an_awaited_rejection() {
+    // The rejection carried only the text, so a union `catch` of a module
+    // error and text read it as the module error, with `ERR_RUNTIME` for a
+    // code, and a `catch` naming only the module error took it.
+    let project = CatchProject::new(
+        r#"import { FsError } from "tyrus:fs";
+
+async function pause(): Promise<void> { return; }
+
+async function fail(): Promise<void> throws string {
+    await pause();
+    throw "boom".toUpperCase();
+}
+
+async function onlyModuleErrors(): Promise<void> throws string {
+    try {
+        await fail();
+    } catch (error: FsError) {
+        console.log("wrong catch", error.code);
+    }
+}
+
+async function main(): Promise<void> {
+    try {
+        await fail();
+    } catch (error: FsError | string) {
+        if (error is FsError) {
+            console.log("fs", error.code);
+        } else {
+            console.log("text", error);
+        }
+    }
+    try {
+        await onlyModuleErrors();
+    } catch (error: string) {
+        console.log("passed on", error);
+    }
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "text BOOM\npassed on BOOM\n"
+    );
+}
+
+#[test]
+fn rethrowing_a_caught_error_hands_on_the_subtype_that_arrived() {
+    // `throw error;` threw the `Error` projection, so the next `catch` saw an
+    // `Error` and `is FsError` answered false.
+    let project = CatchProject::new(
+        r#"import { FsError, readFileSync } from "tyrus:fs";
+
+interface ConfigError extends Error {
+    path: string;
+}
+
+function loadConfig(path: string): string throws ConfigError {
+    const failure: ConfigError = { message: "config is missing", code: "ERR_CONFIG", path: path };
+    throw failure;
+}
+
+function readSettings(useConfig: boolean): string throws Error {
+    try {
+        if (useConfig) {
+            return loadConfig("app.json");
+        }
+        return readFileSync("./tyrus-file-that-does-not-exist.txt");
+    } catch (error) {
+        if (error is ConfigError) {
+            console.log("handled", error.path);
+            return "";
+        }
+        throw error;
+    }
+}
+
+const main = (): void => {
+    try {
+        console.log(readSettings(true));
+        console.log(readSettings(false));
+    } catch (error) {
+        if (error is FsError) {
+            console.log("caller", error.code, error.message);
+        } else {
+            console.log("caller lost the subtype", error.code);
+        }
+    }
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "handled app.json\n\ncaller ERR_FS_READ_FAILED failed to read file\n"
+    );
+}
+
+#[test]
+fn a_catch_around_a_suspending_switch_runs_a_finally_that_awaits() {
+    // The recovery ran the `finally` inline after the `catch`, where its
+    // `await` had no continuation, and the build stopped with "await codegen
+    // is not implemented for continuation value", with or without `is`.
+    let project = CatchProject::new(
+        r#"import { FsError, readFileSync } from "tyrus:fs";
+
+async function pause(): Promise<void> { return; }
+
+async function named(mode: i32): Promise<void> {
+    try {
+        switch (mode) {
+            case 1: {
+                await pause();
+                readFileSync("./tyrus-file-that-does-not-exist.txt");
+                break;
+            }
+        }
+        console.log("named no error", mode);
+    } catch (error: FsError) {
+        console.log("named", error.code);
+    } finally {
+        await pause();
+        console.log("named finally", mode);
+    }
+}
+
+async function narrowed(mode: i32): Promise<void> {
+    try {
+        switch (mode) {
+            case 1: {
+                await pause();
+                readFileSync("./tyrus-file-that-does-not-exist.txt");
+                break;
+            }
+        }
+        console.log("narrowed no error", mode);
+    } catch (error) {
+        if (error is FsError) {
+            console.log("narrowed", error.code);
+        }
+    } finally {
+        await pause();
+        console.log("narrowed finally", mode);
+    }
+    console.log("after", mode);
+}
+
+async function main(): Promise<void> {
+    await named(1);
+    await named(2);
+    await narrowed(1);
+    await narrowed(2);
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "named ERR_FS_READ_FAILED\nnamed finally 1\nnamed no error 2\nnamed finally 2\nnarrowed ERR_FS_READ_FAILED\nnarrowed finally 1\nafter 1\nnarrowed no error 2\nnarrowed finally 2\nafter 2\n"
+    );
+}
+
+#[test]
+fn a_catch_that_awaits_receives_a_synchronous_error_from_a_suspending_try() {
+    // The checker refused this shape, since no jump reaches a `catch` that
+    // resumes on a later poll call; the guarded poll delivers it as a
+    // rejection, in a plain `try`, a suspending `if` and a suspending `switch`.
+    let project = CatchProject::new(
+        r#"import { FsError, readFileSync } from "tyrus:fs";
+
+async function pause(): Promise<void> { return; }
+
+async function plain(): Promise<void> {
+    try {
+        await pause();
+        readFileSync("./tyrus-file-that-does-not-exist.txt");
+    } catch (error) {
+        await pause();
+        console.log("plain", error is FsError, error.code);
+    }
+}
+
+async function branch(flag: boolean): Promise<void> {
+    try {
+        if (flag) {
+            await pause();
+            readFileSync("./tyrus-file-that-does-not-exist.txt");
+        }
+        console.log("branch no error");
+    } catch (error: FsError) {
+        await pause();
+        console.log("branch", error.code);
+    }
+}
+
+async function choose(mode: i32): Promise<void> {
+    try {
+        switch (mode) {
+            case 1: {
+                await pause();
+                throw "boom".toUpperCase();
+            }
+        }
+        console.log("choose no error");
+    } catch (error: string) {
+        await pause();
+        console.log("choose", error);
+    }
+}
+
+async function main(): Promise<void> {
+    await plain();
+    await branch(true);
+    await branch(false);
+    await choose(1);
+    await choose(2);
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "plain true ERR_FS_READ_FAILED\nbranch ERR_FS_READ_FAILED\nbranch no error\nchoose BOOM\nchoose no error\n"
+    );
+}

@@ -205,11 +205,6 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E3081", "Move out of a field", Ownership),
     diagnostic!("E3082", "Borrow held across an await", Ownership),
     diagnostic!("E3083", "Environment file not found", Module),
-    diagnostic!(
-        "E3084",
-        "Catch that cannot run because its `try` suspends",
-        ControlFlow
-    ),
     diagnostic!("E3085", "Async capture the frame cannot hold", ControlFlow),
     diagnostic!(
         "E3086",

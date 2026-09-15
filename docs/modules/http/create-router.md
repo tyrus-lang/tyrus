@@ -283,6 +283,8 @@ Route options may include `preHandler`, an array literal of named synchronous fu
 
 Declare the error body in the application, then map a domain error at the controller boundary to the selected HTTP status. The HTTP status is available to clients as the response status; it does not need to be duplicated in JSON.
 
+A handler cannot let an error escape: the server calls it with no `catch` around it, so a handler that throws, inline or referenced by name, is refused with `E3298`. Catch the error inside the handler and answer with the status it maps to.
+
 ```tyrus
 import { createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
 

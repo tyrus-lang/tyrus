@@ -298,28 +298,6 @@ const main = (): void => {
 "#,
         ),
         (
-            "E3084: a synchronous throw in a suspending try whose catch also awaits",
-            r#"const boom = (): i32 throws string => {
-    throw "boom";
-};
-
-const wait = async (value: i32): Promise<i32> => {
-    return value;
-};
-
-const main = async (): Promise<void> => {
-    try {
-        const n: i32 = boom();
-        const doubled: i32 = await wait(n);
-        console.log(doubled);
-    } catch (error: string) {
-        const reported: i32 = await wait(1);
-        console.log(error, reported);
-    }
-};
-"#,
-        ),
-        (
             "E3292: the offending match arm, with a well-formed arm after it",
             r#"enum Command {
     Move(i32, i32),

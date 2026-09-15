@@ -120,6 +120,9 @@ impl<'ctx> Codegen<'ctx> {
         if tracked {
             self.async_temporaries_tracked += 1;
         }
+        if matches!(stmt.kind(), StmtKind::Throw(_)) {
+            self.emit_async_throw_region_marker(stmt.span, fn_val);
+        }
         let result = self.emit_stmt_kind(stmt, fn_val);
         if tracked {
             self.async_temporaries_tracked -= 1;
@@ -5962,6 +5965,16 @@ impl<'ctx> Codegen<'ctx> {
         // follows for a native recoverable error, from the same source of
         // truth; a `throw` statement simply never asked.
         self.emit_owned_value_cleanups_to_depth(self.enclosing_catch_scope_depth(), thrown_local)?;
+        // `throw error;` in a `catch (error)` hands on the subtype that arrived,
+        // whole, so the next `catch` still tells it apart with `is`. An async
+        // rejection already carries the module in its code.
+        if self.async_results.is_empty()
+            && matches!(self.resolve_type(&thrown_ty), Type::Named(ref name) if name == "Error")
+        {
+            if let Some(storage) = thrown_local.and_then(|name| self.kept_error_subtypes(name)) {
+                self.emit_rethrow_kept_error_subtype(&storage, fn_val, owned)?;
+            }
+        }
         if let Type::Union(variants) = &thrown_ty {
             if !Self::union_is_payload_free(variants) {
                 return self.emit_throw_union_variants(value, variants, fn_val, owned);
@@ -5971,7 +5984,7 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_throw_value_in_async(value, thrown, fn_val, async_throw, owned, &thrown_ty)
     }
 
-    fn thrown_value_kind(ty: &Type) -> ThrownValue {
+    pub(super) fn thrown_value_kind(ty: &Type) -> ThrownValue {
         match ty {
             Type::Str => ThrownValue::Str,
             Type::Named(name) if name == "ValidationError" => ThrownValue::Validation,
@@ -6152,6 +6165,63 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Throws the live variant of a union, so a `catch` naming that variant
     /// recognizes it.
+    /// Throws the kept subtype of a caught `Error` whole when one arrived, and
+    /// leaves the builder on the path where none did.
+    fn emit_rethrow_kept_error_subtype(
+        &mut self,
+        storage: &ErrorSubtypeStorage<'ctx>,
+        fn_val: FunctionValue<'ctx>,
+        owned: IntValue<'ctx>,
+    ) -> Result<(), String> {
+        let tag = self
+            .builder
+            .build_load(
+                self.context.i64_type(),
+                storage.tag_slot,
+                "rethrow.kept.tag",
+            )
+            .unwrap()
+            .into_int_value();
+        for (name, slot) in &storage.slots {
+            let subtype = Type::Named(name.clone());
+            let matched = self
+                .context
+                .append_basic_block(fn_val, "rethrow.kept.subtype");
+            let next = self
+                .context
+                .append_basic_block(fn_val, "rethrow.kept.subtype.next");
+            let is_subtype = self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    self.context
+                        .i64_type()
+                        .const_int(self.thrown_type_tag(&subtype), false),
+                    "rethrow.kept.is_subtype",
+                )
+                .unwrap();
+            self.builder
+                .build_conditional_branch(is_subtype, matched, next)
+                .unwrap();
+            self.builder.position_at_end(matched);
+            let value = self
+                .builder
+                .build_load(self.llvm_type(&subtype), *slot, "rethrow.kept.value")
+                .unwrap();
+            self.emit_throw_value_in_async(
+                value,
+                ThrownValue::Other,
+                fn_val,
+                None,
+                owned,
+                &subtype,
+            )?;
+            self.builder.position_at_end(next);
+        }
+        Ok(())
+    }
+
     fn emit_throw_union_variants(
         &mut self,
         value: BasicValueEnum<'ctx>,
@@ -6263,7 +6333,7 @@ impl<'ctx> Codegen<'ctx> {
     /// emitted inside an async poll and the thrown value carries a message the
     /// rejection contract can transport. A rejection is textual, so a thrown
     /// `Error` contributes its `message` and a thrown `string` contributes itself.
-    fn async_throw_rejection(
+    pub(super) fn async_throw_rejection(
         &mut self,
         travels_as: &Type,
         value: BasicValueEnum<'ctx>,
@@ -6327,6 +6397,68 @@ impl<'ctx> Codegen<'ctx> {
             _ => return Ok(None),
         };
         Ok(Some((async_result, rejection)))
+    }
+
+    /// Settles the pending `promise` as rejected with `rejection`, read from the
+    /// thrown `value`. The runtime copies the strings, so `value` keeps owning
+    /// what it held.
+    pub(super) fn emit_async_reject_call(
+        &mut self,
+        promise: PointerValue<'ctx>,
+        rejection: AsyncRejection<'ctx>,
+        value: BasicValueEnum<'ctx>,
+    ) -> Result<(), String> {
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_ty = self.context.i32_type();
+        match rejection {
+            AsyncRejection::Message(message) => {
+                let reject = self.declare_libc_fn(
+                    "tyrus_promise_reject_pending",
+                    &[ptr_ty.into(), self.string_abi_type()],
+                    Some(i32_ty.into()),
+                );
+                self.builder
+                    .build_call(
+                        reject,
+                        &[promise.into(), message.into()],
+                        "async.throw.reject",
+                    )
+                    .unwrap();
+            }
+            AsyncRejection::Structured {
+                code_index,
+                message_index,
+            } => {
+                // The runtime copies both strings into the rejection, so the
+                // thrown value keeps owning what it held.
+                let error = value.into_struct_value();
+                let code = self
+                    .builder
+                    .build_extract_value(error, code_index, "async.throw.code")
+                    .map_err(|error| error.to_string())?;
+                let message = self
+                    .builder
+                    .build_extract_value(error, message_index, "async.throw.message")
+                    .map_err(|error| error.to_string())?;
+                let reject = self.declare_libc_fn(
+                    "tyrus_promise_reject_pending_structured",
+                    &[
+                        ptr_ty.into(),
+                        self.string_abi_type(),
+                        self.string_abi_type(),
+                    ],
+                    Some(i32_ty.into()),
+                );
+                self.builder
+                    .build_call(
+                        reject,
+                        &[promise.into(), code.into(), message.into()],
+                        "async.throw.reject.structured",
+                    )
+                    .unwrap();
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn emit_throw_value(
@@ -6419,54 +6551,7 @@ impl<'ctx> Codegen<'ctx> {
         // frame reaches the abort below.
         self.builder.position_at_end(uncaught_bb);
         if let Some((async_result, rejection)) = async_throw {
-            match rejection {
-                AsyncRejection::Message(message) => {
-                    let reject = self.declare_libc_fn(
-                        "tyrus_promise_reject_pending",
-                        &[ptr_ty.into(), self.string_abi_type()],
-                        Some(i32_ty.into()),
-                    );
-                    self.builder
-                        .build_call(
-                            reject,
-                            &[async_result.into(), message.into()],
-                            "async.throw.reject",
-                        )
-                        .unwrap();
-                }
-                AsyncRejection::Structured {
-                    code_index,
-                    message_index,
-                } => {
-                    // The runtime copies both strings into the rejection, so the
-                    // thrown value keeps owning what it held.
-                    let error = value.into_struct_value();
-                    let code = self
-                        .builder
-                        .build_extract_value(error, code_index, "async.throw.code")
-                        .map_err(|error| error.to_string())?;
-                    let message = self
-                        .builder
-                        .build_extract_value(error, message_index, "async.throw.message")
-                        .map_err(|error| error.to_string())?;
-                    let reject = self.declare_libc_fn(
-                        "tyrus_promise_reject_pending_structured",
-                        &[
-                            ptr_ty.into(),
-                            self.string_abi_type(),
-                            self.string_abi_type(),
-                        ],
-                        Some(i32_ty.into()),
-                    );
-                    self.builder
-                        .build_call(
-                            reject,
-                            &[async_result.into(), code.into(), message.into()],
-                            "async.throw.reject.structured",
-                        )
-                        .unwrap();
-                }
-            }
+            self.emit_async_reject_call(async_result, rejection, value)?;
             // The rejection also carries the thrown value, so an awaiting
             // `catch` that names its type reads every field and not only the
             // text above.
@@ -6928,16 +7013,19 @@ impl<'ctx> Codegen<'ctx> {
     /// Attaches a deep copy of `value` to the rejected `promise`, with the tag
     /// of `thrown_type`. A copy, because the value may borrow storage this poll
     /// is about to leave, and the rejection outlives it.
-    fn emit_attach_thrown_cell(
+    pub(super) fn emit_attach_thrown_cell(
         &mut self,
         promise: PointerValue<'ctx>,
         value: BasicValueEnum<'ctx>,
         thrown_type: &Type,
     ) -> Result<(), String> {
         let resolved = self.resolve_type(thrown_type);
-        // A `string` or an `Error` is fully described by the text the rejection
-        // already holds; only a value with a shape of its own needs the copy.
+        // An `Error` is fully described by the text the rejection already holds.
+        // A `string` travels too: without its tag a union `catch` of a module
+        // error and text read it as the module error, and a `catch` naming
+        // only a module error took it.
         let carries_shape = match &resolved {
+            Type::Str => true,
             Type::Named(name) => name != "Error" && self.interfaces.contains_key(name),
             Type::Union(variants) => !Self::union_is_payload_free(variants),
             _ => false,
@@ -7650,16 +7738,21 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_conditional_catch_error_release(fn_val, owned_slot, e_slot)?;
                 }
             }
-            // What the projection to `Error` dropped is never part of what a
-            // `return` or a rethrow hands on, so it goes on every exit.
+            // What the projection to `Error` dropped is not part of what a
+            // `return` hands on, so it goes on every exit but a rethrow of the
+            // binding, which throws the subtype whole.
+            let rethrows_subtype = transfers_binding
+                && matches!(stmt.kind(), StmtKind::Throw(_))
+                && self.async_results.is_empty();
             if let Some(storage) = kept_subtypes.as_ref().filter(|_| {
-                matches!(
-                    stmt.kind(),
-                    StmtKind::Return(_)
-                        | StmtKind::Throw(_)
-                        | StmtKind::Break(_)
-                        | StmtKind::Continue
-                )
+                !rethrows_subtype
+                    && matches!(
+                        stmt.kind(),
+                        StmtKind::Return(_)
+                            | StmtKind::Throw(_)
+                            | StmtKind::Break(_)
+                            | StmtKind::Continue
+                    )
             }) {
                 self.emit_error_subtype_storage_release(fn_val, storage, Some(owned_slot))?;
             }

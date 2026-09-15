@@ -5893,11 +5893,11 @@ async function main(): Promise<void> {
     assert_eq!(String::from_utf8_lossy(&run.stdout), "7\n");
 }
 
-/// A `catch` that awaits has to resume on a later poll call, which no jump from
-/// the throwing one can reach. That combination stays refused rather than
-/// miscompiled.
+/// A `catch` that awaits resumes on a later poll call, which no jump from the
+/// throwing one can reach, so the checker used to refuse the combination. The
+/// guarded poll hands the error to that `catch` as a rejection instead.
 #[test]
-fn a_suspending_catch_still_refuses_a_synchronous_throw() {
+fn a_suspending_catch_receives_a_synchronous_throw() {
     let project = AsyncProject::new(
         r#"import { sleepAsync } from "tyrus:task";
 
@@ -5918,12 +5918,14 @@ async function main(): Promise<void> {
 "#,
     );
     let build = project.build();
-    assert!(!build.status.success(), "the build should have failed");
-    let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stderr.contains("E3084") && stderr.contains("and so does its `catch`"),
-        "unexpected diagnostic: {stderr}"
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
     );
+    let run = project.run();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "caught boom\n");
 }
 
 /// A native handle survives a suspension with a `?` around it.

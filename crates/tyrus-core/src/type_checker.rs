@@ -8378,32 +8378,6 @@ impl TypeChecker {
                 .filter(|index| catches(&self.try_catch_type[*index]))
         };
         let caught = catching_try.is_some();
-        // A synchronous throw inside a suspending `try` now reaches the
-        // handler: the lowering installs a jump target for each synchronous
-        // stretch, valid for as long as the poll call that runs it. What no
-        // jump can reach is a `catch` that awaits, because it has to resume on
-        // a later poll call, on a stack frame this one no longer has. That
-        // combination stays refused, because the alternative is a program whose
-        // `catch` is written, is read as covering the call, and never runs.
-        let unreachable_handler = catching_try.filter(|_| dispatched).is_some_and(|index| {
-            self.try_body_suspends.get(index).copied().unwrap_or(false)
-                && self.try_catch_suspends.get(index).copied().unwrap_or(false)
-        });
-        if unreachable_handler {
-            self.error_at_with_help(
-                "E3084",
-                format!(
-                    "{operation} may throw `{effect}`, but the `catch` that would handle it cannot run: this `try` body contains an `await` and so does its `catch`"
-                ),
-                span,
-                vec![
-                    "take the `await` out of the `catch` body, which is what makes the handler unreachable from the synchronous part of the `try`".to_string(),
-                    "or move the throwing call into a `try` of its own".to_string(),
-                    "this is a limitation of the asynchronous lowering, not of the language: a suspending `catch` resumes on a later poll call, which a jump from this one cannot reach".to_string(),
-                ],
-            );
-            return;
-        }
         let propagated = self
             .current_throws
             .last()
@@ -16227,17 +16201,50 @@ impl TypeChecker {
             self.refuse_direct_http_route_handler(handler, handler_subject, contract);
             return;
         }
+        // The server calls a handler with no `catch` around it, so an error
+        // that leaves one has nowhere to go. The generic refusal would say to
+        // declare the effect on a type the route owns, which no program can do.
+        let effects = self.expression_function_effects(handler);
+        if !effects.is_empty() {
+            let thrown = effects
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(" | ");
+            self.error_at_with_help(
+                "E3298",
+                format!(
+                    "an HTTP route `handler` cannot throw `{thrown}`: the server calls it with no `catch` around it"
+                ),
+                handler.span,
+                vec![format!(
+                    "catch `{thrown}` inside the handler and answer with `reply.status(...)`"
+                )],
+            );
+        }
+        let declaring = |expected: &Type| {
+            if effects.is_empty() {
+                expected.clone()
+            } else {
+                Type::Throws {
+                    function: Box::new(expected.clone()),
+                    effects: effects.clone(),
+                }
+            }
+        };
         let actual = match handler.kind() {
             ExprKind::ArrowFn {
                 is_async: true,
                 params,
                 ..
-            } if params.len() == 2 => self.check_expr_as(handler, &async_reply_expected),
+            } if params.len() == 2 => {
+                self.check_expr_as(handler, &declaring(&async_reply_expected))
+            }
             ExprKind::ArrowFn { params, .. } if params.len() == 2 => {
-                self.check_expr_as(handler, &reply_expected)
+                self.check_expr_as(handler, &declaring(&reply_expected))
             }
             ExprKind::Ident(_) => self.check_expr(handler),
-            _ => self.check_expr_as(handler, &reply_expected),
+            _ => self.check_expr_as(handler, &declaring(&reply_expected)),
         };
         // The same shape recognized from the type alone, for a handler whose
         // arity this file cannot see.

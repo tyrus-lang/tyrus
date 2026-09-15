@@ -3137,6 +3137,44 @@ fn a_throwing_function_argument_is_reported_on_the_argument() {
 }
 
 #[test]
+fn a_throwing_http_route_handler_is_refused_once_with_a_help_it_can_follow() {
+    // The server calls a handler with no `catch` around it. The generic
+    // refusal fired twice and told the program to declare `throws` on a
+    // function type the route owns.
+    let source = "interface HttpReply<T> {}\ninterface HttpRouter {}\nenum HttpStatus { Ok = 200 }\ninterface UserResponse {\n    id: string;\n}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.get(\"/users\", {\n    response: { 200: UserResponse },\n    handler: (request, reply) throws string => {\n        throw \"invalid\";\n    }\n});\n";
+    let analysis = analyze(source);
+    let refusals = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "E3298")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        refusals.len(),
+        1,
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+    let handler = source.find("(request, reply)").unwrap();
+    assert_eq!(refusals[0].range.start, handler);
+    assert!(refusals[0].message.contains("cannot throw `string`"));
+    assert!(refusals[0].help.iter().any(|help| help
+        .contains("catch `string` inside the handler and answer with `reply.status(...)`")));
+}
+
+#[test]
+fn a_named_throwing_http_route_handler_is_refused() {
+    let source = "interface HttpReply<T> {}\ninterface HttpRouter {}\nenum HttpStatus { Ok = 200 }\ninterface UserResponse {\n    id: string;\n}\ninterface UsersRequest {}\nfunction users(request: UsersRequest, reply: HttpReply<UserResponse>): void throws string {\n    throw \"invalid\";\n}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.get(\"/users\", {\n    response: { 200: UserResponse },\n    handler: users\n});\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3298")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let reference = source.rfind("users").unwrap();
+    assert_eq!(diagnostic.range, reference..reference + "users".len());
+}
+
+#[test]
 fn a_synchronous_error_that_would_skip_an_awaiting_finally_is_refused_on_the_call() {
     let source = "interface ReadError {\n    code: string;\n    message: string;\n}\ninterface WriteError {\n    code: string;\n    message: string;\n}\nasync function pause(): Promise<void> {}\nfunction writeNow(): void throws WriteError {\n    const failure: WriteError = { code: \"ERR_WRITE\", message: \"disk is full\" };\n    throw failure;\n}\nasync function copy(): Promise<void> throws WriteError {\n    try {\n        writeNow();\n        await pause();\n    } catch (error: ReadError) {\n        console.log(error.code);\n    } finally {\n        await pause();\n    }\n}\n";
     let analysis = analyze(source);

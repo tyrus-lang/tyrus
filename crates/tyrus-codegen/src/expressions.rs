@@ -2566,6 +2566,21 @@ impl<'ctx> Codegen<'ctx> {
                 .build_load(self.llvm_type(&ty), slot, "async.continuation.value")
                 .map_err(|error| error.to_string());
         }
+        if matches!(
+            expr.kind(),
+            ExprKind::FnCall { .. }
+                | ExprKind::MethodCall { .. }
+                | ExprKind::OptionalMethodCall { .. }
+                | ExprKind::CallValue { .. }
+        ) {
+            if let Some(function) = self
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+            {
+                self.emit_async_throw_region_marker(expr.span, function);
+            }
+        }
         // `styleText(...)` in any of its syntaxes lowers to `tyrus_style(open,
         // text, close)` with the ANSI sequences resolved at compile time.
         // Both this and `figlet` below hand back a fresh, unconditionally

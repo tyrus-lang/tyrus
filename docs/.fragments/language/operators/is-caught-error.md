@@ -10,15 +10,25 @@ function loadConfig(path: string): string throws ConfigError {
     throw failure;
 }
 
-const main = (): void => {
+function readSettings(): string throws Error {
     try {
         const text: string = readFileSync("settings.json");
-        console.log(text);
-        console.log(loadConfig("app.json"));
+        return text + loadConfig("app.json");
     } catch (error) {
         if (error is ConfigError) {
             console.error(`${error.code}: ${error.path}`);
-        } else if (error is FsError) {
+            return "";
+        }
+        // What this handler does not recognize goes on, subtype and all.
+        throw error;
+    }
+}
+
+const main = (): void => {
+    try {
+        console.log(readSettings());
+    } catch (error) {
+        if (error is FsError) {
             console.error(`${error.code}: ${error.message}`);
         } else {
             console.error(error.message);

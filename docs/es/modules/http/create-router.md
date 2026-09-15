@@ -282,6 +282,8 @@ Las opciones de ruta pueden incluir `preHandler`, un array literal de funciones 
 
 Declara el cuerpo de error en la aplicación y mapea un error de dominio en el límite del controller al status HTTP elegido. El status HTTP ya está disponible al cliente como status de la respuesta y no necesita duplicarse en JSON.
 
+Un handler no puede dejar escapar un error: el servidor lo llama sin ningún `catch` alrededor, así que un handler que lanza, inline o referenciado por nombre, se rechaza con `E3298`. Captura el error dentro del handler y responde con el status que representa.
+
 ```tyrus
 import { createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
 

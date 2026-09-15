@@ -19,6 +19,8 @@ use tyrus_core::async_types::{
 };
 use tyrus_core::span::Span;
 
+pub(crate) mod throw_regions;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AsyncLocalStorage {
     None,
@@ -160,6 +162,7 @@ impl<'ctx> Codegen<'ctx> {
             async_finally_completion_scopes: Vec::new(),
             async_catch_cleanup_scopes: Vec::new(),
             catch_context_restores: Vec::new(),
+            async_throw_regions: Vec::new(),
             catch_error_owned_slots: Vec::new(),
             validation_cleanup_scopes: Vec::new(),
             env_startup: None,
@@ -8740,7 +8743,11 @@ impl<'ctx> Codegen<'ctx> {
                         None
                     }
                 } else {
-                    if !finally_body.is_empty() {
+                    let awaiting_finally = finally_await_groups.iter().find(|group| {
+                        group.outer_index == await_site.outer_index
+                            && group.recursive_try_id.is_none()
+                    });
+                    if awaiting_finally.is_none() && !finally_body.is_empty() {
                         self.finally_scopes.push(FinallyScope {
                             body: finally_body.clone(),
                             catches_throw: true,
@@ -8786,8 +8793,33 @@ impl<'ctx> Codegen<'ctx> {
                         self.emit_async_error_cleanup(&error_cleanup);
                     }
                     self.pop_scope();
-                    if !finally_body.is_empty() {
+                    if awaiting_finally.is_none() && !finally_body.is_empty() {
                         self.finally_scopes.pop();
+                    }
+                    // A `finally` that awaits runs as its own states; running
+                    // it here left its `await` without a continuation.
+                    if let Some(finally_group) = awaiting_finally {
+                        if !self.current_block_terminated() {
+                            let preceding = finally_await_groups
+                                .iter()
+                                .take_while(|candidate| {
+                                    candidate.mode_storage != finally_group.mode_storage
+                                })
+                                .map(|candidate| candidate.sites.len())
+                                .sum::<usize>();
+                            let finally_state =
+                                await_sites.len() + catch_resume_blocks.len() + preceding + 1;
+                            self.emit_async_begin_finally(
+                                poll,
+                                frame_type,
+                                frame,
+                                state_pointer,
+                                finally_state as u64,
+                                finally_group,
+                                None,
+                            )?;
+                        }
+                        return Ok(None);
                     }
                     if !self.current_block_terminated() {
                         for statement in finally_body {
@@ -16314,6 +16346,12 @@ impl<'ctx> Codegen<'ctx> {
         let await_sites = self.collect_async_await_sites(body);
         let catch_await_groups = self.collect_async_catch_await_groups(body, &await_sites);
         let finally_await_groups = self.collect_async_finally_await_groups(body, &await_sites);
+        let throw_regions =
+            self.collect_async_throw_regions(body, &await_sites, &catch_await_groups);
+        let guards_throws = !throw_regions.is_empty();
+        if guards_throws {
+            self.begin_async_throw_regions(poll, throw_regions);
+        }
         let mut frame_locals = Vec::new();
         let last_suspending_outer = await_sites
             .last()
@@ -17065,8 +17103,14 @@ impl<'ctx> Codegen<'ctx> {
                     ));
                 }
             }
-            let dispatch_count =
+            let resumable_count =
                 await_sites.len() + catch_resume_blocks.len() + finally_resume_blocks.len();
+            let outward_routes = self.assign_async_throw_outward_states(poll, resumable_count + 1);
+            let outward_blocks = outward_routes
+                .iter()
+                .map(|_| self.context.append_basic_block(poll, "async.throw.outward"))
+                .collect::<Vec<_>>();
+            let dispatch_count = resumable_count + outward_routes.len();
             if dispatch_count == 0 {
                 self.builder
                     .build_unconditional_branch(segments[0])
@@ -17086,9 +17130,11 @@ impl<'ctx> Codegen<'ctx> {
                     segments[next_state]
                 } else if next_state <= await_sites.len() + catch_resume_blocks.len() {
                     catch_resume_blocks[next_state - await_sites.len() - 1]
-                } else {
+                } else if next_state <= resumable_count {
                     finally_resume_blocks
                         [next_state - await_sites.len() - catch_resume_blocks.len() - 1]
+                } else {
+                    outward_blocks[next_state - resumable_count - 1]
                 };
                 let fallback = if next_state == dispatch_count {
                     segments[0]
@@ -17237,6 +17283,19 @@ impl<'ctx> Codegen<'ctx> {
                 state_pointer,
                 async_result,
             )?;
+            self.emit_async_throw_outward_routes(
+                &outward_routes,
+                &outward_blocks,
+                &await_sites,
+                &catch_await_groups,
+                &finally_await_groups,
+                &blocks,
+                poll,
+                frame_type,
+                frame,
+                state_pointer,
+                async_result,
+            )?;
         } else {
             self.async_frame_slots.push(HashMap::new());
             self.async_frame_string_ownership.push(HashMap::new());
@@ -17269,6 +17328,15 @@ impl<'ctx> Codegen<'ctx> {
         self.return_types.pop();
         self.pop_throw_frame();
         self.pop_scope();
+        let guarded = guards_throws
+            .then(|| self.end_async_throw_regions())
+            .flatten();
+        let task_poll = match (guarded, frame_type) {
+            (Some(guarded), Some(frame_type)) => {
+                self.emit_async_guarded_poll(name, poll, frame_type, &guarded)?
+            }
+            _ => poll,
+        };
 
         let function = *self
             .fns
@@ -17364,7 +17432,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_call(
                 task_new,
                 &[
-                    poll.as_global_value().as_pointer_value().into(),
+                    task_poll.as_global_value().as_pointer_value().into(),
                     drop_frame.into(),
                     frame.into(),
                     promise.into(),
@@ -18509,7 +18577,14 @@ impl<'ctx> Codegen<'ctx> {
             let (error_slot, _) = self.async_frame_slot(&group.storage_name).ok_or_else(|| {
                 "internal: recursive async catch error has no frame slot".to_string()
             })?;
-            if !group.finally_body.is_empty() {
+            // The site may already have this `finally` open; a second copy ran
+            // it twice when the `catch` threw.
+            let pushed_finally = !group.finally_body.is_empty()
+                && !self
+                    .finally_scopes
+                    .last()
+                    .is_some_and(|scope| Self::same_statements(&scope.body, &group.finally_body));
+            if pushed_finally {
                 let recursive_loop_depth = contexts[..depth]
                     .iter()
                     .filter(|context| {
@@ -18554,7 +18629,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_stmt(statement, poll)?;
             }
             self.pop_scope();
-            if !group.finally_body.is_empty() {
+            if pushed_finally {
                 self.finally_scopes.pop();
             }
             if !self.current_block_terminated() {
@@ -18575,7 +18650,13 @@ impl<'ctx> Codegen<'ctx> {
             }
             return Ok(());
         }
-        if !finally_body.is_empty() && recursive_finally.is_none() {
+        let pushed_finally = !finally_body.is_empty()
+            && recursive_finally.is_none()
+            && !self
+                .finally_scopes
+                .last()
+                .is_some_and(|scope| Self::same_statements(&scope.body, finally_body));
+        if pushed_finally {
             let recursive_loop_depth = contexts[..depth]
                 .iter()
                 .filter(|context| {
@@ -18622,7 +18703,7 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_async_error_cleanup(&error_cleanup);
         }
         self.pop_scope();
-        if !finally_body.is_empty() && recursive_finally.is_none() {
+        if pushed_finally {
             self.finally_scopes.pop();
         }
         if !self.current_block_terminated() && recursive_finally.is_none() {

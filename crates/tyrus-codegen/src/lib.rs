@@ -423,6 +423,9 @@ pub struct Codegen<'ctx> {
     /// Active TLS catch contexts that must be restored before an early return
     /// leaves the stack allocation that owns them.
     catch_context_restores: Vec<(PointerValue<'ctx>, PointerValue<'ctx>, usize)>,
+    /// The `try` regions of each async poll being emitted whose synchronous
+    /// stretches reach their `catch` through the guarded poll wrapper.
+    async_throw_regions: Vec<core::throw_regions::AsyncThrowRegions<'ctx>>,
     /// A live `catch` binding's name and the slot holding whether its value is
     /// an allocation, for a `string` catch type only. Consulted when that exact
     /// binding is rethrown, so the runtime bit a `throw` set travels through a

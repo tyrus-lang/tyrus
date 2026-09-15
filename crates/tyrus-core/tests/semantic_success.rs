@@ -887,10 +887,10 @@ fn accepts_http_reply_branch_flow_handlers() {
             const app: HttpRouter = __tyrus_http_createRouter();
             app.get("/users", {
                 response: { 200: UserResponse },
-                handler: (request, reply) throws string => {
+                handler: (request, reply) => {
                     const invalid: boolean = false;
                     if (invalid) {
-                        throw "invalid";
+                        console.log("invalid");
                     }
                     reply.status(HttpStatus.Ok).send({ id: "user-1" });
                 }
@@ -905,12 +905,12 @@ fn accepts_http_reply_branch_flow_handlers() {
                     reply.status(HttpStatus.Ok).send({ id: "fresh" });
                 }
             });
-            app.get("/throw", {
+            app.get("/return", {
                 response: { 200: UserResponse },
-                handler: (request, reply) throws string => {
+                handler: (request, reply) => {
                     const invalid: boolean = false;
                     if (invalid) {
-                        throw "invalid";
+                        console.log("invalid");
                     }
                     return reply.status(HttpStatus.Ok).send({ id: "ok" });
                 }
@@ -3329,10 +3329,10 @@ fn rejects_algebraic_enum_with_explicit_repr() {
 
 /// A `catch` that handles the rejection of an awaited call keeps working.
 ///
-/// This is the shape the `E3084` refusal must never reach: the effect of an
-/// `async` callee is a rejected promise, and the awaiting path delivers it to
-/// the handler correctly. An earlier attempt at that refusal rejected exactly
-/// this, which is the most common asynchronous error handling there is.
+/// The effect of an `async` callee is a rejected promise, and the awaiting
+/// path delivers it to the handler. An earlier refusal of synchronous throws
+/// into a suspending `catch` rejected exactly this, which is the most common
+/// asynchronous error handling there is.
 #[test]
 fn accepts_catching_the_rejection_of_an_awaited_call() {
     assert_well_typed(
