@@ -172,6 +172,18 @@ const main = (): void => {
 "#,
         ),
         (
+            "E0606: constant index after an unconditional array reassignment",
+            r#"const main = (): void => {
+    const index = 1;
+    let array = [1, 2, 3, 4, 5];
+    if (index === 1) {
+        array = [];
+    }
+    console.log(array[2]);
+};
+"#,
+        ),
+        (
             "E0428: duplicate declaration",
             r#"const main = (): void => {
     const value: i32 = 1;

@@ -4008,3 +4008,45 @@ fn rejects_array_with_capacity_with_wrong_arg_count() {
         "E0061",
     );
 }
+
+#[test]
+fn rejects_a_constant_index_after_an_unconditional_array_reassignment() {
+    let source = r#"
+        const main = (): void => {
+            const index = 1;
+            let array = [1, 2, 3, 4, 5];
+            if (index === 1) {
+                array = [];
+            }
+            console.log(array[2]);
+        };
+    "#;
+    let diagnostic = diagnostics(source)
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E0606")
+        .expect("the definitely empty array must reject index 2");
+    assert_eq!(
+        diagnostic.message,
+        "array index 2 is out of bounds: the array is empty (length 0)"
+    );
+}
+
+#[test]
+fn does_not_use_a_shadowed_constant_to_prove_an_array_reassignment() {
+    let source = r#"
+        const index = 1;
+        const read = (index: i32): i32 => {
+            let array = [1, 2, 3];
+            if (index === 1) {
+                array = [];
+            }
+            return array[2];
+        };
+    "#;
+    assert!(
+        !diagnostics(source)
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0606"),
+        "a parameter may differ from the outer constant"
+    );
+}

@@ -303,6 +303,10 @@ pub struct TypeChecker {
     /// still passes it explicitly through `error_at`.
     span_stack: Vec<Span>,
     scopes: Vec<HashMap<String, Symbol>>,
+    /// Integer constants visible in each lexical scope. This deliberately
+    /// tracks values separately from types: a `const index = 1` has type `i32`,
+    /// but its value can still make a control-flow edge unconditional.
+    constant_integers: Vec<HashMap<String, Option<i128>>>,
     /// How many function bodies deep each binding was declared, mirroring
     /// `scopes`. Closure conversion can only reach one function outwards, so a
     /// capture has to know how far up its binding lives.
@@ -452,6 +456,7 @@ impl TypeChecker {
             item_span: None,
             span_stack: Vec::new(),
             scopes: vec![HashMap::new()],
+            constant_integers: vec![HashMap::new()],
             declaration_depths: vec![HashMap::new()],
             import_targets: HashMap::new(),
             entry_point: false,
@@ -1496,9 +1501,14 @@ impl TypeChecker {
                 self.pop_type_param_constraints();
             }
             Item::Stmt(Stmt {
-                kind: StmtKind::VarDecl {
-                    name, ty, value, ..
-                },
+                kind:
+                    StmtKind::VarDecl {
+                        mutable,
+                        name,
+                        ty,
+                        value,
+                        ..
+                    },
                 span,
             }) => {
                 // A top-level declaration is checked here rather than by
@@ -1537,6 +1547,7 @@ impl TypeChecker {
                         }
                         scope.insert(name.clone(), symbol);
                     }
+                    self.record_constant_integer(name, *mutable, Some(value));
                 }
             }
             Item::Stmt(statement) => self.check_stmt(statement),
@@ -2864,6 +2875,7 @@ impl TypeChecker {
                             array_len: None,
                         },
                     );
+                    self.record_constant_integer(name, *mutable, None);
                     return;
                 };
                 // Without an annotation, check the initializer with no expected
@@ -2929,6 +2941,7 @@ impl TypeChecker {
                         array_len,
                     },
                 );
+                self.record_constant_integer(name, *mutable, Some(value));
             }
             StmtKind::ArrayDestructure {
                 mutable,
@@ -6019,6 +6032,8 @@ impl TypeChecker {
                 let typeof_narrow = typeof_narrowing(cond);
                 let discriminant_narrow = discriminant_narrowing(cond);
                 let is_narrow = is_narrowing(cond);
+                let known_condition = self.known_integer_condition(cond);
+                let initial_lengths = self.array_length_snapshot();
                 self.check_narrowed_block(
                     then_block,
                     null_narrow.as_ref(),
@@ -6027,7 +6042,12 @@ impl TypeChecker {
                     discriminant_narrow.as_ref(),
                     is_narrow.as_ref(),
                     true,
+                    known_condition == Some(true),
                 );
+                let then_lengths = self.array_length_snapshot();
+                if known_condition == Some(false) {
+                    self.restore_array_lengths(&initial_lengths);
+                }
                 if let Some(block) = else_block {
                     self.check_narrowed_block(
                         block,
@@ -6037,7 +6057,15 @@ impl TypeChecker {
                         discriminant_narrow.as_ref(),
                         is_narrow.as_ref(),
                         false,
+                        known_condition == Some(false),
                     );
+                }
+                match known_condition {
+                    Some(true) => self.restore_array_lengths(&then_lengths),
+                    Some(false) if else_block.is_none() => {
+                        self.restore_array_lengths(&initial_lengths)
+                    }
+                    _ => {}
                 }
                 ValueType::Known(Type::Void)
             }
@@ -12464,6 +12492,7 @@ impl TypeChecker {
         discriminant_narrowing: Option<&DiscriminantNarrowing>,
         is_narrowing: Option<&(String, Type, bool)>,
         then_branch: bool,
+        definitely_executes: bool,
     ) {
         self.push_scope();
         if let Some((name, non_null_in_then)) = null_narrowing {
@@ -12575,11 +12604,15 @@ impl TypeChecker {
                 }
             }
         }
-        self.branch_depth += 1;
+        if !definitely_executes {
+            self.branch_depth += 1;
+        }
         for statement in statements {
             self.check_stmt(statement);
         }
-        self.branch_depth -= 1;
+        if !definitely_executes {
+            self.branch_depth -= 1;
+        }
         self.pop_scope();
     }
 
@@ -13565,6 +13598,75 @@ impl TypeChecker {
     /// unknown number of times (or not at all), so exact deltas do not hold.
     fn is_length_volatile(&self) -> bool {
         self.branch_depth > 0 || self.fn_depth > 1
+    }
+
+    /// The result of a condition made only from integer constants. This is
+    /// intentionally small: it exists to retain definite array lengths across
+    /// an unconditional branch, not to turn the type checker into a general
+    /// constant evaluator.
+    fn known_integer_condition(&self, expr: &Expr) -> Option<bool> {
+        match expr.kind() {
+            ExprKind::BoolLit(value) => Some(*value),
+            ExprKind::BinOp { left, op, right } => {
+                let left = self.known_integer_value(left)?;
+                let right = self.known_integer_value(right)?;
+                match op {
+                    crate::ast::BinOp::Eq => Some(left == right),
+                    crate::ast::BinOp::Neq => Some(left != right),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn known_integer_value(&self, expr: &Expr) -> Option<i128> {
+        match expr.kind() {
+            ExprKind::IntLit(value) => Some(i128::from(*value)),
+            ExprKind::UIntLit(value) => i128::try_from(*value).ok(),
+            ExprKind::Neg(inner) => self.known_integer_value(inner).and_then(i128::checked_neg),
+            ExprKind::Ident(name) => self
+                .constant_integers
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(name))
+                .copied()
+                .flatten(),
+            _ => None,
+        }
+    }
+
+    fn record_constant_integer(&mut self, name: &str, mutable: bool, value: Option<&Expr>) {
+        let value = (!mutable)
+            .then(|| value.and_then(|value| self.known_integer_value(value)))
+            .flatten();
+        self.constant_integers
+            .last_mut()
+            .expect("the root constant scope is always present")
+            .insert(name.to_string(), value);
+    }
+
+    fn array_length_snapshot(&self) -> Vec<HashMap<String, Option<usize>>> {
+        self.scopes
+            .iter()
+            .map(|scope| {
+                scope
+                    .iter()
+                    .map(|(name, symbol)| (name.clone(), symbol.array_len))
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn restore_array_lengths(&mut self, snapshot: &[HashMap<String, Option<usize>>]) {
+        debug_assert_eq!(self.scopes.len(), snapshot.len());
+        for (scope, lengths) in self.scopes.iter_mut().zip(snapshot) {
+            for (name, symbol) in scope {
+                if let Some(length) = lengths.get(name) {
+                    symbol.array_len = *length;
+                }
+            }
+        }
     }
 
     /// Set (or clear) a binding's statically known length. Walks outward to the
@@ -15929,6 +16031,11 @@ impl TypeChecker {
             );
         } else {
             scope.insert(name.to_string(), symbol);
+            self.constant_integers
+                .last_mut()
+                .expect("the root constant scope is always present")
+                .entry(name.to_string())
+                .or_insert(None);
             if let Some(depths) = self.declaration_depths.last_mut() {
                 depths.insert(name.to_string(), self.fn_depth);
             }
@@ -16072,6 +16179,7 @@ impl TypeChecker {
 
     fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
+        self.constant_integers.push(HashMap::new());
         self.declaration_depths.push(HashMap::new());
         self.validator_facts.push(HashMap::new());
         self.joined_handle_names.push(HashMap::new());
@@ -16082,6 +16190,7 @@ impl TypeChecker {
 
     fn pop_scope(&mut self) {
         debug_assert_eq!(self.finalizer_scopes.len(), self.scopes.len());
+        debug_assert_eq!(self.constant_integers.len(), self.scopes.len());
         let finalizers = self
             .finalizer_scopes
             .pop()
@@ -16095,6 +16204,7 @@ impl TypeChecker {
                     .all(|capture| !capture.is_empty())
         }));
         self.scopes.pop();
+        self.constant_integers.pop();
         self.declaration_depths.pop();
         self.validator_facts.pop();
         self.joined_handle_names.pop();

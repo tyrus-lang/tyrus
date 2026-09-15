@@ -261,6 +261,38 @@ fn defer_control_flow_diagnostics_publish_related_information_without_unsafe_qui
     );
 }
 
+#[test]
+fn publishes_an_out_of_bounds_index_after_a_constant_control_flow_reassignment() {
+    let source = r#"const index = 1;
+let array = [1, 2, 3, 4, 5];
+
+if (index === 1) {
+    array = [];
+}
+
+print(array[2]);
+"#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0606")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let index_access = source
+        .find("array[2]")
+        .expect("array index access is present");
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, index_access..index_access + "array[2]".len())
+    );
+    assert_eq!(
+        lsp_diagnostic.code,
+        Some(NumberOrString::String("E0606".to_string()))
+    );
+}
+
 /// Creates a scratch project (`tyrus.json` + `src/main.tyr`) on disk under a
 /// unique temp directory, so `is_entry_point_uri` can walk the filesystem the
 /// same way it does for a real workspace. Returns the project root; the

@@ -274,6 +274,26 @@ error[E0606]: array index 9 is out of bounds: valid indices are 0 to 2 (length 3
                       ^^^^^
 ```
 
+## E0606: constant index after an unconditional array reassignment
+
+```tyrus
+const main = (): void => {
+    const index = 1;
+    let array = [1, 2, 3, 4, 5];
+    if (index === 1) {
+        array = [];
+    }
+    console.log(array[2]);
+};
+```
+
+```text
+error[E0606]: array index 2 is out of bounds: the array is empty (length 0)
+  at 7:17
+          console.log(array[2]);
+                      ^^^^^^^^
+```
+
 ## E0428: duplicate declaration
 
 ```tyrus
