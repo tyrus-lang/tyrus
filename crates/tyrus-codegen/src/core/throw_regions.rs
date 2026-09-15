@@ -29,10 +29,25 @@ pub(crate) struct AsyncThrowRegion {
     /// The resume state of an `await` whose innermost `try` is this one.
     state: u32,
     catch_type: Type,
-    /// For the `catch` or `finally` body of a `try` nested in another `try` of
-    /// the same function: that inner `try` and the statement it sits in. An
-    /// error there leaves the inner `try` and goes to the next one out.
-    outward: Option<(Span, usize)>,
+    /// A region that does not resume an `await` but takes a route of its own.
+    route: Option<AsyncThrowRoute>,
+}
+
+/// Where an error in a region with no `await` of its own to resume goes.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum AsyncThrowRoute {
+    /// The `catch` or `finally` body of a `try` nested in another `try` of the
+    /// same function, given as that inner `try` and the statement it sits in:
+    /// the error leaves the inner `try` for the next one out.
+    Outward { try_id: Span, outer_index: usize },
+    /// A `try` at `outer_index` (or the recursive `try` `try_id`) whose
+    /// `finally` awaits and whose `catch` does not: its own jump target already
+    /// ran the `catch` filter, so an error that leaves it runs that `finally`
+    /// first, holding the failure until it ends.
+    Finally {
+        outer_index: usize,
+        try_id: Option<Span>,
+    },
 }
 
 pub(crate) struct AsyncThrowRegions<'ctx> {
@@ -129,6 +144,7 @@ impl<'ctx> Codegen<'ctx> {
         body: &[Stmt],
         await_sites: &[AsyncAwaitSite],
         catch_await_groups: &[AsyncCatchAwaitGroup],
+        finally_await_groups: &[AsyncFinallyAwaitGroup],
     ) -> Vec<AsyncThrowRegion> {
         let mut regions: Vec<AsyncThrowRegion> = Vec::new();
         for (index, site) in await_sites.iter().enumerate() {
@@ -155,9 +171,13 @@ impl<'ctx> Codegen<'ctx> {
                     else {
                         continue;
                     };
+                    let route = AsyncThrowRoute::Outward {
+                        try_id: *try_id,
+                        outer_index: site.outer_index,
+                    };
                     if regions
                         .iter()
-                        .any(|region| region.outward.is_some_and(|(id, _)| id == *try_id))
+                        .any(|region| matches!(region.route, Some(AsyncThrowRoute::Outward { try_id: id, .. }) if id == *try_id))
                     {
                         continue;
                     }
@@ -170,17 +190,59 @@ impl<'ctx> Codegen<'ctx> {
                             handlers: Vec::new(),
                             state: 0,
                             catch_type: outer_catch_type.clone(),
-                            outward: Some((*try_id, site.outer_index)),
+                            route: Some(route),
                         });
                     }
                 }
             }
+            // A `try` whose body does not suspend is lowered as a synchronous
+            // `try` followed by its `finally` states, which keep only text, so
+            // an error that passes it on is still refused by the checker.
+            if matches!(site.kind, AsyncAwaitKind::FinallyCompletion { .. }) {
+                continue;
+            }
             if matches!(
                 site.kind,
-                AsyncAwaitKind::SwitchSubject { .. }
-                    | AsyncAwaitKind::SwitchCaseExpression { .. }
-                    | AsyncAwaitKind::FinallyCompletion { .. }
+                AsyncAwaitKind::SwitchSubject { .. } | AsyncAwaitKind::SwitchCaseExpression { .. }
             ) {
+                continue;
+            }
+            let catch_suspends = catch_await_groups.iter().any(|group| {
+                group.outer_index == site.outer_index && group.recursive_try_depth.is_none()
+            });
+            let finally_suspends = finally_await_groups.iter().any(|group| {
+                group.outer_index == site.outer_index && group.recursive_try_id.is_none()
+            });
+            if matches!(site.kind, AsyncAwaitKind::Try { .. }) && !catch_suspends {
+                if finally_suspends {
+                    if let Some(statement) = body.get(site.outer_index) {
+                        if let StmtKind::TryCatch {
+                            catch_type,
+                            finally_body: Some(finally_body),
+                            ..
+                        } = statement.kind()
+                        {
+                            if statement.span != Span::DUMMY
+                                && !regions
+                                    .iter()
+                                    .any(|region| region.try_span == statement.span)
+                            {
+                                regions.push(AsyncThrowRegion {
+                                    try_span: statement.span,
+                                    // The `catch` body stays inside: an error it
+                                    // throws still runs the `finally`.
+                                    handlers: statements_span(finally_body).into_iter().collect(),
+                                    state: 0,
+                                    catch_type: catch_type.clone(),
+                                    route: Some(AsyncThrowRoute::Finally {
+                                        outer_index: site.outer_index,
+                                        try_id: None,
+                                    }),
+                                });
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             let Some((try_span, catch_type, catch_body, finally_body)) =
@@ -199,7 +261,7 @@ impl<'ctx> Codegen<'ctx> {
                     .collect(),
                 state: (index + 1) as u32,
                 catch_type: catch_type.clone(),
-                outward: None,
+                route: None,
             });
         }
         regions
@@ -214,15 +276,14 @@ impl<'ctx> Codegen<'ctx> {
             .push(AsyncThrowRegions { poll, regions });
     }
 
-    /// Gives each inner `try` whose handlers route outward a dispatch state of
-    /// its own, from `first_state` on. Answers the states in order with the
-    /// `try` and statement each one routes from.
+    /// Gives each route a dispatch state of its own, from `first_state` on.
+    /// Answers the states in order with the route each one takes.
     pub(super) fn assign_async_throw_outward_states(
         &mut self,
         poll: FunctionValue<'ctx>,
         first_state: usize,
-    ) -> Vec<(u32, Span, usize)> {
-        let mut routes: Vec<(u32, Span, usize)> = Vec::new();
+    ) -> Vec<(u32, AsyncThrowRoute)> {
+        let mut routes: Vec<(u32, AsyncThrowRoute)> = Vec::new();
         let Some(active) = self
             .async_throw_regions
             .last_mut()
@@ -231,14 +292,14 @@ impl<'ctx> Codegen<'ctx> {
             return routes;
         };
         for region in &mut active.regions {
-            let Some((try_id, outer_index)) = region.outward else {
+            let Some(route) = region.route else {
                 continue;
             };
-            region.state = match routes.iter().find(|route| route.1 == try_id) {
-                Some(route) => route.0,
+            region.state = match routes.iter().find(|candidate| candidate.1 == route) {
+                Some(candidate) => candidate.0,
                 None => {
                     let state = (first_state + routes.len()) as u32;
-                    routes.push((state, try_id, outer_index));
+                    routes.push((state, route));
                     state
                 }
             };
@@ -246,13 +307,14 @@ impl<'ctx> Codegen<'ctx> {
         routes
     }
 
-    /// Fills the dispatch state of each outward route: the failure the guarded
-    /// poll stored leaves the inner `try` for the next one out, or fails the
-    /// function when there is none.
+    /// Fills the dispatch state of each route with the failure the guarded poll
+    /// stored: it leaves an inner `try` for the next one out, or runs a
+    /// `finally` that awaits before going on, and fails the function when
+    /// there is nowhere left to go.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_async_throw_outward_routes(
         &mut self,
-        routes: &[(u32, Span, usize)],
+        routes: &[(u32, AsyncThrowRoute)],
         route_blocks: &[BasicBlock<'ctx>],
         await_sites: &[AsyncAwaitSite],
         catch_await_groups: &[AsyncCatchAwaitGroup],
@@ -267,7 +329,7 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         // The tail of the poll still finishes the block the builder is on.
         let resume_at = self.builder.get_insert_block();
-        for ((_, try_id, outer_index), block) in routes.iter().zip(route_blocks) {
+        for ((_, route), block) in routes.iter().zip(route_blocks) {
             self.builder.position_at_end(*block);
             let dependency_pointer = self
                 .builder
@@ -278,20 +340,47 @@ impl<'ctx> Codegen<'ctx> {
                 .build_load(pointer, dependency_pointer, "async.throw.outward.failure")
                 .unwrap()
                 .into_pointer_value();
-            let routed = self.emit_async_route_rejection_outward(
-                Some(*try_id),
-                *outer_index,
-                failure,
-                await_sites,
-                catch_await_groups,
-                finally_await_groups,
-                blocks,
-                poll,
-                frame_type,
-                frame,
-                state_pointer,
-                async_result,
-            )?;
+            let routed = match *route {
+                AsyncThrowRoute::Outward {
+                    try_id,
+                    outer_index,
+                } => self.emit_async_route_rejection_outward(
+                    Some(try_id),
+                    outer_index,
+                    failure,
+                    await_sites,
+                    catch_await_groups,
+                    finally_await_groups,
+                    blocks,
+                    poll,
+                    frame_type,
+                    frame,
+                    state_pointer,
+                    async_result,
+                )?,
+                AsyncThrowRoute::Finally {
+                    outer_index,
+                    try_id,
+                } => {
+                    match self.async_pending_finally(
+                        outer_index,
+                        try_id,
+                        await_sites,
+                        catch_await_groups,
+                        finally_await_groups,
+                        poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
+                    ) {
+                        Some(pending) => {
+                            pending.begin(self, failure)?;
+                            true
+                        }
+                        None => false,
+                    }
+                }
+            };
             if !routed {
                 self.emit_async_propagate_rejection(failure, dependency_pointer, async_result);
             }

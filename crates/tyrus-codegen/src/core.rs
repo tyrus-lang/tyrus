@@ -16346,8 +16346,12 @@ impl<'ctx> Codegen<'ctx> {
         let await_sites = self.collect_async_await_sites(body);
         let catch_await_groups = self.collect_async_catch_await_groups(body, &await_sites);
         let finally_await_groups = self.collect_async_finally_await_groups(body, &await_sites);
-        let throw_regions =
-            self.collect_async_throw_regions(body, &await_sites, &catch_await_groups);
+        let throw_regions = self.collect_async_throw_regions(
+            body,
+            &await_sites,
+            &catch_await_groups,
+            &finally_await_groups,
+        );
         let guards_throws = !throw_regions.is_empty();
         if guards_throws {
             self.begin_async_throw_regions(poll, throw_regions);

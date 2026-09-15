@@ -1710,3 +1710,99 @@ async function main(): Promise<void> {
         "plain true ERR_FS_READ_FAILED\nbranch ERR_FS_READ_FAILED\nbranch no error\nchoose BOOM\nchoose no error\n"
     );
 }
+
+#[test]
+fn a_synchronous_error_passed_on_through_an_awaiting_finally_runs_it_first() {
+    // The checker refused these with `E3299`, since the jump that carries the
+    // error cannot wait for a `finally` that awaits. The guarded poll routes it
+    // there instead: in a plain suspending `try`, in a suspending `if`, in a
+    // nested `try` whose outer `catch` handles the error, and for an error
+    // thrown by the `catch` itself.
+    let project = CatchProject::new(
+        r#"interface ReadError { code: string; message: string; }
+interface WriteError { code: string; message: string; }
+
+async function pause(): Promise<void> {}
+
+function writeNow(): void throws WriteError {
+    const failure: WriteError = { code: "ERR_WRITE", message: "disk is full" };
+    throw failure;
+}
+
+function readNow(): void throws ReadError {
+    const failure: ReadError = { code: "ERR_READ", message: "missing" };
+    throw failure;
+}
+
+async function plain(): Promise<void> throws WriteError {
+    try {
+        await pause();
+        writeNow();
+    } catch (error: ReadError) {
+        console.log("wrong", error.code);
+    } finally {
+        await pause();
+        console.log("plain finally");
+    }
+}
+
+async function branch(flag: boolean): Promise<void> throws WriteError {
+    try {
+        if (flag) {
+            await pause();
+            writeNow();
+        }
+        console.log("branch no error");
+    } catch (error: ReadError) {
+        console.log("wrong", error.code);
+    } finally {
+        await pause();
+        console.log("branch finally", flag);
+    }
+}
+
+async function nested(): Promise<void> {
+    try {
+        try {
+            await pause();
+            writeNow();
+        } catch (error: ReadError) {
+            console.log("wrong", error.code);
+        } finally {
+            await pause();
+            console.log("nested finally");
+        }
+        console.log("unreachable");
+    } catch (error: WriteError) {
+        console.log("nested outer", error.code);
+    }
+}
+
+async function rethrow(): Promise<void> throws string {
+    try {
+        await pause();
+        readNow();
+    } catch (error: ReadError) {
+        throw "rethrown " + error.code;
+    } finally {
+        await pause();
+        console.log("rethrow finally");
+    }
+}
+
+async function main(): Promise<void> {
+    try { await plain(); } catch (error: WriteError) { console.log("plain caller", error.code); }
+    try { await branch(true); } catch (error: WriteError) { console.log("branch caller", error.code); }
+    try { await branch(false); } catch (error: WriteError) { console.log("unexpected", error.code); }
+    await nested();
+    try { await rethrow(); } catch (error: string) { console.log("rethrow caller", error); }
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "plain finally\nplain caller ERR_WRITE\nbranch finally true\nbranch caller ERR_WRITE\nbranch no error\nbranch finally false\nnested finally\nnested outer ERR_WRITE\nrethrow finally\nrethrow caller rethrown ERR_READ\n"
+    );
+}

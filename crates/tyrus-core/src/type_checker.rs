@@ -8407,16 +8407,23 @@ impl TypeChecker {
         span: Span,
         catching_try: Option<usize>,
     ) {
+        // A `try` whose body suspends runs its `finally` before an error it does
+        // not catch goes on: the guarded poll routes the jump there. A `try`
+        // whose body does not suspend is lowered as a synchronous `try` whose
+        // jump cannot wait, so passing an error through its `finally` would
+        // skip it.
         let passed_from = catching_try.map_or(0, |index| index + 1);
         let skips_awaiting_finally = self
             .try_finally_suspends
-            .get(passed_from..)
-            .is_some_and(|flags| flags.iter().any(|suspends| *suspends));
+            .iter()
+            .zip(self.try_body_suspends.iter())
+            .skip(passed_from)
+            .any(|(finally_suspends, body_suspends)| *finally_suspends && !*body_suspends);
         if skips_awaiting_finally {
             self.error_at_with_help(
                 "E3299",
                 format!(
-                    "{operation} may throw `{effect}` past a `finally` that awaits, which would not run"
+                    "{operation} may throw `{effect}` past a `finally` that awaits in a `try` whose body does not, which would not run"
                 ),
                 span,
                 vec![

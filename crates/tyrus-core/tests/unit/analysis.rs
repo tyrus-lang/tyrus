@@ -3176,7 +3176,7 @@ fn a_named_throwing_http_route_handler_is_refused() {
 
 #[test]
 fn a_synchronous_error_that_would_skip_an_awaiting_finally_is_refused_on_the_call() {
-    let source = "interface ReadError {\n    code: string;\n    message: string;\n}\ninterface WriteError {\n    code: string;\n    message: string;\n}\nasync function pause(): Promise<void> {}\nfunction writeNow(): void throws WriteError {\n    const failure: WriteError = { code: \"ERR_WRITE\", message: \"disk is full\" };\n    throw failure;\n}\nasync function copy(): Promise<void> throws WriteError {\n    try {\n        writeNow();\n        await pause();\n    } catch (error: ReadError) {\n        console.log(error.code);\n    } finally {\n        await pause();\n    }\n}\n";
+    let source = "interface ReadError {\n    code: string;\n    message: string;\n}\ninterface WriteError {\n    code: string;\n    message: string;\n}\nasync function pause(): Promise<void> {}\nfunction writeNow(): void throws WriteError {\n    const failure: WriteError = { code: \"ERR_WRITE\", message: \"disk is full\" };\n    throw failure;\n}\nasync function copy(): Promise<void> throws WriteError {\n    try {\n        writeNow();\n    } catch (error: ReadError) {\n        console.log(error.code);\n    } finally {\n        await pause();\n    }\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -3193,6 +3193,22 @@ fn a_synchronous_error_that_would_skip_an_awaiting_finally_is_refused_on_the_cal
         .help
         .iter()
         .any(|help| help.contains("catch `WriteError` in the `try` whose `finally` awaits")));
+}
+
+#[test]
+fn a_synchronous_error_passed_through_the_awaiting_finally_of_a_suspending_try_is_accepted() {
+    // The guarded poll runs that `finally` before the error goes on, so only a
+    // `try` whose body does not suspend is still refused.
+    let source = "interface ReadError {\n    code: string;\n    message: string;\n}\ninterface WriteError {\n    code: string;\n    message: string;\n}\nasync function pause(): Promise<void> {}\nfunction writeNow(): void throws WriteError {\n    const failure: WriteError = { code: \"ERR_WRITE\", message: \"disk is full\" };\n    throw failure;\n}\nasync function copy(): Promise<void> throws WriteError {\n    try {\n        await pause();\n        writeNow();\n    } catch (error: ReadError) {\n        console.log(error.code);\n    } finally {\n        await pause();\n    }\n}\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E3299"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
 }
 
 #[test]
