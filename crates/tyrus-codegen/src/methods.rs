@@ -1247,6 +1247,22 @@ impl<'ctx> Codegen<'ctx> {
                     self.record_owned_native_result(protocol, Type::Str);
                     return Ok(protocol);
                 }
+                "closeCode" if args.is_empty() => {
+                    let function = self.declare_libc_fn(
+                        "tyrus_websocket_close_code",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    let code = self
+                        .builder
+                        .build_call(function, &[socket.into()], "websocket.closeCode")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: WebSocket.closeCode did not return a value")?;
+                    self.record_owned_native_result(code, Type::Optional(Box::new(Type::I32)));
+                    return Ok(code);
+                }
                 _ => return Err(format!("error: unsupported WebSocket method `{method}`")),
             }
         }

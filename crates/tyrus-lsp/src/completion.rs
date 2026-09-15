@@ -1537,6 +1537,12 @@ pub(super) fn websocket_completion_items() -> Vec<CompletionItem> {
             "protocol()",
             "The subprotocol both ends agreed on, or an empty string when none was negotiated.",
         ),
+        (
+            "closeCode",
+            "() => i32?",
+            "closeCode()",
+            "The close code received from the peer after `receive()` observes its close frame, or no value before then or after an unclean transport end.",
+        ),
     ]
     .into_iter()
     .map(|(label, detail, insert_text, documentation)| CompletionItem {

@@ -35,7 +35,7 @@ import { connectWebSocket, CookieOptions, CorsOptions, CsrfOptions, createRouter
 | `ServerOptions` | `interface ServerOptions` | Host, limits, lifecycle settings, and optional access logging passed to `app.listen(...)`. |
 | `HttpError` | `interface HttpError` | Recoverable failure thrown by `app.listen(...)`, with a stable `code` and a readable `message`. |
 | `HttpServer` | `type HttpServer` | Running server returned by `app.start(...)`, with `port()`, `close()` and `closed()`. |
-| [`WebSocket`](./websocket.md) | `type WebSocket` | An open WebSocket connection, with `receive()`, `sendText(text)`, `sendBytes(data)`, `close()` and `protocol()`. |
+| [`WebSocket`](./websocket.md) | `type WebSocket` | An open WebSocket connection, with `receive()`, `sendText(text)`, `sendBytes(data)`, `close()`, `protocol()` and `closeCode()`. |
 | `WebSocketMessage` | `interface WebSocketMessage` | One whole WebSocket message: `binary`, and its `text` or its `bytes`. |
 | [`connectWebSocket`](./websocket.md) | `(url: string, protocols?: string[]) => Promise<WebSocket> throws HttpError` | Opens a WebSocket connection to a `ws://` or `wss://` URL. |
 | `fetch` | `(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError` | Sends one request and reads the answer. |

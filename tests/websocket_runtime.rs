@@ -138,6 +138,7 @@ async function main(): Promise<void> {
         const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/bye`);
         const message: WebSocketMessage? = await socket.receive();
         console.log("closed", message ? false : true);
+        console.log("close-code", socket.closeCode() ?? -1);
         await server.close();
     } catch (error: HttpError) {
         console.error("client", error.code);
@@ -145,7 +146,7 @@ async function main(): Promise<void> {
 }
 "#,
     );
-    assert_eq!(stdout, "closed true\n");
+    assert_eq!(stdout, "closed true\nclose-code 1000\n");
 }
 
 #[test]
@@ -194,6 +195,7 @@ async function main(): Promise<void> {
         const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/bye`);
         const message: WebSocketMessage? = await socket.receive();
         console.log("closed", message ? false : true);
+        console.log("close-code", socket.closeCode() ?? -1);
         await socket.close();
         await server.close();
     } catch (error: HttpError) {
@@ -202,7 +204,10 @@ async function main(): Promise<void> {
 }
 "#,
     );
-    assert_eq!(stdout, "server ERR_HTTP_WS_CLOSE_CODE\nclosed true\n");
+    assert_eq!(
+        stdout,
+        "server ERR_HTTP_WS_CLOSE_CODE\nclosed true\nclose-code 4000\n"
+    );
 }
 
 #[test]

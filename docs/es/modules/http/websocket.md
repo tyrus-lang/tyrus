@@ -27,8 +27,9 @@ Un WebSocket es una conexión bidireccional de larga duración. `app.ws(path, op
 | `sendBytes` | `(data: u8[]) => Promise<void>` | Envía un mensaje binario y se resuelve cuando fue escrito. |
 | `close` | `(code?: i32, reason?: string) => Promise<void>` | Envía un cierre con `code` (1000 por defecto, o de 3000 a 4999) y un `reason` opcional de hasta 123 bytes, y termina la conexión; cerrar dos veces no es un error. |
 | `protocol` | `() => string` | El subprotocolo acordado, o una cadena vacía. |
+| `closeCode` | `() => i32?` | El código de cierre recibido del otro extremo después de que `receive()` observa su frame de cierre, o sin valor antes de eso o tras un final de transporte abrupto. |
 
-`WebSocketMessage` lleva un mensaje completo, nunca un fragmento: `binary` indica qué campo lo contiene, `text` para un mensaje de texto y `bytes` para uno binario. Los pings se responden automáticamente y nunca llegan al programa.
+`WebSocketMessage` lleva un mensaje completo, nunca un fragmento: `binary` indica qué campo lo contiene, `text` para un mensaje de texto y `bytes` para uno binario. Los pings se responden automáticamente y nunca llegan al programa. El runtime también envía un ping de heartbeat cada 30 segundos; si el otro extremo no responde a la siguiente sonda, el socket termina y un `receive()` pendiente se resuelve sin mensaje.
 
 Un envío espera a que la conexión acepte el mensaje, así que un emisor rápido se adapta al ritmo de un receptor lento en lugar de encolar sin límite. Solo puede haber un `receive` pendiente a la vez. `server.close()` cierra todo socket abierto con el código 1001 y espera a su handler, dentro de `shutdownTimeout`; un `receive` pendiente en el handler se resuelve sin mensaje.
 

@@ -11889,6 +11889,7 @@ impl TypeChecker {
                 // closed it. A code or reason can be one the protocol refuses.
                 "close" => (vec![Type::I32, Type::Str], promise_of(Type::Void), false),
                 "protocol" => (Vec::new(), Type::Str, false),
+                "closeCode" => (Vec::new(), Type::Optional(Box::new(Type::I32)), false),
                 _ => {
                     self.error(
                         "E0599",

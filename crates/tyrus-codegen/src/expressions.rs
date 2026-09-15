@@ -15506,6 +15506,7 @@ impl<'ctx> Codegen<'ctx> {
                         ))))),
                         "sendText" | "sendBytes" | "close" => Some(promise_of(Type::Void)),
                         "protocol" => Some(Type::Str),
+                        "closeCode" => Some(Type::Optional(Box::new(Type::I32))),
                         _ => None,
                     };
                 }

@@ -31,15 +31,21 @@ use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use std::ffi::c_void;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use tokio::sync::{watch, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Arc, Weak};
+use tokio::sync::{mpsc, watch, Mutex};
 use tokio_tungstenite::tungstenite;
 use tyrus_string::TyrusString;
 
 /// The largest message a connection accepts when its route or client does not
 /// name one.
 const DEFAULT_MAX_MESSAGE_BYTES: usize = 1024 * 1024;
+/// Idle connections are probed independently from application calls to
+/// `receive`. A peer that misses the next probe interval is treated as gone.
+#[cfg(not(test))]
+const HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+#[cfg(test)]
+const HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WebSocketError {
@@ -109,6 +115,8 @@ impl WebSocketError {
 pub(crate) enum Outgoing {
     Text(String),
     Binary(Vec<u8>),
+    Ping(Vec<u8>),
+    Pong(Vec<u8>),
     /// A close frame with its code and reason, already validated.
     Close(u16, String),
 }
@@ -116,9 +124,12 @@ pub(crate) enum Outgoing {
 pub(crate) enum Incoming {
     Text(String),
     Binary(Vec<u8>),
-    /// The peer closed the connection, by a close frame or by ending it.
-    Closed,
-    /// A ping or pong, already answered by the protocol layer.
+    /// The peer closed the connection. A close frame carries its protocol
+    /// code; an ended transport has no code to report.
+    Closed(Option<u16>),
+    Ping(Vec<u8>),
+    Pong,
+    /// An internal protocol frame that carries no application message.
     Control,
 }
 
@@ -134,10 +145,16 @@ type FrameSource = Pin<Box<dyn Stream<Item = Result<Incoming, Failure>> + Send>>
 
 pub struct WebSocketHandle {
     sink: Mutex<FrameSink>,
-    source: Mutex<FrameSource>,
+    /// Only the frame-driver task reads the transport. It forwards application
+    /// messages through this bounded queue while it keeps consuming control
+    /// frames for the heartbeat in parallel.
+    source: Mutex<mpsc::Receiver<Result<Incoming, Failure>>>,
     /// The subprotocol both ends agreed on, empty when none was negotiated.
     protocol: String,
     closed: AtomicBool,
+    /// The close code last received from the peer. `-1` means the connection
+    /// has not received a close frame (including an unclean transport end).
+    peer_close_code: AtomicI32,
     /// Set when the server closed this socket because it is shutting down. A
     /// receive the handler has pending then resolves with no message, the same
     /// answer as a peer that left, instead of an error the program did not cause.
@@ -166,14 +183,83 @@ fn axum_failure(error: axum::Error) -> Failure {
 impl WebSocketHandle {
     fn new(sink: FrameSink, source: FrameSource, protocol: String) -> Arc<Self> {
         let (close_signal, _) = watch::channel(false);
-        Arc::new(Self {
+        let (sender, receiver) = mpsc::channel(1);
+        let handle = Arc::new(Self {
             sink: Mutex::new(sink),
-            source: Mutex::new(source),
+            source: Mutex::new(receiver),
             protocol,
             closed: AtomicBool::new(false),
+            peer_close_code: AtomicI32::new(-1),
             going_away: AtomicBool::new(false),
             close_signal,
-        })
+        });
+        Self::spawn_frame_driver(source, sender, Arc::downgrade(&handle));
+        handle
+    }
+
+    fn spawn_frame_driver(
+        mut source: FrameSource,
+        sender: mpsc::Sender<Result<Incoming, Failure>>,
+        socket: Weak<Self>,
+    ) {
+        executor().spawn(async move {
+            let mut ticks = tokio::time::interval_at(
+                tokio::time::Instant::now() + HEARTBEAT_INTERVAL,
+                HEARTBEAT_INTERVAL,
+            );
+            let mut awaiting_pong = false;
+            let mut closed = socket
+                .upgrade()
+                .map(|handle| handle.close_signal.subscribe());
+            loop {
+                let Some(handle) = socket.upgrade() else {
+                    return;
+                };
+                tokio::select! {
+                    _ = async {
+                        if let Some(closed) = &mut closed {
+                            let _ = closed.changed().await;
+                        }
+                    } => return,
+                    _ = ticks.tick() => {
+                        if awaiting_pong {
+                            let _ = sender.send(Ok(Incoming::Closed(None))).await;
+                            return;
+                        }
+                        let mut sink = handle.sink.lock().await;
+                        if sink.send(Outgoing::Ping(Vec::new())).await.is_err() {
+                            let _ = sender.send(Err(Failure::Transport)).await;
+                            return;
+                        }
+                        awaiting_pong = true;
+                    }
+                    frame = source.next() => match frame {
+                        Some(Ok(Incoming::Pong)) => awaiting_pong = false,
+                        Some(Ok(Incoming::Control)) => {},
+                        Some(Ok(Incoming::Ping(payload))) => {
+                            let mut sink = handle.sink.lock().await;
+                            if sink.send(Outgoing::Pong(payload)).await.is_err() {
+                                let _ = sender.send(Err(Failure::Transport)).await;
+                                return;
+                            }
+                        }
+                        Some(Ok(frame)) => {
+                            if sender.send(Ok(frame)).await.is_err() {
+                                return;
+                            }
+                        }
+                        Some(Err(error)) => {
+                            let _ = sender.send(Err(error)).await;
+                            return;
+                        }
+                        None => {
+                            let _ = sender.send(Ok(Incoming::Closed(None))).await;
+                            return;
+                        }
+                    },
+                }
+            }
+        });
     }
 
     fn from_axum(socket: axum_ws::WebSocket, protocol: String) -> Arc<Self> {
@@ -183,6 +269,8 @@ impl WebSocketHandle {
                 Ok::<_, axum::Error>(match frame {
                     Outgoing::Text(text) => axum_ws::Message::Text(text.into()),
                     Outgoing::Binary(bytes) => axum_ws::Message::Binary(bytes.into()),
+                    Outgoing::Ping(bytes) => axum_ws::Message::Ping(bytes.into()),
+                    Outgoing::Pong(bytes) => axum_ws::Message::Pong(bytes.into()),
                     Outgoing::Close(code, reason) => {
                         axum_ws::Message::Close(Some(axum_ws::CloseFrame {
                             code,
@@ -195,8 +283,11 @@ impl WebSocketHandle {
         let source = source.map(|item| match item {
             Ok(axum_ws::Message::Text(text)) => Ok(Incoming::Text(text.as_str().to_owned())),
             Ok(axum_ws::Message::Binary(bytes)) => Ok(Incoming::Binary(bytes.to_vec())),
-            Ok(axum_ws::Message::Close(_)) => Ok(Incoming::Closed),
-            Ok(_) => Ok(Incoming::Control),
+            Ok(axum_ws::Message::Close(frame)) => {
+                Ok(Incoming::Closed(frame.map(|frame| frame.code)))
+            }
+            Ok(axum_ws::Message::Ping(bytes)) => Ok(Incoming::Ping(bytes.to_vec())),
+            Ok(axum_ws::Message::Pong(_)) => Ok(Incoming::Pong),
             Err(error) => Err(axum_failure(error)),
         });
         Self::new(Box::pin(sink), Box::pin(source), protocol)
@@ -217,6 +308,8 @@ impl WebSocketHandle {
                 Ok::<_, tungstenite::Error>(match frame {
                     Outgoing::Text(text) => tungstenite::Message::Text(text.into()),
                     Outgoing::Binary(bytes) => tungstenite::Message::Binary(bytes.into()),
+                    Outgoing::Ping(bytes) => tungstenite::Message::Ping(bytes.into()),
+                    Outgoing::Pong(bytes) => tungstenite::Message::Pong(bytes.into()),
                     Outgoing::Close(code, reason) => {
                         tungstenite::Message::Close(Some(tungstenite::protocol::CloseFrame {
                             code: CloseCode::from(code),
@@ -229,8 +322,12 @@ impl WebSocketHandle {
         let source = source.map(|item| match item {
             Ok(tungstenite::Message::Text(text)) => Ok(Incoming::Text(text.as_str().to_owned())),
             Ok(tungstenite::Message::Binary(bytes)) => Ok(Incoming::Binary(bytes.to_vec())),
-            Ok(tungstenite::Message::Close(_)) => Ok(Incoming::Closed),
-            Ok(_) => Ok(Incoming::Control),
+            Ok(tungstenite::Message::Close(frame)) => {
+                Ok(Incoming::Closed(frame.map(|frame| u16::from(frame.code))))
+            }
+            Ok(tungstenite::Message::Ping(bytes)) => Ok(Incoming::Ping(bytes.to_vec())),
+            Ok(tungstenite::Message::Pong(_)) => Ok(Incoming::Pong),
+            Ok(tungstenite::Message::Frame(_)) => Ok(Incoming::Control),
             Err(error) => Err(tungstenite_failure(&error)),
         });
         Self::new(Box::pin(sink), Box::pin(source), protocol)
@@ -250,11 +347,22 @@ impl WebSocketHandle {
         };
         let read = async {
             loop {
-                match source.next().await {
-                    Some(Ok(Incoming::Control)) => continue,
-                    Some(Ok(Incoming::Closed)) | None | Some(Err(Failure::Closed)) => {
-                        return Ok(None)
+                match source.recv().await {
+                    Some(Ok(Incoming::Closed(code))) => {
+                        if let Some(code) = code {
+                            self.peer_close_code
+                                .store(i32::from(code), Ordering::Release);
+                        }
+                        return Ok(None);
                     }
+                    None => {
+                        return if self.closed.load(Ordering::Acquire) {
+                            self.closed_receive()
+                        } else {
+                            Ok(None)
+                        }
+                    }
+                    Some(Err(Failure::Closed)) => return Ok(None),
                     Some(Ok(message)) => return Ok(Some(message)),
                     Some(Err(Failure::TooLarge)) => return Err(WebSocketError::MESSAGE_TOO_LARGE),
                     Some(Err(Failure::Transport)) => return Err(WebSocketError::RECEIVE),
@@ -273,6 +381,13 @@ impl WebSocketHandle {
         } else {
             Err(WebSocketError::CLOSED)
         }
+    }
+
+    /// The close code received from the peer, after `receive` observed its
+    /// close frame. An unclean transport end has no close code.
+    fn peer_close_code(&self) -> Option<i32> {
+        let code = self.peer_close_code.load(Ordering::Acquire);
+        (code >= 0).then_some(code)
     }
 
     /// Resolves once the frame has been written and flushed.
@@ -576,6 +691,16 @@ pub unsafe extern "C" fn tyrus_websocket_protocol(handle: *const WebSocketHandle
         }
         _ => TyrusString::literal(""),
     }
+}
+
+/// Returns an owned optional `i32` payload. The nullable pointer is the ABI
+/// representation of `i32?`; the code generator releases a present box.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_close_code(handle: *const WebSocketHandle) -> *mut i32 {
+    unsafe { handle.as_ref() }
+        .and_then(WebSocketHandle::peer_close_code)
+        .map(|code| Box::into_raw(Box::new(code)))
+        .unwrap_or(std::ptr::null_mut())
 }
 
 #[no_mangle]
@@ -1125,6 +1250,7 @@ mod tests {
             .await
             .expect("the close reaches the client");
         assert!(matches!(received, Ok(None)));
+        assert_eq!(socket.peer_close_code(), Some(1000));
     }
 
     #[tokio::test]
@@ -1211,6 +1337,18 @@ mod tests {
         assert_eq!(socket.receive().await.err(), Some(WebSocketError::BUSY));
         socket.close().await;
         assert_eq!(first.await.unwrap(), Err(WebSocketError::CLOSED));
+    }
+
+    #[tokio::test]
+    async fn a_peer_that_does_not_answer_a_heartbeat_is_observed_as_closed() {
+        let sink = futures_util::sink::drain::<Outgoing>().sink_map_err(|never| match never {});
+        let source = futures_util::stream::pending::<Result<Incoming, Failure>>();
+        let socket = WebSocketHandle::new(Box::pin(sink), Box::pin(source), String::new());
+
+        let received = tokio::time::timeout(HEARTBEAT_INTERVAL * 4, socket.receive())
+            .await
+            .expect("the missing pong closes the socket");
+        assert!(matches!(received, Ok(None)));
     }
 
     #[tokio::test]

@@ -4244,7 +4244,7 @@ fn a_websocket_method_that_does_not_exist_is_refused() {
 #[test]
 fn a_well_formed_websocket_route_and_handler_are_accepted() {
     let source = format!(
-        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> throws HttpError {{\n    const message: WebSocketMessage? = await socket.receive();\n    await socket.sendText(socket.protocol());\n    await socket.close();\n}}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", {{ handler: chat, origins: [\"https://example.com\"], subprotocols: [\"chat\"], maxMessageBytes: 65536 }});"
+        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> throws HttpError {{\n    const message: WebSocketMessage? = await socket.receive();\n    const closeCode: i32? = socket.closeCode();\n    await socket.sendText(socket.protocol());\n    await socket.close();\n}}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", {{ handler: chat, origins: [\"https://example.com\"], subprotocols: [\"chat\"], maxMessageBytes: 65536 }});"
     );
     let found = diagnostics(&source);
     assert!(
