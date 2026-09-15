@@ -3454,6 +3454,269 @@ pub(super) fn object_literal_context(
     Some((name.clone(), keys))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum HttpRouteObjectContext {
+    Route,
+    WebSocket,
+    RouteConfig,
+    WebSocketConfig,
+}
+
+fn open_object_brace(tokens: &[(Token, std::ops::Range<usize>)], offset: usize) -> Option<usize> {
+    let mut open_braces = Vec::new();
+    for (index, (token, range)) in tokens.iter().enumerate() {
+        if range.start >= offset {
+            break;
+        }
+        match token {
+            Token::LBrace => open_braces.push(index),
+            Token::RBrace => {
+                open_braces.pop();
+            }
+            _ => {}
+        }
+    }
+    open_braces.last().copied()
+}
+
+fn route_context_at_brace(
+    tokens: &[(Token, std::ops::Range<usize>)],
+    brace: usize,
+) -> Option<HttpRouteObjectContext> {
+    let parent = tokens[..brace]
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, (token, _))| matches!(token, Token::LBrace).then_some(index));
+    if let Some(parent) = parent {
+        if matches!(
+            tokens.get(brace.wrapping_sub(1)).map(|token| &token.0),
+            Some(Token::Colon)
+        ) && matches!(tokens.get(brace.wrapping_sub(2)).map(|token| &token.0), Some(Token::Ident(name)) if name == "config")
+        {
+            return match route_context_at_brace(tokens, parent)? {
+                HttpRouteObjectContext::Route => Some(HttpRouteObjectContext::RouteConfig),
+                HttpRouteObjectContext::WebSocket => Some(HttpRouteObjectContext::WebSocketConfig),
+                _ => None,
+            };
+        }
+    }
+
+    // A route options object is the second argument of `router.get(path, {`.
+    // Search back to that call's opening parenthesis without depending on a
+    // complete parse, since completion is requested while the object is open.
+    let mut depth = 0_i32;
+    let mut opening = None;
+    for index in (0..brace).rev() {
+        match tokens[index].0 {
+            Token::RParen => depth += 1,
+            Token::LParen if depth == 0 => {
+                opening = Some(index);
+                break;
+            }
+            Token::LParen => depth -= 1,
+            _ => {}
+        }
+    }
+    let opening = opening?;
+    let Token::Ident(method) = &tokens.get(opening.checked_sub(1)?)?.0 else {
+        return None;
+    };
+    let has_first_argument = tokens[opening + 1..brace]
+        .iter()
+        .any(|(token, _)| matches!(token, Token::Comma));
+    if !has_first_argument {
+        return None;
+    }
+    match method.as_str() {
+        "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "connect" | "query"
+        | "trace" => Some(HttpRouteObjectContext::Route),
+        "ws" => Some(HttpRouteObjectContext::WebSocket),
+        _ => None,
+    }
+}
+
+fn object_keys(tokens: &[(Token, std::ops::Range<usize>)], open: usize) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    let mut depth = 1_i32;
+    for index in open + 1..tokens.len() {
+        match &tokens[index].0 {
+            Token::LBrace | Token::LBracket | Token::LParen => depth += 1,
+            Token::RBrace | Token::RBracket | Token::RParen => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            Token::Ident(field) if depth == 1 => {
+                if matches!(
+                    tokens.get(index + 1).map(|token| &token.0),
+                    Some(Token::Colon)
+                ) {
+                    keys.insert(field.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    keys
+}
+
+const HTTP_ROUTE_OPTIONS: &[(&str, &str, &str)] = &[
+    (
+        "handler",
+        "(request: HttpRequest) => Promise<HttpReply>",
+        "Handles one matching request.",
+    ),
+    (
+        "response",
+        "Response schema",
+        "Names the response schema or status-to-schema map.",
+    ),
+    (
+        "body",
+        "Request body schema",
+        "Names the request body schema.",
+    ),
+    (
+        "params",
+        "Path parameter schema",
+        "Names the schema for parameters declared in the route path.",
+    ),
+    ("query", "Query schema", "Names the request query schema."),
+    (
+        "headers",
+        "Header schema",
+        "Names the request header schema.",
+    ),
+    (
+        "cookies",
+        "Cookie schema",
+        "Names the request cookie schema.",
+    ),
+    (
+        "preHandler",
+        "((request: HttpRequest) => HttpResponse | true)[]",
+        "Runs named synchronous guards before the route handler.",
+    ),
+    (
+        "config",
+        "{ bodyLimit?: i64, rateLimit?: RateLimit }",
+        "Sets route-local body and rate limits.",
+    ),
+];
+
+const WEBSOCKET_ROUTE_OPTIONS: &[(&str, &str, &str)] = &[
+    (
+        "handler",
+        "(socket: WebSocket) => Promise<void>",
+        "Handles one upgraded WebSocket connection.",
+    ),
+    (
+        "origins",
+        "string[]",
+        "Lists browser origins allowed to upgrade.",
+    ),
+    (
+        "subprotocols",
+        "string[]",
+        "Lists acceptable WebSocket subprotocols.",
+    ),
+    (
+        "maxMessageBytes",
+        "i64",
+        "Bounds one complete WebSocket message.",
+    ),
+    (
+        "preHandler",
+        "((request: HttpRequest) => HttpResponse | true)[]",
+        "Runs named synchronous guards before the upgrade.",
+    ),
+    (
+        "config",
+        "{ rateLimit?: RateLimit }",
+        "Sets the upgrade's route-local rate limit.",
+    ),
+];
+
+const HTTP_ROUTE_CONFIG_OPTIONS: &[(&str, &str, &str)] = &[
+    (
+        "bodyLimit",
+        "i64",
+        "Limits request body bytes for this route.",
+    ),
+    (
+        "rateLimit",
+        "RateLimit",
+        "Limits requests accepted by this route.",
+    ),
+];
+
+fn route_option_fields(
+    context: HttpRouteObjectContext,
+) -> &'static [(&'static str, &'static str, &'static str)] {
+    match context {
+        HttpRouteObjectContext::Route => HTTP_ROUTE_OPTIONS,
+        HttpRouteObjectContext::WebSocket => WEBSOCKET_ROUTE_OPTIONS,
+        HttpRouteObjectContext::RouteConfig => HTTP_ROUTE_CONFIG_OPTIONS,
+        HttpRouteObjectContext::WebSocketConfig => &HTTP_ROUTE_CONFIG_OPTIONS[1..],
+    }
+}
+
+pub(super) fn http_route_option_completion_items(
+    source: &str,
+    offset: usize,
+) -> Option<Vec<CompletionItem>> {
+    let tokens = tyrus_core::lexer::lex_spanned(source).ok()?;
+    let open = open_object_brace(&tokens, offset)?;
+    let context = route_context_at_brace(&tokens, open)?;
+    let existing = object_keys(&tokens, open);
+    Some(
+        route_option_fields(context)
+            .iter()
+            .filter(|(name, _, _)| !existing.contains(*name))
+            .map(|(name, detail, documentation)| CompletionItem {
+                label: (*name).to_string(),
+                kind: Some(CompletionItemKind::FIELD),
+                detail: Some((*detail).to_string()),
+                documentation: Some(Documentation::String((*documentation).to_string())),
+                insert_text: Some(format!("{name}: ")),
+                sort_text: Some(format!("0_route_option_{name}")),
+                ..CompletionItem::default()
+            })
+            .collect(),
+    )
+}
+
+pub(super) fn http_route_option_hover_at(
+    source: &str,
+    offset: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
+    let tokens = tyrus_core::lexer::lex_spanned(source).ok()?;
+    let (index, (Token::Ident(name), range)) = tokens
+        .iter()
+        .enumerate()
+        .find(|(_, (_, range))| range.contains(&offset))?
+    else {
+        return None;
+    };
+    if !matches!(
+        tokens.get(index + 1).map(|token| &token.0),
+        Some(Token::Colon)
+    ) {
+        return None;
+    }
+    let open = open_object_brace(&tokens, range.start)?;
+    let context = route_context_at_brace(&tokens, open)?;
+    let (_, detail, documentation) = route_option_fields(context)
+        .iter()
+        .find(|(candidate, _, _)| candidate == name)?;
+    Some((
+        range.clone(),
+        format!("```tyrus\n{name}: {detail}\n```\n\n{documentation}"),
+    ))
+}
+
 /// Field completions for an object literal of a known object type, skipping keys
 /// already present. Each item shows the optional `?` marker, a `readonly` prefix,
 /// and the field type. When more than one field is missing, an `all` item is
@@ -3696,6 +3959,37 @@ mod tests {
             .documentation
             .as_ref()
             .is_some_and(|documentation| matches!(documentation, Documentation::String(text) if text.contains("complete binary"))));
+    }
+
+    #[test]
+    fn route_option_completion_includes_http_and_nested_config_keys() {
+        let source = "router.get(\"/users/:id\", { \n";
+        let items = http_route_option_completion_items(source, source.len()).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
+        for expected in ["handler", "response", "params", "config", "preHandler"] {
+            assert!(labels.contains(&expected), "missing {expected}");
+        }
+
+        let source = "router.get(\"/users\", { config: { \n";
+        let items = http_route_option_completion_items(source, source.len()).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, vec!["bodyLimit", "rateLimit"]);
+    }
+
+    #[test]
+    fn route_option_completion_distinguishes_websocket_keys_and_hover() {
+        let source = "router.ws(\"/chat\", { \n";
+        let items = http_route_option_completion_items(source, source.len()).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
+        assert!(labels.contains(&"handler"));
+        assert!(labels.contains(&"maxMessageBytes"));
+        assert!(!labels.contains(&"response"));
+
+        let source = "router.get(\"/users\", { response: Users });";
+        let offset = source.find("response").unwrap() + 2;
+        let (range, markdown) = http_route_option_hover_at(source, offset).unwrap();
+        assert_eq!(&source[range], "response");
+        assert!(markdown.contains("Response schema"));
     }
 
     #[test]

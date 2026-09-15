@@ -233,6 +233,15 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, range)),
             }));
         }
+        if let Some((range, markdown)) = http_route_option_hover_at(&source, offset) {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }),
+                range: Some(byte_range_to_lsp(&source, range)),
+            }));
+        }
         if let Some(diagnostic) = analysis.diagnostics.iter().find(|diagnostic| {
             diagnostic.range.contains(&offset)
                 || diagnostic
@@ -627,6 +636,9 @@ impl LanguageServer for Backend {
         if let Some(items) =
             member_completion_items_with_behaviors(&source, offset, &analysis, &import_behaviors)
         {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
+        if let Some(items) = http_route_option_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
         let terminate_function_statement = completion_starts_statement(&source, offset);

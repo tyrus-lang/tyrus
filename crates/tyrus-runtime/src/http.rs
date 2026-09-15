@@ -418,11 +418,13 @@ fn notify_reply_writable(response: *const HttpResponse) {
 
 #[derive(Clone, Copy)]
 struct RateLimitBucket {
-    started_at: StdInstant,
-    requests: u64,
+    updated_at: StdInstant,
+    /// Token credit in nanosecond-token units. One request costs one full
+    /// window, while credit refills continuously at `max / window` tokens.
+    credit: u128,
 }
 
-/// A fixed window of requests per client address.
+/// A bounded, per-client token bucket.
 ///
 /// One of these is built per route that declares `config.rateLimit`, and one
 /// more for the `listen` option that covers every route without its own. They
@@ -432,6 +434,8 @@ struct RateLimitBucket {
 pub(crate) struct RateLimiter {
     max: u64,
     window: Duration,
+    capacity: u128,
+    window_nanos: u128,
     buckets: Mutex<HashMap<IpAddr, RateLimitBucket>>,
 }
 
@@ -442,9 +446,14 @@ impl RateLimiter {
         // declared rate limiter.
         let max = u64::try_from(max).unwrap_or(0);
         let window_millis = u64::try_from(window_millis).unwrap_or(0).max(1);
+        let window = Duration::from_millis(window_millis);
+        let window_nanos = window.as_nanos().max(1);
+        let capacity = u128::from(max).saturating_mul(window_nanos);
         Arc::new(Self {
             max,
-            window: Duration::from_millis(window_millis),
+            window,
+            capacity,
+            window_nanos,
             buckets: Mutex::new(HashMap::new()),
         })
     }
@@ -459,9 +468,9 @@ impl RateLimiter {
             Err(poisoned) => poisoned.into_inner(),
         };
         if !buckets.contains_key(&peer) && buckets.len() >= MAX_RATE_LIMIT_BUCKETS {
-            buckets.retain(|_, bucket| now.duration_since(bucket.started_at) < self.window);
-            // Every bucket is still inside its window, so nothing expired. The
-            // oldest one gives way. Refusing the new client instead would turn
+            buckets.retain(|_, bucket| now.duration_since(bucket.updated_at) < self.window);
+            // Every bucket is still active, so nothing expired. The oldest one
+            // gives way. Refusing the new client instead would turn
             // the limiter into the attack: filling the table from many
             // addresses would answer 429 to every address the server had not
             // seen yet, which is a denial of service delivered by the defence.
@@ -469,7 +478,7 @@ impl RateLimiter {
             while buckets.len() >= MAX_RATE_LIMIT_BUCKETS {
                 let Some(oldest) = buckets
                     .iter()
-                    .min_by_key(|(_, bucket)| bucket.started_at)
+                    .min_by_key(|(_, bucket)| bucket.updated_at)
                     .map(|(peer, _)| *peer)
                 else {
                     break;
@@ -478,18 +487,24 @@ impl RateLimiter {
             }
         }
         let bucket = buckets.entry(peer).or_insert(RateLimitBucket {
-            started_at: now,
-            requests: 0,
+            updated_at: now,
+            credit: self.capacity,
         });
-        let elapsed = now.duration_since(bucket.started_at);
-        if elapsed >= self.window {
-            bucket.started_at = now;
-            bucket.requests = 0;
+        let elapsed = now.saturating_duration_since(bucket.updated_at).as_nanos();
+        bucket.credit = bucket
+            .credit
+            .saturating_add(elapsed.saturating_mul(u128::from(self.max)))
+            .min(self.capacity);
+        bucket.updated_at = now;
+        if bucket.credit < self.window_nanos {
+            let missing = self.window_nanos - bucket.credit;
+            let nanos = missing.saturating_add(u128::from(self.max).saturating_sub(1))
+                / u128::from(self.max).max(1);
+            return Err(Duration::from_nanos(
+                u64::try_from(nanos).unwrap_or(u64::MAX),
+            ));
         }
-        if bucket.requests >= self.max {
-            return Err(self.window.saturating_sub(elapsed));
-        }
-        bucket.requests += 1;
+        bucket.credit -= self.window_nanos;
         Ok(())
     }
 }
@@ -4419,13 +4434,33 @@ mod route_params_tests {
     }
 
     #[test]
-    fn rate_limiter_resets_after_its_fixed_window() {
+    fn rate_limiter_refills_one_token_over_its_window() {
         let limiter = RateLimiter::new(1, 1_000);
         let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
         let start = StdInstant::now();
         assert!(limiter.allow_at(peer.clone(), start).is_ok());
         assert!(limiter
             .allow_at(peer.clone(), start + Duration::from_millis(999))
+            .is_err());
+        assert!(limiter
+            .allow_at(peer, start + Duration::from_millis(1_000))
+            .is_ok());
+    }
+
+    #[test]
+    fn rate_limiter_refills_continuously_without_a_window_edge_burst() {
+        let limiter = RateLimiter::new(2, 1_000);
+        let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let start = StdInstant::now();
+        assert!(limiter.allow_at(peer, start).is_ok());
+        assert!(limiter.allow_at(peer, start).is_ok());
+        // Half a window creates exactly one token, not a new two-request
+        // window as the old fixed-window implementation did.
+        assert!(limiter
+            .allow_at(peer, start + Duration::from_millis(500))
+            .is_ok());
+        assert!(limiter
+            .allow_at(peer, start + Duration::from_millis(999))
             .is_err());
         assert!(limiter
             .allow_at(peer, start + Duration::from_millis(1_000))

@@ -41,7 +41,7 @@ Feedback esperado en el editor:
 
 ## Completion
 
-Completion incluye símbolos locales, símbolos importados, exports de módulos nativos, keywords, tipos primitivos, validator decorators, campos de objeto y miembros de arrays, strings, `Regex`, `HttpRouter` y `HttpStatus`.
+Completion incluye símbolos locales, símbolos importados, exports de módulos nativos, keywords, tipos primitivos, validator decorators, campos de objeto, claves de opción de ruta como `handler`, `response`, `params` y `config`, y miembros de arrays, strings, `Regex`, `HttpRouter` y `HttpStatus`. El hover sobre una opción de ruta explica su valor esperado y su finalidad.
 
 <!-- @include: ../../.fragments/tooling/completion.md -->
 
