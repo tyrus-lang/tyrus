@@ -14,7 +14,7 @@ fn explain_prints_public_diagnostic_metadata() {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "E0308: Mismatched types\n  Category: Type checking\n  Status: Stable\n  Documentation: https://tyruslang.org/language/errors#error-codes\n"
+        "E0308: Mismatched types\n  Category: Type checking\n  Documentation: https://tyruslang.org/language/errors#error-codes\n"
     );
 }
 
