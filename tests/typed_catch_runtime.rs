@@ -941,3 +941,222 @@ async function main(): Promise<void> {
         "caller ERR_WRITE c.txt\n"
     );
 }
+
+#[test]
+fn is_names_a_module_error_through_an_import_alias() {
+    let project = CatchProject::new(
+        r#"import { FsError as FileError, readFileSync } from "tyrus:fs";
+
+const main = (): void => {
+    try {
+        const text: string = readFileSync("missing-file.txt");
+        console.log(text);
+    } catch (error) {
+        if (error is FileError) {
+            console.log("file", error.code);
+        } else {
+            console.log("other", error.code);
+        }
+    }
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "file ERR_FS_READ_FAILED\n"
+    );
+}
+
+#[test]
+fn is_on_a_caught_error_works_inside_a_generic_function() {
+    let project = CatchProject::new(
+        r#"import { FsError, readFileSync } from "tyrus:fs";
+
+function readOr<T>(fallback: T, path: string): T {
+    try {
+        const text: string = readFileSync(path);
+        console.log(text);
+    } catch (error) {
+        if (error is FsError) {
+            console.log("fs", error.code);
+        }
+    }
+    return fallback;
+}
+
+const main = (): void => {
+    const count: i32 = readOr<i32>(7, "missing-file.txt");
+    const label: string = readOr<string>("none", "missing-file.txt");
+    console.log(count, label);
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "fs ERR_FS_READ_FAILED\nfs ERR_FS_READ_FAILED\n7 none\n"
+    );
+}
+
+#[test]
+fn typeof_still_tells_a_string_apart_in_a_caught_union() {
+    // Typed dispatch reads the tag for `is`; `typeof` keeps answering the
+    // general category of the value, as it did before.
+    let project = CatchProject::new(
+        r#"import { FsError, readFileSync } from "tyrus:fs";
+
+function fail(useText: boolean): void throws string | FsError {
+    if (useText) {
+        throw "plain text";
+    }
+    const text: string = readFileSync("missing-file.txt");
+    console.log(text);
+}
+
+const report = (useText: boolean): void => {
+    try {
+        fail(useText);
+    } catch (error: string | FsError) {
+        if (typeof error === "string") {
+            console.log("text", error);
+        } else {
+            console.log("fs", error.code);
+        }
+    }
+};
+
+const main = (): void => {
+    report(true);
+    report(false);
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "text plain text\nfs ERR_FS_READ_FAILED\n"
+    );
+}
+
+#[test]
+fn every_native_module_error_is_an_error_that_is_can_name() {
+    // One synchronous failure per module, each caught by `catch (error)`: the
+    // tag tells `is` which module error arrived, and the code keeps the
+    // module's prefix.
+    let project = CatchProject::new(
+        r#"import { AlgorithmError, bellmanFord } from "tyrus:algorithm";
+import { EncodingError, utf8 } from "tyrus:encoding";
+import { MemoryError, zeroize } from "tyrus:memory";
+import { OsError, trash } from "tyrus:os";
+import { ProcessError, exec } from "tyrus:process";
+import { TemporalError, zonedDateTimeFrom } from "tyrus:temporal";
+
+function checkEncoding(): void {
+    try {
+        const invalid: u8[] = [255];
+        console.log(utf8.decode(invalid));
+    } catch (error) {
+        console.log("encoding", error is EncodingError, error.code.startsWith("ERR_ENCODING_"));
+    }
+}
+
+function checkMemory(): void {
+    try {
+        const literal = "api-key";
+        zeroize(literal);
+    } catch (error) {
+        console.log("memory", error is MemoryError, error.code.startsWith("ERR_MEMORY_"));
+    }
+}
+
+function checkAlgorithm(): void {
+    try {
+        const graph: [usize, i32][][] = [[[1, 1]], [[0, -3]]];
+        const result = bellmanFord(graph, 0);
+        console.log(result[0]);
+    } catch (error) {
+        console.log("algorithm", error is AlgorithmError, error.code.startsWith("ERR_ALGORITHM_"));
+    }
+}
+
+function checkProcess(): void {
+    try {
+        exec("tyrus-program-that-does-not-exist");
+    } catch (error) {
+        console.log("process", error is ProcessError, error.code.startsWith("ERR_PROCESS_"));
+    }
+}
+
+function checkOs(): void {
+    try {
+        trash("./tyrus-file-that-does-not-exist.txt");
+    } catch (error) {
+        console.log("os", error is OsError, error.code.startsWith("ERR_OS_"));
+    }
+}
+
+function checkTemporal(): void {
+    try {
+        zonedDateTimeFrom("not-a-date");
+    } catch (error) {
+        console.log("temporal", error is TemporalError, error.code.startsWith("ERR_TEMPORAL_"));
+    }
+}
+
+const main = (): void => {
+    checkEncoding();
+    checkMemory();
+    checkAlgorithm();
+    checkProcess();
+    checkOs();
+    checkTemporal();
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "encoding true true\nmemory true true\nalgorithm true true\nprocess true true\nos true true\ntemporal true true\n"
+    );
+}
+
+#[test]
+fn an_awaiting_catch_that_cannot_hold_a_native_rejection_passes_it_on() {
+    // `Mismatch` is not shaped like a module error, so the `NetError` a refused
+    // connection rejects with is not its to take: it leaves `connect`, which
+    // declares it, and the caller's `catch` reads its code.
+    let project = CatchProject::new(
+        r#"import { NetError, tcpConnect } from "tyrus:net";
+
+interface Mismatch {
+    code: string;
+    detail: string;
+}
+
+async function connect(): Promise<void> throws NetError {
+    try {
+        const stream = await tcpConnect("127.0.0.1:1", 1);
+        stream.close();
+    } catch (error: Mismatch) {
+        console.log("wrong catch", error.code);
+    }
+}
+
+async function main(): Promise<void> {
+    try {
+        await connect();
+    } catch (error: NetError) {
+        console.log("caller", error.code.startsWith("ERR_NET_"));
+    }
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "caller true\n");
+}

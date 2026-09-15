@@ -71,6 +71,8 @@ async function receive(): Promise<void> throws NetError {
 
 `NetError` is the recoverable error type for asynchronous network operations.
 
+`NetError` is an `Error`: a `catch (error)` without an annotation receives it, and `error is NetError` narrows the binding to it, with every field of `NetError`.
+
 | Field | Type | Description |
 |-------|------|-------------|
 | `code` | `string` | Stable machine-readable code, such as `"ERR_NET_TIMEOUT"`. |
@@ -83,7 +85,7 @@ async function connect(): Promise<void> throws NetError {
     try {
         await tcpConnect("127.0.0.1:1", 100);
     } catch (error: NetError) {
-        console.log(error.code, error.message); // "ERR_NET_CONNECT", "the TCP connection failed"
+        console.log(error.code, error.message); // "ERR_NET_CONNECTION_REFUSED", "the TCP connection was refused"
     }
 }
 ```

@@ -9,6 +9,8 @@ description: Inspect recoverable failures from process operations.
 
 <SignatureBlock>interface ProcessError { readonly code: string; readonly message: string }</SignatureBlock>
 
+`ProcessError` is an `Error`: a `catch (error)` without an annotation receives it, and `error is ProcessError` narrows the binding to it, with every field of `ProcessError`.
+
 ## Fields
 
 | Field | Type | Purpose |

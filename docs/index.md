@@ -7,13 +7,13 @@ hero:
   image:
     src: /tyrus-logo.png
     alt: Tyrus logo
-  actions:
-    - theme: brand
-      text: Start Building
-      link: /docs/getting-started
-    - theme: alt
-      text: Explore Examples
-      link: /api-examples
+  #actions:
+   # - theme: brand
+    #  text: Start Building
+     # link: /docs/getting-started
+    #- theme: alt
+     # text: Explore Examples
+      #link: /api-examples
 features:
   - title: Native binaries
     details: LLVM-backed compilation with a Rust runtime and no dependency on Node.js.

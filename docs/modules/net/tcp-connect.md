@@ -30,10 +30,10 @@ async function connect(): Promise<void> throws NetError {
     try {
         await tcpConnect("127.0.0.1:1", 100);
     } catch (error: NetError) {
-        console.log(error.code); // "ERR_NET_CONNECT"
+        console.log(error.code); // "ERR_NET_CONNECTION_REFUSED"
     }
 }
 ```
 :::
 
-Connection failures reject with `ERR_NET_TIMEOUT`, `ERR_NET_REFUSED`, or another dedicated `ERR_NET_*` code.
+Connection failures reject with `ERR_NET_TIMEOUT`, `ERR_NET_CONNECTION_REFUSED`, or another dedicated `ERR_NET_*` code.

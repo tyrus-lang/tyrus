@@ -3170,3 +3170,21 @@ fn a_synchronous_error_caught_by_the_try_whose_finally_awaits_is_accepted() {
         analysis.diagnostics
     );
 }
+
+#[test]
+fn a_caught_error_narrowed_with_is_has_the_subtype_for_the_editor() {
+    let source = "interface WriteError extends Error {\n    path: string;\n}\nfunction write(): void throws WriteError {\n    const failure: WriteError = { message: \"disk is full\", code: \"ERR_WRITE\", path: \"a.txt\" };\n    throw failure;\n}\nconst main = (): void => {\n    try {\n        write();\n    } catch (error) {\n        if (error is WriteError) {\n            console.log(error.path);\n        }\n        console.log(error.code);\n    }\n};\n";
+    let analysis = analyze(source);
+    let narrowed = source.find("error.path").unwrap();
+    assert_eq!(
+        analysis.type_at(narrowed).map(|info| info.ty.clone()),
+        Some("WriteError".to_string()),
+        "types: {:#?}",
+        analysis.expression_types
+    );
+    let outside = source.find("error.code").unwrap();
+    assert_eq!(
+        analysis.type_at(outside).map(|info| info.ty.clone()),
+        Some("Error".to_string())
+    );
+}

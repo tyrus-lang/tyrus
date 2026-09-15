@@ -5998,7 +5998,9 @@ impl<'ctx> Codegen<'ctx> {
         Some(format!("ERR_{}_", module.to_ascii_uppercase()))
     }
 
-    /// Whether `code` starts with `prefix`. `code` must not be absent.
+    /// Whether `code` names the module `prefix` stands for: it starts with
+    /// `prefix` (`ERR_NET_TIMEOUT` for `ERR_NET_`) or is the module's own
+    /// generic code (`ERR_NET`). `code` must not be absent.
     pub(super) fn emit_code_has_prefix(
         &mut self,
         code: StructValue<'ctx>,
@@ -6010,12 +6012,12 @@ impl<'ctx> Codegen<'ctx> {
             &[string_type, string_type],
             Some(self.context.i64_type().into()),
         );
-        let prefix = self.const_string_abi(prefix, "error.code.prefix");
+        let prefix_value = self.const_string_abi(prefix, "error.code.prefix");
         let answer = self
             .builder
             .build_call(
                 starts_with,
-                &[code.into(), prefix.into()],
+                &[code.into(), prefix_value.into()],
                 "error.code.starts",
             )
             .unwrap()
@@ -6023,13 +6025,23 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_int_value();
-        self.builder
+        let has_prefix = self
+            .builder
             .build_int_compare(
                 IntPredicate::NE,
                 answer,
                 self.context.i64_type().const_zero(),
                 "error.code.has_prefix",
             )
+            .unwrap();
+        let generic = self
+            .const_string_abi(prefix.trim_end_matches('_'), "error.code.generic")
+            .into_struct_value();
+        let is_generic = self
+            .emit_string_equals(code, generic, "error.code.is_generic")
+            .expect("comparing two strings is always emittable");
+        self.builder
+            .build_or(has_prefix, is_generic, "error.code.names_module")
             .unwrap()
     }
 

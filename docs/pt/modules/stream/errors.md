@@ -9,6 +9,8 @@ description: Inspecione falhas recuperáveis de operações de stream.
 
 <SignatureBlock>interface StreamError { readonly code: string; readonly message: string }</SignatureBlock>
 
+`StreamError` é um `Error`: um `catch (error)` sem anotação o recebe, e `error is StreamError` estreita o binding para ele, com todos os campos de `StreamError`.
+
 ## Campos
 
 | Campo | Tipo | Finalidade |

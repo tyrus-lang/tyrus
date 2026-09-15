@@ -8,8 +8,10 @@ use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::time::{Duration, Instant};
 use tyrus_string::TyrusString;
 
-fn reject(promise: *mut TyrusPromise, code: &'static str) {
-    let (code, message) = match code {
+/// The stable code and the message a rejection carries for `code`; a code
+/// without its own entry is the generic `ERR_NET`.
+fn rejection_text(code: &'static str) -> (&'static str, &'static str) {
+    match code {
         "ERR_NET_PERMISSION" => (
             "ERR_NET_PERMISSION",
             "the operating system denied the ICMP operation",
@@ -26,7 +28,11 @@ fn reject(promise: *mut TyrusPromise, code: &'static str) {
         ),
         "ERR_NET_PROBE" => ("ERR_NET_PROBE", "the network probe failed"),
         _ => ("ERR_NET", "the network operation failed"),
-    };
+    }
+}
+
+fn reject(promise: *mut TyrusPromise, code: &'static str) {
+    let (code, message) = rejection_text(code);
     unsafe {
         crate::tyrus_promise_reject_pending_structured(
             promise,
@@ -365,6 +371,36 @@ pub extern "C" fn tyrus_net_supports_icmp() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_code_this_file_rejects_with_has_its_own_message() {
+        // A code missing from `rejection_text` rejects as the generic
+        // `ERR_NET`, and the program never learns what failed.
+        let source = include_str!("net_probe.rs");
+        let mut unmapped = Vec::new();
+        for (index, _) in source.match_indices("\"ERR_NET_") {
+            let rest = &source[index + 1..];
+            let Some(end) = rest.find('"') else {
+                continue;
+            };
+            let code = &rest[..end];
+            if code.ends_with('_')
+                || !code
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || byte == b'_')
+            {
+                continue;
+            }
+            let code: &'static str = Box::leak(code.to_string().into_boxed_str());
+            if super::rejection_text(code).0 != code {
+                unmapped.push(code);
+            }
+        }
+        assert!(
+            unmapped.is_empty(),
+            "codes without their own message: {unmapped:?}"
+        );
+    }
 
     #[test]
     fn probe_input_is_validated_before_the_background_operation() {

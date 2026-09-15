@@ -18968,68 +18968,78 @@ impl<'ctx> Codegen<'ctx> {
                 "async.catch.forward.untyped",
             )
             .unwrap();
-        // A rejection without a value is handled, unless the `catch` names only
-        // native module errors and the code belongs to another module: then it
-        // is an error this `catch` does not name, and it goes on like one.
-        let named_modules = variants
-            .iter()
-            .map(|variant| match variant {
-                Type::Named(name) => Self::native_error_code_prefix(name),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>();
-        let mut handled = match named_modules {
-            Some(accepted_prefixes) if !accepted_prefixes.is_empty() => {
-                let error_code = self.declare_libc_fn(
-                    "tyrus_promise_error_code",
-                    &[pointer.into()],
-                    Some(self.string_abi_type()),
-                );
-                let code = self
-                    .builder
-                    .build_call(error_code, &[dependency.into()], "async.catch.forward.code")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
-                    .into_struct_value();
-                let absent = self.string_is_null(code)?;
-                let code = self
-                    .builder
-                    .build_select(
-                        absent,
-                        self.const_string_abi("", "async.catch.forward.code.empty")
-                            .into_struct_value(),
-                        code,
-                        "async.catch.forward.code.or.empty",
-                    )
-                    .map_err(|error| error.to_string())?
-                    .into_struct_value();
-                let mut other_prefixes = self
-                    .interfaces
-                    .keys()
-                    .filter_map(|name| Self::native_error_code_prefix(name))
-                    .filter(|prefix| !accepted_prefixes.contains(prefix))
-                    .collect::<Vec<_>>();
-                other_prefixes.sort();
-                other_prefixes.dedup();
-                let mut foreign = self.context.bool_type().const_zero();
-                for prefix in other_prefixes {
-                    let has_prefix = self.emit_code_has_prefix(code, &prefix);
-                    foreign = self
-                        .builder
-                        .build_or(foreign, has_prefix, "async.catch.forward.foreign")
-                        .unwrap();
-                }
-                let keeps = self
-                    .builder
-                    .build_not(foreign, "async.catch.forward.keeps")
-                    .unwrap();
-                self.builder
-                    .build_and(untyped, keeps, "async.catch.forward.untyped.kept")
-                    .unwrap()
+        // A rejection without a value is one a native operation produced, with
+        // only a code and a message. A `catch` that can hold that pair (text, an
+        // `Error`, or an interface shaped `{ code, message }`) receives it; any
+        // other `catch` receives it only when its code names a module error the
+        // `catch` names, and passes on one whose code names another module.
+        let receives_any_untyped = variants.iter().any(|variant| match variant {
+            Type::Str => true,
+            Type::Named(name) if name == "Error" || name == "AggregateError" => true,
+            Type::Named(name) => {
+                Self::native_error_code_prefix(name).is_none()
+                    && self.is_structured_error_binding(variant)
             }
-            _ => untyped,
+            _ => false,
+        });
+        let mut handled = if receives_any_untyped {
+            untyped
+        } else {
+            let accepted_prefixes = variants
+                .iter()
+                .filter_map(|variant| match variant {
+                    Type::Named(name) => Self::native_error_code_prefix(name),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let error_code = self.declare_libc_fn(
+                "tyrus_promise_error_code",
+                &[pointer.into()],
+                Some(self.string_abi_type()),
+            );
+            let code = self
+                .builder
+                .build_call(error_code, &[dependency.into()], "async.catch.forward.code")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_struct_value();
+            let absent = self.string_is_null(code)?;
+            let code = self
+                .builder
+                .build_select(
+                    absent,
+                    self.const_string_abi("", "async.catch.forward.code.empty")
+                        .into_struct_value(),
+                    code,
+                    "async.catch.forward.code.or.empty",
+                )
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+            let mut other_prefixes = self
+                .interfaces
+                .keys()
+                .filter_map(|name| Self::native_error_code_prefix(name))
+                .filter(|prefix| !accepted_prefixes.contains(prefix))
+                .collect::<Vec<_>>();
+            other_prefixes.sort();
+            other_prefixes.dedup();
+            let mut foreign = self.context.bool_type().const_zero();
+            for prefix in other_prefixes {
+                let has_prefix = self.emit_code_has_prefix(code, &prefix);
+                foreign = self
+                    .builder
+                    .build_or(foreign, has_prefix, "async.catch.forward.foreign")
+                    .unwrap();
+            }
+            let keeps = self
+                .builder
+                .build_not(foreign, "async.catch.forward.keeps")
+                .unwrap();
+            self.builder
+                .build_and(untyped, keeps, "async.catch.forward.untyped.kept")
+                .unwrap()
         };
         for tag_value in accepted {
             let matches = self

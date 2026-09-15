@@ -45,8 +45,10 @@ pub struct TcpListenerHandle {
     close_signal: watch::Sender<()>,
 }
 
-fn reject(promise: *mut TyrusPromise, code: &'static str) {
-    let (code, message) = match code {
+/// The stable code and the message a rejection carries for `code`; a code
+/// without its own entry is the generic `ERR_NET`.
+fn rejection_text(code: &'static str) -> (&'static str, &'static str) {
+    match code {
         "ERR_NET_CLOSED" => ("ERR_NET_CLOSED", "the TCP resource is closed"),
         "ERR_NET_PERMISSION" => (
             "ERR_NET_PERMISSION",
@@ -59,6 +61,15 @@ fn reject(promise: *mut TyrusPromise, code: &'static str) {
             "network memory allocation failed",
         ),
         "ERR_NET_CONNECT" => ("ERR_NET_CONNECT", "the TCP connection failed"),
+        "ERR_NET_CONNECTION_REFUSED" => (
+            "ERR_NET_CONNECTION_REFUSED",
+            "the TCP connection was refused",
+        ),
+        "ERR_NET_ADDRESS_IN_USE" => (
+            "ERR_NET_ADDRESS_IN_USE",
+            "the TCP address is already in use",
+        ),
+        "ERR_NET_INVALID_DATA" => ("ERR_NET_INVALID_DATA", "the TCP data is invalid"),
         "ERR_NET_BIND" => ("ERR_NET_BIND", "the TCP listener could not bind"),
         "ERR_NET_ACCEPT" => (
             "ERR_NET_ACCEPT",
@@ -76,7 +87,11 @@ fn reject(promise: *mut TyrusPromise, code: &'static str) {
             "the TCP stream has a read, write or shutdown in progress",
         ),
         _ => ("ERR_NET", "the network operation failed"),
-    };
+    }
+}
+
+fn reject(promise: *mut TyrusPromise, code: &'static str) {
+    let (code, message) = rejection_text(code);
     unsafe {
         crate::tyrus_promise_reject_pending_structured(
             promise,
@@ -671,6 +686,36 @@ mod tests {
     use std::net::{TcpListener, TcpStream as StdTcpStream};
     use std::thread;
     use tyrus_string::TyrusString;
+
+    #[test]
+    fn every_code_this_file_rejects_with_has_its_own_message() {
+        // A code missing from `rejection_text` rejects as the generic
+        // `ERR_NET`, and the program never learns what failed.
+        let source = include_str!("net_tcp.rs");
+        let mut unmapped = Vec::new();
+        for (index, _) in source.match_indices("\"ERR_NET_") {
+            let rest = &source[index + 1..];
+            let Some(end) = rest.find('"') else {
+                continue;
+            };
+            let code = &rest[..end];
+            if code.ends_with('_')
+                || !code
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || byte == b'_')
+            {
+                continue;
+            }
+            let code: &'static str = Box::leak(code.to_string().into_boxed_str());
+            if super::rejection_text(code).0 != code {
+                unmapped.push(code);
+            }
+        }
+        assert!(
+            unmapped.is_empty(),
+            "codes without their own message: {unmapped:?}"
+        );
+    }
 
     #[test]
     fn connects_reads_writes_and_closes_a_loopback_stream() {

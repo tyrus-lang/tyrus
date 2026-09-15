@@ -1222,9 +1222,30 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let input_ty = self
-            .expr_type_hint(&args[0])
-            .ok_or("error: cannot infer graph path input type")?;
+        // The runtime reads a plain graph with the layout of the declared
+        // parameter, so a literal written in the call takes that type and not
+        // the one its own numbers suggest: `[[[1, 1]], [[0, -3]]]` inferred as
+        // nested integer arrays was read as `[usize, i32]` pairs, out of bounds.
+        // Only a `Graph` value keeps the type it has.
+        let hinted = self.expr_type_hint(&args[0]);
+        let declared = match target {
+            tyrus_core::algorithm::IDDFS_TARGET | tyrus_core::algorithm::IDDFS_INFO_TARGET => None,
+            tyrus_core::algorithm::FLOYD_WARSHALL_TARGET
+            | tyrus_core::algorithm::FLOYD_WARSHALL_INFO_TARGET => Some(Type::Array(Box::new(
+                Type::Array(Box::new(Type::Optional(Box::new(Type::I32)))),
+            ))),
+            _ => Some(Type::Array(Box::new(Type::Array(Box::new(Type::Tuple(
+                vec![Type::Usize, Type::I32],
+            )))))),
+        };
+        let input_ty = match (hinted, declared) {
+            (Some(hinted), _) if matches!(transparent_codegen_type(&hinted), Type::Graph(_, _)) => {
+                hinted
+            }
+            (_, Some(declared)) => declared,
+            (Some(hinted), None) => hinted,
+            (None, None) => return Err("error: cannot infer graph path input type".into()),
+        };
         let graph_input = matches!(transparent_codegen_type(&input_ty), Type::Graph(_, _));
         let start = if args.len() > 1 {
             Some(self.emit_expr_as(&args[1], &Type::Usize)?)

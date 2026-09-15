@@ -8490,7 +8490,16 @@ impl TypeChecker {
     /// Whether a value of `ty` is an `Error` a `catch (error)` handles: a native
     /// module error, or an interface that extends `Error`.
     fn type_extends_error(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Named(name) if name != "Error"
+        // An import alias (`import { FsError as FileError }`) names the module
+        // error it stands for.
+        let resolved = match ty {
+            Type::Named(name) => match self.type_aliases.get(name) {
+                Some(aliased @ Type::Named(_)) => aliased,
+                _ => ty,
+            },
+            _ => ty,
+        };
+        matches!(resolved, Type::Named(name) if name != "Error"
             && (crate::builtin_interfaces::native_error_extends_error(name)
                 || self.generic_defs.interface_extends(name, "Error")))
     }

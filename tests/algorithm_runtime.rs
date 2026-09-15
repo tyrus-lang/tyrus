@@ -7288,3 +7288,40 @@ const main = (): void => {
     );
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn path_algorithms_read_a_graph_literal_written_in_the_call_with_the_declared_layout() {
+    // The literal once took the type its own numbers suggested: an empty `[]`
+    // left it without one and did not compile, and a negative weight made it
+    // nested integer arrays that the runtime read as `[usize, i32]` pairs, out
+    // of bounds.
+    let project = AlgorithmProject::new(
+        r#"import { AlgorithmError, bellmanFord, floydWarshall } from "tyrus:algorithm";
+
+const main = (): void => {
+    try {
+        const shortest = bellmanFord([[[1, 2]], [[2, -1]], []], 0);
+        console.log(shortest[0]);
+        const cycle = bellmanFord([[[1, 1]], [[0, -3]]], 0);
+        console.log(cycle[0]);
+    } catch (error: AlgorithmError) {
+        console.log(error.code);
+    }
+    const distances = floydWarshall([[0, 4], [1, 0]]);
+    console.log(distances[0][1] ?? -1);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[0, 2, 1]\nERR_ALGORITHM_NEGATIVE_CYCLE\n4\n"
+    );
+}
