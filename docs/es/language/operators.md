@@ -86,7 +86,7 @@ Dentro del branch `true`, el compilador estrecha `value` a `string`. Fuera, `val
 
 `is`/`not is` también funcionan en condiciones de `while` y asignaciones booleanas. La comprobación se ejecuta en runtime comparando la tag de tipo de la union contra el tipo objetivo.
 
-Un error capturado conserva el tipo con el que fue lanzado, así que `is` también distingue errores. En `catch (error)`, `error is ConfigError` es `true` cuando el valor lanzado era un `ConfigError` (un error de módulo como `FsError`, o una interfaz que extiende `Error`), y dentro de ese branch `error` tiene todos los campos del subtipo. Un `catch (error: A | B)` se estrecha a la variante de la misma forma.
+Un error capturado conserva el tipo con el que fue lanzado, así que `is` también distingue errores. En `catch (error)`, `error is ConfigError` es `true` cuando el valor lanzado era un `ConfigError` (un error de módulo como `FsError`, o una interfaz que extiende `Error`), y dentro de ese branch `error` tiene todos los campos del subtipo. Un `catch (error: A | B)` se estrecha a la variante de la misma forma. Esto vale también en una función `async`, incluso para un error que llega como rechazo de un `await`, y en un `catch (error)` que espera antes de la comprobación. Solo un `Error` que no vino de un `catch` no puede distinguir el subtipo (`E3297`).
 
 <!-- @include: ../../.fragments/language/operators/is-caught-error.md -->
 

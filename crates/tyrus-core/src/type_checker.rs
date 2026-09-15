@@ -396,9 +396,12 @@ pub struct TypeChecker {
     try_body_suspends: Vec<bool>,
     /// Whether the `catch` of the enclosing `try` contains an `await`.
     try_catch_suspends: Vec<bool>,
-    /// `catch (error)` bindings whose `try` suspends: the rejection an awaiting
-    /// `catch` receives does not keep the subtype, so `is` cannot tell it.
-    error_bindings_without_kept_type: Vec<String>,
+    /// Whether the `finally` of each open `try` contains an `await`.
+    try_finally_suspends: Vec<bool>,
+    /// Every open `catch (error)` binding with the function depth it belongs
+    /// to. `is` on an `Error` reads the subtype such a `catch` keeps, and on
+    /// any other `Error` there is nothing to read.
+    error_catch_bindings: Vec<(String, usize)>,
     /// Registrations owned by each lexical scope. This mirrors `scopes`, so the
     /// checker and future lowering share the same lexical finalizer model.
     finalizer_scopes: Vec<Vec<FinalizerRegistration>>,
@@ -523,7 +526,8 @@ impl TypeChecker {
             awaited_operand: None,
             try_body_suspends: Vec::new(),
             try_catch_suspends: Vec::new(),
-            error_bindings_without_kept_type: Vec::new(),
+            try_finally_suspends: Vec::new(),
+            error_catch_bindings: Vec::new(),
             finalizer_scopes: vec![Vec::new()],
             finalizer_contexts: Vec::new(),
             branch_depth: 0,
@@ -2989,12 +2993,14 @@ impl TypeChecker {
                     self.try_catch_type.push(exception.clone());
                     self.try_body_suspends.push(false);
                     self.try_catch_suspends.push(false);
+                    self.try_finally_suspends.push(false);
                 }
                 let actual = match expected_ty.as_ref() {
                     Some(expected) => self.check_expr_as(value, expected),
                     None => self.check_expr(value),
                 };
                 if onfail_exception.is_some() {
+                    self.try_finally_suspends.pop();
                     self.try_catch_suspends.pop();
                     self.try_body_suspends.pop();
                     self.try_catch_type.pop();
@@ -4241,6 +4247,21 @@ impl TypeChecker {
                     .current_throws
                     .last()
                     .is_some_and(|types| types.contains(actual)));
+                if let ValueType::Known(thrown) = &actual {
+                    if accepting.is_some() || propagated {
+                        let catching_try = open_catches.iter().rposition(|expected| {
+                            (thrown_is_error
+                                && matches!(expected, Type::Named(name) if name == "Error"))
+                                || self.is_assignable(expected, &actual)
+                        });
+                        self.refuse_throw_past_awaiting_finally(
+                            thrown,
+                            "`throw`",
+                            statement.span,
+                            catching_try,
+                        );
+                    }
+                }
                 if let Some(expected) = accepting {
                     if !thrown_is_error {
                         self.require_assignable(&expected, &actual, "throw", "E0308");
@@ -4332,7 +4353,13 @@ impl TypeChecker {
                 // the case still refused below.
                 self.try_catch_suspends
                     .push(first_await_in_block(catch_body).is_some());
+                self.try_finally_suspends.push(
+                    finally_body
+                        .as_ref()
+                        .is_some_and(|body| first_await_in_block(body).is_some()),
+                );
                 self.check_block(try_body);
+                self.try_finally_suspends.pop();
                 self.try_catch_suspends.pop();
                 self.try_body_suspends.pop();
                 self.try_catch_type.pop();
@@ -4348,17 +4375,16 @@ impl TypeChecker {
                         array_len: None,
                     },
                 );
-                let loses_kept_type = matches!(catch_type, Type::Named(name) if name == "Error")
-                    && first_await_in_block(try_body).is_some();
-                if loses_kept_type {
-                    self.error_bindings_without_kept_type
-                        .push(catch_binding.clone());
+                let binds_error = matches!(catch_type, Type::Named(name) if name == "Error");
+                if binds_error {
+                    self.error_catch_bindings
+                        .push((catch_binding.clone(), self.fn_depth));
                 }
                 for stmt in catch_body {
                     self.check_stmt(stmt);
                 }
-                if loses_kept_type {
-                    self.error_bindings_without_kept_type.pop();
+                if binds_error {
+                    self.error_catch_bindings.pop();
                 }
                 self.pop_scope();
 
@@ -6565,17 +6591,24 @@ impl TypeChecker {
     fn check_is(&mut self, expr: &Expr, ty: &Type) -> ValueType {
         let expr_ty = self.check_expr(expr);
         if let ExprKind::Ident(name) = expr.kind() {
-            if self.error_bindings_without_kept_type.contains(name) && self.type_extends_error(ty) {
+            let checks_subtype = self.type_extends_error(ty)
+                && matches!(&expr_ty, ValueType::Known(Type::Named(bound)) if bound == "Error");
+            let from_catch = self
+                .error_catch_bindings
+                .iter()
+                .rev()
+                .find(|(binding, _)| binding == name)
+                .is_some_and(|(_, depth)| *depth == self.fn_depth);
+            if checks_subtype && !from_catch {
                 self.error_at_with_help(
                     "E3297",
                     format!(
-                        "`{name} is {ty}` cannot tell the type of an error caught from an awaited rejection"
+                        "`{name} is {ty}` cannot tell the type of an `Error` that did not come from a `catch`"
                     ),
                     expr.span,
-                    vec![
-                        format!("catch `{ty}` by name instead, as in `catch ({name}: {ty})`"),
-                        format!("or move the `await` out of this `try`, so `catch ({name})` keeps the type it was thrown as"),
-                    ],
+                    vec![format!(
+                        "check `is {ty}` on the `catch` binding itself, in the function that declares the `catch`"
+                    )],
                 );
                 return ValueType::Known(Type::Bool);
             }
@@ -8297,22 +8330,24 @@ impl TypeChecker {
 
     /// Empties the handler stacks for a function or closure body and returns
     /// what they held, so an effect inside the body is never reported as caught
-    /// by a `try` that belongs to the code around the declaration. The three
+    /// by a `try` that belongs to the code around the declaration. The four
     /// stacks move together because `check_unhandled_effect` indexes them in
     /// lockstep.
-    fn take_enclosing_try_handlers(&mut self) -> (Vec<Type>, Vec<bool>, Vec<bool>) {
+    fn take_enclosing_try_handlers(&mut self) -> TryHandlers {
         (
             std::mem::take(&mut self.try_catch_type),
             std::mem::take(&mut self.try_body_suspends),
             std::mem::take(&mut self.try_catch_suspends),
+            std::mem::take(&mut self.try_finally_suspends),
         )
     }
 
-    fn restore_enclosing_try_handlers(&mut self, handlers: (Vec<Type>, Vec<bool>, Vec<bool>)) {
-        let (catch_types, body_suspends, catch_suspends) = handlers;
+    fn restore_enclosing_try_handlers(&mut self, handlers: TryHandlers) {
+        let (catch_types, body_suspends, catch_suspends, finally_suspends) = handlers;
         self.try_catch_type = catch_types;
         self.try_body_suspends = body_suspends;
         self.try_catch_suspends = catch_suspends;
+        self.try_finally_suspends = finally_suspends;
     }
 
     fn check_unhandled_effect(
@@ -8322,11 +8357,10 @@ impl TypeChecker {
         span: Span,
         synchronous: bool,
     ) {
-        // A synchronous error carries its type, and a `catch` that does not
-        // name it passes it on, so the innermost `try` of this function whose
-        // `catch` names the effect is the one that handles it. A rejected
-        // `await` is still bound by the innermost `catch` alone: the
-        // asynchronous lowering does not pass a rejection on to an outer `try`.
+        // An error carries its type, and a `catch` that does not name it passes
+        // it on, so the innermost `try` of this function whose `catch` names the
+        // effect is the one that handles it. That holds for a rejected `await`
+        // too: the asynchronous lowering passes it to the next `try` out.
         let effect_is_error = self.type_extends_error(effect);
         let catches = |catch_type: &Type| {
             catch_type == effect
@@ -8335,7 +8369,7 @@ impl TypeChecker {
         };
         let awaited = self.awaited_operand == Some(span);
         let dispatched = synchronous && !awaited;
-        let catching_try = if dispatched {
+        let catching_try = if dispatched || awaited {
             self.try_catch_type.iter().rposition(catches)
         } else {
             self.try_catch_type
@@ -8344,7 +8378,6 @@ impl TypeChecker {
                 .filter(|index| catches(&self.try_catch_type[*index]))
         };
         let caught = catching_try.is_some();
-        let caught_further_out = !caught && self.try_catch_type.iter().rev().skip(1).any(catches);
         // A synchronous throw inside a suspending `try` now reaches the
         // handler: the lowering installs a jump target for each synchronous
         // stretch, valid for as long as the poll call that runs it. What no
@@ -8375,22 +8408,48 @@ impl TypeChecker {
             .current_throws
             .last()
             .is_some_and(|types| types.contains(effect));
+        if dispatched && (caught || propagated) {
+            self.refuse_throw_past_awaiting_finally(effect, operation, span, catching_try);
+        }
         if !caught && !propagated {
-            let message = format!(
-                "{operation} may throw `{effect}`; catch it or add `throws {effect}` to the enclosing function"
+            self.error_at(
+                "E3011",
+                format!(
+                    "{operation} may throw `{effect}`; catch it or add `throws {effect}` to the enclosing function"
+                ),
+                span,
             );
-            if caught_further_out {
-                self.error_at_with_help(
-                    "E3011",
-                    message,
-                    span,
-                    vec![format!(
-                        "an outer `catch` names `{effect}`, but a rejected `await` reaches only the innermost `catch`, which does not pass it on; move this call into a `try` whose `catch` names `{effect}`"
-                    )],
-                );
-            } else {
-                self.error_at("E3011", message, span);
-            }
+        }
+    }
+
+    /// A synchronous error that leaves a `try` whose `catch` does not name it is
+    /// carried by a jump, and a jump cannot wait for a `finally` that awaits:
+    /// that `finally` would be skipped. `catching_try` is the `try` that handles
+    /// the error, or `None` when it leaves the function.
+    fn refuse_throw_past_awaiting_finally(
+        &mut self,
+        effect: &Type,
+        operation: &str,
+        span: Span,
+        catching_try: Option<usize>,
+    ) {
+        let passed_from = catching_try.map_or(0, |index| index + 1);
+        let skips_awaiting_finally = self
+            .try_finally_suspends
+            .get(passed_from..)
+            .is_some_and(|flags| flags.iter().any(|suspends| *suspends));
+        if skips_awaiting_finally {
+            self.error_at_with_help(
+                "E3299",
+                format!(
+                    "{operation} may throw `{effect}` past a `finally` that awaits, which would not run"
+                ),
+                span,
+                vec![
+                    format!("catch `{effect}` in the `try` whose `finally` awaits, so that `finally` runs after the `catch`"),
+                    "or move the `await` out of that `finally`".to_string(),
+                ],
+            );
         }
     }
 
@@ -19998,6 +20057,10 @@ fn first_await_in_statement(statement: &Stmt) -> Option<Span> {
         StmtKind::Continue => None,
     }
 }
+
+/// What `take_enclosing_try_handlers` hands back: the catch type and whether the
+/// body, the `catch` and the `finally` suspend, for every open `try`.
+type TryHandlers = (Vec<Type>, Vec<bool>, Vec<bool>, Vec<bool>);
 
 fn first_await_in_block(body: &[Stmt]) -> Option<Span> {
     body.iter().find_map(first_await_in_statement)

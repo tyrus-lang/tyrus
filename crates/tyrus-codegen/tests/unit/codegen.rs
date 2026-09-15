@@ -14626,3 +14626,22 @@ fn emits_stream_adapters_through_a_native_module_namespace() {
         assert!(ir.contains(symbol), "missing `{symbol}` dispatch:\n{ir}");
     }
 }
+
+#[test]
+fn thrown_type_tags_that_collide_are_reported_by_name() {
+    let by_length = |spelling: &str| spelling.len() as u64;
+    assert_eq!(
+        crate::statements::first_thrown_tag_collision(
+            ["ReadError", "string", "FsError", "OsError"],
+            by_length
+        ),
+        Some(("FsError".to_string(), "OsError".to_string()))
+    );
+    assert_eq!(
+        crate::statements::first_thrown_tag_collision(
+            ["ReadError", "WriteError", "string", "FsError"],
+            crate::statements::thrown_type_tag_of
+        ),
+        None
+    );
+}

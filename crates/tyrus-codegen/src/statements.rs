@@ -22,6 +22,11 @@ pub(crate) struct ErrorSubtypeStorage<'ctx> {
     pub(crate) binding: String,
     pub(crate) tag_slot: PointerValue<'ctx>,
     pub(crate) slots: Vec<(String, PointerValue<'ctx>)>,
+    /// The scope depth the storage was made at; `pop_scope` drops it when
+    /// that scope closes, so a later `catch` never reads another's slots.
+    pub(crate) scope_depth: usize,
+    /// The function whose entry block holds the slots.
+    pub(crate) function: FunctionValue<'ctx>,
 }
 
 /// What a `throw` needs to know about the function it is in.
@@ -39,13 +44,31 @@ pub(crate) struct ThrowFrame {
 /// FNV-1a over the resolved type's spelling: computed during compilation, so
 /// the error path does no allocation and no string comparison, and the throw
 /// and the catch agree because both resolve the type the same way.
-pub(super) fn thrown_type_tag_of(spelling: &str) -> u64 {
+pub(crate) fn thrown_type_tag_of(spelling: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in spelling.bytes() {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
     hash
+}
+
+/// The first two spellings in `spellings` whose tags are equal. Two types of one
+/// program with the same tag would be taken for each other by a `catch`, so a
+/// collision stops the build instead.
+pub(crate) fn first_thrown_tag_collision<'a>(
+    spellings: impl IntoIterator<Item = &'a str>,
+    tag: impl Fn(&str) -> u64,
+) -> Option<(String, String)> {
+    let mut seen = std::collections::HashMap::new();
+    for spelling in spellings {
+        if let Some(previous) = seen.insert(tag(spelling), spelling) {
+            if previous != spelling {
+                return Some((previous.to_string(), spelling.to_string()));
+            }
+        }
+    }
+    None
 }
 
 /// How an uncaught throw inside an `async` function rejects its Promise.
@@ -4053,7 +4076,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// The slots a `catch (error)` keeps its `Error` subtypes in, allocated in
     /// the function's entry block; `None` for any other catch type.
-    fn error_subtype_storage(
+    pub(super) fn error_subtype_storage(
         &mut self,
         binding: &str,
         catch_type: &Type,
@@ -4062,6 +4085,29 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(None);
         }
         let tag_slot = self.entry_alloca(self.context.i64_type(), "catch.error.tag")?;
+        let mut slots = Vec::new();
+        for name in self.kept_error_subtype_names() {
+            let subtype = Type::Named(name.clone());
+            let slot = self.entry_alloca(self.llvm_type(&subtype), "catch.error.subtype")?;
+            slots.push((name, slot));
+        }
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: catch storage outside a function")?;
+        Ok(Some(ErrorSubtypeStorage {
+            binding: binding.to_string(),
+            tag_slot,
+            slots,
+            scope_depth: self.vars.len(),
+            function,
+        }))
+    }
+
+    /// The `Error` subtypes a `catch (error)` keeps whole for `is`: every one
+    /// with both `message` and `code`, in a stable order.
+    pub(super) fn kept_error_subtype_names(&self) -> Vec<String> {
         let mut names = self
             .interfaces
             .keys()
@@ -4069,22 +4115,181 @@ impl<'ctx> Codegen<'ctx> {
             .cloned()
             .collect::<Vec<_>>();
         names.sort();
-        let mut slots = Vec::new();
-        for name in names {
+        names.retain(|name| {
             let subtype = Type::Named(name.clone());
-            if self.struct_field_index(&subtype, "message").is_none()
-                || self.struct_field_index(&subtype, "code").is_none()
-            {
-                continue;
-            }
-            let slot = self.entry_alloca(self.llvm_type(&subtype), "catch.error.subtype")?;
-            slots.push((name, slot));
-        }
-        Ok(Some(ErrorSubtypeStorage {
+            self.struct_field_index(&subtype, "message").is_some()
+                && self.struct_field_index(&subtype, "code").is_some()
+        });
+        names
+    }
+
+    /// The async frame local holding the type tag a suspending `catch (error)`
+    /// keeps for `is`.
+    pub(super) fn kept_error_tag_local(storage_name: &str) -> String {
+        format!("{storage_name}.error.tag")
+    }
+
+    /// The async frame local holding one kept `Error` subtype.
+    pub(super) fn kept_error_subtype_local(storage_name: &str, subtype: &str) -> String {
+        format!("{storage_name}.error.{subtype}")
+    }
+
+    /// The storage a `catch (error)` that suspends keeps in the async frame,
+    /// where it outlives the poll call the handler started in. `None` when the
+    /// frame has no such locals, which is every other catch type.
+    pub(super) fn frame_error_subtype_storage(
+        &self,
+        storage_name: &str,
+        binding: &str,
+    ) -> Option<ErrorSubtypeStorage<'ctx>> {
+        let (tag_slot, _) = self.async_frame_slot(&Self::kept_error_tag_local(storage_name))?;
+        let slots = self
+            .kept_error_subtype_names()
+            .into_iter()
+            .filter_map(|name| {
+                let (slot, _) =
+                    self.async_frame_slot(&Self::kept_error_subtype_local(storage_name, &name))?;
+                Some((name, slot))
+            })
+            .collect();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())?;
+        Some(ErrorSubtypeStorage {
             binding: binding.to_string(),
             tag_slot,
             slots,
-        }))
+            scope_depth: self.vars.len(),
+            function,
+        })
+    }
+
+    /// The storage the innermost `catch (name)` of the current function keeps.
+    fn kept_error_subtypes(&self, name: &str) -> Option<ErrorSubtypeStorage<'ctx>> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())?;
+        self.catch_error_subtypes
+            .iter()
+            .rev()
+            .find(|storage| storage.binding == name)
+            .filter(|storage| storage.function == function)
+            .cloned()
+    }
+
+    /// Releases the fields of the kept `Error` subtype that arrived, chosen by
+    /// the kept tag. `owned_slot` is the ownership bit of a synchronous
+    /// `catch`, whose `Error` already releases `message` and `code`, so only
+    /// the other fields go; without it the kept value is a copy of its own and
+    /// every field goes.
+    pub(super) fn emit_error_subtype_storage_release(
+        &mut self,
+        fn_val: FunctionValue<'ctx>,
+        storage: &ErrorSubtypeStorage<'ctx>,
+        owned_slot: Option<PointerValue<'ctx>>,
+    ) -> Result<(), String> {
+        if storage.slots.is_empty() {
+            return Ok(());
+        }
+        let done = self
+            .context
+            .append_basic_block(fn_val, "catch.error.subtype.release.done");
+        if let Some(owned_slot) = owned_slot {
+            let owned = self
+                .builder
+                .build_load(
+                    self.context.bool_type(),
+                    owned_slot,
+                    "catch.error.subtype.owned",
+                )
+                .unwrap()
+                .into_int_value();
+            let release = self
+                .context
+                .append_basic_block(fn_val, "catch.error.subtype.release");
+            self.builder
+                .build_conditional_branch(owned, release, done)
+                .unwrap();
+            self.builder.position_at_end(release);
+        }
+        let tag = self
+            .builder
+            .build_load(
+                self.context.i64_type(),
+                storage.tag_slot,
+                "catch.error.subtype.kept",
+            )
+            .unwrap()
+            .into_int_value();
+        for (name, slot) in &storage.slots {
+            let subtype = Type::Named(name.clone());
+            let matched = self
+                .context
+                .append_basic_block(fn_val, "catch.error.subtype.drop");
+            let next = self
+                .context
+                .append_basic_block(fn_val, "catch.error.subtype.drop.next");
+            let is_subtype = self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    self.context
+                        .i64_type()
+                        .const_int(self.thrown_type_tag(&subtype), false),
+                    "catch.error.subtype.is",
+                )
+                .unwrap();
+            self.builder
+                .build_conditional_branch(is_subtype, matched, next)
+                .unwrap();
+            self.builder.position_at_end(matched);
+            if owned_slot.is_some() {
+                self.emit_error_subtype_extra_fields_release(fn_val, &subtype, *slot)?;
+            } else {
+                self.emit_async_drop_value_in_place(fn_val, *slot, &subtype)?;
+            }
+            if !self.current_block_terminated() {
+                self.builder.build_unconditional_branch(next).unwrap();
+            }
+            self.builder.position_at_end(next);
+        }
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(done);
+        Ok(())
+    }
+
+    /// Releases every field of an `Error` subtype value except `message` and
+    /// `code`, which the projection to `Error` took.
+    fn emit_error_subtype_extra_fields_release(
+        &mut self,
+        fn_val: FunctionValue<'ctx>,
+        subtype: &Type,
+        value: PointerValue<'ctx>,
+    ) -> Result<(), String> {
+        let Type::Named(name) = subtype else {
+            return Ok(());
+        };
+        let Some(fields) = self.interfaces.get(name).cloned() else {
+            return Ok(());
+        };
+        let struct_type = self.llvm_type(subtype).into_struct_type();
+        for field in fields {
+            if field.name == "message" || field.name == "code" || field.ty.is_copy() {
+                continue;
+            }
+            let Some(index) = self.struct_field_index(subtype, &field.name) else {
+                continue;
+            };
+            let pointer = self
+                .builder
+                .build_struct_gep(struct_type, value, index, "catch.error.subtype.field")
+                .unwrap();
+            self.emit_async_drop_value_in_place(fn_val, pointer, &field.ty)?;
+        }
+        Ok(())
     }
 
     /// `error is S` on a `catch (error)` binding: compares the kept type tag.
@@ -4105,15 +4310,9 @@ impl<'ctx> Codegen<'ctx> {
         if matches!(&resolved, Type::Named(target) if target == "Error") {
             return Ok(Some(self.context.bool_type().const_int(1, false).into()));
         }
-        let Some(storage) = self
-            .catch_error_subtypes
-            .iter()
-            .rev()
-            .find(|storage| storage.binding == name)
-            .cloned()
-        else {
+        let Some(storage) = self.kept_error_subtypes(name) else {
             return Err(format!(
-                "error: `{name} is {resolved}` needs the value a synchronous `catch ({name})` keeps; an `Error` from an awaited rejection or from anywhere else cannot tell its original type yet, so catch the union of the error types instead"
+                "error: `{name} is {resolved}` needs the value `catch ({name})` keeps in this function; catch the union of the error types instead"
             ));
         };
         let tag = self
@@ -4148,13 +4347,7 @@ impl<'ctx> Codegen<'ctx> {
         if !binds_error {
             return false;
         }
-        let Some(storage) = self
-            .catch_error_subtypes
-            .iter()
-            .rev()
-            .find(|storage| storage.binding == name)
-            .cloned()
-        else {
+        let Some(storage) = self.kept_error_subtypes(name) else {
             return false;
         };
         let resolved = self.resolve_type(target);
@@ -5794,6 +5987,52 @@ impl<'ctx> Codegen<'ctx> {
                 || self.error_subtypes.contains(name))
     }
 
+    /// The prefix every code of a native module error starts with, `ERR_FS_`
+    /// for `FsError`. A rejection a native operation produced carries no value,
+    /// only its code, and this is what still names its type.
+    pub(super) fn native_error_code_prefix(name: &str) -> Option<String> {
+        if !tyrus_core::builtin_interfaces::native_error_extends_error(name) {
+            return None;
+        }
+        let module = name.strip_suffix("Error")?;
+        Some(format!("ERR_{}_", module.to_ascii_uppercase()))
+    }
+
+    /// Whether `code` starts with `prefix`. `code` must not be absent.
+    pub(super) fn emit_code_has_prefix(
+        &mut self,
+        code: StructValue<'ctx>,
+        prefix: &str,
+    ) -> IntValue<'ctx> {
+        let string_type = self.string_abi_type();
+        let starts_with = self.declare_libc_fn(
+            "tyrus_string_starts_with",
+            &[string_type, string_type],
+            Some(self.context.i64_type().into()),
+        );
+        let prefix = self.const_string_abi(prefix, "error.code.prefix");
+        let answer = self
+            .builder
+            .build_call(
+                starts_with,
+                &[code.into(), prefix.into()],
+                "error.code.starts",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        self.builder
+            .build_int_compare(
+                IntPredicate::NE,
+                answer,
+                self.context.i64_type().const_zero(),
+                "error.code.has_prefix",
+            )
+            .unwrap()
+    }
+
     pub(super) fn thrown_type_tag(&self, ty: &Type) -> u64 {
         thrown_type_tag_of(&self.resolve_type(ty).to_string())
     }
@@ -6939,6 +7178,52 @@ impl<'ctx> Codegen<'ctx> {
                             .build_insert_value(error, code, 1, "catch.error.projected.code")
                             .unwrap();
                         self.builder.build_store(error_slot, error).unwrap();
+                        // Nothing keeps the whole value for `is` here, so the
+                        // fields the projection dropped go now, under the
+                        // same ownership bit that releases the `Error`.
+                        if subtype_storage.is_none() {
+                            let owned_ptr_field = self
+                                .builder
+                                .build_struct_gep(
+                                    ctx_ty,
+                                    context_slot,
+                                    3,
+                                    "catch.subtype.owned_ptr_field",
+                                )
+                                .unwrap();
+                            let owned_ptr = self
+                                .builder
+                                .build_load(ptr_ty, owned_ptr_field, "catch.subtype.owned_ptr")
+                                .unwrap()
+                                .into_pointer_value();
+                            let owned = self
+                                .builder
+                                .build_load(
+                                    self.context.bool_type(),
+                                    owned_ptr,
+                                    "catch.subtype.owned",
+                                )
+                                .unwrap()
+                                .into_int_value();
+                            let release = self
+                                .context
+                                .append_basic_block(fn_val, "catch.subtype.release");
+                            let released = self
+                                .context
+                                .append_basic_block(fn_val, "catch.subtype.released");
+                            self.builder
+                                .build_conditional_branch(owned, release, released)
+                                .unwrap();
+                            self.builder.position_at_end(release);
+                            let whole = self
+                                .builder
+                                .build_alloca(self.llvm_type(&subtype), "catch.subtype.whole")
+                                .unwrap();
+                            self.builder.build_store(whole, value).unwrap();
+                            self.emit_error_subtype_extra_fields_release(fn_val, &subtype, whole)?;
+                            self.builder.build_unconditional_branch(released).unwrap();
+                            self.builder.position_at_end(released);
+                        }
                         self.builder.build_unconditional_branch(accepted).unwrap();
                         self.builder.position_at_end(next);
                     }
@@ -7040,6 +7325,63 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(uncaught);
         const MESSAGE: &str = "a thrown value reached no `catch` that handles its type";
         if let Some(promise) = self.async_results.last().copied() {
+            // What may leave an async function is what it declares with
+            // `throws`: each of those rejects the way a direct `throw` does,
+            // with the value attached, so the awaiting `catch` reads it whole.
+            let declared = self
+                .throw_frames
+                .last()
+                .map(|frame| frame.throws.clone())
+                .unwrap_or_default();
+            for declared_type in declared {
+                let resolved = self.resolve_type(&declared_type);
+                let thrown_kind = match &resolved {
+                    Type::Str => ThrownValue::Str,
+                    Type::Named(name) if name == "ValidationError" => continue,
+                    _ => ThrownValue::Other,
+                };
+                let matched = self.context.append_basic_block(fn_val, "forward.declared");
+                let next = self
+                    .context
+                    .append_basic_block(fn_val, "forward.declared.next");
+                let is_declared = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        tag,
+                        self.context
+                            .i64_type()
+                            .const_int(self.thrown_type_tag(&resolved), false),
+                        "forward.is_declared",
+                    )
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(is_declared, matched, next)
+                    .unwrap();
+                self.builder.position_at_end(matched);
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(&resolved), cell, "forward.declared.value")
+                    .unwrap();
+                match self.async_throw_rejection(&resolved, value, thrown_kind)? {
+                    Some(rejection) => {
+                        let free = self.declare_libc_fn("free", &[ptr_ty.into()], None);
+                        self.builder.build_call(free, &[cell.into()], "").unwrap();
+                        self.emit_throw_value_in_async(
+                            value,
+                            thrown_kind,
+                            fn_val,
+                            Some(rejection),
+                            owned,
+                            &resolved,
+                        )?;
+                    }
+                    None => {
+                        self.builder.build_unconditional_branch(next).unwrap();
+                    }
+                }
+                self.builder.position_at_end(next);
+            }
             let reject = self.declare_libc_fn(
                 "tyrus_promise_reject_pending",
                 &[ptr_ty.into(), self.string_abi_type()],
@@ -7243,6 +7585,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_store(e_slot, e_val).unwrap();
         self.store_var(catch_binding, e_slot, catch_type.clone());
         let keeps_subtypes = subtype_storage.is_some();
+        let kept_subtypes = subtype_storage.clone();
         if let Some(storage) = subtype_storage {
             self.catch_error_subtypes.push(storage);
         }
@@ -7295,6 +7638,19 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_conditional_catch_error_release(fn_val, owned_slot, e_slot)?;
                 }
             }
+            // What the projection to `Error` dropped is never part of what a
+            // `return` or a rethrow hands on, so it goes on every exit.
+            if let Some(storage) = kept_subtypes.as_ref().filter(|_| {
+                matches!(
+                    stmt.kind(),
+                    StmtKind::Return(_)
+                        | StmtKind::Throw(_)
+                        | StmtKind::Break(_)
+                        | StmtKind::Continue
+                )
+            }) {
+                self.emit_error_subtype_storage_release(fn_val, storage, Some(owned_slot))?;
+            }
             self.emit_stmt(stmt, fn_val)?;
         }
         if tracks_owned_rethrow {
@@ -7323,6 +7679,9 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_conditional_catch_string_release(fn_val, owned_slot, e_slot)?;
             } else if matches!(catch_type, Type::Named(name) if name == "Error") {
                 self.emit_conditional_catch_error_release(fn_val, owned_slot, e_slot)?;
+            }
+            if let Some(storage) = kept_subtypes.as_ref() {
+                self.emit_error_subtype_storage_release(fn_val, storage, Some(owned_slot))?;
             }
             self.builder.build_unconditional_branch(after_bb).unwrap();
         }

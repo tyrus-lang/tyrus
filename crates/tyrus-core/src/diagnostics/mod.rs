@@ -2,4 +2,4 @@
 
 mod codes;
 
-pub use codes::{codes, find, DiagnosticCategory, DiagnosticCode, DiagnosticStatus};
+pub use codes::{codes, find, DiagnosticCategory, DiagnosticCode};

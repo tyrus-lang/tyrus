@@ -211,6 +211,40 @@ const main = async (): Promise<void> => {
 }
 
 #[test]
+fn an_awaited_union_catch_takes_the_variant_the_rejection_code_names() {
+    // `StreamError` comes first, and still the fs rejection binds `FsError`:
+    // its code names the module it came from.
+    let project = CatchProject::new(
+        r#"import { FsError, readFile } from "tyrus:fs";
+import { StreamError } from "tyrus:stream";
+
+const load = async (): Promise<void> => {
+    try {
+        const text: string = await readFile("missing-file.txt");
+        console.log(text);
+    } catch (error: StreamError | FsError) {
+        if (error is FsError) {
+            console.log("fs", error.code);
+        } else {
+            console.log("stream", error.code);
+        }
+    }
+};
+
+const main = async (): Promise<void> => {
+    await load();
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "fs ERR_FS_READ_FAILED\n"
+    );
+}
+
+#[test]
 fn an_awaited_catch_reads_every_field_of_a_thrown_interface() {
     // The rejection carries the thrown value, so fields beyond `code` and
     // `message` reach the handler, and a union binds the variant thrown.
@@ -502,5 +536,408 @@ async function main(): Promise<void> {
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "caller ERR_WRITE b.txt\n"
+    );
+}
+
+#[test]
+fn is_on_an_error_caught_from_an_awaited_rejection_reads_the_subtype() {
+    let project = CatchProject::new(
+        r#"import { FsError, readFile } from "tyrus:fs";
+
+interface WriteError extends Error {
+    path: string;
+}
+
+async function write(): Promise<void> throws WriteError {
+    const failure: WriteError = { message: "disk is full", code: "ERR_WRITE", path: "a.txt" };
+    throw failure;
+}
+
+async function main(): Promise<void> {
+    try {
+        await write();
+    } catch (error) {
+        console.log(error.code, error.message);
+        if (error is WriteError) {
+            console.log("write", error.path);
+        }
+    }
+    try {
+        const text: string = await readFile("missing-file.txt");
+        console.log(text);
+    } catch (error) {
+        if (error is WriteError) {
+            console.log("write", error.path);
+        } else if (error is FsError) {
+            console.log("fs", error.code);
+        }
+    }
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "ERR_WRITE disk is full\nwrite a.txt\nfs ERR_FS_READ_FAILED\n"
+    );
+}
+
+#[test]
+fn a_rejection_passed_on_by_an_awaiting_catch_runs_its_finally_first() {
+    let project = CatchProject::new(
+        r#"interface ReadError {
+    code: string;
+    message: string;
+    path: string;
+}
+
+interface WriteError {
+    code: string;
+    message: string;
+    path: string;
+}
+
+async function write(): Promise<void> throws WriteError {
+    const failure: WriteError = { code: "ERR_WRITE", message: "disk is full", path: "b.txt" };
+    throw failure;
+}
+
+async function copy(): Promise<void> throws ReadError | WriteError {
+    try {
+        await write();
+    } catch (error: ReadError) {
+        console.log("wrong catch", error.code);
+    } finally {
+        console.log("copy finally");
+    }
+    console.log("after try");
+}
+
+async function main(): Promise<void> {
+    try {
+        await copy();
+    } catch (error: ReadError | WriteError) {
+        if (error is WriteError) {
+            console.log("caller", error.code, error.path);
+        }
+    }
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "copy finally\ncaller ERR_WRITE b.txt\n"
+    );
+}
+
+#[test]
+fn is_reads_the_subtype_in_a_catch_that_awaits() {
+    // Both handlers suspend before `is`: the kept subtype lives in the async
+    // frame, whether it came from a rejection or from a synchronous throw.
+    let project = CatchProject::new(
+        r#"import { FsError, readFileSync } from "tyrus:fs";
+
+interface WriteError extends Error {
+    path: string;
+}
+
+async function write(): Promise<void> throws WriteError {
+    const failure: WriteError = { message: "disk is full", code: "ERR_WRITE", path: "a.txt" };
+    throw failure;
+}
+
+async function pause(): Promise<void> {}
+
+async function main(): Promise<void> {
+    try {
+        await write();
+    } catch (error) {
+        await pause();
+        if (error is WriteError) {
+            console.log("after await", error.path);
+        }
+    }
+    try {
+        const text: string = readFileSync("missing-file.txt");
+        console.log(text);
+    } catch (error) {
+        await pause();
+        if (error is FsError) {
+            console.log("sync then await", error.code);
+        }
+    }
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "after await a.txt\nsync then await ERR_FS_READ_FAILED\n"
+    );
+}
+
+#[test]
+fn a_rejection_an_inner_catch_does_not_name_reaches_the_outer_try_of_the_same_function() {
+    // The inner `catch` names `ReadError`: its `finally` runs, then the outer
+    // `catch` of the same function handles the `WriteError`, the way it would
+    // handle a synchronous throw.
+    let project = CatchProject::new(
+        r#"interface ReadError {
+    code: string;
+    message: string;
+}
+
+interface WriteError {
+    code: string;
+    message: string;
+    path: string;
+}
+
+async function write(): Promise<void> throws WriteError {
+    const failure: WriteError = { code: "ERR_WRITE", message: "disk is full", path: "b.txt" };
+    throw failure;
+}
+
+async function copy(): Promise<void> {
+    try {
+        try {
+            await write();
+        } catch (error: ReadError) {
+            console.log("wrong catch", error.code);
+        } finally {
+            console.log("inner finally");
+        }
+        console.log("after inner try");
+    } catch (error: WriteError) {
+        console.log("outer", error.code, error.path);
+    } finally {
+        console.log("outer finally");
+    }
+    console.log("after outer try");
+}
+
+async function main(): Promise<void> {
+    await copy();
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "inner finally\nouter ERR_WRITE b.txt\nouter finally\nafter outer try\n"
+    );
+}
+
+const NESTED_ERRORS: &str = r#"interface ReadError {
+    code: string;
+    message: string;
+}
+
+interface WriteError {
+    code: string;
+    message: string;
+}
+
+async function pause(): Promise<void> {}
+
+async function read(): Promise<void> throws ReadError {
+    const failure: ReadError = { code: "ERR_READ", message: "no such file" };
+    throw failure;
+}
+
+async function write(): Promise<void> throws WriteError {
+    const failure: WriteError = { code: "ERR_WRITE", message: "disk is full" };
+    throw failure;
+}
+"#;
+
+#[test]
+fn a_rejection_passed_on_runs_a_finally_that_awaits_before_leaving_the_function() {
+    let project = CatchProject::new(&format!(
+        r#"{NESTED_ERRORS}
+async function copy(): Promise<void> throws WriteError {{
+    try {{
+        await write();
+    }} catch (error: ReadError) {{
+        console.log("wrong catch", error.code);
+    }} finally {{
+        await pause();
+        console.log("finally after await");
+    }}
+    console.log("after try");
+}}
+
+async function main(): Promise<void> {{
+    try {{
+        await copy();
+    }} catch (error: WriteError) {{
+        console.log("caller", error.code);
+    }}
+}}
+"#
+    ));
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "finally after await\ncaller ERR_WRITE\n"
+    );
+}
+
+#[test]
+fn a_rejection_passed_on_through_a_finally_that_awaits_reaches_the_outer_try() {
+    let project = CatchProject::new(&format!(
+        r#"{NESTED_ERRORS}
+async function copy(): Promise<void> {{
+    try {{
+        try {{
+            await write();
+        }} catch (error: ReadError) {{
+            console.log("wrong catch", error.code);
+        }} finally {{
+            await pause();
+            console.log("inner finally");
+        }}
+        console.log("after inner try");
+    }} catch (error: WriteError) {{
+        console.log("outer", error.code);
+    }}
+    console.log("after outer try");
+}}
+
+async function main(): Promise<void> {{
+    await copy();
+}}
+"#
+    ));
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "inner finally\nouter ERR_WRITE\nafter outer try\n"
+    );
+}
+
+#[test]
+fn a_rejection_inside_an_awaiting_catch_reaches_the_outer_try() {
+    let project = CatchProject::new(&format!(
+        r#"{NESTED_ERRORS}
+async function copy(): Promise<void> {{
+    try {{
+        try {{
+            await read();
+        }} catch (error: ReadError) {{
+            console.log("inner", error.code);
+            await write();
+            console.log("not reached");
+        }}
+        console.log("after inner try");
+    }} catch (error: WriteError) {{
+        console.log("outer", error.code);
+    }}
+    console.log("after outer try");
+}}
+
+async function main(): Promise<void> {{
+    await copy();
+}}
+"#
+    ));
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "inner ERR_READ\nouter ERR_WRITE\nafter outer try\n"
+    );
+}
+
+#[test]
+fn a_rejection_inside_an_awaiting_finally_reaches_the_outer_try() {
+    let project = CatchProject::new(&format!(
+        r#"{NESTED_ERRORS}
+async function copy(): Promise<void> {{
+    try {{
+        try {{
+            await pause();
+            console.log("inner body");
+        }} catch (error: ReadError) {{
+            console.log("wrong catch", error.code);
+        }} finally {{
+            await write();
+            console.log("not reached");
+        }}
+        console.log("after inner try");
+    }} catch (error: WriteError) {{
+        console.log("outer", error.code);
+    }}
+    console.log("after outer try");
+}}
+
+async function main(): Promise<void> {{
+    await copy();
+}}
+"#
+    ));
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "inner body\nouter ERR_WRITE\nafter outer try\n"
+    );
+}
+
+#[test]
+fn a_synchronous_throw_passed_on_in_an_async_function_reaches_the_awaiting_catch_whole() {
+    // `writeNow` throws synchronously inside a suspending `try` whose `catch`
+    // names another type: the value leaves `copy` as its rejection, with every
+    // field, the way a `throw` with no `catch` around it would.
+    let project = CatchProject::new(
+        r#"interface ReadError {
+    code: string;
+    message: string;
+}
+
+interface WriteError {
+    code: string;
+    message: string;
+    path: string;
+}
+
+async function pause(): Promise<void> {}
+
+function writeNow(): void throws WriteError {
+    const failure: WriteError = { code: "ERR_WRITE", message: "disk is full", path: "c.txt" };
+    throw failure;
+}
+
+async function copy(): Promise<void> throws WriteError {
+    try {
+        writeNow();
+        await pause();
+    } catch (error: ReadError) {
+        console.log("wrong catch", error.code);
+    }
+    console.log("after try");
+}
+
+async function main(): Promise<void> {
+    try {
+        await copy();
+    } catch (error: WriteError) {
+        console.log("caller", error.code, error.path);
+    }
+}
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "caller ERR_WRITE c.txt\n"
     );
 }

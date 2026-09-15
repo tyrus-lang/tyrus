@@ -5359,3 +5359,75 @@ fn an_unimported_task_handle_type_offers_its_import_as_a_quick_fix() {
         edit[0].new_text
     );
 }
+
+#[test]
+fn a_throwing_function_argument_offers_to_declare_throws_on_the_parameter_type() {
+    let source = "function failText(): void throws string {\n    throw \"boom\";\n}\nconst run = (action: () => void): void => {\n    action();\n};\nconst main = (): void => {\n    run(failText);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3298")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let mut actions = Vec::new();
+    crate::server::push_function_type_throws_code_action(
+        &mut actions,
+        &uri,
+        source,
+        &lsp_diagnostic,
+    );
+    let action = actions
+        .iter()
+        .find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => Some(action),
+            _ => None,
+        })
+        .expect("the parameter annotation is in this file");
+    assert_eq!(action.title, "Declare `throws string` in the function type");
+    let edit = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("the fix edits this file");
+    assert_eq!(edit.len(), 1);
+    assert_eq!(edit[0].new_text, " throws string");
+    let annotation_end = source.find("() => void").unwrap() + "() => void".len();
+    assert_eq!(
+        edit[0].range,
+        crate::positions::byte_range_to_lsp(source, annotation_end..annotation_end)
+    );
+}
+
+#[test]
+fn a_throwing_function_initializer_adds_its_effect_to_a_type_that_already_throws() {
+    let source = "function failText(): void throws string {\n    throw \"boom\";\n}\nfunction failNumber(): void throws i32 {\n    throw 1;\n}\nconst main = (): void => {\n    const first: () => void throws string = failText;\n    const second: () => void throws string = failNumber;\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3298")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let mut actions = Vec::new();
+    crate::server::push_function_type_throws_code_action(
+        &mut actions,
+        &uri,
+        source,
+        &lsp_diagnostic,
+    );
+    let CodeActionOrCommand::CodeAction(action) = actions.first().expect("an action") else {
+        panic!("expected a code action");
+    };
+    let edit = &action.edit.as_ref().unwrap().changes.as_ref().unwrap()[&uri];
+    assert_eq!(edit[0].new_text, " | i32");
+    let second = source.find("const second").unwrap();
+    let annotation_end = second + source[second..].find(" = failNumber").unwrap();
+    assert_eq!(
+        edit[0].range,
+        crate::positions::byte_range_to_lsp(source, annotation_end..annotation_end)
+    );
+}

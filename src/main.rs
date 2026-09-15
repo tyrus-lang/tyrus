@@ -201,7 +201,6 @@ fn cmd_explain(argument: Option<&str>) {
 
     println!("{}: {}", diagnostic.code, diagnostic.title);
     println!("  Category: {}", diagnostic.category.label());
-    println!("  Status: {}", diagnostic.status.label());
     println!(
         "  Documentation: https://tyruslang.org/language/errors#{}",
         diagnostic.documentation_anchor

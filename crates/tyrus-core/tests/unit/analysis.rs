@@ -3123,23 +3123,6 @@ export function main() {
 }
 
 #[test]
-fn is_on_an_awaited_caught_error_points_at_the_binding_with_help() {
-    let source = "interface WriteError extends Error { path: string; }\nasync function write(): Promise<void> throws WriteError {\n    const failure: WriteError = { message: \"disk is full\", code: \"ERR_WRITE\", path: \"a.txt\" };\n    throw failure;\n}\nasync function run(): Promise<boolean> {\n    try {\n        await write();\n    } catch (error) {\n        return error is WriteError;\n    }\n    return false;\n}\n";
-    let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E3297")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let binding = source.find("error is WriteError").unwrap();
-    assert_eq!(diagnostic.range, binding..binding + "error".len());
-    assert!(diagnostic
-        .help
-        .iter()
-        .any(|help| help.contains("catch (error: WriteError)")));
-}
-
-#[test]
 fn a_throwing_function_argument_is_reported_on_the_argument() {
     let source = "function failText(): void throws string {\n    throw \"boom\";\n}\nconst run = (action: () => void): void => {\n    action();\n};\nconst main = (): void => {\n    run(failText);\n};\n";
     let analysis = analyze(source);
@@ -3151,4 +3134,39 @@ fn a_throwing_function_argument_is_reported_on_the_argument() {
     let argument = source.rfind("failText").unwrap();
     assert_eq!(diagnostic.range, argument..argument + "failText".len());
     assert!(diagnostic.message.contains("throws `string`"));
+}
+
+#[test]
+fn a_synchronous_error_that_would_skip_an_awaiting_finally_is_refused_on_the_call() {
+    let source = "interface ReadError {\n    code: string;\n    message: string;\n}\ninterface WriteError {\n    code: string;\n    message: string;\n}\nasync function pause(): Promise<void> {}\nfunction writeNow(): void throws WriteError {\n    const failure: WriteError = { code: \"ERR_WRITE\", message: \"disk is full\" };\n    throw failure;\n}\nasync function copy(): Promise<void> throws WriteError {\n    try {\n        writeNow();\n        await pause();\n    } catch (error: ReadError) {\n        console.log(error.code);\n    } finally {\n        await pause();\n    }\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3299")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call = source.find("writeNow();").unwrap();
+    assert!(
+        diagnostic.range.start <= call && call < diagnostic.range.end,
+        "range {:?} does not cover the call at {call}",
+        diagnostic.range
+    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("catch `WriteError` in the `try` whose `finally` awaits")));
+}
+
+#[test]
+fn a_synchronous_error_caught_by_the_try_whose_finally_awaits_is_accepted() {
+    let source = "interface WriteError {\n    code: string;\n    message: string;\n}\nasync function pause(): Promise<void> {}\nfunction writeNow(): void throws WriteError {\n    const failure: WriteError = { code: \"ERR_WRITE\", message: \"disk is full\" };\n    throw failure;\n}\nasync function copy(): Promise<void> {\n    try {\n        writeNow();\n        await pause();\n    } catch (error: WriteError) {\n        console.log(error.code);\n    } finally {\n        await pause();\n    }\n}\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E3299"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
 }

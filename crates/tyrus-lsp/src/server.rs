@@ -1151,6 +1151,10 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_add_async_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
+        if diagnostic_code_is(diagnostic, "E3298") {
+            push_function_type_throws_code_action(&mut actions, uri, source, diagnostic);
+            continue;
+        }
         if diagnostic_code_is(diagnostic, "E3031") {
             push_call_task_directly_code_action(&mut actions, uri, source, diagnostic);
             continue;
@@ -2193,6 +2197,183 @@ pub(super) fn push_unhandled_throw_code_actions(
         }),
         ..CodeAction::default()
     }));
+}
+
+/// `E3298`: adds what a function throws to the function type it was passed or
+/// assigned as. Offered only when that annotation is found in the same file,
+/// written on the parameter of the function being called or on the declaration
+/// being initialized, which is the only place the edit is certain to be right.
+pub(super) fn push_function_type_throws_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    use tyrus_core::lexer::Token;
+    let Some(effects) = diagnostic.message.split('`').nth(1) else {
+        return;
+    };
+    let offset = position_to_byte_offset(source, diagnostic.range.start);
+    let tokens = tyrus_lint::lex(source);
+    let Some((start, end)) = function_type_annotation_tokens(&tokens, offset) else {
+        return;
+    };
+    let mut depth = 0i32;
+    let mut has_throws = false;
+    for token in &tokens[start..end] {
+        match token.token {
+            Token::LParen | Token::LBracket | Token::LBrace | Token::Lt => depth += 1,
+            Token::RParen | Token::RBracket | Token::RBrace | Token::Gt => depth -= 1,
+            Token::Throws if depth == 0 => has_throws = true,
+            _ => {}
+        }
+    }
+    let insert_at = tokens[end - 1].range.end;
+    let new_text = if has_throws {
+        format!(" | {effects}")
+    } else {
+        format!(" throws {effects}")
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Declare `throws {effects}` in the function type"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: byte_range_to_lsp(source, insert_at..insert_at),
+                    new_text,
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+/// The token range of the function type annotation a value at `offset` is
+/// checked against: the annotation of `const name: T = value`, or of the
+/// parameter that receives `value` in a call to a function declared in this
+/// file.
+fn function_type_annotation_tokens(
+    tokens: &[tyrus_lint::SpannedToken],
+    offset: usize,
+) -> Option<(usize, usize)> {
+    use tyrus_core::lexer::Token;
+    let index = tokens
+        .iter()
+        .position(|token| token.range.start >= offset)?;
+    if index == 0 {
+        return None;
+    }
+    if matches!(tokens[index - 1].token, Token::Eq) {
+        let mut depth = 0i32;
+        for colon in (0..index - 1).rev() {
+            match tokens[colon].token {
+                Token::RParen | Token::RBracket | Token::RBrace | Token::Gt => depth += 1,
+                Token::LParen | Token::LBracket | Token::LBrace | Token::Lt => depth -= 1,
+                Token::Colon if depth == 0 => {
+                    return (colon + 1 < index - 1).then_some((colon + 1, index - 1));
+                }
+                Token::Semicolon | Token::Const | Token::Let if depth == 0 => return None,
+                _ => {}
+            }
+        }
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut argument = 0usize;
+    let mut open = None;
+    for position in (0..index).rev() {
+        match tokens[position].token {
+            Token::RParen | Token::RBracket | Token::RBrace => depth += 1,
+            Token::LParen if depth == 0 => {
+                open = Some(position);
+                break;
+            }
+            Token::LParen | Token::LBracket | Token::LBrace => depth -= 1,
+            Token::Comma if depth == 0 => argument += 1,
+            Token::Semicolon if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    let open = open?;
+    let Token::Ident(callee) = &tokens.get(open.checked_sub(1)?)?.token else {
+        return None;
+    };
+    let parameters = function_parameters_open(tokens, callee)?;
+    let mut depth = 0i32;
+    let mut current = 0usize;
+    let mut colon = None;
+    for position in parameters + 1..tokens.len() {
+        match tokens[position].token {
+            Token::LParen | Token::LBracket | Token::LBrace | Token::Lt => depth += 1,
+            Token::RParen | Token::RBracket | Token::RBrace | Token::Gt if depth > 0 => depth -= 1,
+            Token::RParen | Token::Comma | Token::Eq if depth == 0 => {
+                if current == argument {
+                    let colon: usize = colon?;
+                    return (colon + 1 < position).then_some((colon + 1, position));
+                }
+                if matches!(tokens[position].token, Token::RParen) {
+                    return None;
+                }
+                if matches!(tokens[position].token, Token::Comma) {
+                    current += 1;
+                    colon = None;
+                }
+            }
+            Token::Colon if depth == 0 && current == argument && colon.is_none() => {
+                colon = Some(position)
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The `(` that opens the parameter list of `function name(` or of
+/// `const name = (`, allowing `async` and type parameters in between.
+fn function_parameters_open(tokens: &[tyrus_lint::SpannedToken], name: &str) -> Option<usize> {
+    use tyrus_core::lexer::Token;
+    for (position, token) in tokens.iter().enumerate() {
+        if !matches!(&token.token, Token::Ident(candidate) if candidate == name) || position == 0 {
+            continue;
+        }
+        let mut next = position + 1;
+        match tokens[position - 1].token {
+            Token::Function => {}
+            Token::Const | Token::Let if matches!(tokens.get(next)?.token, Token::Eq) => {
+                next += 1;
+                if matches!(tokens.get(next)?.token, Token::Async) {
+                    next += 1;
+                }
+            }
+            _ => continue,
+        }
+        if matches!(tokens.get(next)?.token, Token::Lt) {
+            let mut depth = 0i32;
+            while let Some(token) = tokens.get(next) {
+                match token.token {
+                    Token::Lt => depth += 1,
+                    Token::Gt => {
+                        depth -= 1;
+                        if depth == 0 {
+                            next += 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                next += 1;
+            }
+        }
+        if matches!(tokens.get(next)?.token, Token::LParen) {
+            return Some(next);
+        }
+    }
+    None
 }
 
 pub(super) fn native_promise_hover_at(

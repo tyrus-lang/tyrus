@@ -6,6 +6,7 @@
 )]
 
 use super::*;
+use crate::statements::ErrorSubtypeStorage;
 use tyrus_core::ast::{Expr, ExprKind, OnFailHandler, Stmt, StmtKind};
 use tyrus_core::async_shapes::{
     async_expression_children, async_prefix_requires_storage, collect_await_expressions,
@@ -269,6 +270,9 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
         self.vars.pop();
+        let depth = self.vars.len();
+        self.catch_error_subtypes
+            .retain(|storage| storage.scope_depth <= depth);
         self.var_concrete_types.pop();
         self.non_zero_vars.pop();
         self.narrowed_paths.pop();
@@ -2190,13 +2194,18 @@ impl<'ctx> Codegen<'ctx> {
         self.mark_async_frame_slot_initialized(slot, false);
     }
 
-    fn mark_async_frame_slot_initialized(&mut self, slot: PointerValue<'ctx>, initialized: bool) {
-        let name = self.async_frame_slots.last().and_then(|slots| {
+    /// The name of the async frame local `slot` points at, if it is one.
+    fn async_frame_slot_name(&self, slot: PointerValue<'ctx>) -> Option<String> {
+        self.async_frame_slots.last().and_then(|slots| {
             slots
                 .iter()
                 .find(|(_, (candidate, _))| candidate.as_value_ref() == slot.as_value_ref())
                 .map(|(name, _)| name.clone())
-        });
+        })
+    }
+
+    fn mark_async_frame_slot_initialized(&mut self, slot: PointerValue<'ctx>, initialized: bool) {
+        let name = self.async_frame_slot_name(slot);
         if let Some(name) = name {
             self.mark_async_frame_value_initialized(&name, initialized);
         }
@@ -4948,6 +4957,23 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
             }
+        }
+        // A `catch` tells thrown types apart by their tag, so two types of one
+        // program with the same tag would be taken for each other.
+        let mut thrown_spellings = self
+            .interfaces
+            .keys()
+            .chain(self.enums.keys())
+            .cloned()
+            .collect::<Vec<_>>();
+        thrown_spellings.sort();
+        if let Some((first, second)) = crate::statements::first_thrown_tag_collision(
+            thrown_spellings.iter().map(String::as_str),
+            crate::statements::thrown_type_tag_of,
+        ) {
+            return Err(format!(
+                "error: `{first}` and `{second}` have the same thrown type tag, so a `catch` could not tell them apart; rename one of them"
+            ));
         }
         for item in &program.items {
             let Item::BehaviorInterfaceDecl {
@@ -8384,212 +8410,32 @@ impl<'ctx> Codegen<'ctx> {
                     .any(|context| matches!(context, AsyncControlContext::Try { .. }))
             }) =>
             {
-                let contexts = control_flow_contexts(await_site)
-                    .ok_or_else(|| "internal: recursive async contexts are missing".to_string())?;
-                let (depth, context) = contexts
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .find(|(_, context)| matches!(context, AsyncControlContext::Try { .. }))
+                let depth = control_flow_contexts(await_site)
+                    .and_then(|contexts| {
+                        contexts
+                            .iter()
+                            .rposition(|context| matches!(context, AsyncControlContext::Try { .. }))
+                    })
                     .ok_or_else(|| {
                         "internal: recursive async try context is missing".to_string()
                     })?;
-                let AsyncControlContext::Try {
-                    try_id,
-                    catch_binding,
-                    catch_type,
-                    catch_body,
-                    finally_body,
-                    ..
-                } = context
-                else {
-                    unreachable!()
-                };
-                let recursive_finally = finally_await_groups
-                    .iter()
-                    .find(|group| group.recursive_try_id == Some(*try_id));
-                if let Some(group) = catch_await_groups.iter().find(|group| {
-                    group.outer_index == await_site.outer_index
-                        && group.recursive_try_id == Some(*try_id)
-                }) {
-                    let (error_slot, _) =
-                        self.async_frame_slot(&group.storage_name).ok_or_else(|| {
-                            "internal: recursive async catch error has no frame slot".to_string()
-                        })?;
-                    if !group.finally_body.is_empty() {
-                        let recursive_loop_depth = contexts[..depth]
-                            .iter()
-                            .filter(|context| {
-                                matches!(
-                                    context,
-                                    AsyncControlContext::While { .. }
-                                        | AsyncControlContext::DoWhile { .. }
-                                        | AsyncControlContext::For { .. }
-                                        | AsyncControlContext::ForOf { .. }
-                                )
-                            })
-                            .count();
-                        self.finally_scopes.push(FinallyScope {
-                            body: group.finally_body.clone(),
-                            catches_throw: true,
-                            loop_depth: self.loop_stack.len() + recursive_loop_depth,
-                        });
-                    }
-                    self.push_scope();
-                    self.emit_async_forward_unhandled_rejection(
-                        dependency,
-                        dependency_pointer,
-                        async_result,
-                        &group.catch_type,
-                    )?;
-                    self.emit_async_error_binding(
-                        dependency,
-                        &group.catch_binding,
-                        &group.catch_type,
-                        Some(error_slot),
-                    )?;
-                    self.builder
-                        .build_call(promise_free, &[dependency.into()], "")
-                        .unwrap();
-                    self.builder
-                        .build_store(dependency_pointer, pointer.const_null())
-                        .unwrap();
-                    for statement in &group.sites[0].before {
-                        if self.current_block_terminated() {
-                            break;
-                        }
-                        self.emit_stmt(statement, poll)?;
-                    }
-                    self.pop_scope();
-                    if !group.finally_body.is_empty() {
-                        self.finally_scopes.pop();
-                    }
-                    if !self.current_block_terminated() {
-                        let preceding = catch_await_groups
-                            .iter()
-                            .take_while(|candidate| candidate.storage_name != group.storage_name)
-                            .map(|candidate| candidate.sites.len())
-                            .sum::<usize>();
-                        let catch_state = await_sites.len() + preceding + 1;
-                        self.emit_async_suspend_dependency(
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                            catch_state as u64,
-                            &group.sites[0].dependency,
-                        )?;
-                    }
-                    return Ok(None);
-                }
-                if !finally_body.is_empty() && recursive_finally.is_none() {
-                    let recursive_loop_depth = contexts[..depth]
-                        .iter()
-                        .filter(|context| {
-                            matches!(
-                                context,
-                                AsyncControlContext::While { .. }
-                                    | AsyncControlContext::DoWhile { .. }
-                                    | AsyncControlContext::For { .. }
-                                    | AsyncControlContext::ForOf { .. }
-                            )
-                        })
-                        .count();
-                    self.finally_scopes.push(FinallyScope {
-                        body: finally_body.clone(),
-                        catches_throw: true,
-                        loop_depth: self.loop_stack.len() + recursive_loop_depth,
-                    });
-                }
-                self.push_scope();
-                self.emit_async_forward_unhandled_rejection(
+                let recovery = AsyncTryRecovery {
+                    await_site,
+                    await_sites,
+                    catch_await_groups,
+                    finally_await_groups,
+                    recursive_control_blocks,
+                    poll,
+                    frame_type,
+                    frame,
+                    state_pointer,
+                    async_result,
                     dependency,
                     dependency_pointer,
-                    async_result,
-                    catch_type,
-                )?;
-                let error_cleanup =
-                    self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
-                self.builder
-                    .build_call(promise_free, &[dependency.into()], "")
-                    .unwrap();
-                self.builder
-                    .build_store(dependency_pointer, pointer.const_null())
-                    .unwrap();
-                let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
-                for statement in catch_body {
-                    if matches!(
-                        statement.kind(),
-                        StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue
-                    ) {
-                        self.emit_async_error_cleanup(&error_cleanup);
-                    }
-                    self.emit_stmt(statement, poll)?;
-                    if self.current_block_terminated() {
-                        break;
-                    }
-                }
-                self.emit_async_catch_body_exit(catch_join)?;
-                if !self.current_block_terminated() {
-                    self.emit_async_error_cleanup(&error_cleanup);
-                }
-                self.pop_scope();
-                if !finally_body.is_empty() && recursive_finally.is_none() {
-                    self.finally_scopes.pop();
-                }
-                if !self.current_block_terminated() && recursive_finally.is_none() {
-                    for statement in finally_body {
-                        self.emit_stmt(statement, poll)?;
-                        if self.current_block_terminated() {
-                            break;
-                        }
-                    }
-                }
-                // Only where the `finally` has just run inline. When it has
-                // awaits of its own it runs as its own states, further down,
-                // and leaving here would leave before it.
-                if !self.current_block_terminated() && recursive_finally.is_none() {
-                    self.emit_async_cancelled_exit(poll, cancelled_flag, async_result)?;
-                }
-                if !self.current_block_terminated() {
-                    let AsyncRecursiveControlBlocks::Try { join } = recursive_control_blocks
-                        .get(&(await_site.outer_index, depth))
-                        .copied()
-                        .ok_or_else(|| {
-                            "internal: recursive async try recovery block is missing".to_string()
-                        })?
-                    else {
-                        return Err(
-                            "internal: recursive async try recovery block kind is invalid"
-                                .to_string(),
-                        );
-                    };
-                    if let Some(group) = recursive_finally {
-                        let preceding = finally_await_groups
-                            .iter()
-                            .take_while(|candidate| candidate.mode_storage != group.mode_storage)
-                            .map(|candidate| candidate.sites.len())
-                            .sum::<usize>();
-                        let state = await_sites.len()
-                            + catch_await_groups
-                                .iter()
-                                .map(|candidate| candidate.sites.len())
-                                .sum::<usize>()
-                            + preceding
-                            + 1;
-                        self.emit_async_begin_finally(
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                            state as u64,
-                            group,
-                            None,
-                        )?;
-                    } else {
-                        self.builder.build_unconditional_branch(join).unwrap();
-                    }
-                }
+                    promise_free,
+                    cancelled_flag,
+                };
+                self.emit_async_recursive_try_recovery(depth, &recovery)?;
                 None
             }
             AsyncAwaitKind::Try {
@@ -8614,6 +8460,18 @@ impl<'ctx> Codegen<'ctx> {
                         dependency_pointer,
                         async_result,
                         &group.catch_type,
+                        &group.finally_body,
+                        self.async_pending_finally(
+                            await_site.outer_index,
+                            None,
+                            await_sites,
+                            catch_await_groups,
+                            finally_await_groups,
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                        ),
                     )?;
                     self.emit_async_error_binding(
                         dependency,
@@ -8674,6 +8532,18 @@ impl<'ctx> Codegen<'ctx> {
                         dependency_pointer,
                         async_result,
                         catch_type,
+                        finally_body,
+                        self.async_pending_finally(
+                            await_site.outer_index,
+                            None,
+                            await_sites,
+                            catch_await_groups,
+                            finally_await_groups,
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                        ),
                     )?;
                     let error_cleanup =
                         self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
@@ -8811,6 +8681,18 @@ impl<'ctx> Codegen<'ctx> {
                         dependency_pointer,
                         async_result,
                         &group.catch_type,
+                        &group.finally_body,
+                        self.async_pending_finally(
+                            await_site.outer_index,
+                            None,
+                            await_sites,
+                            catch_await_groups,
+                            finally_await_groups,
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                        ),
                     )?;
                     self.emit_async_error_binding(
                         dependency,
@@ -8871,6 +8753,18 @@ impl<'ctx> Codegen<'ctx> {
                         dependency_pointer,
                         async_result,
                         catch_type,
+                        finally_body,
+                        self.async_pending_finally(
+                            await_site.outer_index,
+                            None,
+                            await_sites,
+                            catch_await_groups,
+                            finally_await_groups,
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                        ),
                     )?;
                     let error_cleanup =
                         self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
@@ -8938,6 +8832,18 @@ impl<'ctx> Codegen<'ctx> {
                         dependency_pointer,
                         async_result,
                         &group.catch_type,
+                        &group.finally_body,
+                        self.async_pending_finally(
+                            await_site.outer_index,
+                            None,
+                            await_sites,
+                            catch_await_groups,
+                            finally_await_groups,
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                        ),
                     )?;
                     self.emit_async_error_binding(
                         dependency,
@@ -8999,6 +8905,18 @@ impl<'ctx> Codegen<'ctx> {
                     dependency_pointer,
                     async_result,
                     &context.catch_type,
+                    &context.finally_body,
+                    self.async_pending_finally(
+                        await_site.outer_index,
+                        None,
+                        await_sites,
+                        catch_await_groups,
+                        finally_await_groups,
+                        poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
+                    ),
                 )?;
                 let error_cleanup = self.emit_async_error_binding(
                     dependency,
@@ -10856,13 +10774,14 @@ impl<'ctx> Codegen<'ctx> {
         } else {
             finally_body
         };
+        let subtype_storage = self.error_subtype_storage(catch_binding, catch_type)?;
         self.emit_receive_thrown_cell(
             entry.context_slot,
             catch_type,
             entry.error_slot,
             forward_finally,
             poll,
-            None,
+            subtype_storage.as_ref(),
         )?;
         // The value stays where the throw left it: that storage belongs to this
         // poll frame, which is the same frame the handler runs on. Binding it
@@ -10870,6 +10789,11 @@ impl<'ctx> Codegen<'ctx> {
         // owner, so the release below is the only one.
         self.push_scope();
         self.store_var(catch_binding, entry.error_slot, catch_type.clone());
+        let kept_subtypes = subtype_storage.map(|mut storage| {
+            storage.scope_depth = self.vars.len();
+            self.catch_error_subtypes.push(storage.clone());
+            storage
+        });
         let tracks_owned_error = matches!(catch_type, Type::Str)
             || matches!(catch_type, Type::Named(name) if name == "Error");
         if tracks_owned_error {
@@ -10913,7 +10837,23 @@ impl<'ctx> Codegen<'ctx> {
                     )?;
                 }
             }
+            if let Some(storage) = kept_subtypes.as_ref().filter(|_| {
+                matches!(
+                    statement.kind(),
+                    StmtKind::Return(_)
+                        | StmtKind::Throw(_)
+                        | StmtKind::Break(_)
+                        | StmtKind::Continue
+                )
+            }) {
+                self.emit_error_subtype_storage_release(poll, storage, Some(entry.owned_slot))?;
+            }
             self.emit_stmt(statement, poll)?;
+        }
+        if let Some(storage) = kept_subtypes.as_ref() {
+            if !self.current_block_terminated() {
+                self.emit_error_subtype_storage_release(poll, storage, Some(entry.owned_slot))?;
+            }
         }
         if !self.current_block_terminated() && tracks_owned_error {
             // Only when the handler falls out of its own end. A `return` or a
@@ -11108,13 +11048,14 @@ impl<'ctx> Codegen<'ctx> {
         } else {
             group.finally_body.clone()
         };
+        let stack_subtypes = self.error_subtype_storage(&group.catch_binding, &error_type)?;
         self.emit_receive_thrown_cell(
             context_slot,
             &error_type,
             error_slot,
             &forward_finally,
             poll,
-            None,
+            stack_subtypes.as_ref(),
         )?;
         let error = self
             .builder
@@ -11129,6 +11070,23 @@ impl<'ctx> Codegen<'ctx> {
         // clone the value deeply instead of treating borrowed fields as owned.
         self.emit_async_clone_value_into(error_frame_slot, error, &error_type)?;
         self.mark_async_frame_slot_initialized(error_frame_slot, true);
+        let frame_subtypes = match stack_subtypes.as_ref() {
+            Some(kept) => {
+                match self.frame_error_subtype_storage(&group.storage_name, &group.catch_binding) {
+                    Some(frame_kept) => {
+                        self.emit_keep_thrown_error_subtype_in_frame(
+                            poll,
+                            context_slot,
+                            kept,
+                            &frame_kept,
+                        )?;
+                        Some(frame_kept)
+                    }
+                    None => None,
+                }
+            }
+            None => None,
+        };
         if !group.finally_body.is_empty() {
             self.finally_scopes.push(FinallyScope {
                 body: group.finally_body.clone(),
@@ -11142,6 +11100,10 @@ impl<'ctx> Codegen<'ctx> {
             error_frame_slot,
             group.catch_type.clone(),
         );
+        if let Some(mut storage) = frame_subtypes {
+            storage.scope_depth = self.vars.len();
+            self.catch_error_subtypes.push(storage);
+        }
         for statement in &group.sites[0].before {
             if self.current_block_terminated() {
                 break;
@@ -15400,6 +15362,11 @@ impl<'ctx> Codegen<'ctx> {
                     );
                 }
                 self.store_var(&group.catch_binding, error_slot, group.catch_type.clone());
+                if let Some(storage) =
+                    self.frame_error_subtype_storage(&group.storage_name, &group.catch_binding)
+                {
+                    self.catch_error_subtypes.push(storage);
+                }
                 let dependency_pointer = self
                     .builder
                     .build_struct_gep(frame_type, frame, 1, "async.frame.dependency")
@@ -15480,6 +15447,21 @@ impl<'ctx> Codegen<'ctx> {
                             finally_group,
                             Some(dependency),
                         )?;
+                    } else if self.emit_async_route_rejection_outward(
+                        group.recursive_try_id,
+                        group.outer_index,
+                        dependency,
+                        await_sites,
+                        catch_await_groups,
+                        finally_await_groups,
+                        blocks,
+                        poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
+                        async_result,
+                    )? {
+                        // Handled by the next `try` out.
                     } else {
                         let propagate = self.declare_libc_fn(
                             "tyrus_promise_propagate_failure",
@@ -15734,6 +15716,7 @@ impl<'ctx> Codegen<'ctx> {
     fn emit_async_finally_resume(
         &mut self,
         await_sites: &[AsyncAwaitSite],
+        catch_await_groups: &[AsyncCatchAwaitGroup],
         finally_await_groups: &[AsyncFinallyAwaitGroup],
         catch_resume_blocks: &[BasicBlock<'ctx>],
         finally_resume_blocks: &[BasicBlock<'ctx>],
@@ -15853,22 +15836,39 @@ impl<'ctx> Codegen<'ctx> {
                     &[pointer.into(), pointer.into()],
                     Some(self.context.i32_type().into()),
                 );
-                self.builder
-                    .build_call(
-                        propagate,
-                        &[dependency.into(), async_result.into()],
-                        "async.finally.propagate",
-                    )
-                    .unwrap();
-                self.builder
-                    .build_call(promise_free, &[dependency.into()], "")
-                    .unwrap();
-                self.builder
-                    .build_store(dependency_pointer, pointer.const_null())
-                    .unwrap();
-                self.builder
-                    .build_return(Some(&self.context.i32_type().const_int(1, false)))
-                    .unwrap();
+                // A rejection from the `finally` itself replaces the pending one
+                // and goes on like any other.
+                if !self.emit_async_route_rejection_outward(
+                    group.recursive_try_id,
+                    group.outer_index,
+                    dependency,
+                    await_sites,
+                    catch_await_groups,
+                    finally_await_groups,
+                    blocks,
+                    poll,
+                    frame_type,
+                    frame,
+                    state_pointer,
+                    async_result,
+                )? {
+                    self.builder
+                        .build_call(
+                            propagate,
+                            &[dependency.into(), async_result.into()],
+                            "async.finally.propagate",
+                        )
+                        .unwrap();
+                    self.builder
+                        .build_call(promise_free, &[dependency.into()], "")
+                        .unwrap();
+                    self.builder
+                        .build_store(dependency_pointer, pointer.const_null())
+                        .unwrap();
+                    self.builder
+                        .build_return(Some(&self.context.i32_type().const_int(1, false)))
+                        .unwrap();
+                }
 
                 self.builder.position_at_end(fulfilled);
                 let payload_type = self
@@ -15980,21 +15980,39 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .into_pointer_value();
                     self.builder
-                        .build_call(
-                            propagate,
-                            &[pending_failure.into(), async_result.into()],
-                            "async.finally.propagate.pending",
-                        )
-                        .unwrap();
-                    self.builder
-                        .build_call(promise_free, &[pending_failure.into()], "")
-                        .unwrap();
-                    self.builder
                         .build_store(failure_slot, pointer.const_null())
                         .unwrap();
-                    self.builder
-                        .build_return(Some(&self.context.i32_type().const_int(1, false)))
-                        .unwrap();
+                    // The failure the `finally` held goes on once it ends: to
+                    // the next `try` out when there is one.
+                    let routed = self.emit_async_route_rejection_outward(
+                        group.recursive_try_id,
+                        group.outer_index,
+                        pending_failure,
+                        await_sites,
+                        catch_await_groups,
+                        finally_await_groups,
+                        blocks,
+                        poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
+                        async_result,
+                    )?;
+                    if !routed {
+                        self.builder
+                            .build_call(
+                                propagate,
+                                &[pending_failure.into(), async_result.into()],
+                                "async.finally.propagate.pending",
+                            )
+                            .unwrap();
+                        self.builder
+                            .build_call(promise_free, &[pending_failure.into()], "")
+                            .unwrap();
+                        self.builder
+                            .build_return(Some(&self.context.i32_type().const_int(1, false)))
+                            .unwrap();
+                    }
                     if let (Some(completion), Some(completed)) = (&group.completion, completed) {
                         self.builder.position_at_end(completed);
                         let (completion_mode_slot, _) = self
@@ -16649,11 +16667,29 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         for group in &catch_await_groups {
+            let catch_type = self.resolve_type(&group.catch_type);
+            let binds_error = matches!(&catch_type, Type::Named(name) if name == "Error");
             frame_locals.push((
                 group.storage_name.clone(),
-                self.resolve_type(&group.catch_type),
+                catch_type,
                 AsyncLocalStorage::OwnedValue,
             ));
+            // A handler that suspends reads the kept subtype on a later poll
+            // call, so it lives in the frame and the frame releases it.
+            if binds_error {
+                frame_locals.push((
+                    Self::kept_error_tag_local(&group.storage_name),
+                    Type::I64,
+                    AsyncLocalStorage::None,
+                ));
+                for name in self.kept_error_subtype_names() {
+                    frame_locals.push((
+                        Self::kept_error_subtype_local(&group.storage_name, &name),
+                        Type::Named(name),
+                        AsyncLocalStorage::OwnedValue,
+                    ));
+                }
+            }
         }
         for group in &finally_await_groups {
             frame_locals.push((
@@ -17190,6 +17226,7 @@ impl<'ctx> Codegen<'ctx> {
             )?;
             self.emit_async_finally_resume(
                 &await_sites,
+                &catch_await_groups,
                 &finally_await_groups,
                 &catch_resume_blocks,
                 &finally_resume_blocks,
@@ -18422,13 +18459,465 @@ impl<'ctx> Codegen<'ctx> {
     /// the same path an `await` outside any `try` takes. A rejection that carries
     /// no value (only text, as native operations and `Error` produce) is handled
     /// as before, since there is no type to compare.
+    /// Recovers from a rejection into the recursive async `try` at `depth` of
+    /// the await site's contexts. A rejection its `catch` does not name goes on
+    /// to the next `try` out, and past the outermost one fails the function.
+    fn emit_async_recursive_try_recovery(
+        &mut self,
+        depth: usize,
+        recovery: &AsyncTryRecovery<'_, 'ctx>,
+    ) -> Result<(), String> {
+        let AsyncTryRecovery {
+            await_site,
+            await_sites,
+            catch_await_groups,
+            finally_await_groups,
+            recursive_control_blocks,
+            poll,
+            frame_type,
+            frame,
+            state_pointer,
+            async_result,
+            dependency,
+            dependency_pointer,
+            promise_free,
+            cancelled_flag,
+        } = *recovery;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let contexts = control_flow_contexts(await_site)
+            .ok_or_else(|| "internal: recursive async contexts are missing".to_string())?;
+        let context = contexts
+            .get(depth)
+            .ok_or_else(|| "internal: recursive async try context is missing".to_string())?;
+        let AsyncControlContext::Try {
+            try_id,
+            catch_binding,
+            catch_type,
+            catch_body,
+            finally_body,
+            ..
+        } = context
+        else {
+            unreachable!()
+        };
+        let recursive_finally = finally_await_groups
+            .iter()
+            .find(|group| group.recursive_try_id == Some(*try_id));
+        if let Some(group) = catch_await_groups.iter().find(|group| {
+            group.outer_index == await_site.outer_index && group.recursive_try_id == Some(*try_id)
+        }) {
+            let (error_slot, _) = self.async_frame_slot(&group.storage_name).ok_or_else(|| {
+                "internal: recursive async catch error has no frame slot".to_string()
+            })?;
+            if !group.finally_body.is_empty() {
+                let recursive_loop_depth = contexts[..depth]
+                    .iter()
+                    .filter(|context| {
+                        matches!(
+                            context,
+                            AsyncControlContext::While { .. }
+                                | AsyncControlContext::DoWhile { .. }
+                                | AsyncControlContext::For { .. }
+                                | AsyncControlContext::ForOf { .. }
+                        )
+                    })
+                    .count();
+                self.finally_scopes.push(FinallyScope {
+                    body: group.finally_body.clone(),
+                    catches_throw: true,
+                    loop_depth: self.loop_stack.len() + recursive_loop_depth,
+                });
+            }
+            self.push_scope();
+            self.emit_async_recursive_rejection_filter(
+                depth,
+                &group.catch_type,
+                &group.finally_body,
+                recovery,
+            )?;
+            self.emit_async_error_binding(
+                dependency,
+                &group.catch_binding,
+                &group.catch_type,
+                Some(error_slot),
+            )?;
+            self.builder
+                .build_call(promise_free, &[dependency.into()], "")
+                .unwrap();
+            self.builder
+                .build_store(dependency_pointer, pointer.const_null())
+                .unwrap();
+            for statement in &group.sites[0].before {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(statement, poll)?;
+            }
+            self.pop_scope();
+            if !group.finally_body.is_empty() {
+                self.finally_scopes.pop();
+            }
+            if !self.current_block_terminated() {
+                let preceding = catch_await_groups
+                    .iter()
+                    .take_while(|candidate| candidate.storage_name != group.storage_name)
+                    .map(|candidate| candidate.sites.len())
+                    .sum::<usize>();
+                let catch_state = await_sites.len() + preceding + 1;
+                self.emit_async_suspend_dependency(
+                    poll,
+                    frame_type,
+                    frame,
+                    state_pointer,
+                    catch_state as u64,
+                    &group.sites[0].dependency,
+                )?;
+            }
+            return Ok(());
+        }
+        if !finally_body.is_empty() && recursive_finally.is_none() {
+            let recursive_loop_depth = contexts[..depth]
+                .iter()
+                .filter(|context| {
+                    matches!(
+                        context,
+                        AsyncControlContext::While { .. }
+                            | AsyncControlContext::DoWhile { .. }
+                            | AsyncControlContext::For { .. }
+                            | AsyncControlContext::ForOf { .. }
+                    )
+                })
+                .count();
+            self.finally_scopes.push(FinallyScope {
+                body: finally_body.clone(),
+                catches_throw: true,
+                loop_depth: self.loop_stack.len() + recursive_loop_depth,
+            });
+        }
+        self.push_scope();
+        self.emit_async_recursive_rejection_filter(depth, catch_type, finally_body, recovery)?;
+        let error_cleanup =
+            self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
+        self.builder
+            .build_call(promise_free, &[dependency.into()], "")
+            .unwrap();
+        self.builder
+            .build_store(dependency_pointer, pointer.const_null())
+            .unwrap();
+        let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
+        for statement in catch_body {
+            if matches!(
+                statement.kind(),
+                StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue
+            ) {
+                self.emit_async_error_cleanup(&error_cleanup);
+            }
+            self.emit_stmt(statement, poll)?;
+            if self.current_block_terminated() {
+                break;
+            }
+        }
+        self.emit_async_catch_body_exit(catch_join)?;
+        if !self.current_block_terminated() {
+            self.emit_async_error_cleanup(&error_cleanup);
+        }
+        self.pop_scope();
+        if !finally_body.is_empty() && recursive_finally.is_none() {
+            self.finally_scopes.pop();
+        }
+        if !self.current_block_terminated() && recursive_finally.is_none() {
+            for statement in finally_body {
+                self.emit_stmt(statement, poll)?;
+                if self.current_block_terminated() {
+                    break;
+                }
+            }
+        }
+        // Only where the `finally` has just run inline. When it has
+        // awaits of its own it runs as its own states, further down,
+        // and leaving here would leave before it.
+        if !self.current_block_terminated() && recursive_finally.is_none() {
+            self.emit_async_cancelled_exit(poll, cancelled_flag, async_result)?;
+        }
+        if !self.current_block_terminated() {
+            let AsyncRecursiveControlBlocks::Try { join } = recursive_control_blocks
+                .get(&(await_site.outer_index, depth))
+                .copied()
+                .ok_or_else(|| {
+                    "internal: recursive async try recovery block is missing".to_string()
+                })?
+            else {
+                return Err(
+                    "internal: recursive async try recovery block kind is invalid".to_string(),
+                );
+            };
+            if let Some(group) = recursive_finally {
+                let preceding = finally_await_groups
+                    .iter()
+                    .take_while(|candidate| candidate.mode_storage != group.mode_storage)
+                    .map(|candidate| candidate.sites.len())
+                    .sum::<usize>();
+                let state = await_sites.len()
+                    + catch_await_groups
+                        .iter()
+                        .map(|candidate| candidate.sites.len())
+                        .sum::<usize>()
+                    + preceding
+                    + 1;
+                self.emit_async_begin_finally(
+                    poll,
+                    frame_type,
+                    frame,
+                    state_pointer,
+                    state as u64,
+                    group,
+                    None,
+                )?;
+            } else {
+                self.builder.build_unconditional_branch(join).unwrap();
+            }
+        }
+        Ok(())
+    }
+
+    /// Lets a rejection into the recursive `try` at `depth` only when its
+    /// `catch` names it. Any other one runs that `try`'s `finally` and goes on
+    /// to the next `try` out, the way a synchronous throw does, or fails the
+    /// function when no `try` is left.
+    fn emit_async_recursive_rejection_filter(
+        &mut self,
+        depth: usize,
+        catch_type: &Type,
+        finally_body: &[Stmt],
+        recovery: &AsyncTryRecovery<'_, 'ctx>,
+    ) -> Result<(), String> {
+        let Some(forward) =
+            self.emit_async_rejection_filter(recovery.dependency, catch_type, finally_body)?
+        else {
+            return Ok(());
+        };
+        let handle = self
+            .builder
+            .get_insert_block()
+            .ok_or("internal: async catch has no insertion block")?;
+        self.builder.position_at_end(forward);
+        let try_id = control_flow_contexts(recovery.await_site).and_then(|contexts| match contexts
+            .get(depth)
+        {
+            Some(AsyncControlContext::Try { try_id, .. }) => Some(*try_id),
+            _ => None,
+        });
+        // A `finally` that awaits runs as its own states and, when it ends,
+        // hands the failure outward (`emit_async_finally_resume`).
+        if let Some(pending) = try_id.and_then(|try_id| {
+            self.async_pending_finally(
+                recovery.await_site.outer_index,
+                Some(try_id),
+                recovery.await_sites,
+                recovery.catch_await_groups,
+                recovery.finally_await_groups,
+                recovery.poll,
+                recovery.frame_type,
+                recovery.frame,
+                recovery.state_pointer,
+            )
+        }) {
+            pending.begin(self, recovery.dependency)?;
+            self.builder.position_at_end(handle);
+            return Ok(());
+        }
+        let outer = control_flow_contexts(recovery.await_site).and_then(|contexts| {
+            contexts[..depth]
+                .iter()
+                .rposition(|context| matches!(context, AsyncControlContext::Try { .. }))
+        });
+        match outer {
+            Some(outer) => {
+                // This `try` is already left on this path and its `finally` has
+                // run, so what the outer handler emits must not run it again.
+                let saved = self.finally_scopes.clone();
+                if self
+                    .finally_scopes
+                    .last()
+                    .is_some_and(|scope| Self::same_statements(&scope.body, finally_body))
+                {
+                    self.finally_scopes.pop();
+                }
+                let result = self.emit_async_recursive_try_recovery(outer, recovery);
+                self.finally_scopes = saved;
+                result?;
+            }
+            None => self.emit_async_propagate_rejection(
+                recovery.dependency,
+                recovery.dependency_pointer,
+                recovery.async_result,
+            ),
+        }
+        self.builder.position_at_end(handle);
+        Ok(())
+    }
+
+    /// Whether two statement lists are the same statements of the source.
+    fn same_statements(left: &[Stmt], right: &[Stmt]) -> bool {
+        left.len() == right.len()
+            && left
+                .iter()
+                .zip(right)
+                .all(|(left, right)| left.span == right.span)
+    }
+
     fn emit_async_forward_unhandled_rejection(
         &mut self,
         dependency: PointerValue<'ctx>,
         dependency_pointer: PointerValue<'ctx>,
         async_result: PointerValue<'ctx>,
         catch_type: &Type,
+        finally_body: &[Stmt],
+        pending_finally: Option<AsyncPendingFinally<'_, 'ctx>>,
     ) -> Result<(), String> {
+        if let Some(forward) =
+            self.emit_async_rejection_filter(dependency, catch_type, finally_body)?
+        {
+            let handle = self
+                .builder
+                .get_insert_block()
+                .ok_or("internal: async catch has no insertion block")?;
+            self.builder.position_at_end(forward);
+            match pending_finally {
+                // A `finally` that awaits runs as its own states, holding the
+                // failure until it ends.
+                Some(pending) => pending.begin(self, dependency)?,
+                None => self.emit_async_propagate_rejection(
+                    dependency,
+                    dependency_pointer,
+                    async_result,
+                ),
+            }
+            self.builder.position_at_end(handle);
+        }
+        Ok(())
+    }
+
+    /// The `finally` that awaits of the `try` `try_id` (or, without one, of the
+    /// single-level `try` at `outer_index`), with the state its first await
+    /// resumes in.
+    #[allow(clippy::too_many_arguments)]
+    fn async_pending_finally<'a>(
+        &self,
+        outer_index: usize,
+        try_id: Option<Span>,
+        await_sites: &[AsyncAwaitSite],
+        catch_await_groups: &[AsyncCatchAwaitGroup],
+        finally_await_groups: &'a [AsyncFinallyAwaitGroup],
+        poll: FunctionValue<'ctx>,
+        frame_type: inkwell::types::StructType<'ctx>,
+        frame: PointerValue<'ctx>,
+        state_pointer: PointerValue<'ctx>,
+    ) -> Option<AsyncPendingFinally<'a, 'ctx>> {
+        let group = finally_await_groups.iter().find(|group| {
+            group.recursive_try_id == try_id
+                && (try_id.is_some() || group.outer_index == outer_index)
+        })?;
+        let preceding = finally_await_groups
+            .iter()
+            .take_while(|candidate| candidate.mode_storage != group.mode_storage)
+            .map(|candidate| candidate.sites.len())
+            .sum::<usize>();
+        let state = await_sites.len()
+            + catch_await_groups
+                .iter()
+                .map(|candidate| candidate.sites.len())
+                .sum::<usize>()
+            + preceding
+            + 1;
+        Some(AsyncPendingFinally {
+            group,
+            state: state as u64,
+            poll,
+            frame_type,
+            frame,
+            state_pointer,
+        })
+    }
+
+    /// Hands a rejection that leaves the recursive `try` `try_id` to the next
+    /// `try` out in the same function. Answers whether there was one; when
+    /// there is not, the caller fails the function.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_async_route_rejection_outward(
+        &mut self,
+        try_id: Option<Span>,
+        outer_index: usize,
+        failure: PointerValue<'ctx>,
+        await_sites: &[AsyncAwaitSite],
+        catch_await_groups: &[AsyncCatchAwaitGroup],
+        finally_await_groups: &[AsyncFinallyAwaitGroup],
+        blocks: &AsyncBlockRegistry<'ctx>,
+        poll: FunctionValue<'ctx>,
+        frame_type: inkwell::types::StructType<'ctx>,
+        frame: PointerValue<'ctx>,
+        state_pointer: PointerValue<'ctx>,
+        async_result: PointerValue<'ctx>,
+    ) -> Result<bool, String> {
+        let Some(try_id) = try_id else {
+            return Ok(false);
+        };
+        let located = await_sites.iter().find_map(|site| {
+            if site.outer_index != outer_index {
+                return None;
+            }
+            let contexts = control_flow_contexts(site)?;
+            let depth = contexts.iter().position(|context| {
+                matches!(context, AsyncControlContext::Try { try_id: id, .. } if *id == try_id)
+            })?;
+            let outer = contexts[..depth]
+                .iter()
+                .rposition(|context| matches!(context, AsyncControlContext::Try { .. }))?;
+            Some((site, outer))
+        });
+        let Some((site, outer)) = located else {
+            return Ok(false);
+        };
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let dependency_pointer = self
+            .builder
+            .build_struct_gep(frame_type, frame, 1, "async.frame.dependency")
+            .unwrap();
+        self.builder
+            .build_store(dependency_pointer, failure)
+            .unwrap();
+        let cancelled_flag = self.emit_async_cancelled_flag(async_result)?;
+        let promise_free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+        let recovery = AsyncTryRecovery {
+            await_site: site,
+            await_sites,
+            catch_await_groups,
+            finally_await_groups,
+            recursive_control_blocks: &blocks.recursive_control_blocks,
+            poll,
+            frame_type,
+            frame,
+            state_pointer,
+            async_result,
+            dependency: failure,
+            dependency_pointer,
+            promise_free,
+            cancelled_flag,
+        };
+        self.emit_async_recursive_try_recovery(outer, &recovery)?;
+        Ok(true)
+    }
+
+    /// Lets only a rejection the `catch` names reach the code that follows,
+    /// where the builder is left. Any other one runs `finally_body` and the
+    /// answer is the block it goes on from, or `None` when that `finally` left
+    /// the function on its own.
+    fn emit_async_rejection_filter(
+        &mut self,
+        dependency: PointerValue<'ctx>,
+        catch_type: &Type,
+        finally_body: &[Stmt],
+    ) -> Result<Option<BasicBlock<'ctx>>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i64_type = self.context.i64_type();
         let function = self
@@ -18470,7 +18959,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
-        let mut handled = self
+        let untyped = self
             .builder
             .build_int_compare(
                 inkwell::IntPredicate::EQ,
@@ -18479,6 +18968,69 @@ impl<'ctx> Codegen<'ctx> {
                 "async.catch.forward.untyped",
             )
             .unwrap();
+        // A rejection without a value is handled, unless the `catch` names only
+        // native module errors and the code belongs to another module: then it
+        // is an error this `catch` does not name, and it goes on like one.
+        let named_modules = variants
+            .iter()
+            .map(|variant| match variant {
+                Type::Named(name) => Self::native_error_code_prefix(name),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>();
+        let mut handled = match named_modules {
+            Some(accepted_prefixes) if !accepted_prefixes.is_empty() => {
+                let error_code = self.declare_libc_fn(
+                    "tyrus_promise_error_code",
+                    &[pointer.into()],
+                    Some(self.string_abi_type()),
+                );
+                let code = self
+                    .builder
+                    .build_call(error_code, &[dependency.into()], "async.catch.forward.code")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_struct_value();
+                let absent = self.string_is_null(code)?;
+                let code = self
+                    .builder
+                    .build_select(
+                        absent,
+                        self.const_string_abi("", "async.catch.forward.code.empty")
+                            .into_struct_value(),
+                        code,
+                        "async.catch.forward.code.or.empty",
+                    )
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value();
+                let mut other_prefixes = self
+                    .interfaces
+                    .keys()
+                    .filter_map(|name| Self::native_error_code_prefix(name))
+                    .filter(|prefix| !accepted_prefixes.contains(prefix))
+                    .collect::<Vec<_>>();
+                other_prefixes.sort();
+                other_prefixes.dedup();
+                let mut foreign = self.context.bool_type().const_zero();
+                for prefix in other_prefixes {
+                    let has_prefix = self.emit_code_has_prefix(code, &prefix);
+                    foreign = self
+                        .builder
+                        .build_or(foreign, has_prefix, "async.catch.forward.foreign")
+                        .unwrap();
+                }
+                let keeps = self
+                    .builder
+                    .build_not(foreign, "async.catch.forward.keeps")
+                    .unwrap();
+                self.builder
+                    .build_and(untyped, keeps, "async.catch.forward.untyped.kept")
+                    .unwrap()
+            }
+            _ => untyped,
+        };
         for tag_value in accepted {
             let matches = self
                 .builder
@@ -18504,6 +19056,51 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(handled, handle, forward)
             .unwrap();
         self.builder.position_at_end(forward);
+        // This `try`'s `finally` runs before the failure leaves the function,
+        // as it does for any other way out. One that awaits cannot run on this
+        // path, which ends the poll call.
+        if !finally_body.is_empty() && first_await_in_block(finally_body).is_none() {
+            let saved = self.finally_scopes.clone();
+            // Already open when the site pushed it: a `return` inside the
+            // `finally` would otherwise run it a second time.
+            if self
+                .finally_scopes
+                .last()
+                .is_some_and(|scope| Self::same_statements(&scope.body, finally_body))
+            {
+                self.finally_scopes.pop();
+            }
+            self.push_scope();
+            for statement in finally_body {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(statement, function)?;
+            }
+            self.pop_scope();
+            self.finally_scopes = saved;
+            if self.current_block_terminated() {
+                self.builder.position_at_end(handle);
+                return Ok(None);
+            }
+        }
+        let forward_end = self
+            .builder
+            .get_insert_block()
+            .ok_or("internal: async catch has no insertion block")?;
+        self.builder.position_at_end(handle);
+        Ok(Some(forward_end))
+    }
+
+    /// Fails the function's Promise with the rejection `dependency` holds and
+    /// ends the poll call.
+    fn emit_async_propagate_rejection(
+        &mut self,
+        dependency: PointerValue<'ctx>,
+        dependency_pointer: PointerValue<'ctx>,
+        async_result: PointerValue<'ctx>,
+    ) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let propagate = self.declare_libc_fn(
             "tyrus_promise_propagate_failure",
             &[pointer.into(), pointer.into()],
@@ -18526,8 +19123,6 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_return(Some(&self.context.i32_type().const_int(1, false)))
             .unwrap();
-        self.builder.position_at_end(handle);
-        Ok(())
     }
 
     fn emit_async_error_binding(
@@ -18695,7 +19290,27 @@ impl<'ctx> Codegen<'ctx> {
         if destination.is_some() {
             self.mark_async_frame_slot_initialized(slot, true);
         }
-        self.store_var(binding, slot, resolved);
+        self.store_var(binding, slot, resolved.clone());
+        // A handler that suspends keeps the subtype in the async frame, next to
+        // the binding, so `is` still reads it after the handler resumes.
+        if binds_error {
+            if let Some(storage) = destination
+                .and_then(|slot| self.async_frame_slot_name(slot))
+                .and_then(|storage_name| self.frame_error_subtype_storage(&storage_name, binding))
+            {
+                self.emit_async_keep_error_subtype(dependency, slot, &storage)?;
+                self.catch_error_subtypes.push(storage);
+            }
+        }
+        // A handler that runs within this poll call keeps it on the stack.
+        if binds_error && destination.is_none() {
+            if let Some(mut storage) = self.error_subtype_storage(binding, &resolved)? {
+                storage.scope_depth = self.vars.len();
+                self.emit_async_keep_error_subtype(dependency, slot, &storage)?;
+                self.catch_error_subtypes.push(storage.clone());
+                return Ok(AsyncErrorCleanup::KeptError { slot, storage });
+            }
+        }
         let owned_message = owned_message.into_struct_value();
         Ok(match net_code {
             Some(code) => AsyncErrorCleanup::NetError {
@@ -18704,6 +19319,291 @@ impl<'ctx> Codegen<'ctx> {
             },
             None => AsyncErrorCleanup::Message(owned_message),
         })
+    }
+
+    /// Copies the subtype a synchronous `catch` kept on the stack into the async
+    /// frame, where a handler that suspends still finds it, then releases what
+    /// the projection to `Error` dropped from the thrown value.
+    fn emit_keep_thrown_error_subtype_in_frame(
+        &mut self,
+        poll: FunctionValue<'ctx>,
+        context_slot: PointerValue<'ctx>,
+        kept: &ErrorSubtypeStorage<'ctx>,
+        frame: &ErrorSubtypeStorage<'ctx>,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let tag = self
+            .builder
+            .build_load(i64_type, kept.tag_slot, "async.catch.frame.tag")
+            .unwrap()
+            .into_int_value();
+        self.builder.build_store(frame.tag_slot, tag).unwrap();
+        for ((name, stack_slot), (_, frame_slot)) in kept.slots.iter().zip(frame.slots.iter()) {
+            let subtype = Type::Named(name.clone());
+            if let Some(local) = self.async_frame_slot_name(*frame_slot) {
+                self.clear_async_frame_local_before_store(poll, &local, *frame_slot, &subtype)?;
+                self.mark_async_frame_value_initialized(&local, false);
+            }
+            let matched = self
+                .context
+                .append_basic_block(poll, "async.catch.frame.subtype");
+            let next = self
+                .context
+                .append_basic_block(poll, "async.catch.frame.subtype.next");
+            let is_subtype = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    tag,
+                    i64_type.const_int(self.thrown_type_tag(&subtype), false),
+                    "async.catch.frame.is",
+                )
+                .unwrap();
+            self.builder
+                .build_conditional_branch(is_subtype, matched, next)
+                .unwrap();
+            self.builder.position_at_end(matched);
+            let value = self
+                .builder
+                .build_load(
+                    self.llvm_type(&subtype),
+                    *stack_slot,
+                    "async.catch.frame.value",
+                )
+                .unwrap();
+            self.emit_async_clone_value_into(*frame_slot, value, &subtype)?;
+            self.mark_async_frame_slot_initialized(*frame_slot, true);
+            self.builder.build_unconditional_branch(next).unwrap();
+            self.builder.position_at_end(next);
+        }
+        let owned_field = self
+            .builder
+            .build_struct_gep(
+                self.catch_ctx_type(),
+                context_slot,
+                3,
+                "async.catch.frame.owned_field",
+            )
+            .unwrap();
+        let owned = self
+            .builder
+            .build_load(pointer, owned_field, "async.catch.frame.owned")
+            .unwrap()
+            .into_pointer_value();
+        self.emit_error_subtype_storage_release(poll, kept, Some(owned))
+    }
+
+    /// Keeps, for `is`, the `Error` subtype an awaited rejection carries: a copy
+    /// of the thrown value when there is one, or for a native module error,
+    /// which carries only its code and message, that pair shaped as the module
+    /// error its code names. A thrown value also gives the `Error` binding its
+    /// `code`, which the rejection's text does not have.
+    fn emit_async_keep_error_subtype(
+        &mut self,
+        dependency: PointerValue<'ctx>,
+        error_slot: PointerValue<'ctx>,
+        storage: &ErrorSubtypeStorage<'ctx>,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: async catch outside a function")?;
+        let thrown_tag = self.declare_libc_fn(
+            "tyrus_promise_error_thrown_tag",
+            &[pointer.into()],
+            Some(i64_type.into()),
+        );
+        let tag = self
+            .builder
+            .build_call(thrown_tag, &[dependency.into()], "async.catch.kept.tag")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let thrown_data = self.declare_libc_fn(
+            "tyrus_promise_error_thrown_data",
+            &[pointer.into()],
+            Some(pointer.into()),
+        );
+        let data = self
+            .builder
+            .build_call(thrown_data, &[dependency.into()], "async.catch.kept.data")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.builder
+            .build_store(storage.tag_slot, i64_type.const_zero())
+            .unwrap();
+        // A frame slot may still hold what an earlier run of this `catch` kept.
+        for (name, slot) in storage.slots.clone() {
+            if let Some(local) = self.async_frame_slot_name(slot) {
+                self.clear_async_frame_local_before_store(
+                    function,
+                    &local,
+                    slot,
+                    &Type::Named(name),
+                )?;
+                self.mark_async_frame_value_initialized(&local, false);
+            }
+        }
+        let untyped = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                tag,
+                i64_type.const_zero(),
+                "async.catch.kept.untyped",
+            )
+            .unwrap();
+        let error_type = Type::Named("Error".to_string());
+        let error_struct = self.llvm_type(&error_type).into_struct_type();
+        let done = self
+            .context
+            .append_basic_block(function, "async.catch.kept.done");
+        for (name, slot) in storage.slots.clone() {
+            let subtype = Type::Named(name.clone());
+            let subtype_tag = self.thrown_type_tag(&subtype);
+            let thrown = self
+                .context
+                .append_basic_block(function, "async.catch.kept.thrown");
+            let next = self
+                .context
+                .append_basic_block(function, "async.catch.kept.next");
+            let is_subtype = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    tag,
+                    i64_type.const_int(subtype_tag, false),
+                    "async.catch.kept.is",
+                )
+                .unwrap();
+            self.builder
+                .build_conditional_branch(is_subtype, thrown, next)
+                .unwrap();
+            self.builder.position_at_end(thrown);
+            self.builder.build_store(storage.tag_slot, tag).unwrap();
+            let value = self
+                .builder
+                .build_load(self.llvm_type(&subtype), data, "async.catch.kept.value")
+                .unwrap();
+            self.emit_async_clone_value_into(slot, value, &subtype)?;
+            self.mark_async_frame_slot_initialized(slot, true);
+            if let Some(code_index) = self.struct_field_index(&subtype, "code") {
+                let kept = self
+                    .builder
+                    .build_load(self.llvm_type(&subtype), slot, "async.catch.kept.whole")
+                    .unwrap()
+                    .into_struct_value();
+                let code = self
+                    .builder
+                    .build_extract_value(kept, code_index, "async.catch.kept.code")
+                    .unwrap()
+                    .into_struct_value();
+                let code = self
+                    .emit_string_clone(code, "async.catch.kept.code.clone")?
+                    .into_struct_value();
+                let binding_code = self
+                    .builder
+                    .build_struct_gep(error_struct, error_slot, 1, "async.catch.binding.code")
+                    .unwrap();
+                let previous = self
+                    .builder
+                    .build_load(
+                        self.string_abi_type(),
+                        binding_code,
+                        "async.catch.binding.code.old",
+                    )
+                    .unwrap()
+                    .into_struct_value();
+                self.emit_string_release(previous)?;
+                self.builder.build_store(binding_code, code).unwrap();
+            }
+            self.builder.build_unconditional_branch(done).unwrap();
+            self.builder.position_at_end(next);
+            let (Some(prefix), Some(code_index), Some(message_index)) = (
+                Self::native_error_code_prefix(&name),
+                self.struct_field_index(&subtype, "code"),
+                self.struct_field_index(&subtype, "message"),
+            ) else {
+                continue;
+            };
+            if !self.is_structured_error_binding(&subtype) {
+                continue;
+            }
+            let binding = self
+                .builder
+                .build_load(error_struct, error_slot, "async.catch.kept.binding")
+                .unwrap()
+                .into_struct_value();
+            let message = self
+                .builder
+                .build_extract_value(binding, 0, "async.catch.kept.binding.message")
+                .unwrap()
+                .into_struct_value();
+            let code = self
+                .builder
+                .build_extract_value(binding, 1, "async.catch.kept.binding.code")
+                .unwrap()
+                .into_struct_value();
+            let has_prefix = self.emit_code_has_prefix(code, &prefix);
+            let names_module = self
+                .builder
+                .build_and(untyped, has_prefix, "async.catch.kept.names_module")
+                .unwrap();
+            let shaped = self
+                .context
+                .append_basic_block(function, "async.catch.kept.native");
+            let after = self
+                .context
+                .append_basic_block(function, "async.catch.kept.native.next");
+            self.builder
+                .build_conditional_branch(names_module, shaped, after)
+                .unwrap();
+            self.builder.position_at_end(shaped);
+            self.builder
+                .build_store(storage.tag_slot, i64_type.const_int(subtype_tag, false))
+                .unwrap();
+            let code = self
+                .emit_string_clone(code, "async.catch.kept.native.code")?
+                .into_struct_value();
+            let message = self
+                .emit_string_clone(message, "async.catch.kept.native.message")?
+                .into_struct_value();
+            let value = self
+                .builder
+                .build_insert_value(
+                    self.llvm_type(&subtype).into_struct_type().const_zero(),
+                    code,
+                    code_index,
+                    "async.catch.kept.native.with_code",
+                )
+                .map_err(|error| error.to_string())?;
+            let value = self
+                .builder
+                .build_insert_value(
+                    value,
+                    message,
+                    message_index,
+                    "async.catch.kept.native.with_message",
+                )
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+            self.builder.build_store(slot, value).unwrap();
+            self.mark_async_frame_slot_initialized(slot, true);
+            self.builder.build_unconditional_branch(done).unwrap();
+            self.builder.position_at_end(after);
+        }
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(done);
+        Ok(())
     }
 
     /// Whether an awaiting `catch` binds from the thrown value a rejection
@@ -18819,13 +19719,14 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_unconditional_branch(done).unwrap();
             self.builder.position_at_end(next);
         }
-        match candidates
+        let structured = candidates
             .iter()
             .enumerate()
-            .find(|(_, candidate)| self.is_structured_error_binding(candidate))
-        {
-            Some((index, candidate)) => {
-                let candidate = candidate.clone();
+            .filter(|(_, candidate)| self.is_structured_error_binding(candidate))
+            .map(|(index, candidate)| (index, candidate.clone()))
+            .collect::<Vec<_>>();
+        match structured.first().cloned() {
+            Some((default_index, default_candidate)) => {
                 let error_message = self.declare_libc_fn(
                     "tyrus_promise_error_message",
                     &[pointer.into()],
@@ -18867,32 +19768,65 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .map_err(|error| error.to_string())?
                     .into_struct_value();
+                // The code names the module a native rejection came from, so a
+                // union of module errors receives the variant it names; the
+                // first variant of that shape takes any other code.
                 let code = self
                     .emit_string_clone(code, "async.catch.code.clone")?
                     .into_struct_value();
-                let shaped = self
-                    .builder
-                    .build_insert_value(
-                        self.llvm_type(&candidate).into_struct_type().const_zero(),
-                        code,
-                        0,
-                        "async.catch.shaped.code",
-                    )
-                    .map_err(|error| error.to_string())?;
-                let shaped = self
-                    .builder
-                    .build_insert_value(shaped, message, 1, "async.catch.shaped.message")
-                    .map_err(|error| error.to_string())?
-                    .into_struct_value();
-                match &variants {
-                    Some(variants) => {
-                        self.store_union_variant(variants, slot, index as u8, shaped.into())?
-                    }
-                    None => {
-                        self.builder.build_store(slot, shaped).unwrap();
+                let mut choices = Vec::new();
+                if structured.len() > 1 {
+                    for (index, candidate) in &structured {
+                        let Type::Named(name) = candidate else {
+                            continue;
+                        };
+                        if let Some(prefix) = Self::native_error_code_prefix(name) {
+                            let has_prefix = self.emit_code_has_prefix(code, &prefix);
+                            let chosen = self
+                                .context
+                                .append_basic_block(function, "async.catch.shaped.named");
+                            let next = self
+                                .context
+                                .append_basic_block(function, "async.catch.shaped.next");
+                            self.builder
+                                .build_conditional_branch(has_prefix, chosen, next)
+                                .unwrap();
+                            choices.push((chosen, *index, candidate.clone()));
+                            self.builder.position_at_end(next);
+                        }
                     }
                 }
-                self.builder.build_unconditional_branch(done).unwrap();
+                let fallback = self
+                    .builder
+                    .get_insert_block()
+                    .ok_or("internal: async catch has no insertion block")?;
+                choices.push((fallback, default_index, default_candidate));
+                for (block, index, candidate) in choices {
+                    self.builder.position_at_end(block);
+                    let shaped = self
+                        .builder
+                        .build_insert_value(
+                            self.llvm_type(&candidate).into_struct_type().const_zero(),
+                            code,
+                            0,
+                            "async.catch.shaped.code",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    let shaped = self
+                        .builder
+                        .build_insert_value(shaped, message, 1, "async.catch.shaped.message")
+                        .map_err(|error| error.to_string())?
+                        .into_struct_value();
+                    match &variants {
+                        Some(variants) => {
+                            self.store_union_variant(variants, slot, index as u8, shaped.into())?
+                        }
+                        None => {
+                            self.builder.build_store(slot, shaped).unwrap();
+                        }
+                    }
+                    self.builder.build_unconditional_branch(done).unwrap();
+                }
             }
             None => {
                 self.emit_runtime_panic(
@@ -18970,6 +19904,22 @@ impl<'ctx> Codegen<'ctx> {
                 let ty = ty.clone();
                 self.emit_async_drop_value_in_place(function, *slot, &ty)
                     .expect("releasing a caught value is always emittable");
+            }
+            AsyncErrorCleanup::KeptError { slot, storage } => {
+                let function = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent())
+                    .expect("a caught error is released inside a function");
+                self.emit_async_drop_value_in_place(
+                    function,
+                    *slot,
+                    &Type::Named("Error".to_string()),
+                )
+                .expect("releasing a caught error is always emittable");
+                let storage = storage.clone();
+                self.emit_error_subtype_storage_release(function, &storage, None)
+                    .expect("releasing a kept error subtype is always emittable");
             }
         }
     }
@@ -23257,6 +24207,55 @@ struct AsyncFrameParam {
     pattern: ParamPattern,
 }
 
+/// A `finally` that awaits, entered with a failure it holds until it ends.
+#[derive(Clone, Copy)]
+struct AsyncPendingFinally<'a, 'ctx> {
+    group: &'a AsyncFinallyAwaitGroup,
+    state: u64,
+    poll: FunctionValue<'ctx>,
+    frame_type: inkwell::types::StructType<'ctx>,
+    frame: PointerValue<'ctx>,
+    state_pointer: PointerValue<'ctx>,
+}
+
+impl<'ctx> AsyncPendingFinally<'_, 'ctx> {
+    fn begin(
+        &self,
+        codegen: &mut Codegen<'ctx>,
+        failure: PointerValue<'ctx>,
+    ) -> Result<(), String> {
+        codegen.emit_async_begin_finally(
+            self.poll,
+            self.frame_type,
+            self.frame,
+            self.state_pointer,
+            self.state,
+            self.group,
+            Some(failure),
+        )
+    }
+}
+
+/// What recovering from a rejection in a recursive async `try` needs, shared by
+/// every level of `try` the rejection may be passed on to.
+#[derive(Clone, Copy)]
+struct AsyncTryRecovery<'a, 'ctx> {
+    await_site: &'a AsyncAwaitSite,
+    await_sites: &'a [AsyncAwaitSite],
+    catch_await_groups: &'a [AsyncCatchAwaitGroup],
+    finally_await_groups: &'a [AsyncFinallyAwaitGroup],
+    recursive_control_blocks: &'a HashMap<(usize, usize), AsyncRecursiveControlBlocks<'ctx>>,
+    poll: FunctionValue<'ctx>,
+    frame_type: inkwell::types::StructType<'ctx>,
+    frame: PointerValue<'ctx>,
+    state_pointer: PointerValue<'ctx>,
+    async_result: PointerValue<'ctx>,
+    dependency: PointerValue<'ctx>,
+    dependency_pointer: PointerValue<'ctx>,
+    promise_free: FunctionValue<'ctx>,
+    cancelled_flag: PointerValue<'ctx>,
+}
+
 /// What an async `catch` binding has to release when its scope ends. The cases
 /// release through different mechanisms, so the value says which one it is
 /// rather than pairing a pointer with a flag that reinterprets it.
@@ -23275,6 +24274,12 @@ enum AsyncErrorCleanup<'ctx> {
     /// A value copied out of the thrown cell a rejection carries, released
     /// through the drop glue of its type.
     Value { slot: PointerValue<'ctx>, ty: Type },
+    /// An `Error` binding and the subtype kept beside it for `is`, both copies
+    /// of their own, released by type.
+    KeptError {
+        slot: PointerValue<'ctx>,
+        storage: ErrorSubtypeStorage<'ctx>,
+    },
 }
 
 enum AsyncSegmentFlow {

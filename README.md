@@ -3597,7 +3597,7 @@ try {
 
 #### Nested `try` blocks
 
-A thrown value carries its type, and a `catch` only takes a value of the type it names: a synchronous `throw` or a call that throws is handled by the innermost enclosing `catch` that names its type, and a `catch` that names another type is skipped after its `finally` runs. A rejected `await` is still handled only by the innermost `catch` around it, and the compiler requires that `catch` to name the rejection type unless the function declares it with `throws`; in that case a rejection the `catch` does not name fails the function without running that handler.
+A thrown value carries its type, and a `catch` only takes a value of the type it names: a synchronous `throw` or a call that throws is handled by the innermost enclosing `catch` that names its type, and a `catch` that names another type is skipped after its `finally` runs. A rejected `await` follows the same rule: a `catch` that does not name the rejection runs its `finally` and passes it to the next enclosing `try` of the same function, and past the outermost one it fails the function, which then has to declare it with `throws`. A `finally` that awaits runs on that path too. One case is refused instead (`E3299`): a synchronous error passed on through a `finally` that awaits, since the jump that carries it cannot wait; catch the error in that `try`, or move the `await` out of its `finally`.
 
 ```typescript
 try {
@@ -4013,7 +4013,7 @@ function handle(value: string | number): void {
 
 `is`/`not is` also work in `while` conditions and boolean assignments. The check runs at runtime by comparing the union's type tag against the target type.
 
-A caught error keeps the type it was thrown as, so `is` also tells errors apart: in `catch (error)`, `error is FsError` is `true` when the value thrown was an `FsError` (any native module error, or an interface that extends `Error`), and inside that branch `error` has every field of the subtype. A `catch (error: A | B)` narrows to the variant the same way. Narrowing a caught `Error` works in a synchronous `catch`; an `Error` bound by a `catch` that awaits a rejection cannot tell its original type yet, so catch the union of the error types there.
+A caught error keeps the type it was thrown as, so `is` also tells errors apart: in `catch (error)`, `error is FsError` is `true` when the value thrown was an `FsError` (any native module error, or an interface that extends `Error`), and inside that branch `error` has every field of the subtype. A `catch (error: A | B)` narrows to the variant the same way. Narrowing a caught `Error` works in synchronous and `async` functions alike, including for an error that arrives as a rejected `await`, whose code names the module error it came from, and in a `catch (error)` that awaits before checking; only an `Error` that did not come from a `catch` cannot tell its subtype (`E3297`), so catch the union of the error types there.
 
 ---
 

@@ -32,26 +32,10 @@ impl DiagnosticCategory {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DiagnosticStatus {
-    Stable,
-    Deprecated,
-}
-
-impl DiagnosticStatus {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Stable => "Stable",
-            Self::Deprecated => "Deprecated",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiagnosticCode {
     pub code: &'static str,
     pub title: &'static str,
     pub category: DiagnosticCategory,
-    pub status: DiagnosticStatus,
     pub documentation_anchor: &'static str,
 }
 
@@ -61,7 +45,6 @@ macro_rules! diagnostic {
             code: $code,
             title: $title,
             category: DiagnosticCategory::$category,
-            status: DiagnosticStatus::Stable,
             documentation_anchor: "error-codes",
         }
     };
@@ -337,13 +320,18 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E3296", "Async return type mismatch", Type),
     diagnostic!(
         "E3297",
-        "`is` on an error caught from an awaited rejection",
+        "`is` on an `Error` that did not come from a `catch`",
         Type
     ),
     diagnostic!(
         "E3298",
         "Throwing function passed where its type does not declare the effect",
         Type
+    ),
+    diagnostic!(
+        "E3299",
+        "Synchronous error skips a `finally` that awaits",
+        ControlFlow
     ),
 ];
 

@@ -4056,7 +4056,7 @@ fn an_outer_catch_that_names_the_effect_handles_a_synchronous_call() {
 /// A rejected `await` is still bound by the innermost `catch`: the asynchronous
 /// lowering does not pass a rejection on, and the help says so.
 #[test]
-fn an_awaited_rejection_still_needs_the_innermost_catch() {
+fn an_awaited_rejection_reaches_the_outer_catch_that_names_it() {
     let source = r#"
         interface ReadError { code: string; message: string; }
         interface WriteError { code: string; message: string; }
@@ -4082,22 +4082,13 @@ fn an_awaited_rejection_still_needs_the_innermost_catch() {
             }
         }
     "#;
+    // The inner `catch` does not name `WriteError`, so the rejection goes on
+    // to the outer `try`, whose `catch` does.
     let unhandled: Vec<_> = diagnostics(source)
         .into_iter()
         .filter(|diagnostic| diagnostic.code == "E3011")
         .collect();
-    assert_eq!(unhandled.len(), 1, "expected one E3011: {unhandled:#?}");
-    assert!(
-        unhandled[0].message.contains("`WriteError`"),
-        "the diagnostic names the effect: {unhandled:#?}"
-    );
-    assert!(
-        unhandled[0]
-            .help
-            .iter()
-            .any(|help| help.contains("reaches only the innermost `catch`")),
-        "the help explains why the outer catch does not count: {unhandled:#?}"
-    );
+    assert!(unhandled.is_empty(), "unexpected E3011: {unhandled:#?}");
 }
 
 /// A closure body runs whenever the closure is called, possibly after the
@@ -4435,23 +4426,11 @@ fn is_refuses_a_type_an_error_can_never_be() {
 }
 
 #[test]
-fn is_on_an_error_caught_from_an_awaited_rejection_is_refused() {
+fn is_on_an_error_that_did_not_come_from_a_catch_is_refused() {
     let source = r#"
         interface WriteError extends Error { path: string; }
-        async function write(): Promise<void> throws WriteError {
-            const failure: WriteError = { message: "disk is full", code: "ERR_WRITE", path: "a.txt" };
-            throw failure;
-        }
-        async function run(): Promise<string> {
-            try {
-                await write();
-            } catch (error) {
-                if (error is WriteError) {
-                    return error.path;
-                }
-                return error.code;
-            }
-            return "";
+        function describe(error: Error): boolean {
+            return error is WriteError;
         }
     "#;
     assert_error(source, "E3297");
