@@ -12,7 +12,7 @@
 //! the `RwLock<T>` owns, for as long as the guard holds its half of the
 //! lock. `guard.value` (codegen, `crates/tyrus-codegen/src/expressions.rs`)
 //! reads (and, for `RwWriteGuard<T>` only, writes) that storage directly
-//! through a pointer this module exposes — there is no copy in either
+//! through a pointer this module exposes, there is no copy in either
 //! direction.
 
 use std::ffi::c_void;
@@ -36,7 +36,7 @@ pub struct TyrusRwLock {
 }
 
 // SAFETY: `storage` is only ever read while a `TyrusRwLockReadGuard` exists,
-// or read/written while a `TyrusRwLockWriteGuard` exists — the same
+// or read/written while a `TyrusRwLockWriteGuard` exists, the same
 // shared-or-exclusive access a real `std`/`tokio` `RwLock<T>` would provide,
 // just enforced across the FFI boundary instead of by the type system.
 unsafe impl Send for TyrusRwLock {}
@@ -67,7 +67,7 @@ pub struct TyrusRwLockWriteGuard {
     _permit: OwnedRwLockWriteGuard<()>,
 }
 
-/// Create an `RwLock<T>` — `RwLock<T>(value)`. Takes ownership of `value`
+/// Create an `RwLock<T>`, `RwLock<T>(value)`. Takes ownership of `value`
 /// exactly like `Mutex<T>(value)` does.
 ///
 /// # Safety
@@ -106,7 +106,7 @@ pub unsafe extern "C" fn tyrus_rwlock_free(rwlock: *const TyrusRwLock) {
     }
 }
 
-/// `RwLock<T>.read(): Promise<RwReadGuard<T>>` — waits for read access, then
+/// `RwLock<T>.read(): Promise<RwReadGuard<T>>`, waits for read access, then
 /// resolves with a boxed pointer to the acquired guard, the same shape
 /// `Mutex<T>.lock()` uses.
 ///
@@ -143,7 +143,7 @@ pub unsafe extern "C" fn tyrus_rwlock_read(rwlock: *const TyrusRwLock) -> *mut T
     promise
 }
 
-/// `RwLock<T>.write(): Promise<RwWriteGuard<T>>` — waits for exclusive write
+/// `RwLock<T>.write(): Promise<RwWriteGuard<T>>`, waits for exclusive write
 /// access, then resolves with a boxed pointer to the acquired guard.
 ///
 /// # Safety
@@ -179,7 +179,7 @@ pub unsafe extern "C" fn tyrus_rwlock_write(rwlock: *const TyrusRwLock) -> *mut 
     promise
 }
 
-/// `RwLock<T>.tryRead(): RwReadGuard<T>?` — never waits: the acquired
+/// `RwLock<T>.tryRead(): RwReadGuard<T>?`, never waits: the acquired
 /// guard's pointer directly, or null if a writer currently holds the lock.
 ///
 /// # Safety
@@ -199,12 +199,12 @@ pub unsafe extern "C" fn tyrus_rwlock_try_read(rwlock: *const TyrusRwLock) -> *m
     Box::into_raw(guard).cast()
 }
 
-/// `RwLock<T>.tryWrite(): RwWriteGuard<T>?` — never waits: the acquired
+/// `RwLock<T>.tryWrite(): RwWriteGuard<T>?`, never waits: the acquired
 /// guard's pointer directly, or null if the lock is currently held (by a
 /// reader or a writer) elsewhere.
 ///
 /// The pointer is the guard itself, not a box holding it, so it is not yet a
-/// `T?` in the generated code's representation — the caller wraps it (see
+/// `T?` in the generated code's representation, the caller wraps it (see
 /// `emit_optional_pointer_box`). Treating it as an optional directly read the
 /// guard's first field, which is the lock handle, and unlocked that instead.
 ///

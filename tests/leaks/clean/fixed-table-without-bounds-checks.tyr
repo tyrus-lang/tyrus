@@ -10,7 +10,7 @@
 // checker rejects an out-of-range constant index with `E0606` before code
 // generation is reached, and it tracks the length through mutations better than
 // this rule does, so no program it accepts can reach a bad constant index. What
-// this case actually watches is the whole path staying in agreement — the
+// this case actually watches is the whole path staying in agreement, the
 // promotion of the global to read-only memory, the removal of the checks, and
 // the release at the end of `main` that must not happen.
 //

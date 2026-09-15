@@ -3,7 +3,7 @@
 /// The cross-compiled directory comes first. Searching only the host one is how
 /// this went wrong once: `scripts/sanitizers` passes `--target`, found no
 /// staticlib there, silently skipped the whole extraction, and left the JIT with
-/// no runtime symbols to resolve — every call became a call to address zero. It
+/// no runtime symbols to resolve, every call became a call to address zero. It
 /// looked green for as long as a stale host-path staticlib from an earlier build
 /// happened to be lying around to be found.
 fn staticlib_roots() -> Vec<std::path::PathBuf> {
@@ -67,7 +67,7 @@ fn main() {
     // Watching the runtime's *sources*, not only the staticlib built from them.
     //
     // The staticlib is a build artifact of another crate, and the fingerprint
-    // Cargo compares it against is the one recorded on the previous run — so on
+    // Cargo compares it against is the one recorded on the previous run, so on
     // the run that first produces a new staticlib, this script does not re-run
     // at all, and the objects extracted below stay a generation behind. That is
     // invisible until the generation gap adds a symbol: `dlsym(3)` then finds
@@ -133,8 +133,8 @@ fn main() {
         // Without this, not finding the staticlib is a state the build gets
         // stuck in. `cargo check` does not build a staticlib, but it does run
         // this script and record its output; the next `cargo test` sees a
-        // fingerprint that is still fresh — the runtime sources have not
-        // changed — reuses that output, and links a test binary with no runtime
+        // fingerprint that is still fresh, the runtime sources have not
+        // changed, reuses that output, and links a test binary with no runtime
         // objects at all. Every `tyrus_*` symbol then resolves to null and the
         // first JIT-compiled call jumps to address zero. That is how the whole
         // `--bin tyrus` suite came to die of SIGSEGV in `jit_basic_expression`
@@ -175,7 +175,7 @@ fn main() {
 /// The generated `.ll` is written by the LLVM `inkwell` is linked to, and an
 /// older clang cannot be relied on to read a newer LLVM's textual IR. Searching
 /// `PATH` for `clang-<n>` does not settle it either: a build against an LLVM
-/// installed under its own prefix — the ordinary case for a release tarball —
+/// installed under its own prefix, the ordinary case for a release tarball,
 /// has no matching `clang` on `PATH` at all, and putting one there would
 /// capture every other project's `clang` calls too.
 ///
@@ -210,7 +210,7 @@ fn record_toolchain_clang() {
     // optimization across the generated code and the runtime possible: it reads
     // the bitcode the runtime staticlib carries natively, where the system
     // linker would need a plugin. Recorded rather than searched for the same
-    // reason as `clang` — a release tarball puts it under its own prefix, and
+    // reason as `clang`, a release tarball puts it under its own prefix, and
     // it is deliberately not on `PATH`.
     let lld = bin.join("ld.lld");
     if lld.is_file() {

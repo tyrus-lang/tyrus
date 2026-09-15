@@ -170,8 +170,8 @@ pub fn rwlock_type() -> Type {
     }
 }
 
-/// Unlike `Mutex<T>`/`RwLock<T>`, `Semaphore` protects no value of its own —
-/// it only limits concurrency — so it carries no type parameter and is a
+/// Unlike `Mutex<T>`/`RwLock<T>`, `Semaphore` protects no value of its own,
+/// it only limits concurrency, so it carries no type parameter and is a
 /// plain `Type::Function`, not a `Type::GenericFunction`.
 pub fn semaphore_type() -> Type {
     Type::Function {

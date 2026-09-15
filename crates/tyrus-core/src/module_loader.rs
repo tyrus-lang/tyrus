@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 /// A parse error rendered the way every other diagnostic is: code frame,
 /// `^^^^` under the offending token, and `help:` when the parser had one.
 ///
-/// The structured half of a `ParseError` — its code, its span and its help —
+/// The structured half of a `ParseError`, its code, its span and its help,
 /// was being discarded here by formatting the error as a plain message. The
 /// parser had all three: a reserved keyword stashes `E0003`, the range of the
 /// name and a concrete rename suggestion. What reached the terminal was one
@@ -1209,6 +1209,18 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
                 target: "CookieOptions".to_string(),
                 ty: Type::Named("CookieOptions".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::cookie_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpCookie".to_string(),
+            ExportInfo {
+                target: "HttpCookie".to_string(),
+                ty: Type::Named("HttpCookie".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::http_cookie_fields()),
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
@@ -2672,8 +2684,8 @@ pub fn math_constant_value(name: &str) -> Option<f64> {
 
 /// Native modules a sandboxed build may not import.
 ///
-/// These reach the operating system — files, sockets, processes, the terminal,
-/// an HTTP listener — none of which exist inside the playground's WASM
+/// These reach the operating system, files, sockets, processes, the terminal,
+/// an HTTP listener, none of which exist inside the playground's WASM
 /// instance. The runtime already answers "unavailable" for each of them, but
 /// that answer arrives at *run* time, after the compiler has already parsed and
 /// evaluated the program on the server. Refusing the import is the earlier and
@@ -2681,7 +2693,7 @@ pub fn math_constant_value(name: &str) -> Option<f64> {
 ///
 /// It is also the only line that cannot be talked around. The playground used
 /// to filter these with a regular expression over the request body, which a
-/// comment defeats — `from /* x */ "tyrus:fs"` never matched, and compiled.
+/// comment defeats, `from /* x */ "tyrus:fs"` never matched, and compiled.
 /// Deciding here means the check runs against resolved imports rather than
 /// against text that merely looks like one.
 ///
@@ -3135,8 +3147,8 @@ pub(crate) fn namespace_locals(program: &Program) -> HashSet<String> {
 
 /// Rewrites `m.member` into the flat binding introduced for it, so a namespace
 /// needs no type of its own: after this pass every use looks like an ordinary
-/// named import. Runs on both paths that parse a module — the analyzer (for
-/// checking) and the loader (for codegen) — which parse the same source
+/// named import. Runs on both paths that parse a module, the analyzer (for
+/// checking) and the loader (for codegen), which parse the same source
 /// independently and must agree on the rewritten shape.
 pub(crate) fn desugar_namespace_imports(program: &mut Program) {
     let namespaces = namespace_locals(program);
@@ -3238,6 +3250,7 @@ impl ModuleLoader<'_> {
         let mut import_type_aliases = HashMap::new();
         let mut import_enums = HashMap::new();
         let mut import_throws = HashMap::new();
+        let mut reachable_interfaces = HashMap::new();
         let mut occupied = HashSet::new();
 
         for import in &program.imports {
@@ -3351,6 +3364,35 @@ impl ModuleLoader<'_> {
                     import_throws.insert(specifier.local.clone(), target.throws.clone());
                 }
             }
+            // An interface imported from a module reaches that module's other
+            // interfaces through its fields; reading those fields must not need
+            // an import of every type along the way.
+            if !is_native {
+                let roots = import
+                    .specifiers
+                    .iter()
+                    .flat_map(|specifier| {
+                        if specifier.kind == ImportKind::Namespace {
+                            imported_symbols.values().collect::<Vec<_>>()
+                        } else {
+                            imported_symbols
+                                .get(&specifier.imported)
+                                .into_iter()
+                                .collect()
+                        }
+                    })
+                    .filter_map(|target| target.interface_fields.clone())
+                    .collect::<Vec<_>>();
+                crate::analysis::collect_reachable_interfaces(
+                    &roots,
+                    &|name| {
+                        imported_symbols
+                            .get(name)
+                            .and_then(|target| target.interface_fields.clone())
+                    },
+                    &mut reachable_interfaces,
+                );
+            }
         }
 
         let analysis = analyze_with_context(
@@ -3367,6 +3409,7 @@ impl ModuleLoader<'_> {
                 import_type_aliases: Some(&import_type_aliases),
                 import_enums: Some(&import_enums),
                 import_throws: Some(&import_throws),
+                reachable_interfaces: Some(&reachable_interfaces),
                 env_schema: self.env_schema,
             },
         );
@@ -3650,8 +3693,8 @@ pub const ENTRY_MODULE_ID: usize = 0;
 /// Every user declaration is prefixed. Two modules may declare the same name,
 /// but more importantly an unprefixed name would be emitted into the object
 /// file verbatim: a user function called `read`, `write` or `malloc` would then
-/// take precedence over the libc symbol of that name for the whole process —
-/// the tyrus runtime included — and silently hijack it.
+/// take precedence over the libc symbol of that name for the whole process,
+/// the tyrus runtime included, and silently hijack it.
 pub(crate) fn module_symbol(module_id: usize, name: &str) -> String {
     format!("__tyrus_module_{module_id}_{name}")
 }
@@ -3674,8 +3717,8 @@ pub fn entry_symbol(name: &str) -> String {
 ///
 /// Needed wherever a renamed symbol is also the name a user writes in source.
 /// A behavior binding is the case that motivates it: `interface A at T { f; }`
-/// stores one string that plays both roles — the symbol to call and the method
-/// name in `value.f()` — and renaming makes them diverge. `main` is never
+/// stores one string that plays both roles, the symbol to call and the method
+/// name in `value.f()`, and renaming makes them diverge. `main` is never
 /// prefixed, so this is a no-op for it.
 pub fn original_global_name(symbol: &str) -> &str {
     symbol
@@ -4423,7 +4466,7 @@ impl Renamer {
         match ty {
             Type::Named(name) => {
                 // `Semaphore` has no type parameter, so it is `Type::Named`
-                // rather than `Type::Apply` — but it is still both the
+                // rather than `Type::Apply`, but it is still both the
                 // ambient type name and its own importable constructor
                 // function, exactly like `Mutex`/`RwLock` above, so it needs
                 // the same rename exemption.
@@ -4499,7 +4542,7 @@ impl Renamer {
                 // `symbols` maps that import to its native target
                 // (`__tyrus_task_mutex_new`/`__tyrus_task_rwlock_new`), but
                 // a `Type::Apply` here is the *type* position, which must
-                // keep reading these names literally — renaming it here is
+                // keep reading these names literally, renaming it here is
                 // what corrupted every `Mutex<T>`/`MutexGuard<T>` annotation
                 // into `Type::Unknown` once codegen's own type resolution no
                 // longer recognized the substituted name. `Sender`/

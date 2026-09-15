@@ -133,7 +133,7 @@ fn an_annotation_outranks_the_entry_types() {
 }
 
 /// An empty `Map()`/`Set()` has no entries to read, so the annotation is the
-/// only source of types — including when it arrives through a parameter, a
+/// only source of types, including when it arrives through a parameter, a
 /// return type, or a type alias rather than a binding.
 #[test]
 fn an_empty_collection_takes_its_types_from_the_context() {

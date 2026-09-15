@@ -1,5 +1,5 @@
-// Phase 2 follow-up. An object field holding an array leaks the array's buffer
-// — 12 bytes per iteration.
+// Phase 2 follow-up. An object field holding an array leaks the array's buffer,
+// 12 bytes per iteration.
 //
 // An object is claimed today by looking at its *string* fields, so one whose
 // only allocable content is an array is never claimed. Same root as

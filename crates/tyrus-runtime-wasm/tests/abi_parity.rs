@@ -5,7 +5,7 @@
 //! reject the program: it emits a *warning* and links a stub that traps if the
 //! call is ever reached. Nothing failed at build time, so the divergence
 //! surfaced as an "unreachable" in the browser, far from its cause. That is how
-//! 122 of the 233 shared symbols came to disagree — a second hand-written copy
+//! 122 of the 233 shared symbols came to disagree, a second hand-written copy
 //! of a module drifts silently, and review does not catch it.
 //!
 //! The durable fix is that the runtime is one source: pure computation lives in
@@ -14,13 +14,13 @@
 //!
 //!   * a symbol both crates define disagrees on parameter or return types,
 //!   * a symbol is defined twice in this crate (a copy reintroduced next to the
-//!     shared original — a link error, but only after a full wasm build),
+//!     shared original, a link error, but only after a full wasm build),
 //!   * or [`KNOWN_DIVERGENCES`] names a symbol that no longer diverges.
 //!
 //! The last one matters most: the allowlist can only shrink. Every entry is a
 //! stub whose signature was invented rather than ported, and each is a program
-//! that traps instead of failing gracefully. Removing an entry — by giving the
-//! stub the native signature — is progress the test then locks in.
+//! that traps instead of failing gracefully. Removing an entry, by giving the
+//! stub the native signature, is progress the test then locks in.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 /// Stubs whose signature still disagrees with the native runtime.
 ///
 /// Empty, and meant to stay that way. It exists so a deliberate, documented
-/// exception has somewhere to go — not as a parking space: an entry here is a
+/// exception has somewhere to go, not as a parking space: an entry here is a
 /// program that traps on `unreachable` instead of reaching a stub that could
 /// have told the author what happened.
 const KNOWN_DIVERGENCES: &[&str] = &[];
@@ -57,7 +57,7 @@ fn workspace_root() -> PathBuf {
 }
 
 /// Strip the module path off a type so `crate::abi::TyrusArray` and
-/// `TyrusArray` compare equal — the same type reached by two paths.
+/// `TyrusArray` compare equal, the same type reached by two paths.
 fn normalize(kind: &str) -> String {
     let collapsed = kind.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut out = String::with_capacity(collapsed.len());
@@ -210,7 +210,7 @@ fn shared_modules(root: &Path) -> Vec<PathBuf> {
     }
     assert!(
         !paths.is_empty(),
-        "no `#[path]` modules found — either the wasm crate stopped sharing native source, or this \
+        "no `#[path]` modules found, either the wasm crate stopped sharing native source, or this \
          test can no longer find them; both are worth failing on"
     );
     paths

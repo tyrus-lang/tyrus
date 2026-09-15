@@ -2,8 +2,8 @@
 //!
 //! # FFI safety contract
 //!
-//! Generated callers must pass live `TyrusString` values — whose buffers are not NUL-terminated
-//! and must not be read as C strings — along with valid builder/document handles created by this
+//! Generated callers must pass live `TyrusString` values, whose buffers are not NUL-terminated
+//! and must not be read as C strings, along with valid builder/document handles created by this
 //! module and correctly aligned writable output pointers. Handles have unique ownership and must be
 //! freed exactly once. A returned string owns its buffer, and that ownership transfers to generated
 //! code, which releases it through the value's ownership bit.
@@ -178,8 +178,8 @@ pub unsafe extern "C" fn tyrus_json_document_get_raw(
 ///
 /// A discriminated union is told apart by one field holding a distinct literal
 /// in each variant, and the reader has to know which variant it got before it
-/// can decode the rest. Rendering the value as text — `"done"` for a string,
-/// `2` for a number, `true` for a boolean — lets the generated code compare it
+/// can decode the rest. Rendering the value as text, `"done"` for a string,
+/// `2` for a number, `true` for a boolean, lets the generated code compare it
 /// against each variant's literal with one comparison, whatever the literal's
 /// type is.
 ///
@@ -732,8 +732,8 @@ unsafe fn write_out<T: Copy>(out: *mut T, value: T) -> i32 {
     JSON_OK
 }
 
-/// The string sibling of [`write_out`]. A `string` is not `Copy` — two values
-/// believing they own one buffer is a double free — so it moves into the slot
+/// The string sibling of [`write_out`]. A `string` is not `Copy`, two values
+/// believing they own one buffer is a double free, so it moves into the slot
 /// instead of being bit-copied, and `write` rather than assignment because the
 /// slot is uninitialized.
 unsafe fn write_out_string(out: *mut TyrusString, value: TyrusString) -> i32 {

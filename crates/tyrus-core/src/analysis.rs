@@ -239,7 +239,72 @@ pub struct AnalyzeContext<'a> {
     pub import_type_aliases: Option<&'a HashMap<String, Type>>,
     pub import_enums: Option<&'a HashMap<String, crate::ast::ResolvedEnum>>,
     pub import_throws: Option<&'a HashMap<String, Vec<Type>>>,
+    /// Interfaces of imported modules that this module reaches through the
+    /// fields of an interface it imports, without importing them by name. Their
+    /// fields resolve, and writing the name still needs the import.
+    pub reachable_interfaces: Option<&'a HashMap<String, Vec<Field>>>,
     pub env_schema: Option<&'a crate::env::EnvSchema>,
+}
+
+/// Adds to `reachable` every interface reached through the fields of `roots`,
+/// transitively. `lookup` answers the fields of an interface the imported module
+/// exports by that name, and anything it does not know is left out.
+pub fn collect_reachable_interfaces(
+    roots: &[Vec<Field>],
+    lookup: &dyn Fn(&str) -> Option<Vec<Field>>,
+    reachable: &mut HashMap<String, Vec<Field>>,
+) {
+    let mut pending = roots
+        .iter()
+        .flatten()
+        .map(|field| field.ty.clone())
+        .collect::<Vec<_>>();
+    while let Some(ty) = pending.pop() {
+        let mut names = Vec::new();
+        named_types_in(&ty, &mut names);
+        for name in names {
+            if reachable.contains_key(&name) {
+                continue;
+            }
+            if let Some(fields) = lookup(&name) {
+                pending.extend(fields.iter().map(|field| field.ty.clone()));
+                reachable.insert(name, fields);
+            }
+        }
+    }
+}
+
+fn named_types_in(ty: &Type, names: &mut Vec<String>) {
+    match ty {
+        Type::Named(name) => names.push(name.clone()),
+        Type::Apply { name, args } => {
+            names.push(name.clone());
+            for arg in args {
+                named_types_in(arg, names);
+            }
+        }
+        Type::Array(inner)
+        | Type::Optional(inner)
+        | Type::Readonly(inner)
+        | Type::Ref(inner)
+        | Type::MutRef(inner)
+        | Type::KeyOf(inner) => named_types_in(inner, names),
+        Type::Result { success, error } => {
+            named_types_in(success, names);
+            named_types_in(error, names);
+        }
+        Type::Tuple(items) | Type::Union(items) => {
+            for item in items {
+                named_types_in(item, names);
+            }
+        }
+        Type::Object(fields) => {
+            for field in fields {
+                named_types_in(&field.ty, names);
+            }
+        }
+        _ => {}
+    }
 }
 
 pub fn analyze(source: &str) -> DocumentAnalysis {
@@ -263,6 +328,7 @@ pub fn analyze_with_imports(
             import_type_aliases: Some(import_type_aliases),
             import_enums: None,
             import_throws: None,
+            reachable_interfaces: None,
             env_schema: None,
         },
     )
@@ -281,6 +347,8 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let import_type_aliases = context.import_type_aliases.unwrap_or(&empty_aliases);
     let import_enums = context.import_enums.unwrap_or(&empty_enums);
     let import_throws = context.import_throws.unwrap_or(&empty_throws);
+    let empty_reachable = HashMap::new();
+    let reachable_interfaces = context.reachable_interfaces.unwrap_or(&empty_reachable);
     let mut diagnostics = Vec::new();
     let tokens = match crate::lexer::lex_spanned(source) {
         Ok(tokens) => tokens
@@ -491,6 +559,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             type_aliases: import_type_aliases,
             enums: import_enums,
             throws: import_throws,
+            reachable_interfaces,
         },
     );
     // `onfail` reuses the declaration name as a contextual error binding only
@@ -589,15 +658,15 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let mut continue_sites_used: Vec<Range<usize>> = Vec::new();
     for diagnostic in check_result.diagnostics {
         // The node the diagnostic came from. Every diagnostic the checker raises
-        // carries one — `every_diagnostic_the_checker_raises_carries_a_span`
-        // pins that down — so the `None` arm below is reachable only for a node
+        // carries one, `every_diagnostic_the_checker_raises_carries_a_span`
+        // pins that down, so the `None` arm below is reachable only for a node
         // the compiler synthesized, which has no place in the source.
         let node = diagnostic.span.map(Span::to_range);
         // The name-based search survives as a *refinement*, not as the anchor:
         // `badHandler` in `app.get(..., { handler: badHandler })` is tighter than
-        // the whole call. It is trusted only when it lands inside the node —
+        // the whole call. It is trusted only when it lands inside the node,
         // outside the node it is the old bug, a caret jumping to a different
-        // occurrence of the same name — which is what the containment check
+        // occurrence of the same name, which is what the containment check
         // below enforces, on this range and on every locator's.
         let mut range = diagnostic
             .subject
@@ -1018,9 +1087,9 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             }
         }
         // The node the diagnostic came from bounds the anchor. A dedicated
-        // locator above may still *refine* it — pointing at the `break` keyword
+        // locator above may still *refine* it, pointing at the `break` keyword
         // inside a `break` statement, or at the offending flag inside a regex
-        // literal — because those ranges lie within the node. What a locator may
+        // literal, because those ranges lie within the node. What a locator may
         // no longer do is land outside the node: that is the old bug, where a
         // name was re-found in the token stream and the caret jumped to a
         // different occurrence of the same symbol.
@@ -1084,6 +1153,14 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let mut projected_program = program.clone();
     crate::ctfe::apply_evaluations(&mut projected_program, &ctfe.evaluations);
     let mut checker = BorrowChecker::new();
+    let mut interface_fields = crate::builtin_interfaces::builtin_interfaces();
+    interface_fields.extend(
+        import_interfaces
+            .iter()
+            .chain(reachable_interfaces.iter())
+            .map(|(name, fields)| (name.clone(), fields.clone())),
+    );
+    checker.set_interface_fields(interface_fields);
     for message in checker.check_program(&projected_program) {
         push_checker_diagnostic(
             &mut diagnostics,
@@ -1183,7 +1260,7 @@ fn collect_template_references(
     }
 }
 
-/// Whether `token` is the object-literal key named `name` — either a plain
+/// Whether `token` is the object-literal key named `name`, either a plain
 /// identifier or a reserved word used as a property name (`default`, `type`, …).
 /// Missing the keyword case desyncs the token cursor and misaligns every later
 /// expression range.
@@ -1230,7 +1307,7 @@ impl<'a> NodeSpanCollector<'a> {
                 // Only a named specifier writes the imported name as an
                 // identifier token. `import x from` and `import * as x` write
                 // just the local, and `{ default as x }` writes the `default`
-                // keyword — seeking an `Ident("default")` there would run past
+                // keyword, seeking an `Ident("default")` there would run past
                 // the specifier and shift every following range.
                 let writes_imported_ident = specifier.kind == crate::ast::ImportKind::Named
                     && specifier.imported != crate::ast::DEFAULT_EXPORT;
@@ -1641,7 +1718,7 @@ impl<'a> NodeSpanCollector<'a> {
                     self.seek(|token| object_key_matches(token, name));
                     // Shorthand (`{ name }`): the parser desugars this to a
                     // field whose value is `Ident(name)`, but the source has
-                    // only the one `name` token, already consumed above —
+                    // only the one `name` token, already consumed above,
                     // seeking a *second* occurrence the way a spelled-out
                     // `{ name: name }` value would runs the cursor to the end
                     // of the file with no match, corrupting every span after
@@ -2304,7 +2381,18 @@ fn push_checker_diagnostic(
                 })
         })
         .unwrap_or(0..0);
-    let quoted = field_move.unwrap_or(quoted);
+    // `use of moved value: `order.items`` names a path, and the use is the last
+    // access to it.
+    let moved_path = if message.contains("use of moved value") {
+        message
+            .split('`')
+            .nth(1)
+            .and_then(|path| path.rsplit_once('.'))
+            .and_then(|(owner, field)| locate_last_field_access(tokens, owner, field))
+    } else {
+        None
+    };
+    let quoted = field_move.or(moved_path).unwrap_or(quoted);
     let mut related = checker_related_information(&message, references);
     if code == "E3082" {
         if let Some(await_range) = locate_token_after(Token::Await, tokens, quoted.end) {
@@ -2517,7 +2605,7 @@ fn checker_help(
 }
 
 /// The `expected`/`found` pair of a type mismatch, when both sides are numeric
-/// scalars — the case where `as <type>` is the whole fix.
+/// scalars, the case where `as <type>` is the whole fix.
 fn numeric_mismatch_types(message: &str) -> Option<(String, String)> {
     const NUMERIC: [&str; 16] = [
         "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
@@ -2901,6 +2989,30 @@ fn locate_field_access(tokens: &[SpannedToken], owner: &str, field: &str) -> Opt
         first.get_or_insert(range);
     }
     first
+}
+
+/// The last `owner.field` access in the token stream.
+fn locate_last_field_access(
+    tokens: &[SpannedToken],
+    owner: &str,
+    field: &str,
+) -> Option<Range<usize>> {
+    let mut wanted: Vec<&str> = owner.split('.').collect();
+    wanted.push(field);
+    if wanted.iter().any(|segment| segment.is_empty()) {
+        return None;
+    }
+    let span = wanted.len() * 2 - 1;
+    tokens
+        .windows(span)
+        .filter(|window| {
+            wanted.iter().enumerate().all(|(index, expected)| {
+                matches!(&window[index * 2].token, Token::Ident(found) if found == expected)
+                    && (index + 1 == wanted.len() || window[index * 2 + 1].token == Token::Dot)
+            })
+        })
+        .last()
+        .map(|window| window[0].range.start..window[span - 1].range.end)
 }
 
 fn locate_token_after(
@@ -4182,7 +4294,7 @@ fn collect_type_declaration_symbols(
             } => {
                 // Only handle `function name(...)` keyword declarations here.
                 // Arrow functions (`const name = (...) => ...`) also produce Item::FnDecl
-                // but their name token follows `const`/`let` — the main scan loop picks them up.
+                // but their name token follows `const`/`let`, the main scan loop picks them up.
                 // Detect by checking that Token::Ident(name) immediately follows Token::Function.
                 let cursor_before = cursor;
                 cursor = advance_token(tokens, cursor, |token| matches!(token, Token::Function));
@@ -4379,7 +4491,7 @@ fn collect_params(
                 push_prototype(prototypes, name, param.ty.clone(), SymbolKind::Parameter);
             }
             // Each destructured binding gets its own field's type, not the
-            // whole parameter's type — otherwise every binding (`name` in
+            // whole parameter's type, otherwise every binding (`name` in
             // `{name, aliases}: AsyncUser`) would show the container type
             // (`AsyncUser`) instead of its own (`string`).
             ParamPattern::Array(names) => {

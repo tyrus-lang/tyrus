@@ -2,7 +2,7 @@ use std::fs;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// One validation operation reports every rule the value broke — including the
+/// One validation operation reports every rule the value broke, including the
 /// rules broken inside the objects it contains.
 ///
 /// A nested object literal used to be an operation of its own, and it threw as
@@ -254,8 +254,8 @@ const main = (): void => {
 
 /// A value nested under a generic type argument is still validated.
 ///
-/// Accepting `Boxed<Inner> = { label, value: { n } }` — which the checker used
-/// to reject — must not accept it *unvalidated*: the literal filling `value: T`
+/// Accepting `Boxed<Inner> = { label, value: { n } }`, which the checker used
+/// to reject, must not accept it *unvalidated*: the literal filling `value: T`
 /// is an `Inner`, and `Inner` declares `@min(10)`. The guarantee is that the
 /// substitution changes what the checker allows, never what the program checks.
 #[test]

@@ -2468,7 +2468,7 @@ fn not_in_desugars_to_negated_in_expr() {
 #[test]
 fn postfix_unwrap_still_parses_when_not_followed_by_in() {
     // `x!` (unwrap) must still work when it is not immediately followed by
-    // `in` — only `bang` directly before `in` is claimed by `not in`.
+    // `in`, only `bang` directly before `in` is claimed by `not in`.
     let program = parse("const value = maybe!;");
     assert!(matches!(
         var_decl_value(&program).kind(),
@@ -2505,7 +2505,7 @@ fn exclusive_slice_desugars_to_slice_call_with_both_bounds() {
 #[test]
 fn inclusive_slice_folds_a_literal_end_instead_of_adding_at_runtime() {
     // `numeric_result` commits two untyped integer literals added together to
-    // `i32`, which would reject `.slice`'s `usize` parameter — folding `3 + 1`
+    // `i32`, which would reject `.slice`'s `usize` parameter, folding `3 + 1`
     // into the literal `4` at parse time keeps it untyped, like a bare `4`.
     let program = parse("const value = xs[1..=3];");
     let (method, args) = slice_call(var_decl_value(&program));
@@ -2605,7 +2605,7 @@ fn object_destructure_never_discards_even_a_field_bound_to_underscore() {
 }
 
 /// A plain parse error is anchored on the token it tripped on, for the paths
-/// that go through `fail` — `expect` and the expression parser, which between
+/// that go through `fail`, `expect` and the expression parser, which between
 /// them produce the great majority of real parse errors.
 #[test]
 fn a_plain_parse_error_is_anchored_on_the_token_that_failed() {
@@ -2633,7 +2633,7 @@ fn a_plain_parse_error_is_anchored_on_the_token_that_failed() {
 
 /// The property that matters more than coverage: a caret must never contradict
 /// the message above it. Anchoring centrally on wherever the parser stopped was
-/// tried and broke exactly this — `found Colon` with the caret under the `2`,
+/// tried and broke exactly this, `found Colon` with the caret under the `2`,
 /// because a speculative branch had moved past the colon. A helper not yet
 /// moved onto `fail` must therefore report *no* span rather than a wrong one,
 /// and this case is here to keep that failure mode from coming back.
@@ -2680,7 +2680,7 @@ fn an_unexpected_token_reads_without_the_option_wrapper() {
 }
 
 /// A parser built without source text has no ranges to anchor on, and must
-/// report no span rather than a caret at byte zero — a confident pointer at
+/// report no span rather than a caret at byte zero, a confident pointer at
 /// the wrong place is worse than none.
 #[test]
 fn a_parser_without_source_ranges_reports_no_span() {
@@ -2698,7 +2698,7 @@ fn a_parser_without_source_ranges_reports_no_span() {
 /// Whether the input merely ran out is a fact about the parser's cursor, not
 /// about how a diagnostic is worded. The REPL reads this to tell a line it
 /// should keep prompting on from one it should report, and it used to read it
-/// out of the message text — so rewording `found EOF` silently turned every
+/// out of the message text, so rewording `found EOF` silently turned every
 /// continuation prompt into an error. This test is the guard that makes the
 /// wording free to change again.
 #[test]

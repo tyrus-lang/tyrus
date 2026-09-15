@@ -1,5 +1,5 @@
 // A `Map` returned from a function escapes its scope. The callee excludes the
-// returned binding from its own cleanup, correctly — the value outlives it —
+// returned binding from its own cleanup, correctly, the value outlives it,
 // and nobody claimed it afterwards, so it leaked 96 bytes per iteration.
 //
 // The caller now claims it, but only from a callee that provably allocated what
@@ -14,12 +14,12 @@
 //                  in a fifty-iteration loop.
 //   `conditional`  returns a parameter from a *branch*. An `if` is an
 //                  expression here, so it reaches the analysis as a
-//                  statement-expression — which was allowed through wholesale,
+//                  statement-expression, which was allowed through wholesale,
 //                  hiding the nested `return` and making this function look
 //                  like it only ever returned a fresh container.
 //
 // Both are refused now. They are called here with an argument the caller still
-// owns and releases itself, so nothing leaks and nothing is freed twice — which
+// owns and releases itself, so nothing leaks and nothing is freed twice, which
 // is exactly what a refusal has to look like from the outside. A callee that is
 // refused *and* allocates does leak; that shape stays in `known/`.
 //

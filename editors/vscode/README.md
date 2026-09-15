@@ -17,7 +17,7 @@ The extension currently provides:
 - signature help showing parameter names while filling in a call;
 - go to definition within the current file and across imported local modules;
 - find all references to a symbol across the whole project;
-- **Rename Symbol** (`F2`) across the project — updates the definition, every `import` (the imported name, keeping any `as` alias), and every use in one refactor. Typing over a name by hand only edits that spot; use `F2` (or right-click → "Rename Symbol") to propagate the rename to the imports;
+- **Rename Symbol** (`F2`) across the project, updates the definition, every `import` (the imported name, keeping any `as` alias), and every use in one refactor. Typing over a name by hand only edits that spot; use `F2` (or right-click → "Rename Symbol") to propagate the rename to the imports;
 - automatic imports for project exports and native exports;
 - Quick Fix code actions for identifiers that can be imported;
 - parameter name inlay hints at call sites;

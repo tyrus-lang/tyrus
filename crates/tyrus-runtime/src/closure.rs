@@ -2,8 +2,8 @@
 //!
 //! An escaping closure owns a heap environment laid out as
 //! `{ i64 refcount, void (*drop)(void*), <captures...> }`. A closure value is a
-//! `{ function, environment }` pair copied by value, so aliasing a closure —
-//! binding it again, capturing it, storing it — makes several owners share one
+//! `{ function, environment }` pair copied by value, so aliasing a closure,
+//! binding it again, capturing it, storing it, makes several owners share one
 //! environment. The count tracks how many; the block is torn down when the last
 //! owner releases it, which is what lets an aliased or captured closure be freed
 //! exactly once rather than either leaking or being freed per owner.
@@ -21,7 +21,7 @@ extern "C" {
 }
 
 /// One more owner now shares this environment. A null pointer is a closure with
-/// no captures — nothing is counted or freed.
+/// no captures, nothing is counted or freed.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_closure_retain(environment: *mut c_void) {
     if environment.is_null() {
@@ -36,7 +36,7 @@ pub unsafe extern "C" fn tyrus_closure_retain(environment: *mut c_void) {
 /// The destructor at offset 8 frees the captures and then the block itself. A
 /// null destructor means the environment has no owned captures, so the block is
 /// freed directly. Releasing below zero cannot happen unless a retain was
-/// missed at a copy site — that would be a use-after-free, which is why every
+/// missed at a copy site, that would be a use-after-free, which is why every
 /// copy the compiler emits must be paired with exactly one release.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_closure_release(environment: *mut c_void) {

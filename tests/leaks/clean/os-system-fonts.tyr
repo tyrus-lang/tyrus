@@ -1,9 +1,9 @@
-// `systemFonts()` returns `FontInfo[]` — an array of struct elements owning
+// `systemFonts()` returns `FontInfo[]`, an array of struct elements owning
 // three strings each (`name`/`style`/`path`), the same out-param `TyrusArray`
 // shape as `cpus()`'s `CpuInfo[]`. Only 50 iterations here, not the usual
 // 200: `fontdb` re-enumerates every system font face on each call (hundreds
 // on a typical desktop), so the per-iteration cost is real work, not just
-// allocation — 50 already exercises the leak path the same way more
+// allocation, 50 already exercises the leak path the same way more
 // iterations would, at a fraction of the valgrind runtime.
 import { FontInfo, systemFonts } from "tyrus:os";
 

@@ -2,7 +2,7 @@
 // are sorted widest-alignment-first so the padding between them collapses. The
 // index a field is read and written at therefore differs from the index it was
 // declared at, and the release plan an object carries is a list of those
-// indexes — so a plan built against the declared order would free the wrong
+// indexes, so a plan built against the declared order would free the wrong
 // field, or free a scalar as if it were an allocation.
 //
 // That is what this case is for. Every kind of owned field is put next to a

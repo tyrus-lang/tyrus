@@ -19,15 +19,15 @@ Type=simple
 User=deploy
 Group=deploy
 WorkingDirectory=/var/www/playground/backend
-# Confirm this path on the server with `command -v node` — a Node installed
+# Confirm this path on the server with `command -v node`, a Node installed
 # through nvm lives under the user's home, not /usr/bin, and systemd needs an
 # absolute path.
 ExecStart=/usr/bin/node dist/index.js
 
 # Secrets (MONGO_URI, PLAYGROUND_ADMIN_TOKEN, ...) live in the .env on the
 # server and are never shipped by deploy.sh. The application reads it itself
-# with `process.loadEnvFile()`, which does not overwrite variables already set
-# — so anything declared here wins over the file, deliberately.
+# with `process.loadEnvFile()`, which does not overwrite variables already set,
+# so anything declared here wins over the file, deliberately.
 Environment=NODE_ENV=production
 Environment=NSJAIL_BIN=/usr/bin/nsjail
 Environment=NSJAIL_CGROUP_MOUNT=/sys/fs/cgroup/system.slice/tyrus-playground.service

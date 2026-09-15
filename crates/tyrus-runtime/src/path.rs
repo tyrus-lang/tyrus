@@ -7,8 +7,8 @@
 //! current working directory so `./`/`../` behave the same regardless of
 //! where the compiled binary is invoked from.
 //!
-//! This is a *lexical* resolution — the same semantics as Node's
-//! `path.resolve` — not `std::fs::canonicalize`: it never touches the
+//! This is a *lexical* resolution, the same semantics as Node's
+//! `path.resolve`, not `std::fs::canonicalize`: it never touches the
 //! filesystem and never requires the path to already exist. Requiring
 //! existence would break every call that creates a new file, which is the
 //! common case for `writeFileSync`.
@@ -55,7 +55,7 @@ fn path_text(value: &TyrusString) -> Result<String, ()> {
 ///
 /// # Safety
 ///
-/// `path` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `path` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_resolve_path(path: TyrusString) -> TyrusString {
     let Ok(text) = path_text(&path) else {

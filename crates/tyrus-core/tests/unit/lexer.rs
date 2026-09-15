@@ -62,7 +62,7 @@ fn tokenizes_logical_assignment_operators() {
 
 #[test]
 fn written_logical_operators_lex_to_the_same_tokens_as_symbols() {
-    // `and`/`or`/`not` are the written equivalents of `&&`/`||`/`!` — same
+    // `and`/`or`/`not` are the written equivalents of `&&`/`||`/`!`, same
     // token, so the parser needs no awareness of which spelling was used.
     let symbolic = Token::lexer("&& || !")
         .collect::<Result<Vec<_>, _>>()

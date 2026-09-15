@@ -31,7 +31,7 @@
 #
 #   fs-*    `scripts/leak-check-fs`. Filesystem cases spend their time in
 #           syscalls, where valgrind's overhead is far worse than on ordinary
-#           compute — `fs-glob-search-diff` alone ran for over 18 minutes in a
+#           compute, `fs-glob-search-diff` alone ran for over 18 minutes in a
 #           measured run, more than every non-fs case put together. Run it when
 #           `tyrus:fs` or the ownership of native string/array results changes.
 #   repl/jit `scripts/leak-check-repl`/`scripts/leak-check-jit`, ~9 minutes
@@ -61,7 +61,7 @@ for argument in "$@"; do
     --fast) backend="asan" ;;
     --fs-only) fs_scope="only" ;;
     # An unknown flag used to fall through to `positional`, land in `scope`,
-    # match no branch, and run zero cases — exiting 0. This script's whole job
+    # match no branch, and run zero cases, exiting 0. This script's whole job
     # is to answer "did memory stay clean?", and a typo made it answer "yes"
     # without measuring anything. A validation gate that can be skipped by
     # accident is worse than no gate, because it is trusted.
@@ -88,7 +88,7 @@ fi
 # workspace and the next ordinary build recompiled it right back. Worse, an
 # ordinary `cargo build` running while the corpus was in flight replaced the
 # compiler underneath it with a mimalloc-linked one, and the run then reported
-# `Invalid free()` for every case — a whole run's results silently invalidated.
+# `Invalid free()` for every case, a whole run's results silently invalidated.
 export CARGO_TARGET_DIR="${project_dir}/target/leak-check"
 compiler="${CARGO_TARGET_DIR}/debug/tyrus"
 
@@ -134,8 +134,8 @@ measure() {
     # results in `value` / `assert: expected` pairs; any mismatch fails.
     # `detect_stack_use_after_return` is on because the class of bug it catches
     # is the one this corpus is structurally blind to. Memory spent on the stack
-    # is never leaked memory, so a value wrongly placed there — the exact hazard
-    # any "this does not escape, put it on the stack" optimization creates —
+    # is never leaked memory, so a value wrongly placed there, the exact hazard
+    # any "this does not escape, put it on the stack" optimization creates,
     # passes every byte count here while corrupting whatever reuses the frame.
     # The generated code is instrumented, not merely linked against the runtime,
     # so the check applies to what the compiler emits and not only to the
@@ -163,7 +163,7 @@ measure() {
 
     # Corruption outranks any byte count. Freeing twice is worse than leaking,
     # so a case that frees something it does not own fails here whatever its
-    # leak figure — including a case in `known/`, which is allowed to leak but
+    # leak figure, including a case in `known/`, which is allowed to leak but
     # never allowed to corrupt.
     if [[ ${backend} == "asan" ]]; then
         if printf '%s\n' "${report}" |
@@ -260,7 +260,7 @@ report_case() {
     elif [[ ${lost} == "0" ]]; then
         echo "    ${zero_label}  ${name}"
         if [[ ${zero_is_failure} == "yes" ]]; then
-            failures+=("${name} no longer leaks — move it to tests/leaks/clean/")
+            failures+=("${name} no longer leaks, move it to tests/leaks/clean/")
         fi
     elif [[ ${zero_is_failure} == "yes" ]]; then
         echo "    open          ${name}: ${lost} bytes"
@@ -272,7 +272,7 @@ report_case() {
 
 # Measuring one case is independent of every other, and each gets its own
 # directory above, so the corpus runs in parallel. Serially it was bound by
-# compiling one `.tyr` program at a time — with the fast backend that compile,
+# compiling one `.tyr` program at a time, with the fast backend that compile,
 # not the leak tool, is what the wall clock is made of.
 jobs="${TYRUS_LEAK_JOBS:-$(nproc 2>/dev/null || echo 4)}"
 
@@ -292,7 +292,7 @@ for source in tests/leaks/clean/*.tyr tests/leaks/known/*.tyr; do
     # The reporting loops below run for `all` and for the matching scope, so the
     # measuring pass has to agree with them. It did not: `known` was measured
     # only under `all`, which made `scripts/leak-check known` report every open
-    # case as `NO RESULT` — a scope the usage text advertises that quietly
+    # case as `NO RESULT`, a scope the usage text advertises that quietly
     # measured nothing.
     case "${source}" in
     tests/leaks/known/*) [[ ${scope} == "all" || ${scope} == "known" ]] || continue ;;
@@ -344,7 +344,7 @@ elapsed="$((SECONDS - started_at))"
 
 if [[ ${skipped_fs_total} -gt 0 ]]; then
     echo
-    echo "Skipped ${skipped_fs_total} filesystem cases — run scripts/leak-check-fs for those."
+    echo "Skipped ${skipped_fs_total} filesystem cases, run scripts/leak-check-fs for those."
 fi
 
 if [[ ${#failures[@]} -gt 0 ]]; then

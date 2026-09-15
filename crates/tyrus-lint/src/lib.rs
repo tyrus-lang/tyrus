@@ -1,4 +1,4 @@
-//! tyrus-lint — static analysis built on the tyrus compiler pipeline.
+//! tyrus-lint, static analysis built on the tyrus compiler pipeline.
 //!
 //! The linter does not have its own parser. It reuses the lexer, parser, AST,
 //! symbol resolution, and analysis from `tyrus-core`, then runs lint rules over
@@ -172,7 +172,7 @@ fn analyze_file_source_inner(
     visiting: &mut HashSet<std::path::PathBuf>,
 ) -> DocumentAnalysis {
     // The entry-point rule applies to `src/main.tyr` only, and it has to be set
-    // on every analysis this function may return — the import-aware pass below
+    // on every analysis this function may return, the import-aware pass below
     // runs only when the file actually has imports.
     let entry_point = tyrus_core::project::is_entry_module(file);
     if !visiting.insert(file.to_path_buf()) {
@@ -197,6 +197,7 @@ fn analyze_file_source_inner(
     let mut import_interfaces = HashMap::new();
     let mut import_type_aliases = HashMap::new();
     let mut import_enums = HashMap::new();
+    let mut reachable_interfaces = HashMap::new();
     let mut import_diagnostics = Vec::new();
 
     for import in analysis
@@ -268,6 +269,7 @@ fn analyze_file_source_inner(
             &mut import_interfaces,
             &mut import_type_aliases,
             &mut import_enums,
+            &mut reachable_interfaces,
             &mut import_diagnostics,
             env_schema,
             visiting,
@@ -290,6 +292,7 @@ fn analyze_file_source_inner(
                 import_type_aliases: Some(&import_type_aliases),
                 import_enums: Some(&import_enums),
                 import_throws: None,
+                reachable_interfaces: Some(&reachable_interfaces),
                 env_schema,
             },
         );
@@ -408,6 +411,7 @@ fn add_local_import_info(
     import_interfaces: &mut HashMap<String, Vec<Field>>,
     import_type_aliases: &mut HashMap<String, Type>,
     import_enums: &mut HashMap<String, tyrus_core::ast::ResolvedEnum>,
+    reachable_interfaces: &mut HashMap<String, Vec<Field>>,
     import_diagnostics: &mut Vec<AnalysisDiagnostic>,
     env_schema: Option<&tyrus_core::env::EnvSchema>,
     visiting: &mut HashSet<std::path::PathBuf>,
@@ -493,6 +497,24 @@ fn add_local_import_info(
         if let Some(Type::Object(fields)) = &target_symbol.semantic_type {
             import_interfaces.insert(local.to_string(), fields.clone());
             import_types.insert(local.to_string(), Type::Named(imported.to_string()));
+            tyrus_core::analysis::collect_reachable_interfaces(
+                std::slice::from_ref(fields),
+                &|name| {
+                    target_analysis
+                        .symbols
+                        .iter()
+                        .find(|symbol| {
+                            symbol.exported
+                                && symbol.kind == SymbolKind::Interface
+                                && symbol.name == name
+                        })
+                        .and_then(|symbol| match &symbol.semantic_type {
+                            Some(Type::Object(fields)) => Some(fields.clone()),
+                            _ => None,
+                        })
+                },
+                reachable_interfaces,
+            );
         }
     } else if target_symbol.kind == SymbolKind::TypeAlias {
         if let Some(ty) = &target_symbol.semantic_type {

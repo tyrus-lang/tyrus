@@ -1,5 +1,5 @@
 // Pushing a computed string into a `string[]` that is a *field of an object*
-// leaked the string. The same push into a plain local `string[]` did not — that
+// leaked the string. The same push into a plain local `string[]` did not, that
 // shape was the control for this case, and stays clean.
 //
 // Found by `scripts/sanitizers` only after the two `known/` categories ahead of
@@ -9,7 +9,7 @@
 // the session that found it and passes without sanitizers.
 //
 // Comparing the two shapes at the IR level: both emit exactly one string
-// release — the push temporary, released right after the call — correct in
+// release (the push temporary, released right after the call) correct in
 // both. The difference was what was missing. The plain local emitted a deep
 // release of the array's contents at scope exit; the object-field version
 // emitted only a shallow `free` of the buffer, so the element the array kept
@@ -19,7 +19,7 @@
 // release drops the count to one, and the array held the last reference.
 //
 // The cause was a static answer to a question that had stopped being static.
-// An array literal records a release plan at construction — `Deep` when its
+// An array literal records a release plan at construction, `Deep` when its
 // elements are allocations, `Buffer` when they are `.rodata` pointers a deep
 // release would corrupt. `[]` has no elements, so it recorded `Buffer`, and a
 // later `push` of an owned string made that answer wrong. A plain local does

@@ -149,7 +149,7 @@ fn accepts_definitely_assigned_deferred_variables() {
         "const run = (): void => { let x: i32; do { x = 1; } while (false); console.log(x); };",
         // Assigned from a function result (e.g. an API call).
         "const fetch = (): i32 => { return 1; }; const run = (): void => { let x: i32; x = fetch(); console.log(x); };",
-        // Assigned inside a closure — not tracked, so never falsely flagged.
+        // Assigned inside a closure, not tracked, so never falsely flagged.
         "const run = (): void => { let x: i32; const assign = (): void => { x = 5; }; assign(); console.log(x); };",
     ];
     for source in ok {
@@ -514,6 +514,18 @@ fn rejects_semantically_invalid_programs() {
             "E0412",
         ),
         (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.setCookies([{ name: 'session', value: 'abc' }]).status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0412",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface HttpCookie { name: string; value: string; } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.setCookies(['session']).status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0308",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.clearCookies('session').status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0061",
+        ),
+        (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.header('x-request-id', 1).status(HttpStatus.Ok).send({ ok: true }); } });",
             "E0308",
         ),
@@ -730,7 +742,7 @@ fn rejects_semantically_invalid_programs() {
         // Enums: a member that does not fit the declared representation.
         ("enum Opcode: u8 { Over = 256 }", "E0705"),
         ("enum Signed: i8 { Under = -129 }", "E0705"),
-        // Enums: pointer-sized types cannot back an enum — the same declaration
+        // Enums: pointer-sized types cannot back an enum, the same declaration
         // would mean different things on two machines.
         ("enum Pointer: usize { A = 1 }", "E0701"),
         // Enums: accessing a non-existent member is an error.
@@ -1257,8 +1269,8 @@ fn still_rejects_the_null_literal() {
 
 #[test]
 fn rejects_arithmetic_on_an_uninitialized_optional() {
-    // An empty optional binding is readable, but only through `??`/`?.`/narrowing
-    // — it is not a number, so arithmetic on it is still rejected.
+    // An empty optional binding is readable, but only through `??`/`?.`/narrowing,
+    // it is not a number, so arithmetic on it is still rejected.
     let codes = error_codes(
         "const run = (): void => { let x: i32?; const y: i32 = x + 1; console.log(y); };",
     );
@@ -1389,7 +1401,7 @@ fn type_assertion_rejects_decimal_and_binary_float_conversions() {
 
 /// An interface is nominal, so a plain assignment between two interfaces with
 /// the same fields is already an error. `as` used to permit exactly what that
-/// rule forbids — and when the target's fields carry validators, the value it
+/// rule forbids, and when the target's fields carry validators, the value it
 /// produced had never been checked against them: an `age` of `1` inhabiting a
 /// type whose contract says `@min(18)`. The guarantee that a validated value is
 /// valid holds only while this conversion stays an error.
@@ -1415,8 +1427,8 @@ fn type_assertion_cannot_launder_a_value_into_a_validated_interface() {
 }
 
 /// An enum is its representation, so it reads back as that primitive. Inventing
-/// an enum *from* an arbitrary number is not a conversion — the number need not
-/// be any member — so only this direction is allowed.
+/// an enum *from* an arbitrary number is not a conversion, the number need not
+/// be any member, so only this direction is allowed.
 #[test]
 fn type_assertion_rejects_building_an_enum_from_a_number() {
     assert_eq!(
@@ -1708,7 +1720,7 @@ fn rejects_a_chained_comparison_mixing_incompatible_types() {
 #[test]
 fn in_element_type_mismatch_anchors_on_the_left_operand() {
     // The diagnostic must point at `key` (the offending `guest`), not at
-    // `nums` or the whole `in` expression — even though `nums` is referenced
+    // `nums` or the whole `in` expression, even though `nums` is referenced
     // again afterward, which would wrongly satisfy a "last identifier
     // reference" fallback if one were used by mistake.
     let source = r#"const main = (): void => { const nums: i32[] = [1, 2, 3]; const guest: string = "x"; console.log(guest in nums); console.log(nums.length); };"#;
@@ -1746,7 +1758,7 @@ fn range_bound_type_mismatch_anchors_on_the_offending_bound() {
 #[test]
 fn match_range_pattern_type_mismatch_anchors_on_each_offending_bound() {
     // Anchored with `error_at`/a real `Span`, not the subject-name lookup
-    // (which only ever finds a bare identifier) — both `0` and `10` must be
+    // (which only ever finds a bare identifier), both `0` and `10` must be
     // reported independently, each pointing at its own literal, not at the
     // whole `match` statement.
     let source = r#"const main = (): void => { const x: string = "hello"; match (x) { 0..10 => { console.log(1); } _ => { console.log(2); } } };"#;
@@ -2075,7 +2087,7 @@ fn overlapping_behavior_interfaces_require_unambiguous_method_names() {
 /// `Map` infers from its entries, but only when the entries agree on one key
 /// type and one value type and every one of them is a pair. Anything else has
 /// no single answer, and guessing one would silently pick a type the author
-/// never wrote — so it stays an error asking for the type arguments.
+/// never wrote, so it stays an error asking for the type arguments.
 #[test]
 fn rejects_map_entries_that_do_not_determine_one_pair_of_types() {
     for entries in [

@@ -1,5 +1,5 @@
 // One buffer reached from two places at once. A `string` moves on assignment,
-// so two owning names never come from `const b = a` — the borrow checker
+// so two owning names never come from `const b = a`, the borrow checker
 // refuses it. They come from somewhere that must duplicate the value while the
 // source is still live, and pushing the same string twice is the plainest of
 // those: the array's two elements and the local all name one allocation.

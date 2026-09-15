@@ -25,7 +25,7 @@ Creates an independent structural copy.
 
 The result is a plain value of its own type. A decoration belongs to the field a value was read from, not to the value, so nothing about the source's declaration follows the copy.
 
-This is what the compiler suggests when a field cannot be moved out: `order.items.copy()` says what it does and keeps the cost visible, which a copy inserted silently would not.
+Reading a field into a binding of the same type moves it: `const items = order.items;` hands the field to `items`, `order` stays usable through its other fields, and reading `order.items` or `order` as a whole afterwards is refused (`E0382`) until the field is assigned again. Where a move cannot happen, the compiler suggests `copy()` instead: when the owner's fields carry validators, whose rules describe the value as a whole, when the field is reached through a reference, or when the binding is declared with a different type than the field, such as a `string` read out of a narrowed `string?` (`E3081`). `order.items.copy()` says what it does and keeps the cost visible, which a copy inserted silently would not.
 
 <!-- @include: ../.fragments/language/objects/automatic-data-copy.md -->
 

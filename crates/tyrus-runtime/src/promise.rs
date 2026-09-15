@@ -45,7 +45,7 @@ struct PromiseData {
     value: *mut c_void,
     drop_value: TyrusPromiseDrop,
     /// Boxed rather than inline: the payload is three collections wide, and a
-    /// Promise that settles successfully — the overwhelming majority — would
+    /// Promise that settles successfully (the overwhelming majority) would
     /// otherwise carry that space for a value it never stores.
     error: Option<Box<PromiseError>>,
     waiters: Vec<Waiter>,
@@ -505,7 +505,7 @@ pub extern "C" fn tyrus_promise_resolve_void() -> *mut TyrusPromise {
 ///
 /// # Safety
 ///
-/// `message` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `message` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_reject(message: TyrusString) -> *mut TyrusPromise {
     let message = message_from_ptr(message, "tyrus promise rejected");
@@ -516,7 +516,7 @@ pub unsafe extern "C" fn tyrus_promise_reject(message: TyrusString) -> *mut Tyru
 ///
 /// # Safety
 ///
-/// `message` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `message` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_cancelled(message: TyrusString) -> *mut TyrusPromise {
     let message = message_from_ptr(message, "tyrus promise cancelled");
@@ -597,7 +597,7 @@ pub unsafe extern "C" fn tyrus_promise_fulfill_owned(
 ///
 /// # Safety
 ///
-/// `promise` must be a valid Promise handle returned by this runtime, and `message` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `promise` must be a valid Promise handle returned by this runtime, and `message` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_reject_pending(
     promise: *mut TyrusPromise,
@@ -666,7 +666,7 @@ pub unsafe extern "C" fn tyrus_promise_reject_pending_structured(
 ///
 /// # Safety
 ///
-/// `promise` must be a valid Promise handle returned by this runtime, and `message` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `promise` must be a valid Promise handle returned by this runtime, and `message` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_cancel_pending(
     promise: *mut TyrusPromise,

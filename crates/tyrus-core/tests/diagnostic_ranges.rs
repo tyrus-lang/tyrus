@@ -222,7 +222,7 @@ const main = (): void => {
 "#,
         ),
         (
-            "E3081: a nested path, tested before it is bound",
+            "E3081: a narrowed optional field bound with its narrowed type",
             r#"interface Inner {
     tag?: string;
 }
@@ -241,7 +241,7 @@ const main = (): void => {
 "#,
         ),
         (
-            "E3081: a field of a plain object",
+            "E0382: a field moved out and read again",
             r#"interface Basket {
     items: string[];
 }

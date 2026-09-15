@@ -31,7 +31,7 @@ Measured, not assumed:
 | `console.log(a + "llo")` | **fails** |
 | ``console.log(`n=${n.toString()}`)`` | **fails** |
 
-A string *literal* never reaches `tyrus_print_str` — its length is known at compile time and it prints through a different path. Every string built at run time does reach it, which is why concatenation and interpolation failed together while quotes of either kind were irrelevant. The quoting style was a red herring; the dividing line was compile-time versus run-time text.
+A string *literal* never reaches `tyrus_print_str`, its length is known at compile time and it prints through a different path. Every string built at run time does reach it, which is why concatenation and interpolation failed together while quotes of either kind were irrelevant. The quoting style was a red herring; the dividing line was compile-time versus run-time text.
 
 ## Cause
 
@@ -39,7 +39,7 @@ A string *literal* never reaches `tyrus_print_str` — its length is known at co
 
 | target | size | how the C ABI passes it |
 |---|---|---|
-| x86-64 | 8 + 4 + 4 = **16 bytes** | two registers — which is exactly why codegen models it as `{ptr, i64}`; see the module documentation in `crates/tyrus-codegen/src/string_repr.rs` |
+| x86-64 | 8 + 4 + 4 = **16 bytes** | two registers, which is exactly why codegen models it as `{ptr, i64}`; see the module documentation in `crates/tyrus-codegen/src/string_repr.rs` |
 | wasm32 | 4 + 4 + 4 = **12 bytes** | **indirectly**: the caller spills it and passes the address |
 
 Rust followed the WASM ABI while codegen flattened the struct into `(i32, i64)` the way it does natively. The two sides disagreed about how the value traveled until the boundary thunks were added.
@@ -57,9 +57,9 @@ A given program only trips over the entry points it actually calls, so fixing on
 
 ## Approaches considered
 
-**A — pass indirectly on wasm.** This was implemented through generated boundary thunks rather than by changing `string_abi_type()` and every call site. It matches Rust, changes nothing natively, and centralizes the target conditional.
+**A, pass indirectly on wasm.** This was implemented through generated boundary thunks rather than by changing `string_abi_type()` and every call site. It matches Rust, changes nothing natively, and centralizes the target conditional.
 
-**B — flatten the boundary explicitly, on both targets.** Change the runtime signatures from `fn f(value: TyrusString)` to `fn f(ptr: *const u8, lengths: u64)` and have codegen pass the two fields it already has (`string_data_ptr` and the packed word). This removes the struct from the calling convention entirely, so no ABI has an opinion about it. Works unchanged on x86-64 — two scalars still travel in two registers, exactly as today — and needs no per-target branching, which also preserves the property that `tyrus-runtime` and `tyrus-runtime-wasm` compile from one shared source.
+**B, flatten the boundary explicitly, on both targets.** Change the runtime signatures from `fn f(value: TyrusString)` to `fn f(ptr: *const u8, lengths: u64)` and have codegen pass the two fields it already has (`string_data_ptr` and the packed word). This removes the struct from the calling convention entirely, so no ABI has an opinion about it. Works unchanged on x86-64 (two scalars still travel in two registers, exactly as today) and needs no per-target branching, which also preserves the property that `tyrus-runtime` and `tyrus-runtime-wasm` compile from one shared source.
 
 **B originally looked better**, but the thunk form of A removed its main drawback: there is one target-conditional implementation rather than target conditionals spread across all call sites. It also avoided changing the public runtime ABI on native targets.
 
@@ -67,7 +67,7 @@ The runtime parity test remains meaningful because the native and WASM runtime s
 
 ## Why the link gate is required
 
-Three guards exist and **none of them catches this**, all for the same reason — they stop before the link:
+Three guards exist and **none of them catches this**, all for the same reason, they stop before the link:
 
 - `shared_symbols_agree_on_their_signature` compares the two runtimes' *declared* signatures against each other. Both are `TyrusString`; they agree. It cannot see what codegen emits.
 - `crates/tyrus-codegen/tests/wasm_target_ir.rs` emits and verifies IR for both targets. The IR is valid; the disagreement is with the staticlib, which the test never links.
@@ -85,4 +85,4 @@ The error only exists once `wasm-ld` joins the two objects. `scripts/wasm --chec
 
 - `crates/tyrus-runtime-wasm` compiles for `wasm32-unknown-unknown` against the new representation. Getting there needed two fixes that are in place: `tyrus-string` declares `malloc`/`free` itself instead of reaching through the `libc` crate, which has no such functions for a target with no libc; and the sandbox gained its own `tyrus_print_str`, writing the recorded byte count into the playground's buffers rather than through a `FILE*` that does not exist there.
 - The 51 stub signatures that had drifted are aligned, and the parity test passes.
-- `scripts/wasm` builds the staticlib. Nothing built it before, which is why the one the playground linked was weeks old — the first symptom, and the one that hid the real problem underneath.
+- `scripts/wasm` builds the staticlib. Nothing built it before, which is why the one the playground linked was weeks old, the first symptom, and the one that hid the real problem underneath.

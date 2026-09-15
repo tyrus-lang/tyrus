@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn editors_dir() -> PathBuf {
@@ -258,7 +258,7 @@ fn render_grammar(content: &str) -> Result<String, String> {
                 })
                 .copied()
                 .collect(),
-            comment: "GENERATED from ACTIVE_KEYWORDS in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — catches any active keyword not already given a specific scope above, so a newly active keyword is never left unstyled.",
+            comment: "GENERATED from ACTIVE_KEYWORDS in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask`, catches any active keyword not already given a specific scope above, so a newly active keyword is never left unstyled.",
         },
     )?;
     render_fallback_pattern(
@@ -267,7 +267,7 @@ fn render_grammar(content: &str) -> Result<String, String> {
             generated_name: "storage.type.tyr",
             insert_after_anchor: r#""name": "support.type.tyr", "match": ""#,
             words: PRIMITIVE_TYPES.to_vec(),
-            comment: "GENERATED from PRIMITIVE_TYPES in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — catches any primitive type not already given a specific scope above, so a newly added narrow type (e.g. i16/u8) is never left unstyled.",
+            comment: "GENERATED from PRIMITIVE_TYPES in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask`, catches any primitive type not already given a specific scope above, so a newly added narrow type (e.g. i16/u8) is never left unstyled.",
         },
     )
 }
@@ -692,6 +692,62 @@ fn artifacts() -> Result<Vec<(PathBuf, String)>, String> {
     ])
 }
 
+/// Directories the scan leaves out: build output, installed dependencies, the
+/// knowledge graph, git itself, and third-party agent tooling that is not
+/// Tyrus content.
+const EM_DASH_SKIPPED_DIRECTORIES: &[&str] = &[
+    "target",
+    "node_modules",
+    "graphify-out",
+    ".git",
+    ".claude",
+    ".codex",
+];
+
+fn repository_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Every text file line under `root` that contains U+2014.
+fn em_dash_occurrences(root: &Path) -> Vec<(PathBuf, usize)> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            if path.is_dir() {
+                if !EM_DASH_SKIPPED_DIRECTORIES.contains(&name.to_string_lossy().as_ref()) {
+                    pending.push(path);
+                }
+                continue;
+            }
+            let Ok(bytes) = fs::read(&path) else {
+                continue;
+            };
+            if bytes.iter().take(8192).any(|byte| *byte == 0) {
+                continue;
+            }
+            let Ok(text) = std::str::from_utf8(&bytes) else {
+                continue;
+            };
+            for (index, line) in text.lines().enumerate() {
+                if line.contains('\u{2014}') {
+                    found.push((path.clone(), index + 1));
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 fn main() -> ExitCode {
     let check = std::env::args().any(|arg| arg == "--check");
     let artifacts = match artifacts() {
@@ -726,6 +782,19 @@ fn main() -> ExitCode {
         println!("updated {}", path.display());
     }
 
+    // The repository never carries U+2014; see `AGENTS.md`. Checked on every
+    // run so the character cannot come back unnoticed.
+    let em_dashes = em_dash_occurrences(&repository_root());
+    for (path, line) in &em_dashes {
+        eprintln!("U+2014 found: {}:{line}", path.display());
+    }
+    if !em_dashes.is_empty() {
+        eprintln!(
+            "replace U+2014 with ordinary punctuation, a colon, parentheses or a separate sentence"
+        );
+        return ExitCode::FAILURE;
+    }
+
     if check && drifted {
         eprintln!("run `cargo run -p xtask` to regenerate");
         return ExitCode::FAILURE;
@@ -753,6 +822,19 @@ mod tests {
             codes.into_iter().collect::<Vec<_>>(),
             vec!["async-return-type-mismatch", "old-style-code"]
         );
+    }
+
+    #[test]
+    fn the_em_dash_scan_reports_the_line_and_skips_dependency_folders() {
+        let root = std::env::temp_dir().join(format!("xtask-em-dash-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("node_modules")).unwrap();
+        fs::write(root.join("clean.rs"), "// plain comment\n").unwrap();
+        fs::write(root.join("dirty.md"), "first\nsecond \u{2014} third\n").unwrap();
+        fs::write(root.join("node_modules/vendor.js"), "\u{2014}\n").unwrap();
+        let found = em_dash_occurrences(&root);
+        assert_eq!(found, vec![(root.join("dirty.md"), 2)]);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

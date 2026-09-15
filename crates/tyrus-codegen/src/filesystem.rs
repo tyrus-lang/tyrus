@@ -1094,7 +1094,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_struct_value();
         // An absent error leaves the slot zeroed, so the null string is what
-        // says "no error" — read from the value's own pointer.
+        // says "no error", read from the value's own pointer.
         let failed = self
             .builder
             .build_not(self.string_is_null(code)?, "fs.error.present")

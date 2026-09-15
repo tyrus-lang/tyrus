@@ -9,7 +9,7 @@ playground/
 ├── frontend/               # Vite + TypeScript frontend (real ES modules, bundled)
 │   ├── index.html
 │   ├── vite.config.ts      # Dev server (with /api proxy to the backend) + build config
-│   ├── tsconfig.json       # Main app (DOM lib) — excludes worker-runtime.ts, see tsconfig.worker.json
+│   ├── tsconfig.json       # Main app (DOM lib), excludes worker-runtime.ts, see tsconfig.worker.json
 │   ├── tsconfig.worker.json  # worker-runtime.ts alone (WebWorker lib, incompatible with DOM in one program)
 │   ├── css/styles.css
 │   ├── src/
@@ -56,7 +56,7 @@ This starts:
 
 ## Frontend
 
-- Monaco Editor tokenized by the same generated TextMate grammar as the VS Code extension (`public/grammars/tyrus.tmLanguage.json`, via `vscode-textmate` + `vscode-oniguruma`), colored with copies of VS Code's own Dark+/Light+ themes (`public/themes/`) — so the Playground matches VS Code's colors exactly instead of a hand-picked palette
+- Monaco Editor tokenized by the same generated TextMate grammar as the VS Code extension (`public/grammars/tyrus.tmLanguage.json`, via `vscode-textmate` + `vscode-oniguruma`), colored with copies of VS Code's own Dark+/Light+ themes (`public/themes/`), so the Playground matches VS Code's colors exactly instead of a hand-picked palette
 - Dark/light theme toggle
 - Pre-loaded examples (Hello World, Fibonacci, Match, Loops, Const, Enums)
 - Share snippets via compressed short URLs
@@ -73,7 +73,7 @@ Run [`deploy/check-server.sh`](deploy/check-server.sh) on the target machine fir
 
 nsjail builds its jail out of unprivileged user namespaces. Two things commonly deny them on a VPS, and neither is obvious from an nsjail error message:
 
-- **Ubuntu 23.10 and later ship `kernel.apparmor_restrict_unprivileged_userns=1`**, which blocks them through AppArmor even when every other setting looks permissive. Ubuntu 24.04 LTS — the usual VPS image — is affected:
+- **Ubuntu 23.10 and later ship `kernel.apparmor_restrict_unprivileged_userns=1`**, which blocks them through AppArmor even when every other setting looks permissive. Ubuntu 24.04 LTS (the usual VPS image) is affected:
 
   ```bash
   echo 'kernel.apparmor_restrict_unprivileged_userns=0' | sudo tee /etc/sysctl.d/60-nsjail.conf
@@ -105,7 +105,7 @@ nsjail --help | head -1
 
 ### Cgroup delegation
 
-The jail's memory and pid limits live in a cgroup, and creating one under `/sys/fs/cgroup` requires privilege the backend does not have. systemd hands the service its own subtree instead, which is what `Delegate=yes` in [`deploy/tyrus-playground.service`](deploy/tyrus-playground.service) does — and the reason the backend runs as a systemd unit rather than under a process manager.
+The jail's memory and pid limits live in a cgroup, and creating one under `/sys/fs/cgroup` requires privilege the backend does not have. systemd hands the service its own subtree instead, which is what `Delegate=yes` in [`deploy/tyrus-playground.service`](deploy/tyrus-playground.service) does, and the reason the backend runs as a systemd unit rather than under a process manager.
 
 `NSJAIL_CGROUP_MOUNT` points at that subtree. For a service named `tyrus-playground` it is:
 
@@ -113,7 +113,7 @@ The jail's memory and pid limits live in a cgroup, and creating one under `/sys/
 /sys/fs/cgroup/system.slice/tyrus-playground.service
 ```
 
-which the unit already sets. `deploy.sh` installs the unit, so there is nothing to configure by hand — but if you rename the service, the path has to follow.
+which the unit already sets. `deploy.sh` installs the unit, so there is nothing to configure by hand, but if you rename the service, the path has to follow.
 
 Without delegation nsjail refuses to start:
 
@@ -130,17 +130,17 @@ systemctl show tyrus-playground -p ControlGroup     # the delegated path
 cat /sys/fs/cgroup/system.slice/tyrus-playground.service/cgroup.controllers
 ```
 
-The second command must list `cpu memory pids`. If `memory` or `pids` is missing, the parent's `cgroup.subtree_control` has not enabled them for children and the limits will not apply — a failure that is silent in the jail but caught by the startup verification below.
+The second command must list `cpu memory pids`. If `memory` or `pids` is missing, the parent's `cgroup.subtree_control` has not enabled them for children and the limits will not apply, a failure that is silent in the jail but caught by the startup verification below.
 
 ### Startup refuses an unusable sandbox
 
-In production (`NODE_ENV=production`) the backend runs a throwaway jail at startup and asks it to prove containment — that it drops to an unprivileged user and that its read-only root refuses a write. If that fails, the process logs the reason and exits rather than serving.
+In production (`NODE_ENV=production`) the backend runs a throwaway jail at startup and asks it to prove containment, that it drops to an unprivileged user and that its read-only root refuses a write. If that fails, the process logs the reason and exits rather than serving.
 
 This is deliberate. The fallback to `ulimit`-only isolation is silent by design: compilation keeps working, so nothing looks wrong while untrusted code is compiled with no isolation. A missing binary, an undelegated cgroup and a jail whose root turns out to be writable are all caught here instead.
 
 Outside production the same check runs and only warns, so local development works without nsjail installed.
 
-Because startup fails without a working jail, a successful `GET /api/health` in production is itself proof the sandbox is active — which is what `deploy.sh` verifies after restarting the service.
+Because startup fails without a working jail, a successful `GET /api/health` in production is itself proof the sandbox is active, which is what `deploy.sh` verifies after restarting the service.
 
 ### What the jail is verified to do
 
@@ -149,7 +149,7 @@ Checked by compiling through it, not by reading the flags:
 | Property | Result |
 | --- | --- |
 | Identity inside the jail | `uid 65534` (nobody) |
-| Writes outside the project | refused — the host filesystem is mounted read-only |
+| Writes outside the project | refused, the host filesystem is mounted read-only |
 | `/etc/shadow` | permission denied |
 | Network | one loopback interface, no DNS resolution |
 | Wall-clock runaway | stopped at `--time_limit` (5s) |
@@ -176,8 +176,8 @@ Compile Tyrus code to WASM. Returns the `.wasm` binary on success or JSON errors
 // Request
 { "code": "function main() { print(\"Hello!\"); }" }
 
-// Response (200) — application/wasm binary
-// Response (422) — compilation errors
+// Response (200), application/wasm binary
+// Response (422), compilation errors
 { "error": "Compilation failed", "diagnostics": "..." }
 ```
 
@@ -217,9 +217,9 @@ TYRUS_BIN=/usr/local/bin/tyrus
 
 # Sandbox. Without NSJAIL_BIN present the backend degrades to ulimit-only
 # isolation and says so in the log. NSJAIL_CGROUP_MOUNT is required whenever
-# the backend does not run as root — see "Sandbox (production)" above.
+# the backend does not run as root, see "Sandbox (production)" above.
 NSJAIL_BIN=/usr/bin/nsjail
-# Required unless running as root — see "Cgroup delegation" above. The wrong
+# Required unless running as root, see "Cgroup delegation" above. The wrong
 # value stops the service from starting rather than disabling isolation.
 NSJAIL_CGROUP_MOUNT=/sys/fs/cgroup/system.slice/tyrus-playground.service
 
@@ -262,10 +262,10 @@ It finishes by checking `/api/health` and the presence of a `Content-Security-Po
 
 Run [`deploy/check-server.sh`](deploy/check-server.sh) on the server; it reports each of these and how to fix it.
 
-- **nsjail** at `/usr/bin/nsjail`, and a kernel that allows unprivileged user namespaces — see [Sandbox (production)](#sandbox-production)
+- **nsjail** at `/usr/bin/nsjail`, and a kernel that allows unprivileged user namespaces, see [Sandbox (production)](#sandbox-production)
 - **`/var/www/playground/backend/.env`** with the secrets; it is never shipped, so create it by hand from [`backend/.env.example`](backend/.env.example)
 - **Node** at `/usr/bin/node`, or the `ExecStart` path in the unit adjusted to match `command -v node`
-- **`limit_req_zone`** in the `http {}` block of `/etc/nginx/nginx.conf` — see the note at the end of [`deploy/nginx.conf`](deploy/nginx.conf)
+- **`limit_req_zone`** in the `http {}` block of `/etc/nginx/nginx.conf`, see the note at the end of [`deploy/nginx.conf`](deploy/nginx.conf)
 - a **`deploy` user** owning `/var/www/playground`, matching `User=` in the unit
 
 After that, `deploy.sh` is idempotent: it reinstalls the unit and snippet each time, so a change to either ships with the next deploy.

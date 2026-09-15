@@ -11,7 +11,7 @@ fn diagnostics(source: &str) -> Vec<CheckDiagnostic> {
 /// Diagnostics with real spans.
 ///
 /// The span-less `diagnostics` above is enough for almost everything here, but
-/// not for anything the checker records *by span* — exhaustive `match`
+/// not for anything the checker records *by span*, exhaustive `match`
 /// statements, for one. Every statement would share the dummy span, and the
 /// recording is skipped for those on purpose, so the span-less harness reports
 /// a false `E0310` for a `match` that covers every variant.
@@ -1982,8 +1982,8 @@ fn rejects_user_declared_join_handle_type_name() {
 // `spawn`, `JoinHandle<T>` payload inference, and `.join()` dispatch are
 // covered end to end in `tests/async_runtime.rs`: `TypeChecker::check_program`
 // in isolation (the `diagnostics` helper above) never resolves native module
-// imports like `tyrus:task` — that wiring lives in `analysis.rs`'s
-// project-level pass — so a unit test here cannot exercise `import { spawn }
+// imports like `tyrus:task`, that wiring lives in `analysis.rs`'s
+// project-level pass, so a unit test here cannot exercise `import { spawn }
 // from "tyrus:task"` meaningfully.
 
 #[test]
@@ -3388,7 +3388,7 @@ fn leaves_a_loop_with_a_real_condition_alone() {
 }
 
 /// A closure that escapes gets a copy of what it captured, so a write inside it
-/// is discarded. The diagnostic has to land on that write — not on the closure,
+/// is discarded. The diagnostic has to land on that write, not on the closure,
 /// and not on some later mention of the same name.
 #[test]
 fn e0436_anchors_on_the_discarded_write() {
@@ -3448,8 +3448,8 @@ fn e0436_leaves_a_confined_closure_alone() {
     );
 }
 
-/// Reading a capture from an escaping closure is well defined — it is the value
-/// at the moment the closure was built — so only writes are reported.
+/// Reading a capture from an escaping closure is well defined, it is the value
+/// at the moment the closure was built, so only writes are reported.
 #[test]
 fn e0436_does_not_fire_on_a_read_only_capture() {
     let source = r#"
@@ -3570,7 +3570,7 @@ fn does_not_infer_a_for_counter_from_an_unrecognised_bound() {
 /// `Readonly<T>` refuses a mutation two levels down, not just at the surface.
 ///
 /// It used to set only each field's flag, so this exact program compiled and
-/// mutated a value the type promised was frozen — with no diagnostic at all.
+/// mutated a value the type promised was frozen, with no diagnostic at all.
 /// The plan for the utility type says in three places that it is recursive, and
 /// warns that TypeScript's is shallow; the implementation was TypeScript's.
 #[test]
@@ -4294,6 +4294,39 @@ fn docs_options_are_checked_and_an_unknown_one_is_refused() {
         "const app: HttpRouter = __tyrus_http_createRouter();\napp.docs({ title: 1 });",
         "E0308",
     );
+}
+
+#[test]
+fn docs_auth_is_a_literal_naming_its_schemes() {
+    let accepted = "const app: HttpRouter = __tyrus_http_createRouter();\napp.docs({ auth: { bearer: true, bearerFormat: \"JWT\", apiKey: { name: \"x-api-key\", in: \"header\" }, oauth2: { authorizationUrl: \"https://auth.example.com/authorize\", tokenUrl: \"https://auth.example.com/token\", scopes: [\"read\"] } }, css: \".topbar { display: none; }\" });";
+    let found = diagnostics(accepted);
+    assert!(
+        found
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_ref(), "E0308" | "E0609" | "E2741")),
+        "unexpected diagnostics: {found:#?}"
+    );
+    let router = "const app: HttpRouter = __tyrus_http_createRouter();\n";
+    assert_error(
+        &format!("{router}app.docs({{ auth: {{ bearer: true, basic: true }} }});"),
+        "E0609",
+    );
+    assert_error(
+        &format!("{router}app.docs({{ auth: {{ bearerFormat: \"JWT\", apiKey: {{ name: \"k\", in: \"header\" }} }} }});"),
+        "E0308",
+    );
+    assert_error(
+        &format!("{router}app.docs({{ auth: {{ apiKey: {{ name: \"k\", in: \"body\" }} }} }});"),
+        "E0308",
+    );
+    assert_error(
+        &format!(
+            "{router}app.docs({{ auth: {{ oauth2: {{ authorizationUrl: \"https://a\" }} }} }});"
+        ),
+        "E2741",
+    );
+    assert_error(&format!("{router}app.docs({{ auth: {{}} }});"), "E0308");
+    assert_error(&format!("{router}app.docs({{ css: 1 }});"), "E0308");
 }
 
 #[test]

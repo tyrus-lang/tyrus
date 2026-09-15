@@ -4,7 +4,7 @@
 //! every indexed string method depends on: a character index converts to a byte
 //! offset that is a real character boundary, so slicing at it can never split a
 //! character. Getting this wrong is not a wrong answer but a panic in the
-//! middle of a program — `byte index 2 is not a char boundary` — which is what
+//! middle of a program (`byte index 2 is not a char boundary`) which is what
 //! `"héllo".slice(0, 2)` used to do.
 //!
 //! Two families of proof live here because two families of function do. The
@@ -29,7 +29,7 @@ const MAX_CHARS: usize = 3;
 ///
 /// **Declared bound.** A fully symbolic `char` ranges over all of Unicode minus
 /// the surrogate range, and CBMC does not decide these harnesses within ten
-/// minutes when the text is built from those — the encoder runs symbolically
+/// minutes when the text is built from those, the encoder runs symbolically
 /// for every position. The property under proof is about *width*: how many
 /// bytes a character occupies, and therefore where the next one starts. Four
 /// characters, one per width, cover that dimension exactly, and the harnesses
@@ -111,8 +111,8 @@ fn a_normalized_index_never_leaves_the_character_range() {
 
     let normalized = normalize_char_index(index, count);
 
-    // Whatever the program passes — a large positive, a negative counting back
-    // from the end, a value below `-count` — the result is a position this
+    // Whatever the program passes, a large positive, a negative counting back
+    // from the end, a value below `-count`, the result is a position this
     // string actually has, so no caller has to bounds-check again.
     assert!(normalized <= count);
     assert!(text.is_char_boundary(char_byte_offset(&text, normalized)));
@@ -133,7 +133,7 @@ fn a_negative_index_counts_back_from_the_end() {
 // ── Proofs over symbolic bytes ───────────────────────────────────────────────
 //
 // The counter below reads eight bytes at a time, so it can only be proven over
-// a domain of raw bytes constrained to valid UTF-8 — a text assembled from
+// a domain of raw bytes constrained to valid UTF-8, a text assembled from
 // symbolic `char`s would never exercise its word loop.
 
 /// Longest string modeled by the position proofs. Four bytes is the shortest
@@ -145,7 +145,7 @@ const MAX_BYTES: usize = 4;
 /// Longest string modeled by the counter proofs, which need a wider domain than
 /// the position proofs: `char_count_bytes` reads eight bytes at a time, so a
 /// four-byte domain would never enter its word loop at all and would prove only
-/// the leftover path — the bit arithmetic, the whole reason the proof exists,
+/// the leftover path, the bit arithmetic, the whole reason the proof exists,
 /// would go unverified. Nine bytes is the smallest domain that runs the word
 /// loop once and still leaves a remainder byte, so both paths and the boundary
 /// between them are covered at the lowest cost.
@@ -159,7 +159,7 @@ const MAX_COUNTED_BYTES: usize = 9;
 ///
 /// Built by constraining nondeterministic bytes to valid UTF-8 rather than by
 /// assembling characters, so the domain includes every encoding shape the
-/// decoder can meet — including the multi-byte sequences the original bug hid
+/// decoder can meet, including the multi-byte sequences the original bug hid
 /// in. Ill-formed byte strings are outside the domain: `text()` is only ever
 /// reached through a `&str`, whose validity is the caller's invariant.
 fn any_utf8(storage: &[u8]) -> Option<&str> {
@@ -167,7 +167,7 @@ fn any_utf8(storage: &[u8]) -> Option<&str> {
 }
 
 /// The offset handed back for any index is always inside the string and always
-/// on a character boundary — the two facts that make `&value[offset..]` total.
+/// on a character boundary, the two facts that make `&value[offset..]` total.
 /// This is the invariant whose absence produced `start byte index 2 is not a
 /// char boundary` at runtime.
 #[kani::proof]
@@ -226,7 +226,7 @@ fn a_position_survives_the_round_trip_through_bytes() {
     // The reference counter, not `char_count`, on purpose. The two are proven
     // equal by `the_word_at_a_time_counter_matches_the_reference`, and putting
     // the word-at-a-time bit arithmetic inside an *assumption* made this proof
-    // stop converging — the solver then has to reason through the bit trick to
+    // stop converging, the solver then has to reason through the bit trick to
     // characterize the domain instead of just counting. Proving the equivalence
     // once and using the simple form everywhere else keeps each proof cheap.
     kani::assume(index < value.chars().count());
@@ -248,7 +248,7 @@ fn a_position_survives_the_round_trip_through_bytes() {
 ///
 /// Stated by *constructing* text from symbolic characters rather than by
 /// constraining symbolic bytes to valid UTF-8. The first formulation did the
-/// latter and did not converge — asking the solver to search for the well-formed
+/// latter and did not converge, asking the solver to search for the well-formed
 /// byte strings among twelve symbolic bytes ran past forty-five minutes with no
 /// result. Three symbolic characters encode to as many as twelve bytes, so the
 /// word loop is still crossed, and the property is decided in seconds.
@@ -276,7 +276,7 @@ fn the_word_at_a_time_counter_matches_the_reference() {
 
 /// The counter is also total on bytes that are not valid UTF-8 at all: it
 /// returns some number and never panics. Nothing decodes here, so an ill-formed
-/// sequence is just bytes — worth pinning down, because this counter runs
+/// sequence is just bytes, worth pinning down, because this counter runs
 /// *before* any validation and so is the one function in the pair that meets
 /// unvalidated input.
 #[kani::proof]

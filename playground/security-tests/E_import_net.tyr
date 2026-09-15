@@ -1,4 +1,4 @@
-// Snippet E: Import tyrus:net — must fail with --sandbox
+// Snippet E: Import tyrus:net, must fail with --sandbox
 import { tcpConnect } from "tyrus:net";
 
 const main = (): void => {

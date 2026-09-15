@@ -649,12 +649,12 @@ fn tuple_destructuring_bindings_get_positional_types() {
 fn undeclared_wildcard_read_points_at_the_read_not_the_discard_site() {
     // The wildcard binding's synthesized name (`__tyrus_discard_N`) never
     // appears literally in the source, so `NodeSpanCollector` must seek the
-    // `_` token itself when recording its `Binding` node — seeking the
+    // `_` token itself when recording its `Binding` node, seeking the
     // synthesized name instead used to stall the cursor, leave the `_` in
     // `const [count, _] = pair;` unmarked as a declaration, and had it turn
     // up as a spurious `Reference`. The borrow checker's "undeclared
-    // variable" diagnostic then picked that spurious reference — the first
-    // one named `_` in program order — over the real, later misuse in
+    // variable" diagnostic then picked that spurious reference, the first
+    // one named `_` in program order, over the real, later misuse in
     // `console.log(_)`, so the caret landed on the destructuring line
     // instead of the actual bad read.
     let source =
@@ -697,7 +697,7 @@ fn expression_hover_stays_aligned_after_console_log() {
 #[test]
 fn shorthand_object_field_hovers_correctly_and_does_not_corrupt_later_spans() {
     // `{ name }` desugars to a field whose value is `Ident(name)`, sharing
-    // its one `name` token with the key — the parser never emits a second
+    // its one `name` token with the key, the parser never emits a second
     // occurrence for the value to seek. The span walker used to look for
     // one anyway (the same shape a spelled-out `{ name: name }` value
     // needs), running the cursor to the end of the file with no match and
@@ -1650,7 +1650,7 @@ fn validator_failed_diagnostic_points_at_object_literal_field() {
 #[test]
 fn validator_failed_diagnostic_skips_a_valid_object_literal() {
     // Anchoring used to scan backwards, so this reported the failure of the first
-    // literal on the *last* one — which is valid.
+    // literal on the *last* one, which is valid.
     let source = r#"
         interface ProductFilter {
             @min(5)
@@ -2423,7 +2423,7 @@ fn generic_unknown_type_diagnostic_anchors_to_the_type_name() {
 #[test]
 fn a_nul_inside_a_string_literal_is_kept() {
     // A `string` carries its own byte length, so U+0000 is just another
-    // character in it — the same answer Rust, Python and JavaScript give. This
+    // character in it, the same answer Rust, Python and JavaScript give. This
     // was rejected (`E0718`) only while the representation was NUL-terminated
     // and a NUL inside one would have ended the text early.
     let source = "const greeting: string = \"a\\u{0}b\";\nconsole.log(greeting);\n";
@@ -2472,7 +2472,7 @@ fn future_reserved_keyword_as_binding_name_is_rejected() {
 fn and_or_not_as_binding_names_are_rejected_as_active_keywords() {
     // `and`/`or`/`not` are the written equivalents of `&&`/`||`/`!` and lex to
     // the same active tokens, so using one as a binding name is the same
-    // E0003 an already-active keyword like `interface` produces — not the
+    // E0003 an already-active keyword like `interface` produces, not the
     // "reserved for future use" wording, since these are implemented now.
     for word in ["and", "or", "not"] {
         let source = format!("const {word} = 1;\n");
@@ -2785,7 +2785,7 @@ fn switch_break_paths_participate_in_definite_assignment() {
 fn unhandled_throw_anchors_on_the_call_that_is_not_handled() {
     // The original bug this whole migration exists to kill. The range used to be
     // found by searching the token stream for the callee's name with `rfind`, so
-    // the error landed on the *last* mention of `acceptAge` — the call that is
+    // the error landed on the *last* mention of `acceptAge`, the call that is
     // correctly wrapped in `try`/`catch`. It must land on the first one.
     let source = r#"const readAge = (): i32 => 16;
 
@@ -2826,7 +2826,7 @@ const main = (): void => {
 fn every_diagnostic_the_checker_raises_carries_a_span() {
     // The precondition for retiring the name-based search: no diagnostic may be
     // published without knowing where it belongs. A node the compiler synthesized
-    // has no place in the source and is the only allowed exception — none of the
+    // has no place in the source and is the only allowed exception, none of the
     // programs below produce one.
     let sources = [
         "const main = (): void => {\n    const t: i32 = \"x\";\n    console.log(t);\n};\n",
@@ -2998,7 +2998,7 @@ fn destructured_param_binding_does_not_leak_its_prototype_to_a_later_same_named_
     // `aliases`, `score`) were never recognized as declarations at their own
     // site. Each one's queued type prototype stayed unconsumed and was later
     // grabbed by the next unrelated declaration sharing the same name
-    // anywhere else in the file — here, `main`'s own local `let name`, which
+    // anywhere else in the file, here, `main`'s own local `let name`, which
     // wrongly inherited the parameter's kind (`Parameter`) and interface type
     // (`AsyncUser`) instead of its own (`Variable`, `string`).
     let source = "interface AsyncUser {\n\
@@ -3120,6 +3120,94 @@ export function main() {
         .diagnostics
         .iter()
         .any(|d| d.code == "E0310" && d.range == symbol.declaration));
+}
+
+fn plain_field(name: &str, ty: Type) -> Field {
+    Field {
+        name: name.to_string(),
+        ty,
+        readonly: false,
+        optional: false,
+        decorators: Vec::new(),
+        span: Span::DUMMY,
+    }
+}
+
+fn reachable_address_context() -> (
+    HashMap<String, Type>,
+    HashMap<String, Vec<Field>>,
+    HashMap<String, Vec<Field>>,
+) {
+    let address = vec![plain_field("city", Type::Str)];
+    let person = vec![
+        plain_field("name", Type::Str),
+        plain_field("address", Type::Named("Address".to_string())),
+    ];
+    let import_types = HashMap::from([("Person".to_string(), Type::Named("Person".to_string()))]);
+    let import_interfaces = HashMap::from([("Person".to_string(), person.clone())]);
+    let mut reachable = HashMap::new();
+    let exports = HashMap::from([
+        ("Person".to_string(), person.clone()),
+        ("Address".to_string(), address),
+    ]);
+    collect_reachable_interfaces(
+        &[person],
+        &|name| exports.get(name).cloned(),
+        &mut reachable,
+    );
+    (import_types, import_interfaces, reachable)
+}
+
+#[test]
+fn a_field_of_an_imported_interface_resolves_without_importing_its_type() {
+    // `person.address.city` failed with `E0609` unless `Address` was imported
+    // too, although the program never writes that name.
+    let (import_types, import_interfaces, reachable) = reachable_address_context();
+    assert!(reachable.contains_key("Address"));
+    let source =
+        "const read = (person: Person): string => {\n    return person.address.city;\n};\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            import_types: Some(&import_types),
+            import_interfaces: Some(&import_interfaces),
+            reachable_interfaces: Some(&reachable),
+            ..AnalyzeContext::default()
+        },
+    );
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn a_reachable_interface_named_without_its_import_is_refused() {
+    let (import_types, import_interfaces, reachable) = reachable_address_context();
+    let source = "const city = (person: Person): string => {\n    const address: Address = person.address;\n    return address.city;\n};\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            import_types: Some(&import_types),
+            import_interfaces: Some(&import_interfaces),
+            reachable_interfaces: Some(&reachable),
+            ..AnalyzeContext::default()
+        },
+    );
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0412")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(diagnostic.message.contains("`Address`"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("add `Address` to the import")));
 }
 
 #[test]

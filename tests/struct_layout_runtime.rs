@@ -66,8 +66,8 @@ fn build_and_run(root: &std::path::Path, binary_name: &str) -> std::process::Out
 ///
 /// This exists to be the net under any change to how fields are laid out. A
 /// layout that reorders fields has to permute at every site that turns a field
-/// name into a position — reads, writes, construction, nested structs, arrays
-/// of structs, values crossing a function boundary — and a site that is missed
+/// name into a position, reads, writes, construction, nested structs, arrays
+/// of structs, values crossing a function boundary, and a site that is missed
 /// does not crash: it reads the wrong field and keeps going. So each field here
 /// carries a value that could not be confused with any other, and every one is
 /// checked after a round trip.
@@ -178,7 +178,7 @@ function main(): void {
 ///
 /// An async function is compiled into a state machine whose frame holds the
 /// locals across a suspension point, so a struct that lives across an `await`
-/// is stored into the frame field by field and read back out field by field —
+/// is stored into the frame field by field and read back out field by field,
 /// emission paths that a synchronous program never reaches.
 #[test]
 fn every_field_survives_an_async_round_trip() {
@@ -410,7 +410,7 @@ function main(): void {{
 
     // The body carries each field's own value. The keys come out in
     // alphabetical order rather than declaration order, because the response
-    // builder holds them in a sorted map — so the body is already independent
+    // builder holds them in a sorted map, so the body is already independent
     // of the order the fields are stored in, and this asserts that it stays so.
     assert_eq!(
         body.as_deref(),

@@ -258,7 +258,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// Emitted in every profile. It used to be skipped in release, which made
     /// `i32.MAX + 1` abort under test and silently produce `i32.MIN` in
-    /// production — a debug run then said nothing about the program that ships.
+    /// production, a debug run then said nothing about the program that ships.
     pub(super) fn emit_signed_overflow_check(
         &self,
         a: IntValue<'ctx>,
@@ -521,7 +521,7 @@ impl<'ctx> Codegen<'ctx> {
             // Copy via a full slice. Calling `emit_array_method` directly
             // skips the ordinary `emit_method_call` dispatch, which is what
             // registers an allocating method's result as owned (gated on
-            // `array_method_allocates`) — nothing else claims this fresh
+            // `array_method_allocates`), nothing else claims this fresh
             // array, so `Array.from` leaked its copy every time.
             let result = self
                 .emit_array_method(source, "values", &[])
@@ -1144,7 +1144,7 @@ impl<'ctx> Codegen<'ctx> {
                         let payload_offset = 1_usize.div_ceil(fulfilled_align) * fulfilled_align;
                         // The `"fulfilled"`/`"rejected"` status sits at
                         // `payload_offset`, and what follows it starts after
-                        // the status's own size — asked of the representation
+                        // the status's own size, asked of the representation
                         // rather than assumed to be a pointer's width, which is
                         // what it stopped being.
                         let (status_size, _) = self.type_layout(&Type::Str);
@@ -1535,8 +1535,8 @@ impl<'ctx> Codegen<'ctx> {
 
             let adapter_name = format!("__tyrus_promise_{method}_{}", self.arrow_fn_count);
             self.arrow_fn_count += 1;
-            // `catch` receives the rejection message by value — the runtime
-            // hands the callback a string, not a pointer to one — while `then`
+            // `catch` receives the rejection message by value, the runtime
+            // hands the callback a string, not a pointer to one, while `then`
             // receives a pointer to the boxed payload.
             let adapter_type = match method {
                 "finally" => pointer.fn_type(&[pointer.into()], false),
@@ -1780,7 +1780,7 @@ impl<'ctx> Codegen<'ctx> {
                 // second cancellation mechanism: `JoinHandle<T>` is the same
                 // `*mut TyrusPromise` a plain `Promise<T>` is, so the exact
                 // same `tyrus_task_cancel` runtime call applies. Unlike
-                // `.join()`, `abort()` does not consume the handle — the
+                // `.join()`, `abort()` does not consume the handle, the
                 // caller keeps `handle` and may still `await handle.join()`
                 // afterward to observe the cancellation, mirroring how
                 // `cancel(promise, reason)` never frees `promise` either.
@@ -1806,8 +1806,8 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return Ok(self.context.i32_type().const_zero().into());
             }
-            // `.join()` consumes the handle — mirrors real Rust, where
-            // `JoinHandle::join` takes `self` by value — rather than
+            // `.join()` consumes the handle, mirrors real Rust, where
+            // `JoinHandle::join` takes `self` by value, rather than
             // retaining a second reference and leaving the original to leak:
             // `handle` is the *only* `*mut TyrusPromise` reference this
             // `JoinHandle<T>` ever held, so forwarding it as-is (no retain,
@@ -1835,8 +1835,8 @@ impl<'ctx> Codegen<'ctx> {
     /// Whether `expression` is a fresh `Mutex<T>(...)` constructor call: the
     /// only shape a plain (non-capture) `const mutex = Mutex<T>(value);`
     /// ever has. `emit_async_clone_value_into` retains this exact case, so
-    /// the pre-retain reference — `value` here, the register the
-    /// constructor call itself returned — must be freed right back off, or
+    /// the pre-retain reference, `value` here, the register the
+    /// constructor call itself returned, must be freed right back off, or
     /// the retain becomes a permanent extra reference the `Mutex<T>` can
     /// never reach zero from.
     pub(super) fn owned_mutex_expression(&self, expression: &Expr) -> bool {
@@ -2097,7 +2097,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 "tryRecv" => {
                     // The runtime already hands back `null` for "nothing
-                    // available" or a boxed payload otherwise — exactly the
+                    // available" or a boxed payload otherwise, exactly the
                     // same representation `T?` already uses at the LLVM
                     // level, so the raw pointer is the `Optional<T>` value.
                     let try_recv = self.declare_libc_fn(
@@ -2327,8 +2327,8 @@ impl<'ctx> Codegen<'ctx> {
             match method {
                 "lock" => {
                     // `tyrus_mutex_lock` already returns a `*mut TyrusPromise`
-                    // synchronously — the same shape `Receiver.recv` returns
-                    // above — so the surrounding `await` handles the actual
+                    // synchronously, the same shape `Receiver.recv` returns
+                    // above, so the surrounding `await` handles the actual
                     // suspension; nothing extra is boxed here.
                     let lock = self.declare_libc_fn(
                         "tyrus_mutex_lock",
@@ -2346,7 +2346,7 @@ impl<'ctx> Codegen<'ctx> {
                 _ => {
                     // `tyrus_mutex_try_lock` hands back `null` (lock held
                     // elsewhere) or the acquired guard's own pointer. That is
-                    // *not* an `Optional<MutexGuard<T>>` — this comment used to
+                    // *not* an `Optional<MutexGuard<T>>`, this comment used to
                     // claim it was, and the claim cost a segfault: a `T?` here
                     // is a heap box holding the payload, so the bare pointer
                     // has to be wrapped before anything treats it as optional.
@@ -2439,7 +2439,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 "tryRead" => {
                     // Never waits: hands back `null` or the acquired guard's
-                    // own pointer — the `Optional<RwReadGuard<T>>`
+                    // own pointer, the `Optional<RwReadGuard<T>>`
                     // representation directly, the same way `Mutex.tryLock`
                     // reuses `T?`'s shape.
                     let try_read = self.declare_libc_fn(
@@ -2584,7 +2584,7 @@ impl<'ctx> Codegen<'ctx> {
         // `styleText(...)` in any of its syntaxes lowers to `tyrus_style(open,
         // text, close)` with the ANSI sequences resolved at compile time.
         // Both this and `figlet` below hand back a fresh, unconditionally
-        // owned string — nothing ever claimed either, since they return here
+        // owned string, nothing ever claimed either, since they return here
         // before reaching the ordinary method-call registration path every
         // other allocating call goes through.
         if let Some(styled) = self.emit_style_text(expr) {
@@ -2696,8 +2696,8 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 let mut call_args = vec![environment.into()];
                 let mut closure_temporaries: Vec<BasicValueEnum<'ctx>> = Vec::new();
-                // The called expression itself may be a temporary — `wrap()()`
-                // calls a closure the call just produced — with a reference no
+                // The called expression itself may be a temporary, `wrap()()`
+                // calls a closure the call just produced, with a reference no
                 // binding will release.
                 if matches!(
                     callee.kind(),
@@ -2787,13 +2787,13 @@ impl<'ctx> Codegen<'ctx> {
                             transparent_codegen_type(&declared_ty).clone()
                         {
                             if let Some(concrete) = self.load_concrete_type(name) {
-                                // Compile-time known concrete type — return string directly
+                                // Compile-time known concrete type, return string directly
                                 let s = Codegen::type_string_for_variant(&concrete);
                                 let global =
                                     self.const_string_abi(&s, "typeof").into_struct_value();
                                 return Ok(global.into());
                             }
-                            // Runtime — emit tag dispatch
+                            // Runtime, emit tag dispatch
                             let fn_val = self
                                 .builder
                                 .get_insert_block()
@@ -2944,7 +2944,7 @@ impl<'ctx> Codegen<'ctx> {
                     // This is the whole point of the representation: the count
                     // is a field of the value, so `length` is a shift of a
                     // register. It used to be a call into the runtime that
-                    // walked the entire string decoding UTF-8 — every read,
+                    // walked the entire string decoding UTF-8, every read,
                     // every loop iteration, on a length that never changed.
                     return Ok(self.string_char_len(s)?.into());
                 }
@@ -3174,7 +3174,7 @@ impl<'ctx> Codegen<'ctx> {
                     let key_ty = key_ty.as_ref().clone();
                     let value_ty = value_ty.as_ref().clone();
                     let result = self.emit_map_get(object, index, &key_ty)?;
-                    // Mirrors `.get()`'s own registration (`methods.rs`) —
+                    // Mirrors `.get()`'s own registration (`methods.rs`),
                     // `m[k]` is sugar for the same runtime call and boxes a
                     // fresh `V?` exactly the same way, but reaching it
                     // through indexing instead of a method call skipped that
@@ -3277,7 +3277,7 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     // Native constants exported by `tyrus:*` modules (e.g.
                     // `os.EOL`) resolve directly to a value here, rather than
-                    // through the `FnCall` dispatch above — they are plain
+                    // through the `FnCall` dispatch above, they are plain
                     // identifiers, never called.
                     if let Some(result) = self.emit_native_constant(name) {
                         return Ok(result);
@@ -3441,7 +3441,7 @@ impl<'ctx> Codegen<'ctx> {
                 kind: ExprKind::Borrow { name, .. },
                 ..
             } => {
-                // A borrow compiles to a pointer load — same as an Ident load
+                // A borrow compiles to a pointer load, same as an Ident load
                 // The distinction matters only to the borrow checker.
                 let (ptr, ty) = self
                     .load_var(name)
@@ -3832,7 +3832,7 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         .into_struct_value();
                         // A freshly built arrow literal's environment (if it
-                        // captured anything) exists only for this one call —
+                        // captured anything) exists only for this one call,
                         // `emit_contextual_arrow_fn` just registered its
                         // destructor as `pending_closure_drop_fn`. A `task`
                         // that instead names an existing closure value is not
@@ -3880,7 +3880,7 @@ impl<'ctx> Codegen<'ctx> {
                         // `capacity?: usize`: an `Optional` is always a
                         // pointer (null for `None`), matching how
                         // `__tyrus_net_resolve`'s own `timeoutMs?: u64`
-                        // already crosses the ABI — necessary here because a
+                        // already crosses the ABI, necessary here because a
                         // provided argument can itself be a runtime-absent
                         // `usize?` value, not just an omitted argument.
                         let capacity = if let Some(arg) = args.first() {
@@ -3906,7 +3906,7 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap();
                         // `capacity?` crosses the ABI as a pointer to a boxed
                         // `usize`, and the runtime copies the value out before
-                        // returning — so the box is dead the moment this call
+                        // returning, so the box is dead the moment this call
                         // is done. `emit_optional_box` deliberately registers
                         // no release of its own, which left these eight bytes
                         // leaking once per channel; freeing it here, where its
@@ -4657,8 +4657,8 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap();
                         // Already boxed on the runtime side (`box_optional_pointer` in
                         // `os.rs`): the pointer this call returns already *is* the
-                        // `Optional<Str>` box — malloc'd storage holding the payload
-                        // pointer — never the raw payload pointer standing in for one.
+                        // `Optional<Str>` box, malloc'd storage holding the payload
+                        // pointer, never the raw payload pointer standing in for one.
                         self.record_owned_native_result(
                             result,
                             Type::Optional(Box::new(Type::Str)),
@@ -8614,8 +8614,8 @@ impl<'ctx> Codegen<'ctx> {
                 // track (inside an async frame, or under optional chaining):
                 // released right after the call instead of never.
                 let mut borrowed_optional_boxes = Vec::new();
-                // Closure values created just to be passed — an inline arrow or a
-                // call result — own a reference no binding will release. The
+                // Closure values created just to be passed, an inline arrow or a
+                // call result, own a reference no binding will release. The
                 // callee borrows them, or retains its own reference if it keeps
                 // one, so releasing after the call frees them without touching a
                 // reference the callee kept.
@@ -8655,7 +8655,7 @@ impl<'ctx> Codegen<'ctx> {
                                         ));
                                     }
                                 } else {
-                                    // No metadata for this param — unexpected
+                                    // No metadata for this param, unexpected
                                     self.emit_expr_as(
                                         &Expr::synthetic(ExprKind::Null),
                                         &Type::Optional(Box::new(param_type.clone())),
@@ -8897,7 +8897,7 @@ impl<'ctx> Codegen<'ctx> {
                     // `expr_type_hint` does not resolve a generic call's
                     // concrete return type (it never annotates that AST
                     // shape), so a call like `identity(...)` silently never
-                    // reached this registration at all — falling back to the
+                    // reached this registration at all, falling back to the
                     // same read-only substitution `owned_user_function_call`
                     // uses closes that gap for the callee's own result, the
                     // other half of what left a generic call's return value
@@ -9081,7 +9081,7 @@ impl<'ctx> Codegen<'ctx> {
                     {
                         let cast = cast?;
                         // A fresh box this expression alone is responsible
-                        // for — nothing claimed it before, whether bound,
+                        // for, nothing claimed it before, whether bound,
                         // discarded, or chained into another cast.
                         self.record_owned_native_result_with(
                             cast,
@@ -9181,7 +9181,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// `expr is Type` — runtime type tag check for union types.
+    /// `expr is Type`, runtime type tag check for union types.
     /// Returns `true` if the runtime variant matches the target type.
     fn emit_is(&mut self, expr: &Expr, ty: &Type) -> Result<BasicValueEnum<'ctx>, String> {
         if let ExprKind::Ident(name) = expr.kind() {
@@ -9228,7 +9228,7 @@ impl<'ctx> Codegen<'ctx> {
                         Ok(cmp.into())
                     }
                     None => {
-                        // Target type is not in the union — always false
+                        // Target type is not in the union, always false
                         Ok(bool_ty.const_int(0, false).into())
                     }
                 }
@@ -9240,7 +9240,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             None => {
                 // No type hint available: emit the expression and return true
-                // (conservative fallback — the type checker should have caught errors)
+                // (conservative fallback, the type checker should have caught errors)
                 self.emit_expr(expr)?;
                 Ok(bool_ty.const_int(1, false).into())
             }
@@ -9330,7 +9330,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value.into())
     }
 
-    /// `range.contains(needle)` — `needle >= start && (inclusive ? needle <=
+    /// `range.contains(needle)`, `needle >= start && (inclusive ? needle <=
     /// end : needle < end)`, matching numeric vs. integer signedness the same
     /// way `emit_comparison` does for `>`/`<`.
     pub(super) fn emit_range_contains(
@@ -9415,7 +9415,7 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
         let mut result = self.emit_expr(base)?.into_struct_value();
         // Which *overridden* fields this update will have to release, and
-        // how — never the base's own, un-overridden fields, which are
+        // how, never the base's own, un-overridden fields, which are
         // aliased through this result rather than owned by it, so walking
         // all of them here would double-free whatever the base itself
         // already owns. Symmetric to `emit_object_literal_fields`'s own
@@ -9433,7 +9433,7 @@ impl<'ctx> Codegen<'ctx> {
             self.validation_target_path.pop();
             let value = emitted?;
             // A `T?` field coerced from a bare value here passes through
-            // `emit_optional_box`, which never registers its own release —
+            // `emit_optional_box`, which never registers its own release,
             // see the identical gate in `emit_object_literal_fields` for the
             // full reasoning. Registering it here, then immediately taking
             // it back via `take_owned_native_result` below (exactly like
@@ -9441,7 +9441,7 @@ impl<'ctx> Codegen<'ctx> {
             // entry never survives past this field, so it can never also
             // be picked up a second time by the caller's own "does this
             // value have a nested pending result" fallback (`VarDecl`'s
-            // `has_nested_owned_native_results`) — which is what happened
+            // `has_nested_owned_native_results`), which is what happened
             // when this used to register the box but leave it dangling for
             // that fallback to find: both it and this function's own
             // discard freed the same pointer.
@@ -9938,7 +9938,7 @@ impl<'ctx> Codegen<'ctx> {
                 let parse_fn =
                     self.declare_libc_fn(function, &[self.string_abi_type()], Some(ptr.into()));
                 // The runtime returns a boxed value of the target width, or
-                // null — a fresh allocation nothing here ever claimed, so
+                // null, a fresh allocation nothing here ever claimed, so
                 // every `parseInt`/`parseFloat`/`Number` call leaked its box.
                 let result = self
                     .builder
@@ -9999,7 +9999,7 @@ impl<'ctx> Codegen<'ctx> {
                 expected,
             ) if is_functional_array_method(method)
                 // Every other name here is array-only, but `count` also
-                // exists on `string` (a different codegen path entirely) —
+                // exists on `string` (a different codegen path entirely),
                 // without this, `const len: usize = text.count();` forced
                 // the array-only handling below onto a `string` receiver
                 // and failed with "functional method requires an array".
@@ -10016,7 +10016,7 @@ impl<'ctx> Codegen<'ctx> {
                 // `emit_method_call`, so the ownership recorded there never ran
                 // for it: `const doubled: i32[] = xs.map(...)` leaked its buffer
                 // while the same call used as a temporary did not. `find`/
-                // `findLast` share this gap for their boxed `T?` result —
+                // `findLast` share this gap for their boxed `T?` result,
                 // same reasoning as `emit_method_call`'s own registration:
                 // the array is untouched, so a `string` inside the box still
                 // aliases the array's own copy and only the box may be freed.
@@ -10289,12 +10289,12 @@ impl<'ctx> Codegen<'ctx> {
                 let value = self.emit_expr_as(expr, inner)?;
                 // The value being boxed may already carry its own pending
                 // registration (an object literal with an owned optional
-                // field, most commonly) — taking it here and re-registering
+                // field, most commonly), taking it here and re-registering
                 // it against the box itself (`ReleasePlan::Box`) keeps the
                 // existing identity-based forget/transfer machinery able to
                 // find it afterward. Left on the pre-box value instead, it
                 // became an orphaned entry nothing downstream could ever
-                // match by identity again — see `ReleasePlan::Box`'s own
+                // match by identity again, see `ReleasePlan::Box`'s own
                 // doc comment for the corruption this closes.
                 let inner_plan = self.take_owned_native_result(value);
                 let storage = self.emit_optional_box(value, inner)?;
@@ -10310,7 +10310,7 @@ impl<'ctx> Codegen<'ctx> {
             _ => {
                 // The source type has to travel with the value: without it the
                 // range check reads the bits as a signed integer of their width,
-                // and an unsigned value with its top bit set — `u32.MAX` — looks
+                // and an unsigned value with its top bit set, `u32.MAX`, looks
                 // like `-1` and trips a bogus out-of-range abort.
                 let source = self.expr_type_hint(expr);
                 let value = self.emit_expr(expr)?;
@@ -10336,13 +10336,13 @@ impl<'ctx> Codegen<'ctx> {
     /// `tyrus_mutex_try_lock` and the two `RwLock` try-methods hand back the
     /// acquired guard's own pointer, or null. That was described at those call
     /// sites as "exactly the `Optional<Guard>` representation already", and it
-    /// is not one: a `T?` here is a heap box holding the payload — that is what
+    /// is not one: a `T?` here is a heap box holding the payload, that is what
     /// `emit_optional_box` builds and what every consumer of an optional
     /// dereferences. There is no null-pointer optimization for this shape.
     ///
     /// Handing a bare guard pointer to `emit_async_clone_value_into`'s optional
-    /// arm therefore made it read the *first field* of the guard struct — which
-    /// is the `RwLock` pointer — and store that as if it were the guard. The
+    /// arm therefore made it read the *first field* of the guard struct, which
+    /// is the `RwLock` pointer, and store that as if it were the guard. The
     /// frame's drop glue then unlocked a `TyrusRwLock` as a
     /// `TyrusRwLockWriteGuard`, dropping a permit that was never there:
     /// `fetch_sub` on `0x2`, a segfault from a nine-line program, on every run.
@@ -10407,8 +10407,8 @@ impl<'ctx> Codegen<'ctx> {
     /// Reads the payload of a field an enclosing condition proved present.
     ///
     /// The checker types such a read as the payload, so the value has to be one
-    /// too. The field itself holds the boxed optional — a pointer that is null
-    /// when absent — and handing that pointer on where a value is expected is
+    /// too. The field itself holds the boxed optional, a pointer that is null
+    /// when absent, and handing that pointer on where a value is expected is
     /// how a checker-only narrowing produces invalid IR.
     fn emit_narrowed_field_payload(
         &mut self,
@@ -10460,16 +10460,16 @@ impl<'ctx> Codegen<'ctx> {
         // Ownership is deliberately *not* registered here, even though the
         // header is exactly as freeable as `OptionalFieldAccess`'s (`Value`
         // would be the right plan). This helper is shared across call sites
-        // with different control flow around them, and at least two of them —
+        // with different control flow around them, and at least two of them,
         // `emit_checked_payload_cast`'s numeric-range branch, and whatever
-        // built `&&=`/`||=`/`??=`'s short-circuit assignment value — use this
+        // built `&&=`/`||=`/`??=`'s short-circuit assignment value, use this
         // box's result *inside* a conditional branch that a caller further
         // merges into an outer phi. Registering the pre-merge value here
         // reproduced the original Phase 3 blocker: a release recorded before a
         // merge does not dominate a later free of it. Two attempts at a
         // supposedly-safe single call site each aborted a different IR
         // snapshot test with "Instruction does not dominate all uses" before
-        // this was reverted to leaving the box unregistered — the flat, non-
+        // this was reverted to leaving the box unregistered, the flat, non-
         // scaling leak this leaves is `emit_optional_box`'s own gap, still
         // open, tracked in `tests/leaks/known/optional-chain.tyr`.
         Ok(storage)
@@ -10531,8 +10531,8 @@ impl<'ctx> Codegen<'ctx> {
 
         let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let optional = self.emit_expr(expr)?.into_pointer_value();
-        // `expr` may itself be a freshly boxed, still-pending temporary — a
-        // direct `parseInt(...) as i32?`, most commonly — in which case this
+        // `expr` may itself be a freshly boxed, still-pending temporary, a
+        // direct `parseInt(...) as i32?`, most commonly, in which case this
         // is the only place left to free that box once the value inside it
         // has been read out. A bound variable's own box is never pending
         // here (already transferred to its own binding), so this correctly
@@ -10570,7 +10570,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_unconditional_branch(done_block).unwrap();
 
         self.builder.position_at_end(absent_block);
-        // `optional` is null here — freeing it is a safe no-op, and this is
+        // `optional` is null here, freeing it is a safe no-op, and this is
         // the only path that ever reaches this block, so it is exactly once.
         if let Some(plan) = &source_plan {
             self.emit_owned_native_release(optional.into(), &source_ty, plan);
@@ -11187,8 +11187,8 @@ impl<'ctx> Codegen<'ctx> {
         }
         // A union's variant is a runtime fact, so rendering it is a dispatch on
         // the tag with a `phi` over what each arm produced. The arms disagree
-        // about ownership — `"active"` is a pointer into read-only memory while
-        // a rendered number is freshly allocated — and that is fine: the
+        // about ownership, `"active"` is a pointer into read-only memory while
+        // a rendered number is freshly allocated, and that is fine: the
         // ownership bit travels inside the `string` value itself, so the caller
         // releases what needs releasing without knowing which arm ran.
         if let Some(Type::Union(variants)) = hint.map(transparent_codegen_type) {
@@ -11353,7 +11353,7 @@ impl<'ctx> Codegen<'ctx> {
     /// `check_panic_statement` in the type checker and `StmtKind::Expr` in
     /// `statements.rs` for why). Unconditionally reports `message` on stderr
     /// and aborts through `tyrus_panic_user`, then terminates the current
-    /// block with `unreachable` — mirrors the `tyrus_panic_validation` call
+    /// block with `unreachable`, mirrors the `tyrus_panic_validation` call
     /// site in `validators.rs`, the closest existing precedent for aborting
     /// on a dynamic (non-`'static`) message.
     pub(super) fn emit_panic_builtin(&mut self, args: &[Expr]) -> Result<(), String> {
@@ -11481,7 +11481,7 @@ impl<'ctx> Codegen<'ctx> {
                 let hint = self.expr_type_hint(&args[0]);
                 let result = self.emit_template_value_string(value, hint.as_ref())?;
                 // Only an integer, a float, or a `char` source builds a
-                // fresh buffer here — a `string`/`boolean` source renders to
+                // fresh buffer here, a `string`/`boolean` source renders to
                 // an alias (its own pointer, or a static `"true"`/`"false"`
                 // constant).
                 if hint.as_ref().is_some_and(|ty| {
@@ -11502,7 +11502,7 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let parse_fn =
                     self.declare_libc_fn(function, &[self.string_abi_type()], Some(ptr.into()));
-                // The runtime returns a boxed value or null — exactly the `T?`
+                // The runtime returns a boxed value or null, exactly the `T?`
                 // (nullable pointer) representation. Nothing claimed this
                 // box either, the default-width sibling of the annotated
                 // `const x: i32? = parseInt(s)` path above.
@@ -11552,9 +11552,9 @@ impl<'ctx> Codegen<'ctx> {
         // Every part becomes a string value, then all of them are joined in a
         // single allocation. The lengths travel with the values, so there is
         // no measuring pass and no format string: what used to be two
-        // `snprintf` calls over `%s` placeholders — which also cut the result
-        // short at the first NUL byte any interpolated value happened to hold
-        // — is now one copy per part.
+        // `snprintf` calls over `%s` placeholders, which also cut the result
+        // short at the first NUL byte any interpolated value happened to hold,
+        // is now one copy per part.
         let mut pieces: Vec<StructValue<'ctx>> = Vec::with_capacity(parts.len());
         // Every rendering path except a plain string interpolation (which
         // hands back the interpolated value's own memory) and a `boolean`
@@ -11570,7 +11570,7 @@ impl<'ctx> Codegen<'ctx> {
                     let value = self.emit_expr(expr)?;
                     let hint = self.expr_type_hint(expr);
                     // A format specifier picks a different rendering than the
-                    // plain `console.log` rules — checked by the type checker
+                    // plain `console.log` rules, checked by the type checker
                     // to actually match the value's kind (float for `.Nf`,
                     // integer for `0Nd`), so the shape here is assumed, not
                     // re-validated.
@@ -11611,7 +11611,7 @@ impl<'ctx> Codegen<'ctx> {
         for intermediate in disposable_intermediates {
             self.emit_string_release(intermediate)?;
         }
-        // The joined buffer is a fresh allocation the caller now owns — the
+        // The joined buffer is a fresh allocation the caller now owns, the
         // same claim an allocating string method makes for itself right after
         // its own low-level call.
         self.record_owned_native_result(joined.into(), Type::Str);
@@ -11764,8 +11764,8 @@ impl<'ctx> Codegen<'ctx> {
             // The count at slot 0 and the destructor at slot 1 are the header
             // the runtime's retain/release reads, so a closure aliased into
             // several owners shares one environment freed once. Captures start
-            // at index 2; the three loops that walk them — this store, the
-            // body's load, and the destructor — all add that offset.
+            // at index 2; the three loops that walk them, this store, the
+            // body's load, and the destructor, all add that offset.
             let i64_type = self.context.i64_type();
             let mut field_types = vec![i64_type.into(), pointer.into()];
             field_types.extend(captures.iter().map(|(_, _, ty)| self.llvm_type(ty)));
@@ -11823,8 +11823,8 @@ impl<'ctx> Codegen<'ctx> {
                 if self.escaping_capture_is_owned(ty) {
                     self.emit_async_clone_value_into(field, value, ty)?;
                 } else if self.capture_is_closure(ty) {
-                    // A captured closure is stored by value — both share one
-                    // environment — so the capture adds a reference the
+                    // A captured closure is stored by value, both share one
+                    // environment, so the capture adds a reference the
                     // destructor releases. Without it, the captured closure was
                     // freed when the outer scope exited while this one still
                     // held it.
@@ -11872,11 +11872,11 @@ impl<'ctx> Codegen<'ctx> {
         let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
         // A `for...of` in the *caller* must not be released from inside this
         // body: its array is a value in another LLVM function, and emitting
-        // that release here is a cross-function reference — invalid IR, the
+        // that release here is a cross-function reference, invalid IR, the
         // same reason every stack above is swapped.
         let outer_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
         // A closure's own body needs its own conditionally-owned bookkeeping
-        // exactly like every other scope-shaped field above it — without
+        // exactly like every other scope-shaped field above it, without
         // this, a `.reduce()` callback compiled while the *outer* scope
         // already held a conditionally-owned binding (from an earlier
         // `.reduce()` call, say) pushed its own transient scope onto the
@@ -11885,7 +11885,7 @@ impl<'ctx> Codegen<'ctx> {
         // restored below. Two such calls in the same scope left
         // `conditionally_owned_vars` permanently one scope deeper than
         // `vars`, and the next scope-exit cleanup indexed into `vars` with
-        // that stale, too-large scope index — caught as an index-out-of-
+        // that stale, too-large scope index, caught as an index-out-of-
         // bounds panic before it could touch memory it does not own.
         let outer_conditionally_owned_vars =
             std::mem::replace(&mut self.conditionally_owned_vars, vec![HashMap::new()]);
@@ -11899,7 +11899,7 @@ impl<'ctx> Codegen<'ctx> {
         // And again for a `string[]` local's ownership mode. The closure body
         // resets `vars` to a stack of its own, so leaving the enclosing
         // function's mode stack in place left the two indexed by the same scope
-        // number while describing different scopes — the cleanup then read
+        // number while describing different scopes, the cleanup then read
         // `vars[3]` out of a one-deep stack and panicked outright.
         let outer_string_array_ownership =
             std::mem::replace(&mut self.string_array_ownership, vec![HashMap::new()]);
@@ -11932,7 +11932,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
             } else {
                 // Non-escaping path: each env field is a pointer to the outer alloca.
-                // Load the pointer and use it directly as the variable slot — reads
+                // Load the pointer and use it directly as the variable slot, reads
                 // and writes go straight to the outer stack frame.
                 for (index, (name, _, ty)) in captures.iter().enumerate() {
                     let field = self
@@ -12133,8 +12133,8 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_struct_value();
         // A synchronous closure carries its destructor in the environment
-        // header and is released by reference count, so — unlike the async path
-        // — it does not publish a pending drop. `env_drop` is already stored in
+        // header and is released by reference count, so, unlike the async path,
+        // it does not publish a pending drop. `env_drop` is already stored in
         // the header; binding it must not also route it through the direct-drop
         // path, which would free it once per owner.
         let _ = env_drop;
@@ -12280,7 +12280,7 @@ impl<'ctx> Codegen<'ctx> {
         let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
         // A `for...of` in the *caller* must not be released from inside this
         // body: its array is a value in another LLVM function, and emitting
-        // that release here is a cross-function reference — invalid IR, the
+        // that release here is a cross-function reference, invalid IR, the
         // same reason every stack above is swapped.
         let outer_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
         let outer_conditionally_owned_vars =
@@ -12594,8 +12594,8 @@ impl<'ctx> Codegen<'ctx> {
             _ => {
                 // A bare statement whose expression produces a fresh closure
                 // reference (a call returning a closure, or an arrow function
-                // literal) and never binds it — `buildGreeter("TitenQ");`, the
-                // returned greeter discarded outright — held the one reference
+                // literal) and never binds it, `buildGreeter("TitenQ");`, the
+                // returned greeter discarded outright, held the one reference
                 // its construction handed over with nobody to release it,
                 // leaking the whole environment. `VarDecl` already retains or
                 // skips a retain for this exact set of "fresh" shapes when
@@ -12725,7 +12725,7 @@ impl<'ctx> Codegen<'ctx> {
     /// Emits a flattened concatenation chain.
     ///
     /// The operands are emitted in source order, which is what keeps their side
-    /// effects in the order the pairwise form produced them — the flattening
+    /// effects in the order the pairwise form produced them, the flattening
     /// changes how many buffers are allocated, never when anything runs.
     fn emit_string_concat_chain(
         &mut self,
@@ -12746,7 +12746,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         // A fresh buffer that nothing else claims yet, exactly as the pairwise
-        // form produced — the intermediates it used to leave behind are the
+        // form produced, the intermediates it used to leave behind are the
         // only thing that changed.
         self.record_owned_native_result(concatenated, Type::Str);
         Ok(concatenated)
@@ -12814,9 +12814,9 @@ impl<'ctx> Codegen<'ctx> {
                         self.emit_async_cleanup_source_expression(lv, &Type::Str, left)?;
                         self.emit_async_cleanup_source_expression(rv, &Type::Str, right)?;
                     }
-                    // `emit_string_concat` always builds a fresh buffer —
+                    // `emit_string_concat` always builds a fresh buffer,
                     // unlike a value that might alias its operand, `a + b`
-                    // never returns either operand's own pointer — so this is
+                    // never returns either operand's own pointer, so this is
                     // unconditionally an allocation nothing else claims yet.
                     self.record_owned_native_result(concatenated, Type::Str);
                     Ok(concatenated)
@@ -13364,18 +13364,18 @@ impl<'ctx> Codegen<'ctx> {
         // merely being a non-`Copy` type. `owned_result` alone is not enough: an
         // `OptionalFieldAccess` box holds whatever the field currently has,
         // which can be a static string a struct literal was built with, and
-        // freeing that is corruption, not a leak — confirmed with a segfault
+        // freeing that is corruption, not a leak, confirmed with a segfault
         // before this was narrowed. An `OptionalMethodCall` is different: every
         // string-returning method reachable through `?.` genuinely allocates,
         // matching the same reasoning `async_owned_string_expression` already
         // relies on elsewhere. So does a direct call to one of the handful of
         // native builtins that return `Optional<Str>` already boxed on the
-        // runtime side (`box_optional_pointer` in `os.rs`/`fs.rs`) — `mime`,
-        // `clipboardRead`, `desktopDir`, `documentsDir`, `whoami` — every
+        // runtime side (`box_optional_pointer` in `os.rs`/`fs.rs`), `mime`,
+        // `clipboardRead`, `desktopDir`, `documentsDir`, `whoami`, every
         // present payload there is a fresh `alloc_string`/native allocation,
         // never a borrowed or static string, matching `OptionalMethodCall`'s
-        // guarantee exactly. A `left` that is none of these — an `Ident`
-        // referring to an optional bound earlier, say — is conservatively left
+        // guarantee exactly. A `left` that is none of these, an `Ident`
+        // referring to an optional bound earlier, say, is conservatively left
         // alone too: its provenance is not visible here.
         let present_payload_is_provably_owned = owned_result
             && (matches!(left.kind(), ExprKind::OptionalMethodCall { .. })
@@ -13395,13 +13395,13 @@ impl<'ctx> Codegen<'ctx> {
         let left_value = self.emit_expr(left)?;
         let left_pointer = left_value.into_pointer_value();
         // Whether `left` evaluated to a box this expression is the sole,
-        // brand-new owner of — an `OptionalMethodCall` or `OptionalFieldAccess`
+        // brand-new owner of, an `OptionalMethodCall` or `OptionalFieldAccess`
         // result, never a bound variable merely being read. `forget` both
         // detects this (only a fresh registration matches by SSA identity) and
         // detaches it, so neither `discard_owned_native_result` nor a binding's
         // `nested_owned` check can also try to release it later: this
         // expression is about to be its one and only release, once, right
-        // below — not by whatever plan it carries (that plan is for a box that
+        // below, not by whatever plan it carries (that plan is for a box that
         // *becomes* a binding, i.e. never reaches `??` at all), but by a flat
         // free of the header, since the payload is handled separately, per
         // branch, immediately below.
@@ -13444,7 +13444,7 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(fallback);
         // `left_pointer` is null on this path (it is why we are here), so
-        // freeing it is a no-op — included for the same reason the present
+        // freeing it is a no-op, included for the same reason the present
         // branch's free is not conditional on presence: the box's lifetime
         // ends with this expression either way.
         if owns_left_box {
@@ -13472,7 +13472,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_load(self.llvm_type(&inner), left_pointer, "optional_value")
             .unwrap();
         // The payload is out; the box's own header can go now. Distinct from
-        // `present_source` (the payload) — this frees `left_pointer` itself,
+        // `present_source` (the payload), this frees `left_pointer` itself,
         // the block the box occupied, never touched by the discard below.
         if owns_left_box {
             self.emit_pointer_free(left_pointer);
@@ -13487,8 +13487,8 @@ impl<'ctx> Codegen<'ctx> {
                 // original payload is now unclaimed: nothing else will ever
                 // read it, and the box's own release only frees its header,
                 // never recursing into what it held (`ReleasePlan::Value`).
-                // Discarding it here — matching the fallback branch below,
-                // which already releases its own source after cloning —
+                // Discarding it here, matching the fallback branch below,
+                // which already releases its own source after cloning,
                 // closes exactly that gap, for the one shape it is provable.
                 let discard_slot = self
                     .entry_alloca(self.llvm_type(&inner), "coalesce.present.discard")
@@ -13608,7 +13608,7 @@ impl<'ctx> Codegen<'ctx> {
     /// `status === "inactive"` over a `"active" | "inactive" | "pending"` is
     /// asking whether the tag is that variant's index. For a union of literals
     /// the tag *is* the value, so one `icmp` of a byte settles what would
-    /// otherwise be a string comparison — and for a union that still carries a
+    /// otherwise be a string comparison, and for a union that still carries a
     /// payload the tag check is still necessary, so this only claims the case
     /// where it is also sufficient: a variant that is a literal type.
     ///
@@ -14410,7 +14410,7 @@ impl<'ctx> Codegen<'ctx> {
                         })
                 })
                 .or_else(|| {
-                    // `channel<T>` always needs an explicit type argument —
+                    // `channel<T>` always needs an explicit type argument,
                     // its only parameter (`capacity?: usize`) never mentions
                     // `T`, so there is nothing to infer it from the way
                     // `spawn`'s task argument lets `spawn` infer its own `T`.
@@ -14979,6 +14979,8 @@ impl<'ctx> Codegen<'ctx> {
                             method.as_str(),
                             "setCookie"
                                 | "clearCookie"
+                                | "setCookies"
+                                | "clearCookies"
                                 | "header"
                                 | "appendHeader"
                                 | "removeHeader"
@@ -15732,7 +15734,7 @@ impl<'ctx> Codegen<'ctx> {
             | ExprKind::PostfixDecr(inner) => self.expr_type_hint(inner),
             ExprKind::Ternary { then_expr, .. } => self.expr_type_hint(then_expr),
             ExprKind::TypeAssert { ty, .. } => Some(ty.clone()),
-            // `as const` gives the expression a type of its own — literal types,
+            // `as const` gives the expression a type of its own, literal types,
             // and a fixed-length tuple for an array literal. The hint has to come
             // from the same rule the checker used, or codegen would lay the value
             // out as the untouched inner expression instead.
@@ -16239,8 +16241,8 @@ impl<'ctx> Codegen<'ctx> {
     /// `select` does: both arms run and the condition only picks the result.
     ///
     /// That is sound only for an arm that computes nothing observable. The bar
-    /// is deliberately low — a literal, a scalar already sitting in a slot, a
-    /// constant ordinal — because everything above it can be observed. In
+    /// is deliberately low, a literal, a scalar already sitting in a slot, a
+    /// constant ordinal, because everything above it can be observed. In
     /// particular arithmetic is excluded even though it looks pure: the codegen
     /// guards `+`, `-` and `*` with an overflow check that aborts the program,
     /// so `flag ? a * b : 0` under a `select` would abort on an overflow the
@@ -16284,8 +16286,8 @@ impl<'ctx> Codegen<'ctx> {
     /// bare integer literal and the other is wider.
     ///
     /// An integer literal with nothing to pin it down is emitted as `i32`, so
-    /// `n > 3 ? 0 : n` with `n: i64` used to build a `phi i32` fed by an `i64`
-    /// — invalid IR, and a compile error on a program that is perfectly well
+    /// `n > 3 ? 0 : n` with `n: i64` used to build a `phi i32` fed by an `i64`,
+    /// invalid IR, and a compile error on a program that is perfectly well
     /// typed. The literal is the arm with no width of its own, so it is the one
     /// that moves.
     fn ternary_common_arm_type(&mut self, then_expr: &Expr, else_expr: &Expr) -> Option<Type> {
@@ -16331,7 +16333,7 @@ impl<'ctx> Codegen<'ctx> {
         // Branchless form: with both arms free of side effects and of the same
         // scalar type, the three basic blocks and the phi collapse into one
         // `select`, which the backend lowers to a conditional move. No branch
-        // means nothing for the CPU to mispredict — the win is on unpredictable
+        // means nothing for the CPU to mispredict, the win is on unpredictable
         // conditions, exactly where a branch costs the most.
         //
         // A condition that narrows an optional is excluded: the narrowing only
@@ -16388,7 +16390,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         let then_val = self.emit_ternary_arm(then_expr, arm_ty.as_ref())?;
         // A native call result recorded here is tracked against `then_val`,
-        // an SSA value local to `then_bb` — it would not dominate a later
+        // an SSA value local to `then_bb`, it would not dominate a later
         // use once control reaches `merge_bb` (reachable through `else_bb`
         // too). Detach it now so nothing downstream tries to read it there;
         // re-attached to the phi below, which does dominate every later use.
@@ -16422,7 +16424,7 @@ impl<'ctx> Codegen<'ctx> {
                 // Only one branch allocates; the other is a borrow that must
                 // not be freed. Tracking that correctly needs a runtime
                 // "owned" bit merged through the phi, the same mechanism
-                // `conditionally_owned` already gives function returns — not
+                // `conditionally_owned` already gives function returns, not
                 // wired up for ternaries yet, so this mixed case is left
                 // untracked (leaked) rather than risk a double free.
             }
@@ -16908,8 +16910,8 @@ impl<'ctx> Codegen<'ctx> {
                         // `guard.value` has no backing struct: it reads and
                         // writes straight through to the storage the guard's
                         // `Mutex<T>` owns, via a runtime accessor rather than
-                        // a GEP into a real field. Handling it here — instead
-                        // of only in `emit_expr`'s read path — is what lets
+                        // a GEP into a real field. Handling it here, instead
+                        // of only in `emit_expr`'s read path, is what lets
                         // both reads and writes (including compound
                         // assignment, which re-evaluates the field as a
                         // place) reach the same storage pointer.
@@ -16931,7 +16933,7 @@ impl<'ctx> Codegen<'ctx> {
                             .into_pointer_value();
                         return Ok((storage, payload_ty));
                     }
-                    // Only `RwWriteGuard<T>.value` reaches here as a place —
+                    // Only `RwWriteGuard<T>.value` reaches here as a place,
                     // `RwReadGuard<T>.value` is read-only and the type
                     // checker's `field_is_readonly` already rejects any
                     // assignment through it before codegen sees this.

@@ -1,13 +1,13 @@
 // The remaining `tyrus:fs` surface that does not return an owned string or
-// array to the caller — `mkdir`, `cp`, `mv`, `removeAll`, `chmod`,
-// `atomicWrite`, `stat`, `metadata`, and `diskUsage` — still allocates and
+// array to the caller, `mkdir`, `cp`, `mv`, `removeAll`, `chmod`,
+// `atomicWrite`, `stat`, `metadata`, and `diskUsage`, still allocates and
 // frees internal path strings (`resolve_path`) on every call. Added as part
 // of implementing `tyrus-fs.md`, satisfying `AGENTS.md`'s rule that any
 // feature touching allocation gets a leak-corpus entry, even one whose
 // return value is a plain value struct or nothing at all. Covers the loop
 // case, an unbound temporary, a bound name, and a rebind.
 //
-// `chown` is deliberately not exercised here — see
+// `chown` is deliberately not exercised here, see
 // `tests/leaks/known/fs-chown-computed-path` for its own, still-open leak.
 import { mkdir, cp, mv, rm, removeAll, chmod, atomicWrite, stat, metadata, diskUsage, writeFileSync, FileMode, type RmOptions, type CpOptions, type FileStats, type Metadata, type DiskUsage, type FsError } from "tyrus:fs";
 

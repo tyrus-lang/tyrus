@@ -22,7 +22,7 @@ pub struct Printer {
     ///
     /// The two spellings are the same declaration, so the formatter picks one.
     /// The exception is a `for` initializer, which the grammar only admits as
-    /// `const`/`let` — writing the keyword form there would produce a file that
+    /// `const`/`let`, writing the keyword form there would produce a file that
     /// no longer parses.
     readonly_keyword_allowed: bool,
     source_block_brace_newlines: VecDeque<bool>,
@@ -2025,7 +2025,7 @@ impl Printer {
                 self.push("(");
                 self.print_args_or_list(args);
             }
-            // `makeAdder(5)(3)` — the callee prints as an ordinary expression
+            // `makeAdder(5)(3)`, the callee prints as an ordinary expression
             // and the argument list follows it.
             ExprKind::CallValue { callee, args, .. } => {
                 self.print_expr(callee);
@@ -2067,7 +2067,7 @@ impl Printer {
                     return;
                 }
                 // `as` parses at postfix precedence (`parser.rs`'s postfix
-                // loop, alongside `.`/`[]`/`()`/`!`) — tighter than every
+                // loop, alongside `.`/`[]`/`()`/`!`), tighter than every
                 // binary operator. `value` printed bare would silently
                 // rebind `as` to only its rightmost operand on the next
                 // parse (`a * b as T` reads back as `a * (b as T)`, not
@@ -2345,8 +2345,8 @@ impl Printer {
     }
 
     /// Prints a literal that an annotation types as `char`, if that is what this
-    /// is. A `char` is always written with single quotes and one character —
-    /// `const letter: char = 'A';` — regardless of the configured quote style,
+    /// is. A `char` is always written with single quotes and one character,
+    /// `const letter: char = 'A';`, regardless of the configured quote style,
     /// which governs `string`s. The formatter can only do this where the type is
     /// written next to the value (a declaration, a parameter default); nothing in
     /// the formatter knows types beyond that. Returns whether it printed.
@@ -2559,7 +2559,7 @@ impl Printer {
         }
     }
 
-    /// `{ name: name }` and `{ name }` parse to the same AST — the parser
+    /// `{ name: name }` and `{ name }` parse to the same AST, the parser
     /// desugars shorthand into a plain `Ident` field value, so there is no
     /// stored "how the user wrote it" to preserve here the way
     /// `prefer_arrow_function` preserves `function` vs. arrow. Always
@@ -3352,7 +3352,7 @@ mod tests {
     #[test]
     fn preserves_template_format_specifiers() {
         // `:spec` is source the parser stripped out of the interpolated
-        // expression into `TemplatePart::Expr`'s second field — the printer
+        // expression into `TemplatePart::Expr`'s second field, the printer
         // must read it back from there, not from the original source text,
         // since it rebuilds every node from the AST.
         let result = fmt(
@@ -3366,7 +3366,7 @@ mod tests {
 
     #[test]
     fn collapses_a_spelled_out_field_into_shorthand_when_it_matches_its_key() {
-        // `{ name: name }` and `{ name }` parse to the same AST — the parser
+        // `{ name: name }` and `{ name }` parse to the same AST, the parser
         // desugars shorthand into a plain `Ident` field value with no way to
         // tell how the user actually wrote it, unlike `function` vs. arrow.
         // Always printing the shorthand when it applies is a lossless
@@ -3893,7 +3893,7 @@ const value: used = Local();
 
     #[test]
     fn a_type_only_used_in_a_catch_clause_annotation_is_not_removed() {
-        // `catch (error: OsError)` is the only place `OsError` appears —
+        // `catch (error: OsError)` is the only place `OsError` appears,
         // dropping it here breaks the build, since `catch` type annotations
         // are exactly where this matters most (a thrown interface almost
         // never appears anywhere else in the function).
@@ -3990,7 +3990,7 @@ const printUser = (user: User): void => {
 
     #[test]
     fn type_assert_parenthesizes_a_lower_precedence_binop_operand() {
-        // `as` parses at postfix precedence — tighter than every binary
+        // `as` parses at postfix precedence, tighter than every binary
         // operator. Printing `value` bare here would let `as u64` silently
         // rebind to just the trailing `60` on the next parse instead of the
         // whole product, changing the program while looking like a no-op

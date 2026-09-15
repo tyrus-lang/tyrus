@@ -4,7 +4,7 @@
 //
 // This is the case that caught the real defect. The rebind path loaded the
 // binding's pointer and freed it directly, with a separate boolean tracking
-// ownership — correct while a string was a pointer and a length, and an
+// ownership, correct while a string was a pointer and a length, and an
 // invalid free the moment the allocation began before the text.
 //
 // Expected output is 6800.

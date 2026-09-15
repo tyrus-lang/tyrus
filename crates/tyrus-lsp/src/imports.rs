@@ -13,7 +13,7 @@ pub(super) struct ExistingImport {
 }
 
 /// Scan existing imports straight from tokens, so they are still found while the
-/// rest of the file is mid-edit and does not parse — the case where relying on
+/// rest of the file is mid-edit and does not parse, the case where relying on
 /// the AST would miss them and produce a duplicate import.
 pub(super) fn scan_imports(source: &str) -> Vec<ExistingImport> {
     let tokens = tyrus_core::lexer::lex_spanned(source).unwrap_or_default();
@@ -107,7 +107,7 @@ pub(super) fn import_source_for_export(
 }
 
 pub(super) fn auto_import_edit(source: &str, module: &str, name: &str) -> Option<TextEdit> {
-    // Already imported (same module): nothing to add — avoids a duplicate import
+    // Already imported (same module): nothing to add, avoids a duplicate import
     // even when the file does not currently parse.
     let imports = scan_imports(source);
     if imports.iter().any(|import| {

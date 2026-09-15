@@ -4,9 +4,9 @@ Tree-sitter grammar for **tyrus**, used by editors that highlight through tree-s
 
 ## Layout
 
-- `grammar.js` — the grammar (source of truth; hand-written).
-- `src/` — the generated parser (`tree-sitter generate`), committed so consumers can build without the CLI.
-- `queries/highlights.scm` — the highlight query. **Generated** by `cargo run -p xtask` from `tyrus_core::keywords`, so keyword and reserved-word lists stay in one place; do not edit it by hand.
+- `grammar.js`, the grammar (source of truth; hand-written).
+- `src/`, the generated parser (`tree-sitter generate`), committed so consumers can build without the CLI.
+- `queries/highlights.scm`, the highlight query. **Generated** by `cargo run -p xtask` from `tyrus_core::keywords`, so keyword and reserved-word lists stay in one place; do not edit it by hand.
 
 ## Regenerate after editing `grammar.js`
 

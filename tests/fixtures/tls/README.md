@@ -2,9 +2,9 @@
 
 A certificate authority, a server certificate it signed, and that certificate's private key. Used only by `tests/http_tls.rs`, which starts a server on the loopback interface and connects to it with a client that trusts `ca.cert.pem` and nothing else.
 
-- `ca.cert.pem` — the test authority. Only the client uses it, to have something to trust.
-- `localhost.cert.pem` — what the server presents. Issued to `localhost` and `127.0.0.1`.
-- `localhost.key.pem` — that certificate's key.
+- `ca.cert.pem`, the test authority. Only the client uses it, to have something to trust.
+- `localhost.cert.pem`, what the server presents. Issued to `localhost` and `127.0.0.1`.
+- `localhost.key.pem`, that certificate's key.
 
 The authority's own private key is deliberately **not** kept: it was used to sign the leaf and then discarded, so nothing in the repository can issue further certificates under this authority.
 

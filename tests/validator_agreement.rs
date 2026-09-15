@@ -8,7 +8,7 @@
 //!
 //! They did disagree. The compile-time check reduced every number to `f64`,
 //! whose 53-bit mantissa cannot hold an `i64` past 2^53, so `@min(9007199254740993)`
-//! accepted `9007199254740992` — a value below the minimum — and the binary
+//! accepted `9007199254740992` (a value below the minimum) and the binary
 //! aborted. Four defects of that family were found and fixed one by one; this
 //! table is what makes the fifth one fail a test instead of reaching a user.
 
@@ -287,7 +287,7 @@ const CASES: &[Case] = &[
     },
     // A float is a number and not its bytes: `0.0` and `-0.0` are the same
     // number written with different bits, so an array holding both is not
-    // unique — which is what `0.0 === -0.0` already said.
+    // unique, which is what `0.0 === -0.0` already said.
     Case {
         decorator: "@unique()",
         ty: "f64[]",
@@ -315,7 +315,7 @@ const CASES: &[Case] = &[
         accepted: "\"ção\"",
         rejected: "\"ções\"",
     },
-    // `ß` is lowercase, and it uppercases to `SS` — so it is not uppercase,
+    // `ß` is lowercase, and it uppercases to `SS`, so it is not uppercase,
     // although it has no uppercase form of its own.
     Case {
         decorator: "@isLowercase()",
@@ -615,7 +615,7 @@ fn the_literal_check_and_the_emitted_check_agree_on_every_validator() {
 
         // The value that breaks it fails both. A rule that only fails as a
         // literal blocks valid code; one that only fails at runtime lets a
-        // program compile clean and then abort — that is the unsound half.
+        // program compile clean and then abort, that is the unsound half.
         assert!(
             !rejected_as_literal,
             "`{}` on `{}` accepted `{}` as a literal, but the rule rejects it: a program that compiles clean will abort on the check emitted for it",

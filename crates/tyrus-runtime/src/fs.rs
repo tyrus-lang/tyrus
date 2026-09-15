@@ -844,7 +844,7 @@ pub unsafe extern "C" fn tyrus_fs_disk_usage(path: TyrusString, out: *mut FsDisk
 /// Boxes a present `string?` payload the way every other native `Optional<Str>`
 /// result does (`box_optional_pointer` in `os.rs`): the codegen-wide
 /// `Optional<T>` contract is a pointer to a box holding the payload, with
-/// absence itself being a null pointer — never the raw payload pointer
+/// absence itself being a null pointer, never the raw payload pointer
 /// standing in for the box. Passing the raw pointer straight through, as
 /// `mime` once did, let a present value's own bytes be misread as a nested
 /// pointer by drop glue that unconditionally dereferences the box,
@@ -949,7 +949,7 @@ pub struct FsTempDir {
 /// Owns the platform watcher (`inotify`/`kqueue`/`ReadDirectoryChanges`,
 /// picked by `notify::recommended_watcher` per-target) for the lifetime of a
 /// tyrus-level `FSWatcher`. There is no event-delivery API on the tyrus side
-/// yet — the handler discards every event — but the watch itself is real:
+/// yet (the handler discards every event) but the watch itself is real:
 /// unlike the earlier stub (a thread that only blocked on a channel and never
 /// registered with the OS at all), `close()` here actually tears down the
 /// platform watch, matching `docs/modules/fs/watch.md`'s "stops watching and
@@ -957,7 +957,7 @@ pub struct FsTempDir {
 pub struct FsFSWatcher {
     // Never read: kept alive only so its `Drop` runs on `close()`, tearing
     // down the platform watch. `#[allow]` because the field genuinely has no
-    // reader — it is not dead code, its destructor is the whole point.
+    // reader, it is not dead code, its destructor is the whole point.
     #[allow(dead_code)]
     watcher: notify::RecommendedWatcher,
 }
@@ -1188,8 +1188,8 @@ fn glob_pattern_segments(pattern: &str) -> (std::path::PathBuf, Vec<&str>) {
 /// Recursively matches `segments` against the tree rooted at `dir`, appending
 /// every match (as a `/`-joined path relative to the walk's starting
 /// directory) to `results`. A `**` segment matches zero or more directory
-/// levels — zero by trying `rest` against `dir` itself, more by recursing
-/// into every subdirectory of `dir` with `**` still pending — which is what
+/// levels, zero by trying `rest` against `dir` itself, more by recursing
+/// into every subdirectory of `dir` with `**` still pending, which is what
 /// lets `glob("./src/**/*.ts")` cross directory boundaries; every other
 /// segment matches exactly one level via `glob_pattern_match`.
 fn walk_glob_segments(dir: &Path, prefix: &str, segments: &[&str], results: &mut Vec<String>) {
@@ -1482,7 +1482,7 @@ pub unsafe extern "C" fn tyrus_fs_diff(
         } else {
             p2.to_path_buf()
         };
-        // A directory entry is never read as file content — `diff` does not
+        // A directory entry is never read as file content, `diff` does not
         // recurse, so two matching directory names are unchanged by
         // definition; reading either as a file would always fail and
         // misreport the pair as modified, even for two identical trees.

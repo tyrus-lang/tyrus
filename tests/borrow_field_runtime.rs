@@ -162,16 +162,21 @@ function main(): void {
 
 #[test]
 fn the_move_out_of_a_field_refusal_offers_the_borrow() {
+    // A field of the same type moves; one narrowed out of its optional and bound
+    // with the narrowed type would have to change shape where it stands, and
+    // that refusal is where the borrow is offered.
     let project = BorrowProject::new(
         r#"
 interface Basket {
-    items: i32[];
+    items?: i32[];
 }
 
 function main(): void {
     const basket: Basket = { items: [1, 2, 3] };
-    const taken: i32[] = basket.items;
-    console.log(taken.length);
+    if (basket.items) {
+        const taken: i32[] = basket.items;
+        console.log(taken.length);
+    }
 }
 "#,
     );

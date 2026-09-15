@@ -695,7 +695,7 @@ impl GenericDefs {
     /// `Readonly<T>` used to set the field's flag and leave its type alone,
     /// which made it shallow like TypeScript's: `c.host = "x"` was rejected and
     /// `c.inner.port = 2` was accepted, with no diagnostic at all. That is the
-    /// worst way for it to fail — the whole value of the type is refusing a
+    /// worst way for it to fail, the whole value of the type is refusing a
     /// mutation, and it refused only the outermost one.
     ///
     /// Wrapping in [`Type::Readonly`] rather than rewriting the nested fields
@@ -703,7 +703,7 @@ impl GenericDefs {
     /// field of a `readonly T` yields `readonly U`, and assigning through it is
     /// rejected with `E2541`. It also terminates on a recursive interface
     /// (`interface Node { next: Node? }`), which rewriting field by field does
-    /// not — the wrap is one level and the propagation happens at use.
+    /// not, the wrap is one level and the propagation happens at use.
     ///
     /// Only types that can carry mutable state are wrapped. A `readonly i32`
     /// would be noise in every diagnostic that prints the type, and there is
@@ -2182,7 +2182,7 @@ mod tests {
     /// diagnostic at all. For a type whose entire purpose is refusing a
     /// mutation, refusing only the outermost one is the worst way to fail.
     ///
-    /// The fixture needs fields that can *carry* mutable state — a nested
+    /// The fixture needs fields that can *carry* mutable state, a nested
     /// interface and an array. An earlier version of this test asserted over a
     /// fixture of `string` and `i32` fields and passed with the fix reverted,
     /// which is to say it asserted nothing.

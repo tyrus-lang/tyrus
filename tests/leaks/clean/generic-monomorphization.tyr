@@ -6,16 +6,16 @@
 // per-instantiation codegen (`identity.__tyrus_generic.string`,
 // `wrap.__tyrus_generic.Tag`, ...), a separate system from both the
 // synchronous return-ownership machinery and the async drop-glue this
-// file's other cases rely on — but it reuses the *same* underlying
+// file's other cases rely on, but it reuses the *same* underlying
 // predicates those two systems already had, which is what made this
 // closable without a new subsystem of its own. Two independent gaps in
 // those predicates, both keyed on `fn_signatures` (populated only for
 // concrete, non-generic functions), left every shape here invisible to
 // ownership tracking entirely:
 //
-// 1. `owned_user_function_call` — the predicate every "is this expression
+// 1. `owned_user_function_call`, the predicate every "is this expression
 //    provably an owned allocation" check is built on (a return statement's
-//    own source-cleanup, an array literal's element-ownership check, ...) —
+//    own source-cleanup, an array literal's element-ownership check, ...),
 //    looked up the callee in `fn_signatures` to find its return type. A
 //    generic call's callee is still the bare generic name (`identity`),
 //    never a key there (only the mangled per-instantiation symbol
@@ -23,10 +23,10 @@
 //    answered `false` for a generic call. Closed by falling back to a new,
 //    read-only `generic_call_return_type`: the same substitution
 //    `specialize_generic_function` performs, without creating or caching a
-//    specialization — just enough to answer the type question.
+//    specialization, just enough to answer the type question.
 // 2. The general call-site registration (claims a call's own result once
 //    the call returns) resolves the result type through `expr_type_hint`,
-//    which — confirmed empirically — never resolves a generic call's
+//    which (confirmed empirically) never resolves a generic call's
 //    concrete, substituted return type either; it answers `None` for that
 //    AST shape. The same `generic_call_return_type` fallback closed this
 //    half too, so a generic call's own result is now claimed by its caller
@@ -41,11 +41,11 @@
 // provenance cannot be proven here. Closed by adding an unconditional
 // buffer-only fallback for any other array literal: the buffer is always a
 // fresh allocation of the literal's own construction regardless of what its
-// elements turn out to be, so freeing it alone is always safe — it never
+// elements turn out to be, so freeing it alone is always safe, it never
 // touches whatever separate tracking (if any) applies to an element itself.
 //
 // The one shape that never leaked in this battery:
-// `identity<Map<string, i32>>` — a handle-shaped type passed by pointer
+// `identity<Map<string, i32>>`, a handle-shaped type passed by pointer
 // rather than cloned by this system, so there was nothing for the missing
 // registration to lose in the first place.
 //

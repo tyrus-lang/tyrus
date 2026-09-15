@@ -167,6 +167,69 @@ unsafe extern "C" fn cookie_options_handler(
     ptr::null_mut()
 }
 
+unsafe extern "C" fn cookie_list_handler(
+    _: *const HttpRequest,
+    response: *mut HttpResponse,
+) -> *mut TyrusPromise {
+    (*response).status = 200;
+    (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
+    let path = TyrusString::literal("/");
+    let http_only = true;
+    let options = CookieOptions {
+        domain: std::ptr::null(),
+        path: &path,
+        max_age: std::ptr::null(),
+        secure: std::ptr::null(),
+        http_only: &http_only,
+        same_site: std::ptr::null(),
+    };
+    let mut cookies = [
+        crate::types::HttpCookie {
+            name: TyrusString::literal("session"),
+            value: TyrusString::literal("abc"),
+            options: &options,
+        },
+        crate::types::HttpCookie {
+            name: TyrusString::literal("theme"),
+            value: TyrusString::literal("dark"),
+            options: std::ptr::null(),
+        },
+    ];
+    let list = crate::abi::TyrusArray {
+        data: cookies.as_mut_ptr().cast(),
+        length: cookies.len(),
+        capacity: cookies.len(),
+    };
+    assert_eq!(tyrus_http_reply_set_cookies(response, &list), 0);
+    // One bad entry refuses the whole list: `kept` must not be written.
+    let mut rejected = [
+        crate::types::HttpCookie {
+            name: TyrusString::literal("kept"),
+            value: TyrusString::literal("1"),
+            options: std::ptr::null(),
+        },
+        crate::types::HttpCookie {
+            name: TyrusString::literal("bad name"),
+            value: TyrusString::literal("1"),
+            options: std::ptr::null(),
+        },
+    ];
+    let rejected_list = crate::abi::TyrusArray {
+        data: rejected.as_mut_ptr().cast(),
+        length: rejected.len(),
+        capacity: rejected.len(),
+    };
+    assert_eq!(tyrus_http_reply_set_cookies(response, &rejected_list), -1);
+    let empty = crate::abi::TyrusArray {
+        data: std::ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    assert_eq!(tyrus_http_reply_set_cookies(response, &empty), 0);
+    assert_eq!(tyrus_http_reply_clear_cookies(response), 0);
+    ptr::null_mut()
+}
+
 unsafe extern "C" fn headers_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
@@ -1028,7 +1091,7 @@ async fn pre_handler_chain_short_circuits() {
     let router = tyrus_http_router_new();
     let denied = TyrusString::literal("/denied");
     let allowed = TyrusString::literal("/allowed");
-    // `/denied`: allow then deny — the deny preHandler produces a 403 and the
+    // `/denied`: allow then deny, the deny preHandler produces a 403 and the
     // handler never runs. `/allowed`: allow passes through, so the handler runs.
     let deny_chain: [HttpPreHandler; 2] = [allow_pre_handler, deny_pre_handler];
     let allow_chain: [HttpPreHandler; 1] = [allow_pre_handler];
@@ -1585,6 +1648,72 @@ async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
     assert!(cookies
         .iter()
         .any(|cookie| cookie == "preview=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"));
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+async fn set_cookie_headers(app: axum::Router, cookie: Option<&str>) -> Vec<String> {
+    let mut request = Request::builder().uri("/cookie-list");
+    if let Some(cookie) = cookie {
+        request = request.header("cookie", cookie);
+    }
+    let response = app
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|value| value.to_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn sets_a_cookie_list_at_once_and_clears_every_cookie_the_request_sent() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/cookie-list");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                route.borrow(),
+                Some(cookie_list_handler),
+                -1,
+                -1,
+                -1,
+                0,
+                std::ptr::null(),
+                0
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let expired = |name: &str| format!("{name}=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT");
+    // Names are cleared once each, in the order sent, across every `Cookie`
+    // header; a malformed name could not be written back, so it is skipped.
+    let cookies = set_cookie_headers(app.clone(), Some("a=1; b=2; a=3; bad name=4")).await;
+    assert_eq!(
+        cookies,
+        vec![
+            "session=abc; Path=/; HttpOnly".to_string(),
+            "theme=dark".to_string(),
+            expired("a"),
+            expired("b"),
+        ]
+    );
+    // Without a `Cookie` header there is nothing to clear.
+    let cookies = set_cookie_headers(app, None).await;
+    assert_eq!(
+        cookies,
+        vec![
+            "session=abc; Path=/; HttpOnly".to_string(),
+            "theme=dark".to_string()
+        ]
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }

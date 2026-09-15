@@ -36,7 +36,7 @@ fn decimal_text(mut coefficient: i128, mut exponent: i32) -> String {
 /// Digits are streamed rather than formatted into a `String` because a
 /// `decimal` carries up to 38 of them and printing must not allocate. The WASM
 /// sandbox has no descriptors, so there the same bytes go to the buffer the
-/// playground worker reads back — the routing is the only difference.
+/// playground worker reads back, the routing is the only difference.
 #[cfg(not(target_arch = "wasm32"))]
 fn write_decimal_bytes(fd: c_int, mut bytes: &[u8]) {
     while !bytes.is_empty() {

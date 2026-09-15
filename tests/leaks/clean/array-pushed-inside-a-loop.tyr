@@ -3,7 +3,7 @@
 // and a backtrace naming neither the loop nor the cause.
 //
 // Two defects, found together. The first: an empty array literal asked for
-// `malloc(0)`, whose result is implementation-defined — mimalloc returns a
+// `malloc(0)`, whose result is implementation-defined, mimalloc returns a
 // shared sentinel, so `[]` inside a loop produced the same pointer every time
 // and the first `push` reallocated it out from under the next iteration. A
 // null pointer is the honest empty buffer, since `realloc(NULL, n)` is defined
@@ -12,7 +12,7 @@
 // one leaked byte per iteration. It takes a branch.
 //
 // The second, and the one that actually crashed: three `alloca` instructions
-// were emitted inside the loop body — the binding's slot and two element
+// were emitted inside the loop body, the binding's slot and two element
 // slots, about thirty-two bytes an iteration. An `alloca` is a stack
 // allocation when it *runs*, and the stack is not given back until the
 // function returns, so two hundred thousand iterations overflowed the eight

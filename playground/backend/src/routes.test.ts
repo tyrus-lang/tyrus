@@ -219,7 +219,7 @@ describe("POST /api/playground/compile", () => {
 
   it("rejects every forbidden module in the capability surface", async () => {
     // Mirrors SANDBOX_FORBIDDEN_MODULES in the compiler. `tyrus:process` is
-    // absent because no such module exists — process information lives in the
+    // absent because no such module exists, process information lives in the
     // ambient `process` namespace and is reported unavailable at run time.
     const modules = [
       "tyrus:cli",
@@ -243,8 +243,8 @@ describe("POST /api/playground/compile", () => {
   });
 
   it.runIf(hasWorkspaceCompiler)("never compiles a forbidden import disguised by a comment", async () => {
-    // This shape defeats the text filter — `from\s*"tyrus:fs"` does not match
-    // across a comment — and used to return HTTP 200 with a compiled module.
+    // This shape defeats the text filter, `from\s*"tyrus:fs"` does not match
+    // across a comment, and used to return HTTP 200 with a compiled module.
     // `tyrus build --sandbox` refuses it now, so the request cannot succeed.
     // The assertion is "not 200" rather than an exact code because the reason
     // differs by environment: 422 when the compiler runs and rejects it, and
@@ -327,7 +327,7 @@ describe("DELETE /api/playground/:shortId", () => {
 describe("size limit applies to the decoded source", () => {
   // The limit used to be measured on the request payload. A gzipped, base64
   // encoded snippet of 1 MB of source weighs about 4 KB on the wire, so it
-  // passed an 8 KB check and was stored and served in full — 129x the cap.
+  // passed an 8 KB check and was stored and served in full, 129x the cap.
   const oneMegabyteOfSource = "const main = (): void => { console.log(1); };\n".repeat(23000);
 
   it("rejects a compressed payload whose source exceeds the limit", async () => {
@@ -439,7 +439,7 @@ describe("sandbox command construction", () => {
   it("does not hand the jail the host network", () => {
     // `-N` is `--disable_clone_newnet`: "Don't use CLONE_NEWNET. Enable global
     // networking inside the jail." It was passed believing it isolated the
-    // network, and did the opposite — verified: with it, the jail resolved
+    // network, and did the opposite, verified: with it, the jail resolved
     // DNS and saw 7 host interfaces; without it, one loopback and no network.
     expect(buildSandboxCommand(options)).not.toMatch(/(^|\s)-N(\s|$)/);
     expect(buildSandboxCommand(options)).not.toContain("--disable_clone_newnet");

@@ -5,7 +5,7 @@
 # Split out of `scripts/leak-check` for the same reason
 # `scripts/leak-check-repl`/`scripts/leak-check-jit` are: cost unrelated to what
 # a change touches. These cases spend their time in syscalls, where valgrind's
-# overhead is far worse than on ordinary compute — in a measured run
+# overhead is far worse than on ordinary compute, in a measured run
 # `fs-glob-search-diff` alone took over 18 minutes, more than every non-fs case
 # put together, so leaving them in the default run made even a one-line string
 # change pay for them.
@@ -32,7 +32,7 @@ set -uo pipefail
 # clock is mostly waiting rather than CPU, and it varies widely run to run: on a
 # 12-core machine with the fast backend the same eight cases took 285s and 549s
 # on two serial runs, 523s with four jobs and 434s with twelve. Those numbers do
-# not rank the job counts — the spread within one setting is as large as the
+# not rank the job counts, the spread within one setting is as large as the
 # spread between settings. Serial is the default because concurrent cases
 # competing for the disk can change the timing of the very events being waited
 # on, not because it is faster. Override with `TYRUS_LEAK_JOBS`.

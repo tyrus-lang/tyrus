@@ -15,8 +15,9 @@ use std::fs;
 use logos::Logos;
 
 use tyrus_core::analysis::{
-    analyze, analyze_with_context, analyze_with_imports, render_diagnostic, AnalysisDiagnostic,
-    AnalyzeContext, AstNodeKind, DiagnosticSeverity, SymbolKind,
+    analyze, analyze_with_context, analyze_with_imports, collect_reachable_interfaces,
+    render_diagnostic, AnalysisDiagnostic, AnalyzeContext, AstNodeKind, DiagnosticSeverity,
+    SymbolKind,
 };
 use tyrus_core::ast::*;
 use tyrus_core::borrow_checker::BorrowChecker;

@@ -389,7 +389,7 @@ error[E3080]: `null` is not a value in tyrus; use `T?` for nullable types and om
                               ^^^^
 ```
 
-## E3081: a nested path, tested before it is bound
+## E3081: a narrowed optional field bound with its narrowed type
 
 ```tyrus
 interface Inner {
@@ -410,13 +410,13 @@ const main = (): void => {
 ```
 
 ```text
-error[E3081]: cannot move out of `outer.inner`: taking ownership of field `tag` would leave `outer.inner` holding a value it no longer owns; use `outer.inner.tag` directly to work on it in place, `&outer.inner.tag` to borrow it, or `outer.inner.tag.copy()` for an independent value
+error[E3081]: cannot move out of `outer.inner`: field `tag` holds `string?` and the binding is declared `string`, so the value would have to change shape where it stands; use `outer.inner.tag` directly to work on it in place, `&outer.inner.tag` to borrow it, or `outer.inner.tag.copy()` for an independent value
   at 12:31
               const taken: string = outer.inner.tag;
                                     ^^^^^^^^^^^^^^^
 ```
 
-## E3081: a field of a plain object
+## E0382: a field moved out and read again
 
 ```tyrus
 interface Basket {
@@ -432,10 +432,12 @@ const main = (): void => {
 ```
 
 ```text
-error[E3081]: cannot move out of `basket`: taking ownership of field `items` would leave `basket` holding a value it no longer owns; use `basket.items` directly to work on it in place, `&basket.items` to borrow it, or `basket.items.copy()` for an independent value
-  at 7:29
-          const taken: string[] = basket.items;
-                                  ^^^^^^^^^^^^
+error[E0382]: use of moved value: `basket.items`
+  at 9:17
+          console.log(basket.items.length);
+                      ^^^^^^^^^^^^
+  help: borrow `basket.items` at the move site if it must remain usable later
+  help: for example: `&basket.items`
 ```
 
 ## E0308: a union return, wrong first and right afterwards

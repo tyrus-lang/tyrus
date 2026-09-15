@@ -90,7 +90,7 @@ function total(values: i32[]): i32 {
     );
 }
 
-/// A `let` global can be reached — and grown — by any other function the body
+/// A `let` global can be reached (and grown) by any other function the body
 /// calls, so the length tested at the top of the iteration promises nothing.
 #[test]
 fn a_loop_over_a_mutable_global_array_proves_nothing() {
@@ -478,7 +478,7 @@ function pick(): i32 {
 
 /// Handing the array to somebody else is refused, exactly as it is for the loop
 /// rule and for `.rodata` eligibility. Nothing a callee can do changes the
-/// caller's length — the array crosses by value — but this analysis proves its
+/// caller's length (the array crosses by value) but this analysis proves its
 /// property by looking at every mention, and a mention it cannot account for
 /// ends the proof.
 #[test]

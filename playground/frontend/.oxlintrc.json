@@ -13,7 +13,7 @@
   "rules": {
     "no-unused-vars": ["error", { "argsIgnorePattern": "^_" }],
     // Worker.postMessage takes (message, transfer), not Window.postMessage's
-    // (message, targetOrigin) — this rule conflates the two and its auto-fix
+    // (message, targetOrigin), this rule conflates the two and its auto-fix
     // would break the call.
     "unicorn/require-post-message-target-origin": "off"
   },

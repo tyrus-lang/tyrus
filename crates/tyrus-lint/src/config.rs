@@ -2,7 +2,7 @@
 //!
 //! The configuration file is a flat JSON object mapping a rule name to a
 //! severity (`off` | `info` | `warn` | `error`). There is no `extends`, no
-//! `presets`, and no `rules` key — every rule is listed directly. Rules that
+//! `presets`, and no `rules` key, every rule is listed directly. Rules that
 //! are omitted fall back to the default severity declared in [`RULES`].
 
 use serde::Deserialize;
@@ -448,7 +448,7 @@ impl LintConfig {
 
 /// Render the default `tyrus-lint.json` document used by `tyrus lint --default` and
 /// the `tyrus new` boilerplate. Only rules the linter actually runs are listed
-/// with their default severity — rules enforced by the compiler or not yet
+/// with their default severity, rules enforced by the compiler or not yet
 /// wired in are omitted, since setting them in the file would have no effect.
 /// Indentation is four spaces, matching the language's default code style.
 pub fn default_config_json() -> String {

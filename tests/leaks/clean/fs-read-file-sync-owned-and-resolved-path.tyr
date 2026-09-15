@@ -1,5 +1,5 @@
 // Found implementing `cross-platform-path-resolution.md`: `readFileSync`'s
-// returned buffer (a fresh `calloc`) was never registered as owned — nothing
+// returned buffer (a fresh `calloc`) was never registered as owned, nothing
 // covers a native `FnCall` outside a small fixed list of already-handled
 // shapes, and `__tyrus_fs_readFileSync` was not one of them. Every call
 // leaked its content buffer, in a loop or not, bound or discarded. Closed by
@@ -9,7 +9,7 @@
 //
 // Also exercises the path-resolution feature itself: every read/write below
 // goes through `tyrus_fs_resolve_path` (an internal, non-tyrus-value buffer
-// freed immediately after `fopen` — never part of this leak) via `./` and a
+// freed immediately after `fopen`, never part of this leak) via `./` and a
 // `sub/../` segment that collapses back to the same file without requiring
 // `sub` to exist on disk.
 //

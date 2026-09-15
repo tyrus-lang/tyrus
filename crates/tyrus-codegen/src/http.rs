@@ -252,6 +252,8 @@ impl<'ctx> Codegen<'ctx> {
         Some(match method {
             "setCookie" if is_reply => self.emit_http_reply_set_cookie(object, args),
             "clearCookie" if is_reply => self.emit_http_reply_clear_cookie(object, args),
+            "setCookies" if is_reply => self.emit_http_reply_set_cookies(object, args),
+            "clearCookies" if is_reply => self.emit_http_reply_clear_cookies(object, args),
             "header" if is_reply => self.emit_http_reply_header(object, args, false),
             "appendHeader" if is_reply => self.emit_http_reply_header(object, args, true),
             "removeHeader" if is_reply => self.emit_http_reply_remove_header(object, args),
@@ -557,6 +559,85 @@ impl<'ctx> Codegen<'ctx> {
                 &[reply.into(), name.into(), value.into()],
                 "http.reply.set_cookie",
             )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    fn emit_http_reply_set_cookies(
+        &mut self,
+        object: &Expr,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let reply = self.emit_http_reply_receiver(object)?;
+        self.emit_http_reply_set_cookies_on(reply, args)?;
+        Ok(reply.into())
+    }
+
+    /// The list is borrowed by the runtime for the call: it reads every entry
+    /// before writing any, and the array stays owned by the caller.
+    fn emit_http_reply_set_cookies_on(
+        &mut self,
+        reply: PointerValue<'ctx>,
+        args: &[Expr],
+    ) -> Result<(), String> {
+        let [cookies] = args else {
+            return Err(format!(
+                "error: `reply.setCookies` expects 1 argument(s), found {}",
+                args.len()
+            ));
+        };
+        let cookies_type = Type::Array(Box::new(Type::Named("HttpCookie".to_string())));
+        let cookies = self.emit_expr_as(cookies, &cookies_type)?;
+        let cookies_slot = self
+            .builder
+            .build_alloca(self.llvm_type(&cookies_type), "http.cookies")
+            .map_err(|error| error.to_string())?;
+        self.builder.build_store(cookies_slot, cookies).unwrap();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.declare_libc_fn(
+            "tyrus_http_reply_set_cookies",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        self.builder
+            .build_call(
+                function,
+                &[reply.into(), cookies_slot.into()],
+                "http.reply.set_cookies",
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    fn emit_http_reply_clear_cookies(
+        &mut self,
+        object: &Expr,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let reply = self.emit_http_reply_receiver(object)?;
+        self.emit_http_reply_clear_cookies_on(reply, args)?;
+        Ok(reply.into())
+    }
+
+    fn emit_http_reply_clear_cookies_on(
+        &mut self,
+        reply: PointerValue<'ctx>,
+        args: &[Expr],
+    ) -> Result<(), String> {
+        if !args.is_empty() {
+            return Err(format!(
+                "error: `reply.clearCookies` expects 0 argument(s), found {}",
+                args.len()
+            ));
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.declare_libc_fn(
+            "tyrus_http_reply_clear_cookies",
+            &[pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        self.builder
+            .build_call(function, &[reply.into()], "http.reply.clear_cookies")
             .map_err(|error| error.to_string())?;
         Ok(())
     }
@@ -1079,6 +1160,8 @@ impl<'ctx> Codegen<'ctx> {
                 method.as_str(),
                 "setCookie"
                     | "clearCookie"
+                    | "setCookies"
+                    | "clearCookies"
                     | "header"
                     | "appendHeader"
                     | "removeHeader"
@@ -1096,6 +1179,8 @@ impl<'ctx> Codegen<'ctx> {
             match method {
                 "setCookie" => self.emit_http_reply_set_cookie_on(reply, args)?,
                 "clearCookie" => self.emit_http_reply_clear_cookie_on(reply, args)?,
+                "setCookies" => self.emit_http_reply_set_cookies_on(reply, args)?,
+                "clearCookies" => self.emit_http_reply_clear_cookies_on(reply, args)?,
                 "header" => self.emit_http_reply_header_on(reply, args, false)?,
                 "appendHeader" => self.emit_http_reply_header_on(reply, args, true)?,
                 "removeHeader" => self.emit_http_reply_remove_header_on(reply, args)?,
@@ -1813,7 +1898,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// `app.docs({ path?, title?, version?, description?, preHandler? })`.
+    /// `app.docs({ path?, title?, version?, description?, auth?, css?, preHandler? })`.
     fn emit_http_docs(
         &mut self,
         router: PointerValue<'ctx>,
@@ -1832,8 +1917,8 @@ impl<'ctx> Codegen<'ctx> {
                 .map(|(_, value)| value)
         };
         // A null string is an omitted option; the runtime fills in its default.
-        let mut strings = Vec::with_capacity(4);
-        for name in ["path", "title", "version", "description"] {
+        let mut strings = Vec::with_capacity(6);
+        for name in ["path", "title", "version", "description", "css"] {
             let value = match field(name) {
                 Some(value) => (
                     self.emit_expr_as(value, &Type::Str)?.into_struct_value(),
@@ -1858,16 +1943,48 @@ impl<'ctx> Codegen<'ctx> {
         };
         let (pre_handlers, pre_handlers_len) =
             self.emit_http_pre_handler_table(&pre_handler_names)?;
+        // The checker accepted `auth` only as a literal, so its description is
+        // known now and travels as static text.
+        let auth = match field("auth").and_then(tyrus_core::openapi::docs_auth_description) {
+            Some(description) => self
+                .emit_expr_as(&Expr::synthetic(ExprKind::StrLit(description)), &Type::Str)?
+                .into_struct_value(),
+            None => self.llvm_type(&Type::Str).into_struct_type().const_zero(),
+        };
+        // Every text option travels behind one pointer, laid out as the
+        // runtime's `DocsOptions`. By value, the fourth string started with a
+        // single argument register left, and the runtime read the ones after
+        // it from other stack slots than this call wrote them to.
+        let string_type = self.string_abi_type();
+        let options_type = self.context.struct_type(&[string_type; 6], false);
+        let options = self
+            .builder
+            .build_alloca(options_type, "http.docs.options")
+            .map_err(|error| error.to_string())?;
+        let values = [
+            strings[0].0,
+            strings[1].0,
+            strings[2].0,
+            strings[3].0,
+            auth,
+            strings[4].0,
+        ];
+        for (index, value) in values.into_iter().enumerate() {
+            let slot = self
+                .builder
+                .build_struct_gep(options_type, options, index as u32, "http.docs.option")
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(slot, value)
+                .map_err(|error| error.to_string())?;
+        }
         let usize_type = self.usize_type();
         let i32_type = self.context.i32_type();
         let function = self.declare_libc_fn(
             "tyrus_http_router_docs",
             &[
                 pointer.into(),
-                self.string_abi_type(),
-                self.string_abi_type(),
-                self.string_abi_type(),
-                self.string_abi_type(),
+                pointer.into(),
                 pointer.into(),
                 usize_type.into(),
             ],
@@ -1879,10 +1996,7 @@ impl<'ctx> Codegen<'ctx> {
                 function,
                 &[
                     router.into(),
-                    strings[0].0.into(),
-                    strings[1].0.into(),
-                    strings[2].0.into(),
-                    strings[3].0.into(),
+                    options.into(),
                     pre_handlers.into(),
                     usize_type.const_int(pre_handlers_len as u64, false).into(),
                 ],
@@ -2259,6 +2373,25 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_async_cleanup_source_expression(value, &string_array, expression)?;
             }
         }
+        // The upgrade appears in `app.docs()` like any other route.
+        if let Some(ExprKind::StrLit(route_path)) = args.first().map(|path| path.kind()) {
+            let fragment = tyrus_core::openapi::websocket_fragment(route_path);
+            let fragment = self
+                .emit_expr_as(&Expr::synthetic(ExprKind::StrLit(fragment)), &Type::Str)?
+                .into_struct_value();
+            let describe = self.declare_libc_fn(
+                "tyrus_http_router_describe",
+                &[pointer.into(), self.string_abi_type()],
+                Some(i32_type.into()),
+            );
+            self.builder
+                .build_call(
+                    describe,
+                    &[router.into(), fragment.into()],
+                    "http_ws_describe",
+                )
+                .map_err(|error| error.to_string())?;
+        }
         Ok(status.into())
     }
 
@@ -2570,8 +2703,8 @@ impl<'ctx> Codegen<'ctx> {
             // Emitting a function leaves the builder inside it. The synchronous
             // path below restores the caller's block for that reason, and this
             // one has to as well: the route is registered from inside another
-            // function, so everything after this call — the `router.get` call,
-            // `listen`, the caller's own return — was being appended to the
+            // function, so everything after this call, the `router.get` call,
+            // `listen`, the caller's own return, was being appended to the
             // handler instead, which is invalid IR that names values from a
             // different function.
             let previous_block = self.builder.get_insert_block();
@@ -2617,7 +2750,7 @@ impl<'ctx> Codegen<'ctx> {
         let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
         // A `for...of` in the *caller* must not be released from inside this
         // body: its array is a value in another LLVM function, and emitting
-        // that release here is a cross-function reference — invalid IR, the
+        // that release here is a cross-function reference, invalid IR, the
         // same reason every stack above is swapped.
         let previous_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
         // The handler body gets a `vars` stack of its own, and a `string[]`
@@ -3145,8 +3278,8 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<StructValue<'ctx>, String> {
         let schema_type = Type::Named(name.to_string());
         let invalid_message = http_invalid_channel_message(channel);
-        // Read in declared order — the order a rejected request's fields are
-        // reported in — and written to wherever each field is stored.
+        // Read in declared order, the order a rejected request's fields are
+        // reported in, and written to wherever each field is stored.
         let fields = self
             .declared_fields_with_index(&schema_type)
             .ok_or_else(|| format!("error: unknown HTTP request schema `{name}`"))?;
@@ -3601,7 +3734,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// Three outcomes rather than two: present, absent, and wrong. Absent is
     /// the one the required path has no room for, and conflating it with wrong
-    /// is what made an optional field impossible to express — a schema could
+    /// is what made an optional field impossible to express, a schema could
     /// only demand a value or not mention it at all.
     fn emit_http_json_optional_field(
         &mut self,

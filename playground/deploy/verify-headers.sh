@@ -5,8 +5,8 @@
 # This exists because the failure it catches is invisible in the config file.
 # nginx's `add_header` does not accumulate across levels: a `location` that sets
 # any header of its own discards every header inherited from the enclosing
-# `server` block. With the headers declared only at server level, `GET /` — the
-# one HTML document, where the policy actually matters — was answered with
+# `server` block. With the headers declared only at server level, `GET /`, the
+# one HTML document, where the policy actually matters, was answered with
 # nothing but `Cache-Control`. The config looked correct; only a served response
 # showed otherwise.
 
@@ -34,7 +34,7 @@ printf 'x\n' > "$WORK/www/logo.png"
 
 # Take the shipped config and adapt only what cannot run locally: TLS, the
 # listen port, the document root, the rate-limit zone and the upstream. The
-# location blocks and their header handling — the thing under test — are used
+# location blocks and their header handling (the thing under test) are used
 # exactly as deployed.
 python3 - "$SCRIPT_DIR/nginx.conf" "$WORK" "$PORT" <<'PY'
 import re, sys
@@ -90,7 +90,7 @@ for path in "/" "/index.html" "/assets/app-deadbeef.css" "/theme.json" "/logo.pn
     if [ ${#missing[@]} -eq 0 ]; then
         echo "  ok      $path"
     else
-        echo "  MISSING $path — ${missing[*]}"
+        echo "  MISSING $path, ${missing[*]}"
         FAILURES=$((FAILURES + 1))
     fi
 done

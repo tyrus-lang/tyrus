@@ -1,5 +1,5 @@
 // A `break` or a `continue` terminates the block, so the scope cleanup that
-// runs on the fall-through path was skipped entirely — the same hole `throw`
+// runs on the fall-through path was skipped entirely, the same hole `throw`
 // had. Roughly 3 bytes per iteration, for as long as the loop runs.
 //
 // Unlike a `return` or a `throw`, this is a *partial* unwind. It releases what

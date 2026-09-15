@@ -665,7 +665,7 @@ fn auto_import_merges_into_existing_statement() {
     let source = "import { Account } from \"./interfaces/examples\";\n\nconst x = 1;\n";
     let edit = auto_import_edit(source, "./interfaces/examples", "Role")
         .expect("a new name from the same module produces an edit");
-    // The single merged statement holds both names — not a second import line.
+    // The single merged statement holds both names, not a second import line.
     assert!(edit
         .new_text
         .contains("import { Account, Role } from \"./interfaces/examples\";"));
@@ -1550,7 +1550,7 @@ const answer = (value: i32): i32 => value + 1;"#;
         _ => panic!("expected markup documentation"),
     };
     assert!(docs.contains("Returns a constant."));
-    assert!(docs.contains("@param value — The input value"));
+    assert!(docs.contains("@param value, The input value"));
     assert!(docs.contains("@returns The same value plus one"));
 }
 
@@ -3564,7 +3564,7 @@ fn exposes_native_module_signatures() {
     assert_eq!(
         native_import_detail("tyrus:algorithm", "suffixArray"),
         Some(
-            "(text: string) => usize[] — starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)"
+            "(text: string) => usize[], starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)"
         )
     );
     assert_eq!(
@@ -3580,7 +3580,7 @@ fn exposes_native_module_signatures() {
     assert_eq!(
         native_import_detail("tyrus:algorithm", "suffixTreeUkkonen"),
         Some(
-            "(text: string) => SuffixTree — suffix tree over a string built with Ukkonen's linear-time algorithm (getSuffixArray)"
+            "(text: string) => SuffixTree, suffix tree over a string built with Ukkonen's linear-time algorithm (getSuffixArray)"
         )
     );
     assert_eq!(
@@ -3603,7 +3603,7 @@ fn exposes_native_module_signatures() {
     assert_eq!(
         native_import_detail("tyrus:algorithm", "lcaBinaryLifting"),
         Some(
-            "(adj: usize[][], root: usize) => Lca — lowest common ancestor tables built with binary lifting (query)"
+            "(adj: usize[][], root: usize) => Lca, lowest common ancestor tables built with binary lifting (query)"
         )
     );
     assert_eq!(
@@ -3625,7 +3625,7 @@ fn exposes_native_module_signatures() {
     assert_eq!(
         native_import_detail("tyrus:algorithm", "heavyLightDecomposition"),
         Some(
-            "(adj: usize[][], root: usize) => Hld — heavy-light decomposition over a tree (queryPath, position, head)"
+            "(adj: usize[][], root: usize) => Hld, heavy-light decomposition over a tree (queryPath, position, head)"
         )
     );
     assert_eq!(
@@ -3651,7 +3651,7 @@ fn exposes_native_module_signatures() {
     );
     assert_eq!(
         native_import_detail("tyrus:algorithm", "centroidDecomposition"),
-        Some("(adj: usize[][]) => Centroid — centroid decomposition over a tree (parentOf, depth)")
+        Some("(adj: usize[][]) => Centroid, centroid decomposition over a tree (parentOf, depth)")
     );
     assert_eq!(
         native_import_type("tyrus:algorithm", "Centroid")
@@ -3823,7 +3823,7 @@ fn completes_stream_capability_members_with_substituted_types() {
 }
 
 // `add_import_diagnostics` treats a `tyrus:` import's object type as a usable
-// type name only when the type checker also receives its interface fields —
+// type name only when the type checker also receives its interface fields,
 // giving it just `import_types` (a bare `Type::Named("Duration")`) leaves
 // `check_type_name` with no interface to find, so the editor raised a
 // spurious E0412 on code the CLI compiles cleanly (`tyrus check` resolves
@@ -3942,7 +3942,7 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
     assert_eq!(
         native_import_detail("tyrus:algorithm", "bubbleSortInfo"),
         Some(
-            "(values: i32[]) => BubbleSortInfo — sorted and original snapshots with deterministic Bubble Sort metrics"
+            "(values: i32[]) => BubbleSortInfo, sorted and original snapshots with deterministic Bubble Sort metrics"
         )
     );
     assert!(native_exports()
@@ -3955,19 +3955,19 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
         (
             "kmpSearchInfo",
             "KmpSearchInfo",
-            "(text: string, pattern: string) => KmpSearchInfo — prefix-function search metrics",
+            "(text: string, pattern: string) => KmpSearchInfo, prefix-function search metrics",
             vec!["text".to_string(), "pattern".to_string()],
         ),
         (
             "zAlgorithmInfo",
             "ZAlgorithmInfo",
-            "(input: string) => ZAlgorithmInfo — Z-table construction metrics",
+            "(input: string) => ZAlgorithmInfo, Z-table construction metrics",
             vec!["input".to_string()],
         ),
         (
             "rabinKarpInfo",
             "RabinKarpInfo",
-            "(text: string, pattern: string) => RabinKarpInfo — rolling-hash search metrics",
+            "(text: string, pattern: string) => RabinKarpInfo, rolling-hash search metrics",
             vec!["text".to_string(), "pattern".to_string()],
         ),
     ] {
@@ -3992,7 +3992,7 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
     }));
     assert_eq!(
         native_import_detail("tyrus:algorithm", "boyerMooreInfo"),
-        Some("(text: string, pattern: string) => BoyerMooreInfo — bad-character search metrics")
+        Some("(text: string, pattern: string) => BoyerMooreInfo, bad-character search metrics")
     );
     assert!(native_exports()
         .iter()
@@ -4000,7 +4000,7 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
     assert_eq!(
         native_import_detail("tyrus:algorithm", "ahoCorasickInfo"),
         Some(
-            "(text: string, patterns: string[]) => AhoCorasickInfo — multi-pattern automaton metrics"
+            "(text: string, patterns: string[]) => AhoCorasickInfo, multi-pattern automaton metrics"
         )
     );
     assert!(native_exports().iter().any(|export| {
@@ -4009,7 +4009,7 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
     assert_eq!(
         native_import_detail("tyrus:algorithm", "suffixArrayInfo"),
         Some(
-            "(text: string) => SuffixArrayInfo — deterministic suffix sorting rounds and comparison metrics"
+            "(text: string) => SuffixArrayInfo, deterministic suffix sorting rounds and comparison metrics"
         )
     );
     assert!(native_exports().iter().any(|export| {
@@ -5035,7 +5035,7 @@ fn awaiting_spawn_of_a_literal_task_parenthesises_it_before_calling() {
 }
 
 /// The `.join()` form is the same diagnostic, but its correction is a decision
-/// about what work belongs between the spawn and the join — so it gets the
+/// about what work belongs between the spawn and the join, so it gets the
 /// `help:` text and no Quick Fix.
 #[test]
 fn awaiting_a_spawn_join_chain_offers_no_quick_fix() {
@@ -5127,7 +5127,7 @@ fn signature_parameter_names_reads_a_rendered_parameter_list() {
 /// The minimal "borrow it" fix is only a fix while the binding's type follows
 /// from its initializer. Against an explicit `: string` the borrow contradicts
 /// the annotation and the edit trades `E0382` for `E0308`, so only the
-/// annotated declaration is offered — and it becomes the preferred one.
+/// annotated declaration is offered, and it becomes the preferred one.
 #[test]
 fn moved_value_with_an_explicit_annotation_only_offers_the_annotated_declaration() {
     let source = "const main = (): void => {\n    const a = \"a\";\n    const b: string = a;\n\n    console.log(a);\n    console.log(b);\n};\n";

@@ -103,7 +103,7 @@ fn resolve(name: &str, state: &EnvState) -> Option<String> {
 
 /// `real_env` abstracts over "the real process environment" so tests can
 /// verify precedence (real environment wins over a `.env` file value,
-/// unless sealed) without calling `std::env::set_var`/`remove_var` —
+/// unless sealed) without calling `std::env::set_var`/`remove_var`,
 /// mutating the real process environment is not thread-safe (per
 /// `std::env::set_var`'s own documentation) and can corrupt an unrelated
 /// concurrent `std::env::var` read anywhere else in the same process, which
@@ -163,7 +163,7 @@ fn abort_runtime(message: impl AsRef<str>) -> ! {
 ///
 /// # Safety
 ///
-/// `path` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `path` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_init(path: TyrusString) {
     let path = text_or_abort(path, "env file path");
@@ -183,7 +183,7 @@ pub unsafe extern "C" fn tyrus_env_init(path: TyrusString) {
 ///
 /// # Safety
 ///
-/// `project_name`, `fingerprint` must each be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `project_name`, `fingerprint` must each be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_init_sealed(
     project_name: TyrusString,
@@ -207,7 +207,7 @@ pub unsafe extern "C" fn tyrus_env_init_sealed(
 ///
 /// # Safety
 ///
-/// `name`, `message` must each be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `name`, `message` must each be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_require(
     name: TyrusString,
@@ -279,7 +279,7 @@ fn parsed_value(name: TyrusString) -> Parsed {
 ///
 /// # Safety
 ///
-/// `name` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `name` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_str(name: TyrusString) -> TyrusString {
     let value = raw_value(name);
@@ -290,7 +290,7 @@ pub unsafe extern "C" fn tyrus_env_get_str(name: TyrusString) -> TyrusString {
 ///
 /// # Safety
 ///
-/// `name` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `name` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_i64(name: TyrusString) -> i64 {
     match parsed_value(name) {
@@ -304,7 +304,7 @@ pub unsafe extern "C" fn tyrus_env_get_i64(name: TyrusString) -> i64 {
 ///
 /// # Safety
 ///
-/// `name` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `name` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_u64(name: TyrusString) -> u64 {
     match parsed_value(name) {
@@ -318,7 +318,7 @@ pub unsafe extern "C" fn tyrus_env_get_u64(name: TyrusString) -> u64 {
 ///
 /// # Safety
 ///
-/// `name` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `name` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_f64(name: TyrusString) -> f64 {
     match parsed_value(name) {
@@ -331,7 +331,7 @@ pub unsafe extern "C" fn tyrus_env_get_f64(name: TyrusString) -> f64 {
 ///
 /// # Safety
 ///
-/// `name` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `name` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_bool(name: TyrusString) -> bool {
     matches!(parsed_value(name), Parsed::Bool(true))

@@ -236,14 +236,14 @@ fn loop_without_a_break_value_is_void_in_expression_position() {
 }
 
 /// A `loop` with no `break` targeting it never falls through, so a `return`
-/// inside it satisfies the function's return type — exactly as the
+/// inside it satisfies the function's return type, exactly as the
 /// `while (true)` spelling of the same function already did.
 ///
 /// The two disagreed: `while (true) { return 7; }` compiled and
 /// `loop { return 7; }` failed E0310, because the return analysis knew the
 /// `while (true)` shape and had no arm for `loop`. That is a difference the
-/// language does not admit anywhere else — `loop` is specified as equivalent to
-/// `while (true)` — so the divergence was a bug in the analysis, not a rule.
+/// language does not admit anywhere else, `loop` is specified as equivalent to
+/// `while (true)`, so the divergence was a bug in the analysis, not a rule.
 #[test]
 fn a_loop_without_a_break_returns_on_every_path() {
     let project = LoopProject::new(
@@ -293,7 +293,7 @@ function main(): void {
 
 /// A `loop` that *can* fall through still needs a return after it: the break
 /// makes the loop terminate, so the function does not return on every path.
-/// This is the other half of the arm above — without it, the fix could have
+/// This is the other half of the arm above, without it, the fix could have
 /// been "treat every `loop` as divergent", which would let a real missing
 /// return through.
 #[test]
@@ -373,8 +373,8 @@ fn a_binding_in_a_hot_loop_does_not_grow_the_stack() {
 
 /// The code generation half of the counter inference: the checker never writes
 /// the inferred type back into the AST, so `emit_for` has to reach the same
-/// answer on its own. A disagreement is not a diagnostic — it is an `i32`
-/// counter compared against a `usize` bound in the emitted IR — so only running
+/// answer on its own. A disagreement is not a diagnostic, it is an `i32`
+/// counter compared against a `usize` bound in the emitted IR, so only running
 /// the program proves the two sides agree.
 #[test]
 fn for_counter_takes_its_type_from_the_loop_bound() {

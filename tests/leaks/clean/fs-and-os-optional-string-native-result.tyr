@@ -2,7 +2,7 @@
 // `documentsDir`/`whoami`'s) `string?` result was passed through
 // `record_owned_native_result` as the raw payload pointer standing in for the
 // `Optional<Str>` box the rest of the compiler expects every `Optional` to
-// be — every other native `Optional<Str>` result already boxes on the
+// be, every other native `Optional<Str>` result already boxes on the
 // runtime side (`box_optional_pointer`, first written for `os.rs`); `mime`
 // alone skipped it. `??`/narrowing on a present result then read the box's
 // first bytes as a nested pointer, which for `mime` corrupted the process

@@ -307,7 +307,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Marks a closure received from a call (not built here) as owned by this
     /// scope, with no static destructor: its destructor is not known at this
-    /// site — the call could return any of several closures — so cleanup reads
+    /// site (the call could return any of several closures) so cleanup reads
     /// it from the environment header instead. Only used for a binding the
     /// escape analysis proved is never aliased or escapes, so this is its one
     /// owner and it is dropped exactly once.
@@ -318,15 +318,15 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Whether `name` is a closure this scope, or an enclosing one, owns a
-    /// reference to — as opposed to a parameter or other borrow.
+    /// reference to, as opposed to a parameter or other borrow.
     pub(super) fn is_owned_closure_binding(&self, name: &str) -> bool {
         self.owned_closure_vars
             .iter()
             .any(|scope| scope.contains(name))
     }
 
-    /// Whether an argument is a closure produced only to be passed — an inline
-    /// arrow or a call result — as opposed to a name that some binding owns. A
+    /// Whether an argument is a closure produced only to be passed, an inline
+    /// arrow or a call result, as opposed to a name that some binding owns. A
     /// temporary carries a reference the callee will not release, so the caller
     /// releases it after the call; a named closure is left to its owner.
     pub(super) fn is_temporary_closure_argument(&self, argument: &Expr, param_type: &Type) -> bool {
@@ -342,7 +342,7 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
-    /// A closure value's environment pointer — the field the runtime's
+    /// A closure value's environment pointer, the field the runtime's
     /// retain and release act on.
     fn closure_environment(&self, value: BasicValueEnum<'ctx>) -> PointerValue<'ctx> {
         self.builder
@@ -353,7 +353,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Drops one owner's reference to a closure's environment. The runtime
     /// decrements the count and tears the environment down only when the last
-    /// owner releases it; a null environment — a closure with no captures — is a
+    /// owner releases it; a null environment (a closure with no captures) is a
     /// no-op there, so no guard is emitted here.
     pub(super) fn emit_closure_release(
         &mut self,
@@ -369,7 +369,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Records another owner of a closure's environment. Emitted where a closure
-    /// value is copied into a second owner — an alias, a capture, a store — so
+    /// value is copied into a second owner (an alias, a capture, a store) so
     /// that owner's later release does not free an environment the original
     /// still holds.
     pub(super) fn emit_closure_retain(&mut self, value: BasicValueEnum<'ctx>) {
@@ -382,7 +382,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Frees the `string` a `catch` binding holds, but only when the bit the
-    /// thrower set says the value is an allocation — see `thrown_value_is_owned`.
+    /// thrower set says the value is an allocation, see `thrown_value_is_owned`.
     /// A catch site can be reached by several `throw`s up the call stack, not
     /// all of them owned, so this is a runtime branch rather than a static
     /// decision.
@@ -407,7 +407,7 @@ impl<'ctx> Codegen<'ctx> {
         // The whole value, not its pointer: a thrown message's allocation
         // begins before its text, and how many references are left is recorded
         // there. The bit loaded above still decides *whether* this catch owns
-        // what it caught — that question is genuinely dynamic here, since a
+        // what it caught, that question is genuinely dynamic here, since a
         // catch site can be reached by several `throw`s, not all of them owned.
         let value = self
             .builder
@@ -465,8 +465,8 @@ impl<'ctx> Codegen<'ctx> {
                 .build_load(self.llvm_type(&ty), slot, "closure.cleanup")
                 .map_err(|error| error.to_string())?;
             if let Some(drop) = self.owned_closure_drop_fns[scope_index].get(&name).copied() {
-                // An async closure's environment has no reference-count header —
-                // its lifetime is managed by the async machinery — so its
+                // An async closure's environment has no reference-count header,
+                // its lifetime is managed by the async machinery, so its
                 // destructor is called directly, as it was before reference
                 // counting.
                 let environment = self.closure_environment(value);
@@ -514,8 +514,8 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// A `return` or a `throw` leaves every scope, so they unwind to zero. A
     /// `break` or a `continue` leaves only the scopes inside its loop: unwinding
-    /// further would release the loop's own bindings — a `for` counter among
-    /// them — while the loop is still running.
+    /// further would release the loop's own bindings, a `for` counter among
+    /// them, while the loop is still running.
     pub(super) fn emit_owned_value_cleanups_to_depth(
         &mut self,
         depth: usize,
@@ -523,7 +523,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         // Scope 0 is the module-global scope: the `main` function owns and
         // releases the module globals there (via `finish_main`). Any other
-        // function must only release what its own scopes hold — unwinding to
+        // function must only release what its own scopes hold, unwinding to
         // scope 0 from a helper would free module globals it does not own,
         // leaving them dangling for `main` (double-free), and in the REPL
         // that also frees globals the persistent session still needs.
@@ -567,7 +567,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// `catch_context_restores` is not swapped at a function boundary, so a
     /// closure body emitted inside a `try` still sees the enclosing function's
-    /// entry — but `owned_native_vars` *is* swapped, so that depth is past the
+    /// entry, but `owned_native_vars` *is* swapped, so that depth is past the
     /// end of this function's scopes. A depth that cannot name a scope here
     /// cannot be describing this function, and the throw is treated as leaving
     /// it.
@@ -683,7 +683,7 @@ impl<'ctx> Codegen<'ctx> {
                 let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                 let source = value.into_pointer_value();
                 // An absent `Optional` box is a null pointer (e.g. `.exec()` finding no
-                // match), not an empty allocation — loading through it or freeing it
+                // match), not an empty allocation, loading through it or freeing it
                 // unconditionally is a null-pointer dereference, not a no-op.
                 let is_null = self
                     .builder
@@ -722,7 +722,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Frees a raw pointer directly, with no regard for what it points to. For
-    /// releasing a header — a box, an environment — whose contents a caller has
+    /// releasing a header (a box, an environment) whose contents a caller has
     /// already accounted for on its own terms; not for a value whose type
     /// should decide how it is released, which is what `ReleasePlan` is for.
     pub(super) fn emit_pointer_free(&mut self, pointer_value: PointerValue<'ctx>) {
@@ -736,7 +736,7 @@ impl<'ctx> Codegen<'ctx> {
     /// Frees an array's data buffer and nothing else.
     ///
     /// The elements are left untouched, which is what makes this correct for a
-    /// literal of static strings and wrong for one of allocated strings — the
+    /// literal of static strings and wrong for one of allocated strings, the
     /// caller's [`ReleasePlan`] is what tells the two apart.
     pub(super) fn emit_owned_native_buffer_free(&mut self, value: BasicValueEnum<'ctx>) {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -829,8 +829,8 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         let allocation = match transparent_codegen_type(ty) {
-            // `Type::Regex` is represented identically to `Type::Str` — its
-            // own formatted `/pattern/flags` string — so a `Regex` binding
+            // `Type::Regex` is represented identically to `Type::Str`, its
+            // own formatted `/pattern/flags` string, so a `Regex` binding
             // frees exactly the same way, through the ownership bit.
             Type::Str | Type::Regex => {
                 self.emit_string_release(value.into_struct_value())
@@ -1159,7 +1159,7 @@ impl<'ctx> Codegen<'ctx> {
     /// The `Type::Map`/`Type::Set` sibling of `emit_owned_native_cleanups_in_
     /// scope`, for a binding whose ownership was not decided at compile time.
     /// The bit was loaded from `tyrus.return.owned` right after the call that
-    /// produced it — see `record_conditionally_owned_result` — and is branched
+    /// produced it (see `record_conditionally_owned_result`) and is branched
     /// on here, at release, rather than at registration: whether to free is a
     /// fact about *which return statement ran in the callee*, unknowable until
     /// the callee has actually run.
@@ -1222,7 +1222,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Frees the string currently in `slot` if `bit_slot`'s runtime bit says
-    /// it is owned — the release half of the mutable-string-ownership bit
+    /// it is owned, the release half of the mutable-string-ownership bit
     /// mechanism, shared between scope exit and reassignment.
     fn emit_mutable_string_release_if_owned(
         &mut self,
@@ -1270,7 +1270,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// The stack slot holding a mutable `string` local's runtime ownership
-    /// bit, if `name` is tracked this way — searched innermost scope first,
+    /// bit, if `name` is tracked this way, searched innermost scope first,
     /// like `load_var`.
     pub(super) fn mutable_string_ownership_slot(&self, name: &str) -> Option<PointerValue<'ctx>> {
         self.mutable_string_ownership
@@ -1463,7 +1463,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// The clone happens only on the mode-`1` path, so a static array that is
     /// never mutated never allocates, and one that is mutated pays for the
-    /// promotion exactly once — every later mutation reads mode `2` and skips
+    /// promotion exactly once, every later mutation reads mode `2` and skips
     /// straight through. Promoting before the mutation is what makes `fill`,
     /// `splice` and `copyWithin` safe to run in their owned-string forms: those
     /// free whatever element they overwrite, which is only ever correct once
@@ -1559,7 +1559,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// The stack slot holding a `string[]` local's runtime ownership mode, if
-    /// `name` is tracked this way — searched innermost scope first, like
+    /// `name` is tracked this way, searched innermost scope first, like
     /// `load_var`.
     pub(super) fn string_array_ownership_slot(&self, name: &str) -> Option<PointerValue<'ctx>> {
         self.string_array_ownership
@@ -1599,8 +1599,8 @@ impl<'ctx> Codegen<'ctx> {
                 self.pending_owned_native_results.remove(index);
                 2
             }
-            // A plan this mode cannot describe — a mixed literal's
-            // `ArrayElements`, say — is left registered so the value keeps
+            // A plan this mode cannot describe, a mixed literal's
+            // `ArrayElements`, say, is left registered so the value keeps
             // being released the way it already was, and the binding claims
             // nothing.
             _ => 0,
@@ -1663,7 +1663,7 @@ impl<'ctx> Codegen<'ctx> {
         Some(plan)
     }
 
-    /// Like [`Self::take_owned_native_result`], but also returns the type —
+    /// Like [`Self::take_owned_native_result`], but also returns the type,
     /// needed by a caller (a ternary's merge point) that re-records ownership
     /// against a different value (a phi) than the one that was recorded.
     pub(super) fn take_owned_native_result_with_type(
@@ -1702,7 +1702,7 @@ impl<'ctx> Codegen<'ctx> {
         // The entry leaves the pending list either way: this value now belongs
         // to a binding, and the statement-end sweep must not free it. Only
         // where it goes differs. Synchronously it becomes an `owned_native_vars`
-        // entry, so scope exit releases it — the plan travels with the binding,
+        // entry, so scope exit releases it, the plan travels with the binding,
         // since scope cleanup looks the value up by name and reads its declared
         // type, which cannot say whether the parts were allocated. Inside an
         // async function the heap frame's own drop glue already owns the slot,
@@ -1721,7 +1721,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// A call result from a function in `fn_conditionally_owned_returns`,
-    /// awaiting transfer or end-of-expression cleanup — the runtime-bit
+    /// awaiting transfer or end-of-expression cleanup, the runtime-bit
     /// sibling of `record_owned_native_result_with`. `bit` is the value
     /// already loaded from `tyrus.return.owned` right after the call, so it
     /// dominates the same way that call's own result does.
@@ -1763,7 +1763,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// Releases a conditionally-owned value directly, guarded by its bit —
+    /// Releases a conditionally-owned value directly, guarded by its bit,
     /// the runtime-bit sibling of `emit_owned_native_release`'s `Deep` arm.
     /// Used both for an unbound temporary (`discard_owned_native_result`) and,
     /// loaded from a binding's slot, at scope exit.
@@ -1836,7 +1836,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// Only one of the two names may release that buffer, and after a move the
     /// checker rejects every later use of `source` (`E0382`), so the survivor
-    /// has to be the destination — the source's pointer can go stale the moment
+    /// has to be the destination, the source's pointer can go stale the moment
     /// the destination reallocates.
     ///
     /// Silent when `source` owns nothing: a borrowed parameter and a `Copy`
@@ -1855,7 +1855,7 @@ impl<'ctx> Codegen<'ctx> {
         // depending on how its ownership is described: a static plan, a runtime
         // mode byte for a `string[]`, a runtime bit for a `string`, or a
         // conditional bit from a call. Whichever holds `source`, the entry moves
-        // to `name` unchanged — for the two runtime forms that means sharing the
+        // to `name` unchanged, for the two runtime forms that means sharing the
         // very slot the source read, since the slot is what answers "release
         // what?" and the answer does not change by being renamed.
         if let Some(plan) = self.owned_native_vars[scope_index].remove(source) {
@@ -1915,8 +1915,8 @@ impl<'ctx> Codegen<'ctx> {
             return;
         }
         // A mutable `string` local reassigned through a loop is tracked by
-        // its own runtime ownership bit instead (`mutable_string_ownership`)
-        // — a static plan here cannot see what a *previous runtime
+        // its own runtime ownership bit instead (`mutable_string_ownership`),
+        // a static plan here cannot see what a *previous runtime
         // iteration* of the same `Assign` produced, only what compiling it
         // once could prove, so entering it here too would either miss the
         // release the bit already handles or, worse, claim the same pointer
@@ -1938,7 +1938,7 @@ impl<'ctx> Codegen<'ctx> {
             return;
         };
         // The binding is about to point somewhere else, so what it owned now
-        // has to go — under the plan it was taken with, not the new one.
+        // has to go, under the plan it was taken with, not the new one.
         if let Some(previous_plan) = self.owned_native_vars[scope_index].get(name).cloned() {
             let previous = self
                 .builder
@@ -1955,7 +1955,7 @@ impl<'ctx> Codegen<'ctx> {
     /// individually proven to be allocations at construction (e.g. a
     /// `string[]` literal with at least one computed element); `Buffer`
     /// means only the array's own buffer is owned and its elements are
-    /// static — freeing one would be the same class of bug
+    /// static, freeing one would be the same class of bug
     /// `range-slicing-owned-strings` closed for `.slice()`.
     pub(super) fn owned_native_plan_for(&self, name: &str) -> Option<ReleasePlan> {
         let scope_index = (0..self.vars.len())
@@ -2031,8 +2031,8 @@ impl<'ctx> Codegen<'ctx> {
         for (value, ty, plan) in pending {
             self.emit_owned_native_release(value, &ty, &plan);
         }
-        // A conditionally-owned result used as a temporary — never bound to a
-        // name, so never reaching `transfer_conditionally_owned_result` — is
+        // A conditionally-owned result used as a temporary, never bound to a
+        // name, so never reaching `transfer_conditionally_owned_result`, is
         // discarded here the same way: released under its own runtime bit,
         // never unconditionally.
         let conditional_guard = guard.min(self.pending_conditionally_owned_results.len());
@@ -2057,7 +2057,7 @@ impl<'ctx> Codegen<'ctx> {
     /// Emitted on each `return` inside such a loop: that path never reaches
     /// the loop's exit block, where the release otherwise lives. The entries
     /// survive the call because every other `return`, and the exit block
-    /// itself, is a separate block that needs its own release — releasing the
+    /// itself, is a separate block that needs its own release, releasing the
     /// same value in two blocks neither of which reaches the other is one
     /// release at run time.
     pub(super) fn emit_for_of_iterable_cleanups(&mut self) {
@@ -2442,14 +2442,14 @@ impl<'ctx> Codegen<'ctx> {
         }
         // `??` on an optional whose payload is owned-supported always returns a
         // value `emit_null_coalesce` itself claims (`record_owned_native_result`,
-        // unconditionally whenever this same check is true there) — mirrored
+        // unconditionally whenever this same check is true there), mirrored
         // here rather than shared, since that one runs mid-codegen and this one
         // is a read-only predicate over the expression alone.
         //
         // Missing this left the claimed value with nobody to actually free it:
         // the caller above only *forgets* the pending registration by SSA
         // identity, which stops it from being double-counted but does not free
-        // anything — the actual `free()` call in `emit_async_cleanup_source_
+        // anything, the actual `free()` call in `emit_async_cleanup_source_
         // expression` is gated on this predicate recognizing the expression
         // shape, and `BinOp::NullCoalesce` was not one it recognized.
         if let ExprKind::BinOp {
@@ -2510,7 +2510,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         // A native crypto namespace call (`jwt.sign(...)`,
         // `cipher.aes.decryptText(...)`) is not a string-instance method, so
-        // the check above never applies to it — `object` is a namespace, not
+        // the check above never applies to it, `object` is a namespace, not
         // a `Str`. Its runtime binding is a separate, syntactic ownership
         // proof: `method_returns_owned_string` only admits targets whose
         // codegen returns the call result directly with no borrowed-argument
@@ -2524,9 +2524,9 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// This is the one ownership proof the async side cannot borrow from the
     /// synchronous side. Inside an `async` function
-    /// `record_owned_native_result_with` returns without registering anything —
+    /// `record_owned_native_result_with` returns without registering anything,
     /// the frame reconstructs every release from the *shape* of the initializer
-    /// instead — so an allocation whose shape no predicate recognizes is never
+    /// instead, so an allocation whose shape no predicate recognizes is never
     /// freed at all. `x.toString()` on an integer or a float was exactly that:
     /// `owned_string_frame_method` covers the string-instance methods and asks
     /// for a `Str` receiver, so a numeric one fell straight through, and
@@ -2554,7 +2554,7 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
-    /// Whether `expression` is `receiver.tryRecv()` — a call that hands the
+    /// Whether `expression` is `receiver.tryRecv()`, a call that hands the
     /// caller the message box the sender allocated, rather than borrowing it.
     pub(super) fn owned_channel_receive_expression(&self, expression: &Expr) -> bool {
         let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
@@ -2597,7 +2597,7 @@ impl<'ctx> Codegen<'ctx> {
         // call's result as unprovable, so nothing ever claimed what it
         // returned. `expr_type_hint` does not resolve a generic call's
         // concrete return type either (confirmed empirically: it answers
-        // `None` here), so the substitution is re-derived directly —
+        // `None` here), so the substitution is re-derived directly,
         // read-only, mirroring exactly what `specialize_generic_function`
         // computes, without creating or caching a specialization.
         if let Some(ty) = self.generic_call_return_type(callee, type_args, args) {
@@ -2606,7 +2606,7 @@ impl<'ctx> Codegen<'ctx> {
         false
     }
 
-    /// The concrete, substituted return type a generic call would produce —
+    /// The concrete, substituted return type a generic call would produce,
     /// the read-only half of `specialize_generic_function`'s inference, used
     /// by ownership predicates that only need the type, never the codegen'd
     /// function.
@@ -2638,7 +2638,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Whether `expression` is a call to an array method proven to build a
-    /// fresh, independently-owned allocation (`array_method_allocates`) — the
+    /// fresh, independently-owned allocation (`array_method_allocates`), the
     /// array-receiver sibling of `owned_user_function_call`. Needed so a
     /// chained allocating call (`arr.slice(a, b).slice(c, d)`,
     /// `arr.splitAt(i)[j].splitAt(k)`) is recognized as an owned source too:
@@ -2646,7 +2646,7 @@ impl<'ctx> Codegen<'ctx> {
     /// receiver's own call result is *also* still separately pending) cloned
     /// the bound value correctly but never freed the original it cloned
     /// from, because nothing here recognized a `MethodCall` as a provable
-    /// allocation — only a plain user function call was.
+    /// allocation, only a plain user function call was.
     pub(super) fn owned_array_method_call(&self, expression: &Expr) -> bool {
         matches!(
             expression.kind(),
@@ -2657,8 +2657,8 @@ impl<'ctx> Codegen<'ctx> {
     /// Whether `expression` is an algorithm method that hands back a freshly
     /// allocated value (currently `getSuffixArray`), on an algorithm-typed
     /// receiver. The async-cleanup path needs this to know the source is
-    /// owned when a chained receiver — a constructor call registering its own
-    /// pending result — pushes a `SuffixTree`-bound binding onto the nested
+    /// owned when a chained receiver, a constructor call registering its own
+    /// pending result, pushes a `SuffixTree`-bound binding onto the nested
     /// clone path: `emit_async_cleanup_source_expression` otherwise drops the
     /// source's pending entry without freeing its buffer.
     pub(super) fn owned_algorithm_method_call(&self, expression: &Expr) -> bool {
@@ -2709,8 +2709,8 @@ impl<'ctx> Codegen<'ctx> {
     /// full drop as a method call that returns an owned array: each element
     /// is a fresh string of its own, not shared with anything static the way
     /// `static_string_array_frame_literal`'s all-`StrLit` shape is. Missing
-    /// this left a `string[]` field built this way — inside an object
-    /// literal returned by a plain function, say — leaking both its buffer
+    /// this left a `string[]` field built this way, inside an object
+    /// literal returned by a plain function, say, leaking both its buffer
     /// and every element, since neither existing mode recognized it.
     fn owned_string_array_literal_expression(&self, expression: &Expr) -> bool {
         matches!(
@@ -2731,7 +2731,7 @@ impl<'ctx> Codegen<'ctx> {
             || matches!(expression.kind(), ExprKind::ArrayRepeat { .. })
         {
             // An array literal whose elements are neither all-static nor all
-            // provably fresh allocations — `[value]` wrapping a bare
+            // provably fresh allocations, `[value]` wrapping a bare
             // parameter reference, most commonly, whose own provenance is a
             // separate question this local check cannot answer. The literal
             // still built its own buffer fresh, unconditionally, so freeing
@@ -2889,7 +2889,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// A union of literal types is the case: in `"active" | "inactive" |
     /// "pending"` a tag of `1` does not merely say *which* variant is live, it
-    /// says the text is `"inactive"` — the value is written in the type. Every
+    /// says the text is `"inactive"`, the value is written in the type. Every
     /// variant being a literal is what makes that true, so a single non-literal
     /// variant (`i32 | "none"`) puts the payload back.
     ///
@@ -3023,7 +3023,7 @@ impl<'ctx> Codegen<'ctx> {
             ]);
             return Ok((phi.as_basic_value(), Type::Union(variants.to_vec())));
         }
-        // The expression is already a value of this union — a binding, a call
+        // The expression is already a value of this union, a binding, a call
         // result. Re-tagging it would ask which variant it *is*, which is a
         // run-time fact; it already carries the answer.
         if self
@@ -3085,8 +3085,8 @@ impl<'ctx> Codegen<'ctx> {
 
     /// The value a literal type names, as a constant.
     ///
-    /// A literal type carries its own value — `Type::Lit` wraps the very
-    /// expression that was written — so this needs no memory and no context.
+    /// A literal type carries its own value, `Type::Lit` wraps the very
+    /// expression that was written, so this needs no memory and no context.
     /// It is what lets a union of literals drop its payload: the tag says which
     /// variant, and the variant says the rest.
     fn const_literal_type_value(
@@ -3300,7 +3300,7 @@ impl<'ctx> Codegen<'ctx> {
     /// Built as a chain of `select`s rather than blocks: every arm is a
     /// constant, so there is nothing to guard against evaluating and no reason
     /// to branch. The last variant is the base of the chain, which is why no
-    /// arm is needed for "the tag matches nothing" — it cannot.
+    /// arm is needed for "the tag matches nothing", it cannot.
     pub(super) fn emit_union_underlying_value(
         &mut self,
         union_value: BasicValueEnum<'ctx>,
@@ -3345,7 +3345,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// An interface the runtime also knows is left exactly as declared: its
     /// field order is an ABI contract with a `#[repr(C)]` struct on the other
-    /// side of the call, and permuting it would not fail — it would read the
+    /// side of the call, and permuting it would not fail, it would read the
     /// neighbouring field and carry on.
     pub(super) fn register_interface(&mut self, name: String, fields: Vec<Field>) {
         if self.native_layout_interfaces.contains(&name) {
@@ -3359,7 +3359,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// The fields of a struct type in the order the source declared them.
     ///
-    /// Falls back to the stored order for a type that was never permuted — a
+    /// Falls back to the stored order for a type that was never permuted, a
     /// native interface, or a structural `Type::Object`, whose declared order
     /// *is* its storage order.
     pub(super) fn declared_fields(&self, ty: &Type) -> Option<Vec<Field>> {
@@ -3445,7 +3445,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Object(fields) => self.aggregate_weight(&fields.clone(), seen),
             Type::Named(name) => {
                 // A cycle can only run through a pointer, and a pointer is where
-                // the recursion stops anyway — but guard it so a malformed
+                // the recursion stops anyway, but guard it so a malformed
                 // program cannot spin here.
                 if !seen.insert(name.clone()) {
                     return pointer;
@@ -3474,7 +3474,7 @@ impl<'ctx> Codegen<'ctx> {
     /// type is a struct that has that field.
     ///
     /// Shared by the dot form and the literal-index form so the two cannot
-    /// disagree about where a field lives — `row.name` and `row["name"]` are
+    /// disagree about where a field lives, `row.name` and `row["name"]` are
     /// the same access written two ways, and both are a fixed offset.
     pub(super) fn struct_field_index(&self, ty: &Type, field: &str) -> Option<u32> {
         let resolved = self.resolve_type(ty);
@@ -3619,7 +3619,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// Lengths and capacities are stored pointer-sized inside the array struct,
     /// so every read has to come back through here before being combined with
-    /// an `i64` index or constant — otherwise the emitted IR mixes widths and
+    /// an `i64` index or constant, otherwise the emitted IR mixes widths and
     /// fails verification (which is what happened to every functional array
     /// method on the wasm target).
     pub(super) fn extend_to_i64(&self, val: IntValue<'ctx>) -> IntValue<'ctx> {
@@ -3669,7 +3669,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// An `alloca` is a stack allocation *when it runs*, and the stack it takes
     /// is not given back until the function returns. One emitted inside a loop
-    /// therefore allocates on every iteration — and a loop that runs two
+    /// therefore allocates on every iteration, and a loop that runs two
     /// hundred thousand times overflows the stack, crashing inside the
     /// allocator with a backtrace that names neither the loop nor the `alloca`.
     ///
@@ -3895,7 +3895,7 @@ impl<'ctx> Codegen<'ctx> {
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
-            // A Range is a Copy, stack-only `{ start, end, inclusive }` struct —
+            // A Range is a Copy, stack-only `{ start, end, inclusive }` struct,
             // no heap, no ownership, no runtime handle.
             Type::Range(element) => {
                 let element = self.llvm_type(element);
@@ -4211,7 +4211,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Resolves a `tyrus:*` native constant (a plain value export, not a
     /// function) to its LLVM value. Each constant is known at codegen-build
-    /// time, so it is embedded directly — no runtime call. Add a new arm here
+    /// time, so it is embedded directly, no runtime call. Add a new arm here
     /// for every native constant registered in a module's `*_builtins()` in
     /// `tyrus-core` (`crate::module_loader::ExportInfo` whose `ty` is not
     /// `Type::Function`), keyed by the same mangled `target` name.
@@ -4266,12 +4266,34 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
 
+        // A native `string` argument travels in two integer registers. When
+        // one starts with a single register left, the runtime's C ABI puts the
+        // whole value on the stack while this call splits it, and every
+        // argument after it is read from the wrong place. `app.docs()` died on
+        // exactly that; pass such options behind a `#[repr(C)]` pointer.
+        if cfg!(debug_assertions) && self.target == CompileTarget::Native {
+            let mut integer_registers = 0usize;
+            for parameter in &params {
+                match parameter {
+                    BasicMetadataTypeEnum::FloatType(_) => {}
+                    BasicMetadataTypeEnum::StructType(kind) if *kind == string_type => {
+                        debug_assert!(
+                            integer_registers != 5,
+                            "`{name}` passes a `string` by value starting at the last integer argument register; pass it behind a `#[repr(C)]` pointer"
+                        );
+                        integer_registers += 2;
+                    }
+                    _ => integer_registers += 1,
+                }
+            }
+        }
+
         if let Some(function) = self.module.get_function(name) {
             // The cache is keyed by name alone, so the *first* declaration of a
             // runtime function decides its signature and every later one is
             // discarded. Several functions are declared from more than one site,
             // and two sites that disagree used to mean the second was silently
-            // ignored — the call would be emitted against the first spelling and
+            // ignored, the call would be emitted against the first spelling and
             // the mismatch would surface, if at all, as a corrupt argument.
             //
             // This is checked rather than trusted because the string
@@ -4303,7 +4325,7 @@ impl<'ctx> Codegen<'ctx> {
     /// inside the loop in a release build, three million times over. Neither
     /// common-subexpression elimination nor loop-invariant code motion could
     /// touch them, because a `declare` with no attributes might read or write
-    /// anything, might not return, and might unwind — so LLVM has to assume it
+    /// anything, might not return, and might unwind, so LLVM has to assume it
     /// does all three.
     ///
     /// Cross-language LTO does not rescue this. It gives LLVM the Rust bodies,
@@ -4317,10 +4339,10 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// `willreturn` is a promise, and a function that aborts the process breaks
     /// it. So the split below is not cosmetic: everything that can reach
-    /// `tyrus_panic` on overflow — `factorial`, `permutation`, `combination`,
-    /// `fibonacci` — and everything whose own integer arithmetic can trap under
-    /// a debug runtime's overflow checks — `lcm` (`a / gcd * b`), `is_prime`
-    /// and `next_prime` (`i * i`, `n + 1`) — gets `nounwind` and nothing more.
+    /// `tyrus_panic` on overflow, `factorial`, `permutation`, `combination`,
+    /// `fibonacci`, and everything whose own integer arithmetic can trap under
+    /// a debug runtime's overflow checks, `lcm` (`a / gcd * b`), `is_prime`
+    /// and `next_prime` (`i * i`, `n + 1`), gets `nounwind` and nothing more.
     /// `nounwind` stays true for them because an `extern "C"` function aborts
     /// rather than unwinding.
     ///
@@ -4339,7 +4361,7 @@ impl<'ctx> Codegen<'ctx> {
             // touch; zero is every location set to NoModRef, which prints as
             // `memory(none)`. It replaced the function-level `readnone`, which
             // this LLVM still knows as a *parameter* attribute and rejects on a
-            // function — a rename that fails loudly at IR verification rather
+            // function, a rename that fails loudly at IR verification rather
             // than silently doing nothing, which is the good kind of change.
             function.add_attribute(AttributeLoc::Function, enum_attribute("memory", 0));
             for key in ["nounwind", "willreturn"] {
@@ -4352,7 +4374,7 @@ impl<'ctx> Codegen<'ctx> {
             // whose arguments do not change out of a loop that writes nothing it
             // could read.
             //
-            // The mask is two bits per location and this LLVM has six of them —
+            // The mask is two bits per location and this LLVM has six of them,
             // `argmem`, `inaccessiblemem`, `errnomem`, everything else, and two
             // target-specific ones. A mask sized to the locations one *expects*
             // silently claims the rest are untouched, which is a stronger
@@ -4383,7 +4405,7 @@ impl<'ctx> Codegen<'ctx> {
     /// the code reaching them is cold.
     ///
     /// All three are `-> !` on the Rust side, and the generated IR already puts
-    /// an `unreachable` after each call — which is where LLVM was getting the
+    /// an `unreachable` after each call, which is where LLVM was getting the
     /// information from, by inference, one call site at a time. Saying it on
     /// the declaration says it once, for the *function*: a branch into a `cold`
     /// callee is weighted against, so the safety check the compiler inserts
@@ -4613,8 +4635,8 @@ impl<'ctx> Codegen<'ctx> {
     /// Emitting `malloc` directly used to give this away for free: LLVM knows
     /// that function by name, so it could delete an allocation whose result is
     /// never read and pair it with the `free` that followed. Routing both
-    /// through the runtime — which the reference count required, so the layout
-    /// of a buffer has one definition — turned them into opaque calls, and the
+    /// through the runtime, which the reference count required, so the layout
+    /// of a buffer has one definition, turned them into opaque calls, and the
     /// optimizer stopped being able to say anything about them. A loop whose
     /// concatenation is dead went from 5,2 ms to 38,4 ms on that alone.
     ///
@@ -4828,7 +4850,7 @@ impl<'ctx> Codegen<'ctx> {
                         // A binding is one string doing two jobs: the symbol to
                         // call, and the method name written at the call site
                         // (`value.ownerText()`). The module loader renames the
-                        // symbol, so outside the entry file the two diverge —
+                        // symbol, so outside the entry file the two diverge,
                         // registering the renamed symbol as the method name
                         // made every call through a module-declared binding
                         // fail to resolve.
@@ -4884,14 +4906,14 @@ impl<'ctx> Codegen<'ctx> {
                         }) =>
                     {
                         // Some paths allocate or forward another conditionally-
-                        // owned call's result, some hand back a parameter — the
+                        // owned call's result, some hand back a parameter, the
                         // shape the all-or-nothing check above leaves leaking.
                         // The caller cannot know which ran; the callee does, so
                         // it tells the caller through the `tyrus.return.owned`
                         // TLS bit, written at each `return` and read back right
                         // after the call. A `Forwarded` return re-reads the bit
                         // the inner call already set rather than writing a
-                        // fresh constant — see `emit_conditional_return_owned_bit`.
+                        // fresh constant, see `emit_conditional_return_owned_bit`.
                         self.fn_conditionally_owned_returns.insert(name.clone());
                     }
                     _ => {}
@@ -5221,7 +5243,7 @@ impl<'ctx> Codegen<'ctx> {
         // passing to MCJIT. Without these passes, MCJIT crashed with SIGSEGV on
         // functions that use local variables (alloca) or have cross-function
         // calls within the same module. That was observed on LLVM 17 and has
-        // not been re-tested since the move to 22 — the passes stay because
+        // not been re-tested since the move to 22, the passes stay because
         // they are cheap and the failure they avoided was a hard crash, not
         // because the crash is known to still be there.
         Self::optimize_module(&module);
@@ -5285,7 +5307,7 @@ impl<'ctx> Codegen<'ctx> {
                 // names this flag as the remedy.
                 //
                 // Left as a hard `LLVM ERROR`, it took down the whole REPL
-                // process — not the evaluation — on a second array declaration.
+                // process (not the evaluation) on a second array declaration.
                 let _ = module.run_passes(
                     "mem2reg,instcombine<no-verify-fixpoint>",
                     &target_machine,
@@ -5492,7 +5514,7 @@ impl<'ctx> Codegen<'ctx> {
         let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
         // A `for...of` in the *caller* must not be released from inside this
         // body: its array is a value in another LLVM function, and emitting
-        // that release here is a cross-function reference — invalid IR, the
+        // that release here is a cross-function reference, invalid IR, the
         // same reason every stack above is swapped.
         let previous_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
         let previous_non_zero_vars =
@@ -5770,7 +5792,7 @@ impl<'ctx> Codegen<'ctx> {
                 for param in params.iter() {
                     // A rest parameter is received as an ordinary array argument,
                     // so it flows through the `Name` case below like any array
-                    // parameter — no special collection is needed.
+                    // parameter, no special collection is needed.
                     let storage_type = if param.optional && param.default_value.is_none() {
                         Type::Optional(Box::new(param.ty.clone()))
                     } else {
@@ -6761,7 +6783,7 @@ impl<'ctx> Codegen<'ctx> {
                 } => {
                     // `let [tx, rx] = channel<T>();` needs `tx`/`rx`'s element
                     // types available before the destructure statement itself
-                    // runs, the same way a plain `VarDecl` above does — an
+                    // runs, the same way a plain `VarDecl` above does, an
                     // `await` on `tx`/`rx` later in the body would otherwise
                     // reach `emit_expr` as a bare, unrecognized `Await`.
                     if let Some(tuple_ty) =
@@ -7801,8 +7823,8 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     // Each suspension in the try body carries what to do with the value
                     // it resumes with: discard it, bind it (`const value = await p;`) or
-                    // assign it. A suspension anywhere else in the statement — nested in
-                    // an expression, say — has no lowering, and the analyzer reports it.
+                    // assign it. A suspension anywhere else in the statement, nested in
+                    // an expression, say, has no lowering, and the analyzer reports it.
                     let sites = direct_awaits_in_block(try_body).filter(|sites| !sites.is_empty());
                     let Some(sites) = sites else {
                         // A try body whose only suspension is a single `if` reuses the
@@ -9794,7 +9816,7 @@ impl<'ctx> Codegen<'ctx> {
                     )
                 });
                 // The merge block exists as soon as the try has a suspension,
-                // so the success path always joins it — including when the
+                // so the success path always joins it, including when the
                 // catch ends in `return` and nothing else branches there.
                 // Skipping it would leave the block empty and unterminated.
                 if let Some(recovered) = blocks
@@ -10741,8 +10763,8 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(caught, catch_block, body_block)
             .unwrap();
         self.builder.position_at_end(body_block);
-        // Anything that leaves the stretch early — a `return`, a `throw` this
-        // `catch` does not handle — has to put the previous target back before
+        // Anything that leaves the stretch early, a `return`, a `throw` this
+        // `catch` does not handle, has to put the previous target back before
         // it goes, or a later throw would jump into a frame that is gone.
         let scope_depth = self.owned_native_vars.len().saturating_sub(1);
         self.catch_context_restores
@@ -16402,7 +16424,7 @@ impl<'ctx> Codegen<'ctx> {
                             .as_ref()
                             .is_some_and(|value| matches!(value.kind(), ExprKind::StrLit(_)));
                     // `Sender<T>`/`Receiver<T>`/`Mutex<T>`/`MutexGuard<T>`
-                    // deliberately do not join this bypass — see the doc
+                    // deliberately do not join this bypass, see the doc
                     // comment on `async_promise_handle` in `type_checker.rs`
                     // for why only `Promise`/`JoinHandle` belong here. They
                     // still need a working *frame slot* though (unlike the
@@ -16560,7 +16582,7 @@ impl<'ctx> Codegen<'ctx> {
                 } = stmt.kind()
                 {
                     // `let [tx, rx] = channel<T>();` needs the same real frame
-                    // slot a plain `VarDecl` gets above — otherwise the plain
+                    // slot a plain `VarDecl` gets above, otherwise the plain
                     // stack `alloca` this destructure emits (`statements.rs`)
                     // does not dominate a later use reached across a suspend
                     // point, an LLVM verifier error. Only `Sender`/`Receiver`
@@ -16590,7 +16612,7 @@ impl<'ctx> Codegen<'ctx> {
                             {
                                 // `Sender`/`Receiver` own a refcounted runtime
                                 // handle that must be released exactly once
-                                // when the async task's frame is torn down —
+                                // when the async task's frame is torn down,
                                 // unlike `Promise`/`JoinHandle`'s consumed-
                                 // once bypass, so this needs the same
                                 // `OwnedValue` storage (and its "initialized"
@@ -16854,7 +16876,7 @@ impl<'ctx> Codegen<'ctx> {
         // A local that owns something needs the teardown a frame provides, even
         // in a function that never actually suspends. Without this clause an
         // `async` function with no `await` got no frame, so no drop glue was
-        // emitted and `tyrus_async_task_new` was handed a null one — every
+        // emitted and `tyrus_async_task_new` was handed a null one, every
         // owned local it declared leaked, with nothing anywhere to release it.
         // `const [tx, rx] = channel<T>(1);` in an `async main` with no
         // suspension leaked the sender, the receiver and tokio's own buffer;
@@ -17508,7 +17530,7 @@ impl<'ctx> Codegen<'ctx> {
         } else if let Type::Array(element) = transparent_codegen_type(&parameter.ty) {
             let string_elements = matches!(transparent_codegen_type(element), Type::Str);
             // A rest parameter of Copy elements used to be adopted by pointer
-            // here — stored without cloning — while every other array
+            // here (stored without cloning) while every other array
             // parameter below clones. That made two owners of one buffer: the
             // caller synthesizes the rest array as a temporary and releases it
             // right after the call (`async_argument_cleanups`), and the frame's
@@ -17688,7 +17710,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// `Type::is_copy()` has no case for `Type::Named` at all — it cannot see
+    /// `Type::is_copy()` has no case for `Type::Named` at all, it cannot see
     /// past the name to know whether it is a `ResolvedEnum` (a plain integer
     /// repr, genuinely `Copy`, e.g. `DirEntryType`) or a heap-owning
     /// interface/class, since that distinction lives in the codegen's own
@@ -17698,7 +17720,7 @@ impl<'ctx> Codegen<'ctx> {
     /// Copy" does not just skip an optimization, it makes `async_frame_object`
     /// answer "not supported" for the whole enclosing struct (its `.all(...)`
     /// over fields), so a struct with an enum field never gets the owned-drop
-    /// path — and the fallback in `emit_owned_native_value_free` is a no-op
+    /// path, and the fallback in `emit_owned_native_value_free` is a no-op
     /// for named non-interface types, so no field, array buffer, or nested
     /// allocation is ever freed. `DirEntry { name: string, type: DirEntryType
     /// }` hit exactly this: `type` sank the whole struct's "supported" check,
@@ -17726,7 +17748,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name) if matches!(name.as_str(), "TcpListener" | "UdpSocket") => true,
             Type::Named(name) if name == "Error" => true,
             // `Semaphore`/`SemaphorePermit` carry no type parameter, unlike
-            // `Mutex<T>`/`RwLock<T>` below, so they are `Type::Named` — same
+            // `Mutex<T>`/`RwLock<T>` below, so they are `Type::Named`, same
             // "needs real scope-exit cleanup" rationale otherwise.
             Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit") => true,
             Type::Named(name) if name == "WebSocket" => true,
@@ -17775,7 +17797,7 @@ impl<'ctx> Codegen<'ctx> {
             // no buffer, nothing to clone and nothing to drop. Saying it is an
             // *owned* value made every call returning one register a cleanup,
             // and a call inside a ternary branch then had its cleanup emitted
-            // after the merge — `Instruction does not dominate all uses`.
+            // after the merge, `Instruction does not dominate all uses`.
             // `Type::is_copy` agrees, so an async frame still stores one, by
             // copy, which is what a byte wants.
             Type::Union(variants) if Self::union_is_payload_free(variants) => false,
@@ -18440,7 +18462,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             // A capture is borrowed, not owned: the closure's environment drop
             // releases it. Releasing it here as well frees a reference nobody
-            // took — measured as a double free of `Arc<TyrusMutex>` that valgrind
+            // took, measured as a double free of `Arc<TyrusMutex>` that valgrind
             // caught in `__tyrus_async_drop_*` and that showed up as heap
             // corruption far from here.
             if parameter_index < capture_param_count
@@ -18509,7 +18531,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Fulfils a `Promise<T?>` with an empty optional. A bare `return;` in such a
-    /// function means "no value", which is an optional holding null — not a void
+    /// function means "no value", which is an optional holding null, not a void
     /// payload. Fulfilling with a null payload box instead would leave the awaiting
     /// side dereferencing null when it reads the value out of the box.
     pub(super) fn emit_async_empty_optional_ready(
@@ -20085,8 +20107,8 @@ impl<'ctx> Codegen<'ctx> {
                 // `_owned`, not the plain `tyrus_promise_fulfill`: a task
                 // cancelled at the exact moment it settles (`race`/`timeout`
                 // cancelling the loser right as it finishes, confirmed with
-                // valgrind) makes `fulfill` a no-op — the promise is no
-                // longer `Pending` — and the box built just above it would
+                // valgrind) makes `fulfill` a no-op, the promise is no
+                // longer `Pending`, and the box built just above it would
                 // otherwise never be freed. `_owned` frees it itself whenever
                 // the transition does not go through.
                 let fulfill = self.declare_libc_fn(
@@ -20171,8 +20193,8 @@ impl<'ctx> Codegen<'ctx> {
             Type::Apply { name, args } if name == "Sender" && args.len() == 1 => {
                 // Unlike the plain-store handles above, `Sender`/`Receiver`
                 // are `Arc`-refcounted (`tyrus_channel_sender_retain` exists
-                // for exactly this): retaining here — rather than aliasing
-                // the same reference the source binding still owns — is what
+                // for exactly this): retaining here, rather than aliasing
+                // the same reference the source binding still owns, is what
                 // lets the source and this clone each be freed independently
                 // at their own scope exit instead of double-freeing the one
                 // reference they'd otherwise share.
@@ -20648,7 +20670,7 @@ impl<'ctx> Codegen<'ctx> {
             // Same shape as `Named`/`Object` just above, positional rather than
             // named: without this, a tuple carrying an owned element (a
             // `string`) fell through to the catch-all below, which stores the
-            // struct as-is — the literal/borrowed pointer inside it, never
+            // struct as-is, the literal/borrowed pointer inside it, never
             // cloned. The caller then believes it owns a fresh allocation
             // (this function's whole point) and frees that pointer at scope
             // exit, which is a `free` on a `@str`-style global constant, not a
@@ -20857,7 +20879,7 @@ impl<'ctx> Codegen<'ctx> {
         // arm below, for a bare value boxed into `T?`) or out of a `??`'s
         // phi, it is a different register holding the same runtime pointer,
         // so the direct forget above never matches it by identity. The
-        // pending entry then survives to be swept and freed a second time —
+        // pending entry then survives to be swept and freed a second time,
         // this once double-freed `const label: string? = "a".toUpperCase();`
         // for exactly that reason. Falling back to a type-keyed removal, the
         // same way `owned_user_function_call` already does for a user
@@ -20983,7 +21005,7 @@ impl<'ctx> Codegen<'ctx> {
             // `Mutex<T>` clone, which is correct for capturing an *existing*
             // binding into a `spawn`ed closure (source and clone each need
             // their own reference) but leaves a fresh constructor call's
-            // pre-retain reference — this `value` — with nowhere left to go
+            // pre-retain reference (this `value`) with nowhere left to go
             // when the destination is a plain local instead. Freeing it here
             // turns that case back into a plain move.
             Type::Apply { name, args }
@@ -21034,7 +21056,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             // `removed_direct` alone already proves this exact value was
             // independently registered as an owned allocation elsewhere
-            // (identity-matched above) — a source expression this predicate
+            // (identity-matched above), a source expression this predicate
             // does not otherwise recognize, such as a template literal
             // (`` `Hello, ${name}!` ``, which registers its own result at
             // construction but whose shape `async_owned_string_expression`
@@ -21050,8 +21072,8 @@ impl<'ctx> Codegen<'ctx> {
             // leaves a pending registration to identity-match: inside an async
             // function `record_owned_native_result` is a no-op by design,
             // because a value *moved* into the frame must not be freed at its
-            // source. This aggregate is not moved — `emit_async_clone_value_
-            // into` `strdup`s each string field — so the original buffers from
+            // source. This aggregate is not moved, `emit_async_clone_value_
+            // into` `strdup`s each string field, so the original buffers from
             // `tyrus_json_document_get_string` leak unless freed right here.
             _ if (self.owned_user_function_call(expression)
                 || self.owned_array_method_call(expression)
@@ -21064,7 +21086,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_owned_native_value_free(value, &ty);
             }
             // `Receiver.tryRecv()` hands back the very box `trySend` allocated
-            // for the message — a real `T?`, which is why the arm below (for a
+            // for the message, a real `T?`, which is why the arm below (for a
             // bare value boxed *here*) skips it, and why nothing was freeing
             // it: the frame clones the box and releases the clone, leaving the
             // original with no owner. Eight bytes per receive.
@@ -21075,7 +21097,7 @@ impl<'ctx> Codegen<'ctx> {
             // value inside under its own type, then frees the box.
             //
             // Balanced because this runs only *after* the destination has been
-            // cloned — that is what this function is for — and cloning a
+            // cloned (that is what this function is for) and cloning a
             // `string` shares its buffer, taking a reference of its own. The
             // source's reference is then this one's to drop. A payload that
             // owns nothing (a literal over `.rodata`, any number) makes the
@@ -21148,7 +21170,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Array(element) if element.is_copy() => {
                 // `removed_direct` alone already proves this exact value was
                 // independently registered as an owned allocation elsewhere
-                // (identity-matched above) — a native call this predicate
+                // (identity-matched above), a native call this predicate
                 // does not otherwise recognize, such as a `tyrus:crypto`
                 // namespace method (`hmac.sha256(...)`, `digest.sha256(...)`),
                 // still needs its buffer freed here, not silently forgotten.
@@ -21263,14 +21285,14 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Named(_) | Type::Object(_) => {
                 // An `ObjectUpdate` (`{ ...base, field: value }`) only owns
-                // its *overridden* fields — the base's own fields are
-                // aliased through it, not owned by this expression — which
+                // its *overridden* fields, the base's own fields are
+                // aliased through it, not owned by this expression, which
                 // `values.iter().find` below already expresses correctly: a
                 // field absent from `values` finds nothing and is skipped.
                 // Recognizing the shape at all is what was missing: this
                 // walk only ever matched `ObjectLit`, so an update's own
-                // override — most commonly a `T?` field boxed here, since
-                // `emit_optional_box` never registers its own release —
+                // override, most commonly a `T?` field boxed here, since
+                // `emit_optional_box` never registers its own release,
                 // reached no recursive cleanup and leaked.
                 let values = match expression.kind() {
                     ExprKind::ObjectLit(values) => values,
@@ -21874,7 +21896,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             // Same shape as `Named`/`Object` just above, positional rather
             // than named: a tuple built by `Map.entries()` (a `string` key
-            // paired with a `Copy` value, say) is the first caller of this —
+            // paired with a `Copy` value, say) is the first caller of this,
             // nothing walked a `Type::Tuple` to release an owned element
             // before.
             Type::Tuple(elements) => {
@@ -21912,7 +21934,7 @@ impl<'ctx> Codegen<'ctx> {
     /// carries on from there.
     ///
     /// This is *not* the last block appended to `main`. A top-level declaration
-    /// with a validator appends its failure block — which ends in a `throw` —
+    /// with a validator appends its failure block, which ends in a `throw`,
     /// after the block that carries on, so resuming at "the last block" resumes
     /// inside code that has already left the function. That is why a module-level
     /// `const` of a decorated interface used to fail to compile.
@@ -21991,7 +22013,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// Returns `Ok(false)` rather than failing when any element does not emit
     /// to an LLVM constant. The analysis that selected this declaration is
-    /// syntactic — it recognizes literal shapes — and this is the check that
+    /// syntactic (it recognizes literal shapes) and this is the check that
     /// the shapes actually produced constants, so the two disagreeing costs the
     /// optimization and never correctness.
     fn emit_constant_global_array(
@@ -22277,7 +22299,7 @@ fn merged_union_fields(variants: &[Type]) -> Vec<Field> {
 /// release, or `None` if the body has a shape this pass does not understand.
 ///
 /// A `Map` and a `Set` are shared handles rather than copied values, so the
-/// caller may release one only when the callee allocated it — answering yes
+/// caller may release one only when the callee allocated it, answering yes
 /// for a function that returns a *borrowed* one, `(m) => m`, frees a container
 /// its caller still owns. `returns_owned_container` (every bit true) and
 /// `returns_conditionally_owned_container` (a genuine mix) are both built on
@@ -22289,13 +22311,13 @@ fn merged_union_fields(variants: &[Type]) -> Vec<Field> {
 /// automatically instead of silently mishandled. Second, an `if`'s two
 /// branches are walked with their *own* copy of what is owned so far, so a
 /// name that allocates in one branch and does not in a sibling can never be
-/// conflated — each `return` is classified against the bindings actually in
+/// conflated, each `return` is classified against the bindings actually in
 /// scope at that exact point, not a set merged across branches that never
 /// execute together.
 /// A `return`'s provenance, classified per branch by
 /// `returns_owned_container_analysis`. `Forwarded` is distinct from `Owned`:
 /// its ownership is only known at runtime, through the `tyrus.return.owned`
-/// bit the forwarded-from call itself already carries — see
+/// bit the forwarded-from call itself already carries, see
 /// `emit_conditional_return_owned_bit`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReturnOwnership {
@@ -22382,7 +22404,7 @@ fn returns_owned_container_analysis(
                         owned.remove(name.as_str());
                     } else {
                         // Reusing a name that was owned from an enclosing scope
-                        // for something that is not must drop it — a later
+                        // for something that is not must drop it, a later
                         // `return` using that name must not inherit an outer
                         // binding's ownership through a same-named local that
                         // shadows it without allocating.
@@ -22397,7 +22419,7 @@ fn returns_owned_container_analysis(
                 | StmtKind::ArrayDestructure { .. }
                 | StmtKind::ObjectDestructure { .. } => {}
                 // An `if` is an *expression* here, so a statement-expression can
-                // carry a whole branch — and a `return` inside it belongs to
+                // carry a whole branch, and a `return` inside it belongs to
                 // this function. Descending with a *clone* of `owned` per
                 // branch, rather than sharing one set, is what keeps a
                 // fresh-in-one-branch, borrowed-in-the-other name from being
@@ -24646,7 +24668,7 @@ fn async_string_array(ty: &Type) -> bool {
 ///
 /// The lock lives next to the mechanism rather than at the call sites. It used
 /// to live only in the REPL's test helper, which meant the guarantee held for
-/// as long as every caller remembered to ask for it — and a caller that forgot
+/// as long as every caller remembered to ask for it, and a caller that forgot
 /// did not fail loudly, it produced a test that passes alone and fails under a
 /// parallel run, with output belonging to some other test mixed into its own.
 static STDOUT_CAPTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -24660,11 +24682,11 @@ static STDOUT_CAPTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// This replaces file descriptor 1 for the **whole process**, so anything else
 /// writing to stdout while it runs has its output captured here instead. Two
 /// concurrent captures are serialized by the lock above; a concurrent *printer*
-/// that is not capturing cannot be — the descriptor is shared state, and the
+/// that is not capturing cannot be, the descriptor is shared state, and the
 /// only defence is not printing from another thread while this runs.
 pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
     // A panic inside `run` leaves the descriptor restored by the guard below,
-    // so a poisoned lock says nothing useful about this capture's own state —
+    // so a poisoned lock says nothing useful about this capture's own state,
     // recover it rather than propagating.
     let _serialized = STDOUT_CAPTURE_LOCK
         .lock()
@@ -24689,7 +24711,7 @@ pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
     // The reader runs *while* the program does, which is what keeps a pipe
     // from being a deadlock. A pipe holds about 64 KB; draining it only after
     // `run` returned meant a program printing more than that filled the buffer
-    // and blocked forever on its next write, with nobody left to read — the
+    // and blocked forever on its next write, with nobody left to read, the
     // REPL hung permanently on any evaluation with enough output, and no
     // amount of waiting recovered it. Confirmed against this function before
     // the change: 128 KB never came back.
@@ -24744,7 +24766,7 @@ pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
 /// *every* thread's stdout goes into the pipe, not only the caller's. The lock
 /// above serializes captures against each other; it cannot serialize them
 /// against a writer that knows nothing about it. A caller that needs its own
-/// output exactly has to bracket it — see `strip_test_harness_lines` in the
+/// output exactly has to bracket it, see `strip_test_harness_lines` in the
 /// JIT tests, which drops the test harness's progress lines for that reason.
 
 /// The runtime helpers that compute a value from their scalar arguments and do
@@ -24820,7 +24842,7 @@ pub(crate) fn is_pure_total_runtime_fn(name: &str) -> bool {
 /// Membership is the same kind of claim as [`PURE_TOTAL_RUNTIME_FNS`], with one
 /// extra question: does the body allocate. An allocation is a write, so a
 /// helper that copies its input to sort it does not belong here however
-/// obviously read-only it looks from the signature — which is why `median`,
+/// obviously read-only it looks from the signature, which is why `median`,
 /// `mode` and `percentile` are absent (`to_vec`, `HashMap`) while `mean`,
 /// `variance` and `std_dev`, which fold the slice in place, are present.
 pub(crate) const READING_TOTAL_RUNTIME_FNS: &[&str] = &[

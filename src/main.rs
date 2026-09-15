@@ -17,7 +17,7 @@ mod watch;
 
 fn usage() -> ! {
     eprintln!(
-        r#"tyrus — TypeScript syntax, Rust semantics
+        r#"tyrus, TypeScript syntax, Rust semantics
 
 Usage:
   tyrus new [name] [--target script|cli|api]
@@ -214,12 +214,12 @@ fn cmd_info(dir: &Path) {
     });
     let project = config.project;
     let authors = if project.authors.is_empty() {
-        "—".to_string()
+        "-".to_string()
     } else {
         project.authors.join(", ")
     };
     let description = if project.description.is_empty() {
-        "—"
+        "-"
     } else {
         &project.description
     };
@@ -399,7 +399,7 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
     )
     .unwrap();
 
-    // .env — typed environment variables exposed through `process.env`.
+    // .env, typed environment variables exposed through `process.env`.
     let env = concat!(
         "# Every variable needs a `@type` and a value. Decorators may be raw\n",
         "# (`@type(u32)`) or commented (`# @type(u32)`); use the commented form\n",
@@ -409,7 +409,7 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
         "TYRUS_ENV=development\n",
     );
     fs::write(root.join(".env"), env).unwrap();
-    // .env.example — the mirror with values cleared, safe to commit.
+    // .env.example, the mirror with values cleared, safe to commit.
     fs::write(
         root.join(".env.example"),
         tyrus_env::render_env_example(env),
@@ -433,10 +433,10 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
     )
     .unwrap();
 
-    // src/ — the entry point (and any extra folders) vary by target.
+    // src/, the entry point (and any extra folders) vary by target.
     write_target_sources(root, target);
 
-    // .gitignore — ignore every env file (`.env`, `.env.test`, ...) but keep
+    // .gitignore, ignore every env file (`.env`, `.env.test`, ...) but keep
     // the committable `.env*.example` mirrors.
     fs::write(
         root.join(".gitignore"),
@@ -561,6 +561,7 @@ fn write_target_sources(root: &Path, target: Target) {
             fs::write(
                 root.join("src/routes/user.tyr"),
                 concat!(
+                    "import { HttpRouter } from \"tyrus:http\";\n",
                     "import { createUserController, getUserController } from \"../controllers/user\";\n",
                     "import { CreateUserBody, CreateUserRequest, GetUserRequest, UserParams, UserResponse } from \"../schemas/user\";\n",
                     "\n",
@@ -593,8 +594,7 @@ fn write_target_sources(root: &Path, target: Target) {
                     "}\n",
                     "\n",
                     "export function createUserController(request: CreateUserRequest, reply: HttpReply<UserResponse>): void {\n",
-                    "    const body: CreateUserBody = request.body;\n",
-                    "    const user: UserResponse = createUserService(body);\n",
+                    "    const user: UserResponse = createUserService(request.body);\n",
                     "    reply.status(HttpStatus.Created).send(user);\n",
                     "}\n",
                 ),
@@ -990,7 +990,7 @@ fn cmd_lint(dir: &Path, args: &[String]) {
 // ── tyrus build ────────────────────────────────────────────────────────────────
 
 /// Compiles the project in `dir`. Returns the path to the produced binary.
-/// `tyrus check` — parse and run the full semantic analysis (types, ownership and
+/// `tyrus check`, parse and run the full semantic analysis (types, ownership and
 /// borrows) across every module, without generating code or a binary. Any error
 /// is reported by `load_program`/env validation, which exit non-zero.
 fn cmd_check(dir: &Path) {
@@ -1043,7 +1043,7 @@ fn cmd_check(dir: &Path) {
         process::exit(1);
     });
 
-    println!("  Finished — no errors");
+    println!("  Finished, no errors");
 }
 
 /// Replaces the program entry point with a generated `main` that runs each
@@ -1156,7 +1156,7 @@ fn cmd_build(
 
     // 2. Load and validate the env schema configured in tyrus.json, keeping the
     //    `.env.example` mirror in sync with the readable env file.
-    //    In sandbox mode (playground), skip env loading entirely — no .env needed.
+    //    In sandbox mode (playground), skip env loading entirely, no .env needed.
     let env_schema = if sandbox {
         None
     } else {
@@ -1373,7 +1373,7 @@ fn cmd_build(
             // in playground/frontend/js/worker-runtime.js). Without --import-memory,
             // the module exports its own unbounded internal memory and the host's
             // WebAssembly.Memory({maximum}) passed via the import object is silently
-            // ignored — Node/browser testing confirmed a module built without this
+            // ignored, Node/browser testing confirmed a module built without this
             // flag grows past 3.9 GB on a single `memory.grow()` call with no cap.
             //
             // The initial size has to clear the runtime's static data, which the
@@ -1397,7 +1397,7 @@ fn cmd_build(
             // clock, which a WASM instance has no syscall for. Naming it in an
             // allow-undefined file rather than passing a blanket
             // `--allow-undefined` keeps every *other* missing symbol a link
-            // error — a runtime function that failed to build would otherwise
+            // error, a runtime function that failed to build would otherwise
             // become a silent host import that never gets supplied.
             let undefined_path = target_dir.join("wasm-host-imports.txt");
             if fs::write(&undefined_path, "tyrus_host_now_millis\n").is_ok() {
@@ -1480,8 +1480,8 @@ fn parse_run_args(args: &[String]) -> Result<(Option<PathBuf>, bool, bool, Vec<S
 /// `target/debug/tyrus`, so a release build instead prefers the native archive
 /// from the sibling `target/release` profile.
 ///
-/// Measured on a loop of 300 000 awaited async calls: 4,63 s against 0,40 s —
-/// **11,6×** — from that one difference. Every benchmark run out of a
+/// Measured on a loop of 300 000 awaited async calls: 4,63 s against 0,40 s,
+/// **11,6×**, from that one difference. Every benchmark run out of a
 /// development checkout was measuring the debug runtime.
 fn find_runtime_library(optimized: bool, use_lto_runtime: bool) -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("TYRUS_RUNTIME_LIB").map(PathBuf::from) {
@@ -1536,7 +1536,7 @@ fn runtime_library_candidates(
 /// Whether the staticlib sits directly in a Cargo `debug/` profile directory.
 ///
 /// Path-shaped on purpose: the archive itself carries no profile marker. Only
-/// the directory holding it is read, never the whole path — an ancestor may be
+/// the directory holding it is read, never the whole path, an ancestor may be
 /// named `debug` for unrelated reasons. An installed compiler never reaches
 /// here anyway: its staticlib answers as the first candidate, from a directory
 /// named neither `debug` nor `release`.

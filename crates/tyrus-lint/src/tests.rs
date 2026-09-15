@@ -35,8 +35,8 @@ const main = (): void => {
 fn no_unused_vars_does_not_fire_for_wildcard_discard_bindings() {
     // `_` in an array destructure position gets a synthesized,
     // source-unspellable name (`__tyrus_discard_N`), which already starts
-    // with `_` — the existing convention `no-unused-vars` uses to recognize
-    // an intentionally-unused binding — so the discard needs no rule change
+    // with `_`, the existing convention `no-unused-vars` uses to recognize
+    // an intentionally-unused binding, so the discard needs no rule change
     // of its own to be exempt.
     let source = r#"
 const pair = (): [i32, string] => [1, "a"];
@@ -58,7 +58,7 @@ const main = (): void => {
 
 #[test]
 fn no_unused_vars_does_not_fire_for_a_variable_only_used_as_a_shorthand_object_field() {
-    // `{ name }` desugars to a field whose value is `Ident(name)` — an
+    // `{ name }` desugars to a field whose value is `Ident(name)`, an
     // ordinary read, the same node shape `no-unused-vars` already inspects
     // for `{ name: name }`, so a variable used only through the shorthand
     // form needs no rule change of its own to count as used.
@@ -171,7 +171,7 @@ fn no_unused_imports_recognizes_a_type_only_used_through_inference() {
     let src = root.join("src");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&src).unwrap();
-    // `UserInfo` never appears as a token anywhere below — resolving
+    // `UserInfo` never appears as a token anywhere below, resolving
     // `info.username` is the only thing that needs it, through the
     // checker's own inferred type for `info`, not through the annotation.
     std::fs::write(
@@ -198,7 +198,7 @@ fn no_unused_imports_recognizes_a_type_only_used_through_inference() {
         "UserInfo is used through inference alone and should not be flagged, got {diagnostics:#?}"
     );
     // `CpuInfo` really is unused here (only `cpus()`'s length is read, never
-    // a field) — the fix must not make every type import look used.
+    // a field), the fix must not make every type import look used.
     let unused_cpu_info = diagnostics
         .iter()
         .any(|d| d.code == "no-unused-imports" && d.message.contains("CpuInfo"));

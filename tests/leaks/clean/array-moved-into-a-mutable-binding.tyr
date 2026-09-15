@@ -8,8 +8,8 @@
 // Found while preparing the `.rodata` promotion of global `const` arrays, which
 // is why the global case is here too: promoting a buffer into read-only memory
 // with this bug still open would have handed a `.rodata` pointer to `realloc`.
-// It reproduced identically without any global — a plain `const` local moved
-// into a `let` — and on the compiler installed before any of this work, so it
+// It reproduced identically without any global, a plain `const` local moved
+// into a `let`, and on the compiler installed before any of this work, so it
 // was never a regression of the promotion.
 //
 // The release now travels with the value, out of whichever of the four

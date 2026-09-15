@@ -4,7 +4,7 @@
 // iteration.
 //
 // The cause was the array literal used as a method receiver. `[1, 2, 3].map(...)`
-// leaks its buffer if only a literal *bound to a name* is claimed — and every
+// leaks its buffer if only a literal *bound to a name* is claimed, and every
 // isolated array case happened to bind first. Found by bisecting this file.
 interface Account {
     owner: string;

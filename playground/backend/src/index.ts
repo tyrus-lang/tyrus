@@ -40,7 +40,7 @@ await app.register(helmet, {
 });
 
 // The Vite dev server runs on a different origin than the API, so it needs to
-// be allowed — but only while developing. Shipping it in the production list
+// be allowed, but only while developing. Shipping it in the production list
 // let any page served from a developer's own machine call the live API.
 const allowedOrigins = ["https://playground.tyruslang.org"];
 if (process.env.NODE_ENV !== "production") {
@@ -76,7 +76,7 @@ app.addHook("onReady", async () => {
 // no isolation. A deployment that cannot jail should fail to start, loudly,
 // rather than serve in that state.
 //
-// The check runs a real jail and asks it to prove containment — see
+// The check runs a real jail and asks it to prove containment, see
 // `verifySandbox`. A missing binary, an undelegated cgroup and a jail whose
 // root turns out to be writable are all caught here.
 const sandbox = await verifySandbox();

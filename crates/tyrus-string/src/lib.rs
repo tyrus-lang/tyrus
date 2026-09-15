@@ -1,6 +1,6 @@
 //! The native representation of a `string`.
 //!
-//! A `string` is a pointer plus a length — the same shape as Rust's `&str` —
+//! A `string` is a pointer plus a length, the same shape as Rust's `&str`,
 //! carrying its byte length and its character count in sixteen bytes. Nothing
 //! here is wired into the compiler yet; see
 //! `../tyrus-roadmaps/string-representation.md` for the phases that do that.
@@ -11,7 +11,7 @@
 //! could be handed to `printf` and to the C ABI at no cost. That was the wrong
 //! trade, and it is worth recording why, because the reasoning generalizes.
 //!
-//! The saving was real but narrow — file paths for libc calls, and output —
+//! The saving was real but narrow, file paths for libc calls, and output,
 //! while the cost fell on everything:
 //!
 //! * **A `strlen` per call.** Finding a terminator is a scan of the whole
@@ -26,8 +26,8 @@
 //!
 //! What remains is a genuine cost, paid where it belongs: code that needs a
 //! `char*` converts, and the conversion is the one operation that can fail on
-//! an interior NUL. That is exactly Rust's arrangement — `String` holds
-//! anything, `CString::new` refuses — and [`TyrusString::to_c_string`] is this
+//! an interior NUL. That is exactly Rust's arrangement, `String` holds
+//! anything, `CString::new` refuses, and [`TyrusString::to_c_string`] is this
 //! crate's `CString::new`.
 //!
 //! # Why not the rest of Rust's layout
@@ -35,13 +35,13 @@
 //! Rust's `String` is twenty-four bytes: pointer, capacity, length.
 //!
 //! *Capacity* exists so a buffer can grow in place. Tyrus strings are
-//! immutable — every operation returns a new string — so nothing grows and
+//! immutable (every operation returns a new string) so nothing grows and
 //! there is no capacity to track. Dropping that field is what leaves room for
 //! a character count inside sixteen bytes, and sixteen is the System V
 //! threshold: at that size the value travels in two registers, and at
 //! twenty-four it goes through memory.
 //!
-//! *A character count* is something Rust does not keep at all — `String::len()`
+//! *A character count* is something Rust does not keep at all, `String::len()`
 //! is a byte count, and `chars().count()` stays linear. Tyrus defines `length`
 //! as characters, so it is stored, and the immutability that removed capacity
 //! is also what makes it cheap: written once at construction, never invalidated.
@@ -59,12 +59,12 @@
 //! # How the value crosses the C ABI
 //!
 //! Sixteen bytes is under the System V threshold, so the value travels in two
-//! registers — but *which* two is a frontend decision, and LLVM IR does not make
+//! registers, but *which* two is a frontend decision, and LLVM IR does not make
 //! it for you. A declaration written as the literal struct, `@f({ptr, i32,
 //! i32})`, puts the three fields in three registers, while a `#[repr(C)]` Rust
 //! function expects two: the pointer, then both lengths packed into one word.
 //! The verifier accepts either, so the mismatch does not fail to compile or
-//! crash — it silently drops [`chars`](Self::char_len) and makes `length` return
+//! crash, it silently drops [`chars`](Self::char_len) and makes `length` return
 //! a wrong number.
 //!
 //! The generated code therefore describes a string as `{ptr, i64}`, which is
@@ -129,13 +129,13 @@ pub struct TyrusString {
     ptr: *const u8,
     /// Byte length, with [`OWNED`] in the high bit.
     bytes: u32,
-    /// Character count — Unicode scalar values — which is what `length` reads.
+    /// Character count (Unicode scalar values) which is what `length` reads.
     chars: u32,
 }
 
 extern "C" {
     // Declared here rather than reached through the `libc` crate, which does
-    // not expose them for `wasm32-unknown-unknown` — a target with no libc at
+    // not expose them for `wasm32-unknown-unknown`, a target with no libc at
     // all. The symbols themselves exist on both: the system's natively, and
     // the playground runtime's own exports (`tyrus-runtime-wasm/src/stubs.rs`)
     // over `dlmalloc` on wasm. Declaring them directly is what lets this one
@@ -159,7 +159,7 @@ impl TyrusString {
     /// A null pointer, as the old representation used for the same job: the
     /// generated code already tests the pointer it gets back, and keeping that
     /// convention means the failure paths do not have to be redesigned along
-    /// with everything else. It is not the empty string — `""` is a real value
+    /// with everything else. It is not the empty string, `""` is a real value
     /// with a non-null pointer and no bytes.
     pub const fn null() -> Self {
         Self {
@@ -179,7 +179,7 @@ impl TyrusString {
     ///
     /// This is the single allocation point for strings the runtime produces,
     /// the role `alloc_string` played for the C representation. Unlike it, this
-    /// cannot fail on an interior NUL — there is no terminator to collide with —
+    /// cannot fail on an interior NUL, there is no terminator to collide with,
     /// so the only rejection left is a buffer past [`MAX_BYTE_LEN`].
     ///
     /// The buffer is allocated with byte alignment and no terminator, so its
@@ -276,7 +276,7 @@ impl TyrusString {
 
     // `buffer_layout` went away with the last caller. The layout is stated
     // once now, as `HEADER + bytes` at the allocation site, because freeing
-    // through `libc` needs no size — which is exactly what lets the release
+    // through `libc` needs no size, which is exactly what lets the release
     // take a bare pointer.
 
     /// Bytes reserved before the text for the reference count.
@@ -290,7 +290,7 @@ impl TyrusString {
     ///
     /// # Safety
     ///
-    /// The value must own a heap buffer — a static or borrowed one has no
+    /// The value must own a heap buffer, a static or borrowed one has no
     /// header, and reading eight bytes before a literal in `.rodata` is a read
     /// of whatever the linker put there.
     unsafe fn reference_count(&self) -> &AtomicU32 {
@@ -312,7 +312,7 @@ impl TyrusString {
             return std::ptr::null_mut();
         }
         // `malloc` rather than `std::alloc::alloc`, because freeing
-        // through the latter requires handing back the same `Layout` — that is,
+        // through the latter requires handing back the same `Layout`, that is,
         // knowing the length. Releasing from a bare pointer is what lets the
         // generated code pass one, which is in turn what lets LLVM recognize
         // the pair as an allocation and its free, and delete both when the
@@ -365,7 +365,7 @@ impl TyrusString {
     /// of someone else's buffer cannot, because the caller asking to share is
     /// asking for something it may keep after the source is gone. Both have the
     /// ownership bit clear and nothing tells them apart, so the safe answer is
-    /// the one that is always right — which is also exactly what a clone cost
+    /// the one that is always right, which is also exactly what a clone cost
     /// before, so nothing regressed to buy the owned case its increment.
     pub fn share(&self) -> Self {
         if !self.is_owned() {
@@ -419,7 +419,7 @@ impl TyrusString {
     /// A value over this string's text that the caller may keep.
     ///
     /// This copied the bytes until the buffer started carrying a reference
-    /// count — it was the replacement for `strdup`, which found the end at a
+    /// count, it was the replacement for `strdup`, which found the end at a
     /// NUL. Now it is [`share`](Self::share) under the name the runtime already
     /// called it by: the promise was never "a private copy", it was "something
     /// I may outlive the source with", and a counted reference keeps that
@@ -452,7 +452,7 @@ impl TyrusString {
     ///
     /// This is how a string is lent across the ABI. The C boundary passes
     /// sixteen bytes by value and cannot express `&`, so "the callee is only
-    /// reading this" would otherwise be a comment — and a comment is what a
+    /// reading this" would otherwise be a comment, and a comment is what a
     /// double free is made of.
     ///
     /// Instead the lending is a value with the ownership bit cleared. The
@@ -474,7 +474,7 @@ impl TyrusString {
     /// # `x.borrow().release()` frees nothing
     ///
     /// A borrow has its ownership bit cleared, so releasing one is a no-op by
-    /// construction — and it compiles, because [`release`](Self::release) takes
+    /// construction, and it compiles, because [`release`](Self::release) takes
     /// `self` and this type is `Copy`. That combination leaked the text of
     /// every fulfilled `Promise<string>` until it was caught by the leak
     /// corpus. To release a value that lives behind a reference, *take* it:
@@ -496,7 +496,7 @@ impl TyrusString {
 
     // `from_owned` used to live here: it took any live pointer and marked the
     // value its owner. That became unsound the moment ownership started meaning
-    // "holds a reference" — the count sits `HEADER` bytes before the text, so a
+    // "holds a reference", the count sits `HEADER` bytes before the text, so a
     // buffer that did not come from `from_str_owned` has no count there, and
     // adopting one would read and later free memory that was never part of it.
     //
@@ -602,7 +602,7 @@ impl TyrusString {
     /// A NUL-terminated copy, for handing to a C API.
     ///
     /// This is the boundary the representation pushes the C ABI's restriction
-    /// out to, and the only operation that can fail because of a NUL — the same
+    /// out to, and the only operation that can fail because of a NUL, the same
     /// role `CString::new` plays in Rust. It allocates, because a terminator
     /// cannot be added to a buffer this value does not own the end of.
     ///
@@ -633,8 +633,8 @@ impl TyrusString {
     ///
     /// **A migration shim, not part of the design.** The whole point of storing
     /// a length is to stop scanning for the end, and this scans. It exists so
-    /// the representation can be introduced behind the current FFI signatures —
-    /// which pass a pointer and no length — and validated against the test
+    /// the representation can be introduced behind the current FFI signatures,
+    /// which pass a pointer and no length, and validated against the test
     /// corpus before those signatures change. It goes away when they do.
     ///
     /// A buffer holding an interior NUL is reported as ending there, which is

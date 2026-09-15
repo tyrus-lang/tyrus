@@ -2705,7 +2705,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             // `min`/`max` and `SortedMap.get` hand back a freshly `malloc`ed
             // `T?` box (null when absent). The box owns only its own allocation
-            // — the payload is a borrowed copy of the stored element bytes — so
+            // (the payload is a borrowed copy of the stored element bytes) so
             // it is released with `Value`, never recursed into.
             let optional_ty = if matches!(
                 target,
@@ -7071,7 +7071,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// `Graph.edges()` — returns `(source, target, weight)[]` by zipping the
+    /// `Graph.edges()`, returns `(source, target, weight)[]` by zipping the
     /// three graph fillers into tuples. The element strings (if any) move from
     /// the intermediate arrays into the tuples, so only the buffers are freed.
     fn emit_graph_edges(
@@ -7190,7 +7190,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
-    /// `Graph.mapEdges(callback)` — copies the nodes, then maps each edge weight
+    /// `Graph.mapEdges(callback)`, copies the nodes, then maps each edge weight
     /// through the callback and adds the mapped edges to a new graph.
     fn emit_graph_map_edges(
         &mut self,
@@ -7340,7 +7340,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(new_graph.into())
     }
 
-    /// `Graph.mapNodes(callback)` — maps every node through the callback, adds
+    /// `Graph.mapNodes(callback)`, maps every node through the callback, adds
     /// the mapped nodes, then re-adds each edge between the mapped endpoints
     /// with its original weight.
     fn emit_graph_map_nodes(

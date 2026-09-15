@@ -2,7 +2,7 @@
 name = "tyrus-lint"
 version.workspace = true
 edition.workspace = true
-description = "Tyrus linter — static analysis built on the Tyrus compiler pipeline."
+description = "Tyrus linter, static analysis built on the Tyrus compiler pipeline."
 authors = ["tyrus contributors"]
 license.workspace = true
 repository.workspace = true

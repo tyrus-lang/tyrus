@@ -144,7 +144,7 @@ impl<'ctx> Codegen<'ctx> {
         fields: &[(u32, Field)],
     ) -> Result<(), String> {
         // Inside an enclosing construction the checks join its collection; on
-        // their own — an object update, an `.env` startup — they open one.
+        // their own, an object update, an `.env` startup, they open one.
         let owns_collection = self.validation_depth == 0;
         if owns_collection {
             self.emit_validation_issues_begin();
@@ -261,7 +261,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// An optional carries a value only when it is present. `@notNull`/`@required`
     /// test the optional itself; every other validator applies to the payload and
-    /// must run only when there is one — the same rule compile-time validation
+    /// must run only when there is one, the same rule compile-time validation
     /// already applies to a literal. Without this an optional field emitted no
     /// checks at all, and an absent optional parameter failed its own validator.
     fn emit_optional_validator_checks(

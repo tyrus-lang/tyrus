@@ -187,8 +187,17 @@ impl<'a> Describer<'a> {
             Type::Named(name) if name == BYTES_BODY || name == STREAM_BODY => Some(json!({
                 "application/octet-stream": { "schema": { "type": "string", "format": "binary" } }
             })),
+            // Every part arrives as a `MultipartPart`: its field name, an optional
+            // file name and content type, and its bytes. A form names its parts
+            // freely, so the schema says what each part is, not which exist.
             Type::Named(name) if name == MULTIPART_BODY => Some(json!({
-                "multipart/form-data": { "schema": { "type": "object" } }
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "additionalProperties": { "type": "string", "format": "binary" },
+                        "description": "Each part is delivered to the handler as a MultipartPart with its name, fileName, contentType and bytes."
+                    }
+                }
             })),
             other => {
                 let schema = self.schema(other);
@@ -601,11 +610,160 @@ pub fn route_fragment(route: &RouteDescription, tables: &SchemaTables) -> String
     .to_string()
 }
 
+/// The JSON the runtime reads for `app.docs({ auth })`, built from the literal
+/// the checker validated. `None` when there is no `auth` or it is not literal.
+pub fn docs_auth_description(value: &Expr) -> Option<String> {
+    let ExprKind::ObjectLit(fields) = value.kind() else {
+        return None;
+    };
+    let text = |expr: &Expr| match expr.kind() {
+        ExprKind::StrLit(text) => Some(Value::String(text.clone())),
+        _ => None,
+    };
+    let object = |expr: &Expr| -> Option<Map<String, Value>> {
+        let ExprKind::ObjectLit(entries) = expr.kind() else {
+            return None;
+        };
+        let mut object = Map::new();
+        for (key, entry) in entries {
+            let value = match entry.kind() {
+                ExprKind::ArrayLit(items) => Value::Array(items.iter().filter_map(text).collect()),
+                _ => text(entry)?,
+            };
+            object.insert(key.clone(), value);
+        }
+        Some(object)
+    };
+    let mut auth = Map::new();
+    let bearer = fields
+        .iter()
+        .any(|(key, entry)| key == "bearer" && matches!(entry.kind(), ExprKind::BoolLit(true)));
+    if bearer {
+        let mut scheme = Map::new();
+        if let Some(format) = fields
+            .iter()
+            .find(|(key, _)| key == "bearerFormat")
+            .and_then(|(_, entry)| text(entry))
+        {
+            scheme.insert("format".to_string(), format);
+        }
+        auth.insert("bearer".to_string(), Value::Object(scheme));
+    }
+    for scheme in ["apiKey", "oauth2"] {
+        if let Some(entry) = fields
+            .iter()
+            .find(|(key, _)| key == scheme)
+            .and_then(|(_, entry)| object(entry))
+        {
+            auth.insert(scheme.to_string(), Value::Object(entry));
+        }
+    }
+    (!auth.is_empty()).then(|| Value::Object(auth).to_string())
+}
+
+/// Describes a WebSocket route: a `GET` whose success is the upgrade, answered
+/// with `101 Switching Protocols`. What travels over the socket afterwards has
+/// no OpenAPI shape, and `x-tyrus-websocket` marks the operation as the upgrade
+/// so a reader does not mistake it for a request with no body.
+pub fn websocket_fragment(path: &str) -> String {
+    let parameters = path_parameter_names(path)
+        .into_iter()
+        .map(|name| json!({ "name": name, "in": "path", "required": true, "schema": { "type": "string" } }))
+        .collect::<Vec<_>>();
+    let mut operation = Map::new();
+    if !parameters.is_empty() {
+        operation.insert("parameters".to_string(), Value::Array(parameters));
+    }
+    operation.insert(
+        "responses".to_string(),
+        json!({ "101": { "description": "Switching Protocols" } }),
+    );
+    operation.insert("x-tyrus-websocket".to_string(), Value::Bool(true));
+    json!({
+        "path": openapi_path(path),
+        "method": "get",
+        "operation": operation,
+        "schemas": {},
+    })
+    .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ast::Expr;
     use crate::span::Span;
+
+    #[test]
+    fn an_auth_literal_becomes_the_description_the_runtime_reads() {
+        let string = |text: &str| Expr::synthetic(ExprKind::StrLit(text.to_string()));
+        let auth = Expr::synthetic(ExprKind::ObjectLit(vec![
+            (
+                "bearer".to_string(),
+                Expr::synthetic(ExprKind::BoolLit(true)),
+            ),
+            ("bearerFormat".to_string(), string("JWT")),
+            (
+                "oauth2".to_string(),
+                Expr::synthetic(ExprKind::ObjectLit(vec![
+                    (
+                        "tokenUrl".to_string(),
+                        string("https://auth.example.com/token"),
+                    ),
+                    (
+                        "scopes".to_string(),
+                        Expr::synthetic(ExprKind::ArrayLit(vec![string("read"), string("write")])),
+                    ),
+                ])),
+            ),
+        ]));
+        let description: Value =
+            serde_json::from_str(&docs_auth_description(&auth).unwrap()).unwrap();
+        assert_eq!(description["bearer"]["format"], "JWT");
+        assert_eq!(
+            description["oauth2"]["tokenUrl"],
+            "https://auth.example.com/token"
+        );
+        assert_eq!(description["oauth2"]["scopes"], json!(["read", "write"]));
+        assert!(description.get("apiKey").is_none());
+    }
+
+    #[test]
+    fn a_websocket_route_is_described_as_the_upgrade() {
+        let fragment: Value = serde_json::from_str(&websocket_fragment("/rooms/:room")).unwrap();
+        assert_eq!(fragment["path"], "/rooms/{room}");
+        assert_eq!(fragment["method"], "get");
+        assert_eq!(fragment["operation"]["x-tyrus-websocket"], true);
+        assert_eq!(
+            fragment["operation"]["responses"]["101"]["description"],
+            "Switching Protocols"
+        );
+        assert_eq!(fragment["operation"]["parameters"][0]["name"], "room");
+        assert_eq!(fragment["operation"]["parameters"][0]["in"], "path");
+    }
+
+    #[test]
+    fn a_multipart_body_describes_its_parts_as_binary() {
+        let interfaces = HashMap::new();
+        let enums = HashMap::new();
+        let tables = SchemaTables {
+            interfaces: &interfaces,
+            enums: &enums,
+        };
+        let fragment = route_fragment(
+            &RouteDescription {
+                method: "post",
+                path: "/upload",
+                request: vec![("body", MULTIPART_BODY)],
+                responses: vec![(204, Type::Void)],
+            },
+            &tables,
+        );
+        let value: Value = serde_json::from_str(&fragment).unwrap();
+        let schema = &value["operation"]["requestBody"]["content"]["multipart/form-data"]["schema"];
+        assert_eq!(schema["type"], "object");
+        assert_eq!(schema["additionalProperties"]["format"], "binary");
+    }
 
     fn field(name: &str, ty: Type, optional: bool) -> Field {
         Field {

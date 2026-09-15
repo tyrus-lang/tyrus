@@ -384,8 +384,8 @@ fn env_resolve_one(
 // ── String rules ──────────────────────────────────────────────────────────────
 //
 // The rules behind `@minLength`, `@notBlank`, `@isLowercase` and their kin.
-// Each one used to be written twice — once in the compiler, to decide a literal,
-// and once in the runtime, to decide a dynamic value — and the two copies agreed
+// Each one used to be written twice, once in the compiler, to decide a literal,
+// and once in the runtime, to decide a dynamic value, and the two copies agreed
 // only by coincidence. These are the single source both call, so they cannot
 // drift apart.
 //
@@ -406,14 +406,14 @@ pub fn char_count(value: &str) -> usize {
 /// [`char_count`] over UTF-8 bytes that have not been validated into a `&str`.
 ///
 /// Counting characters is counting the bytes that are *not* continuation bytes
-/// (`0b10xxxxxx`), which needs no decoding and no validation pass — so a caller
+/// (`0b10xxxxxx`), which needs no decoding and no validation pass, so a caller
 /// holding raw bytes does not have to walk them once to validate and again to
 /// count.
 ///
 /// A word at a time rather than a byte at a time. `chars().count()` is well
 /// optimized for ASCII but degrades badly on anything else: measured over a
 /// 2 KB string, it took 35 ms for pure ASCII and 399 ms for the same length of
-/// accented text — an 11x penalty for text that merely has accents in it. This
+/// accented text, an 11x penalty for text that merely has accents in it. This
 /// costs the same for both (61 ms and 48 ms), which trades roughly a third
 /// more time on long pure-ASCII text for removing that cliff, and is 2.5x
 /// faster on the short strings that dominate real use.
@@ -472,7 +472,7 @@ pub fn char_index_of_byte(value: &str, offset: usize) -> usize {
 /// `index` is past the last character.
 ///
 /// The bridge between the two ways of measuring a string. Everything the
-/// language exposes — `.length`, `charAt`, `slice`, `padStart` — counts
+/// language exposes, `.length`, `charAt`, `slice`, `padStart`, counts
 /// characters, while `str` slicing needs byte offsets, and a slice that lands
 /// inside a multi-byte character panics rather than rounding. Converting here,
 /// once, is what keeps that from happening at each call site.
@@ -484,7 +484,7 @@ pub fn char_byte_offset(text: &str, index: usize) -> usize {
 }
 
 /// Resolve a possibly negative character index against a character count,
-/// clamped to `0..=count` — the same rule the array methods use, so `-2` is
+/// clamped to `0..=count`, the same rule the array methods use, so `-2` is
 /// "two characters back from the end".
 pub fn normalize_char_index(index: i64, count: usize) -> usize {
     let count = count as i64;
@@ -496,7 +496,7 @@ pub fn normalize_char_index(index: i64, count: usize) -> usize {
     resolved as usize
 }
 
-/// Character index of the character starting at byte offset `offset` — the
+/// Character index of the character starting at byte offset `offset`, the
 /// inverse of [`char_byte_offset`], for reporting a search result back in the
 /// units the language uses.
 pub fn char_index_at_byte(text: &str, offset: usize) -> i64 {
@@ -564,7 +564,7 @@ mod tests {
         assert!(is_uppercase("ABC"));
         assert!(!is_uppercase("Abc"));
 
-        // `ß` is already lowercase, and uppercasing it yields `SS` — so it is
+        // `ß` is already lowercase, and uppercasing it yields `SS`, so it is
         // not uppercase, even though it has no uppercase form of its own.
         assert!(is_lowercase("ß"));
         assert!(!is_uppercase("ß"));

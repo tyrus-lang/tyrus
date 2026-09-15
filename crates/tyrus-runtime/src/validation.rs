@@ -189,7 +189,7 @@ pub unsafe extern "C" fn tyrus_validation_issues_free(
 ///
 /// # Safety
 ///
-/// `message` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `message` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_panic_validation(message: TyrusString) -> ! {
     abort_with(message, "tyrus validation error")

@@ -1,5 +1,5 @@
 // An array literal takes ownership of the values it stores, and claims the
-// whole array when every element was an owned allocation — which is what lets
+// whole array when every element was an owned allocation, which is what lets
 // the strings be released with the buffer. Used to leak 8 bytes per iteration.
 //
 // A literal mixing allocated and static strings is deliberately not claimed:

@@ -1,12 +1,12 @@
 // `join` builds a fresh `string` (its resolved return type is `Str`, not
 // `Array`/`Tuple`, so the registration call site's own type filter excluded
 // it even after the method name was allow-listed) and `keys`/`entries` build
-// fresh arrays — all three were missing from `array_method_allocates` and
+// fresh arrays, all three were missing from `array_method_allocates` and
 // leaked unconditionally, whether bound, discarded, or rebound.
 //
 // `entries()` needed a second, separate fix: it copies each element's value
 // into a fresh `[usize, T]` tuple, which for a non-`Copy` `T` is a pointer
-// copy — an alias of the receiver's own element, never a clone. Claiming the
+// copy, an alias of the receiver's own element, never a clone. Claiming the
 // result as `Deep` (as every other method here does) recurses into that
 // alias: a segfault freeing a `.rodata` address for the static-string
 // receiver below, and a double free for the receiver built from

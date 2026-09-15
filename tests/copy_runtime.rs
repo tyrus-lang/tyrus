@@ -49,7 +49,7 @@ fn build_and_run(root: &std::path::Path, binary_name: &str) -> std::process::Out
 /// field and compiles to the same fixed offset the dot form uses.
 ///
 /// The dynamic form stays refused (`obj[key]` is `E0608`) and `Record<string, T>`
-/// keeps its run-time lookup, which is why both appear here — the rule has to
+/// keeps its run-time lookup, which is why both appear here, the rule has to
 /// tell a struct apart from a hash map, and getting that wrong in either
 /// direction is silent.
 /// `copy()` produces a value with its own buffer.

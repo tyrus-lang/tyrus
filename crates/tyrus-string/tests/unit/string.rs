@@ -112,7 +112,7 @@ fn holds_a_nul_like_any_other_character() {
 }
 
 /// Converting to a C string is where the terminator is finally required, and
-/// so is the only place a NUL can be refused — the role `CString::new` plays
+/// so is the only place a NUL can be refused, the role `CString::new` plays
 /// in Rust.
 #[test]
 fn converts_to_a_c_string_and_refuses_an_interior_nul() {
@@ -146,7 +146,7 @@ fn occupies_exactly_two_registers() {
 /// views against each other: reading the sixteen bytes as a pointer and one word
 /// must give back the same lengths the fields do.
 ///
-/// Getting this wrong does not fail to compile and does not crash — it drops
+/// Getting this wrong does not fail to compile and does not crash, it drops
 /// `chars` into a register nobody reads and makes `length` answer with garbage.
 #[test]
 fn the_lengths_pack_into_the_word_the_abi_passes() {
@@ -163,7 +163,7 @@ fn the_lengths_pack_into_the_word_the_abi_passes() {
 }
 
 /// The ownership bit rides in the packed word too, so code reading the byte
-/// length out of it has to mask — the same mask `byte_len` applies.
+/// length out of it has to mask, the same mask `byte_len` applies.
 #[test]
 fn the_packed_word_carries_the_ownership_bit() {
     let value = TyrusString::from_str_owned("hi").expect("within the length limit");
@@ -207,7 +207,7 @@ fn releasing_a_static_string_does_nothing() {
 
 /// Lending is how a string crosses the ABI without transferring ownership. The
 /// lent value reads the same text and cannot free it, so the one rule the whole
-/// boundary runs on — the callee never releases — needs no exceptions.
+/// boundary runs on (the callee never releases) needs no exceptions.
 #[test]
 fn a_lent_string_reads_the_same_text_and_cannot_free_it() {
     let owner = TyrusString::from_str_owned("héllo").expect("within the length limit");
@@ -275,7 +275,7 @@ fn sharing_a_string_reads_the_same_text_from_both() {
         "sharing must not copy the text"
     );
 
-    // Releasing one leaves the other readable — the count, not the release,
+    // Releasing one leaves the other readable, the count, not the release,
     // decides when the buffer goes.
     unsafe { original.release() };
     assert_eq!(unsafe { shared.as_str() }, "héllo, world");
@@ -284,7 +284,7 @@ fn sharing_a_string_reads_the_same_text_from_both() {
 
 /// Sharing a value that owns nothing copies it, and the copy owns its buffer.
 ///
-/// It would be safe to alias a literal — `.rodata` outlives everything — but a
+/// It would be safe to alias a literal, `.rodata` outlives everything, but a
 /// borrow of a local buffer would not, and the ownership bit is clear for both.
 /// Since nothing tells them apart, sharing takes the answer that is always
 /// right. The count is never touched for a value with no header, which is the
@@ -327,7 +327,7 @@ fn many_shares_release_in_any_order() {
 }
 
 /// The empty string owns nothing, so sharing it is a copy and releasing it is
-/// a no-op — there is no zero-sized allocation to count references to.
+/// a no-op, there is no zero-sized allocation to count references to.
 #[test]
 fn sharing_the_empty_string_allocates_nothing() {
     let empty = owned("");

@@ -1,16 +1,16 @@
 // `at`/`find`/`findLast`/`pop`/`shift` box a fresh `T?` for any element
-// type, including `Copy` ones — none were in `array_method_allocates`, so
+// type, including `Copy` ones, none were in `array_method_allocates`, so
 // every box leaked, regardless of element type.
 //
 // `pop`/`shift` needed a second, sharper fix: a first attempt released the
 // popped/shifted box with `Deep` unconditionally, reasoning that removal
-// transfers ownership of the element — correct for `computed` below, but a
+// transfers ownership of the element, correct for `computed` below, but a
 // pure `string[]` literal like `words` never `strdup`s its elements, so
 // freeing a removed one the same way tried to `free()` a `.rodata` address
 // (an actual crash caught before this fix, not just a leak). Closed by
 // looking up the receiver's own registered plan and only using `Deep` when
 // it proves the elements are themselves allocations; `at`/`find`/`findLast`
-// always use `Value` instead, since they never remove the element — the
+// always use `Value` instead, since they never remove the element, the
 // array still owns it afterward, so recursing into the box would double
 // free what the array frees later.
 //

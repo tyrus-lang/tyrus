@@ -183,8 +183,8 @@ unsafe extern "C" fn materialize_typed_all_settled(
             *target = 1;
             *target.add(context.payload_offset).cast::<TyrusString>() =
                 TyrusString::literal("rejected");
-            // The reason moves into the struct, so the payload stops owning it
-            // — one owner at a time is what keeps this from double freeing.
+            // The reason moves into the struct, so the payload stops owning it,
+            // one owner at a time is what keeps this from double freeing.
             *target
                 .add(context.rejected_reason_offset)
                 .cast::<TyrusString>() = std::mem::replace(&mut item.error, TyrusString::null());
@@ -629,8 +629,8 @@ mod tests {
             // The layout the codegen computes for `Settled<i32>`, spelled out:
             // a one-byte tag, the `"fulfilled"`/`"rejected"` status string at
             // the first eight-byte boundary after it, and the variant payload
-            // after that status. The status is a whole `string` value — sixteen
-            // bytes, not a pointer's eight — so every offset past it moved when
+            // after that status. The status is a whole `string` value, sixteen
+            // bytes, not a pointer's eight, so every offset past it moved when
             // the representation changed, and this test overflowed its own slot
             // until it did too.
             //

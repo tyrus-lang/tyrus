@@ -183,7 +183,7 @@ fn a_process_environment_variable_does_not_override_a_sealed_value() {
 }
 
 /// Validator decorations run against a sealed env exactly as they do against a
-/// plain one — and the diagnostic that reports a failure must name the variable
+/// plain one, and the diagnostic that reports a failure must name the variable
 /// and the rule without ever echoing the value. A failing build writes straight
 /// into a CI log, and the code frame prints the line it points at, so redaction
 /// has to reach the frame and not only the message.
@@ -231,8 +231,8 @@ fn a_failing_validator_on_a_sealed_env_never_prints_the_value() {
 }
 
 /// The binary refuses a sealed artifact it was not built for. The fingerprint
-/// binds the executable to the key that sealed the file, so rotating the key —
-/// which reseals the env under a new one — must make the previously built binary
+/// binds the executable to the key that sealed the file, so rotating the key,
+/// which reseals the env under a new one, must make the previously built binary
 /// abort rather than run against an artifact it cannot vouch for.
 #[test]
 fn a_binary_rejects_a_sealed_artifact_sealed_under_another_key() {

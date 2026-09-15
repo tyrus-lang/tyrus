@@ -1,11 +1,11 @@
-// `cpus()` returns `CpuInfo[]` — the first `tyrus:os` array of a *struct*
+// `cpus()` returns `CpuInfo[]`, the first `tyrus:os` array of a *struct*
 // element (each element owns a `model: string`), built via the same
 // out-param `TyrusArray` pattern as `process.argv` (`string[]`), registered
 // with `record_owned_native_result(result, Type::Array(Box::new(Type::Named
-// ("CpuInfo"))))`. `loadAvg()` returns `f64[]`, a `Copy` element array —
+// ("CpuInfo"))))`. `loadAvg()` returns `f64[]`, a `Copy` element array,
 // the simpler, already-well-trodden case, included here for symmetry.
 // `totalMem`/`freeMem`/`uptime` are plain `u64`, no allocation.
-// `battery()` returns `BatteryInfo?` — the box wraps a struct with two
+// `battery()` returns `BatteryInfo?`, the box wraps a struct with two
 // further nested `u32?` fields (`timeToFull`/`timeToEmpty`), each boxed
 // again on its own. `cpuTemp()` returns a boxed `f32?`, the simplest
 // optional-of-scalar case.

@@ -5,7 +5,7 @@ use tyrus_core::type_checker::{CheckSeverity, TypeChecker};
 /// and an object literal filling it may itself hold a literal for a field whose
 /// type is an interface. Matching those two used to fall through to the check
 /// that cannot resolve interfaces, which rejected the whole literal as merely an
-/// `object` — a legitimate program refused.
+/// `object`, a legitimate program refused.
 #[test]
 fn accepts_an_object_literal_nested_under_a_generic_type_argument() {
     assert_well_typed(
@@ -447,7 +447,7 @@ fn accepts_a_named_handler_whose_reply_unions_the_declared_responses() {
 }
 
 /// A request schema can leave a scalar field out. Reading one tells three
-/// outcomes apart — present, absent, and wrong — which is what an absent field
+/// outcomes apart (present, absent, and wrong) which is what an absent field
 /// needs and what a required field has no room for.
 #[test]
 fn accepts_optional_scalar_fields_in_a_request_schema() {
@@ -817,6 +817,7 @@ fn accepts_http_reply_cookie_metadata_before_status_send() {
             interface HttpReply<T> {}
             interface HttpRouter {}
             interface CookieOptions { domain?: string; path?: string; maxAge?: i64; secure?: boolean; httpOnly?: boolean; sameSite?: string; }
+            interface HttpCookie { name: string; value: string; options?: CookieOptions; }
             enum HttpStatus { Ok = 200 }
             interface UserResponse {
                 id: string;
@@ -828,6 +829,8 @@ fn accepts_http_reply_cookie_metadata_before_status_send() {
                     reply
                         .setCookie("session", "abc", { path: "/", secure: true, httpOnly: true, sameSite: "lax" })
                         .clearCookie("preview")
+                        .setCookies([{ name: "theme", value: "dark" }, { name: "lang", value: "en", options: { path: "/" } }])
+                        .clearCookies()
                         .header("x-request-id", "request-42")
                         .appendHeader("link", "</users?page=2>; rel=next")
                         .removeHeader("x-unused")
@@ -957,7 +960,7 @@ fn accepts_generic_tuple_optional_and_range_type_annotations() {
 fn accepts_in_bounds_and_unprovable_array_indices() {
     // In-bounds constant, dynamic index, a mutated array (length no longer
     // statically known), a reassigned binding, and an array parameter must all
-    // pass — only a provable constant out-of-bounds is rejected.
+    // pass, only a provable constant out-of-bounds is rejected.
     assert_well_typed(
         r#"
             const a: i32[] = [1, 2, 3];
@@ -2536,8 +2539,8 @@ fn uses_named_functions_as_first_class_values() {
 
 #[test]
 fn accepts_optionals_as_conditions_with_narrowing() {
-    // An optional is truthy when present in every condition position — `if`,
-    // `while`, ternary, `&&`/`||`, and `!` — and narrows to the present type in
+    // An optional is truthy when present in every condition position, `if`,
+    // `while`, ternary, `&&`/`||`, and `!`, and narrows to the present type in
     // the branch where it is known present, like an `if` body.
     assert_well_typed(
         r#"
@@ -3182,8 +3185,8 @@ fn accepts_math_advanced_function_imports_and_usage() {
 }
 
 /// `Map` and `Set` take their types from whatever names them: the type
-/// arguments, the type the context expects, or — for `Map`, as for `Set`
-/// already — the entries of the initializer. Writing `Map<string, i32>` beside
+/// arguments, the type the context expects, or, for `Map`, as for `Set`
+/// already, the entries of the initializer. Writing `Map<string, i32>` beside
 /// entries that already read `string` and `i32` says the same thing twice.
 #[test]
 fn accepts_maps_and_sets_that_take_their_types_from_the_context_or_the_entries() {

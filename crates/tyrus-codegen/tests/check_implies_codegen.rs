@@ -40,7 +40,7 @@ fn project_with(label: &str, source: &str) -> PathBuf {
 ///
 /// Returns whether code generation actually ran. A program the front end
 /// rejects never reaches the backend, so it holds the invariant without
-/// exercising it — the healthy corpus asserts this is `true` so the suite
+/// exercising it, the healthy corpus asserts this is `true` so the suite
 /// cannot start passing merely because everything is rejected.
 #[must_use]
 fn check_implies_codegen(label: &str, source: &str) -> bool {

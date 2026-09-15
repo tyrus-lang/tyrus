@@ -663,7 +663,7 @@ module.exports = grammar({
       );
     },
 
-    // `key in object` / `key not in object` — membership/property-existence
+    // `key in object` / `key not in object`, membership/property-existence
     // check over an array, Range, Map, Set, or (structurally) an object.
     in_expression: $ =>
       prec.left(
@@ -685,7 +685,7 @@ module.exports = grammar({
         ),
       ),
 
-    // `start..end` (exclusive) / `start..=end` (inclusive) — a bounded
+    // `start..end` (exclusive) / `start..=end` (inclusive), a bounded
     // numeric range.
     range_expression: $ =>
       prec.left(

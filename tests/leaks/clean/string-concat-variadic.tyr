@@ -1,5 +1,5 @@
 // `concat` with N variadic arguments built N-1 intermediate buffers before
-// the final result — only the last was ever claimed, leaking exactly N-1
+// the final result, only the last was ever claimed, leaking exactly N-1
 // blocks per call, confirmed to scale with argument count (2 args → 1 leaked
 // block, 3 → 2, 4 → 3; 1 arg → 0, since no intermediate exists). Closed by
 // tracking which value in the loop is owned and freeing a superseded one

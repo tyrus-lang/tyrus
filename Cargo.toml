@@ -2,7 +2,7 @@
 name = "tyrus"
 version.workspace = true
 edition.workspace = true
-description = "Tyrus — TypeScript syntax, Rust semantics. A programming language made for devs."
+description = "Tyrus, TypeScript syntax, Rust semantics. A programming language made for devs."
 authors = ["Tyrus contributors"]
 license.workspace = true
 repository.workspace = true

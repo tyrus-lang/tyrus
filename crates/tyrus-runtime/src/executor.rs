@@ -127,7 +127,7 @@ pub extern "C" fn tyrus_runtime_pending_tasks() -> u64 {
 /// The program's lifetime is `main`'s: when `main`'s Promise settles, every
 /// task still pending is cancelled rather than awaited. A task that outlives
 /// the function that started it is only reachable through its `JoinHandle`, so
-/// the way to keep one alive is to `await handle.join()` before returning —
+/// the way to keep one alive is to `await handle.join()` before returning,
 /// there is no detached-task lifetime beyond `main`.
 ///
 /// The count of what was left pending is reported only when
@@ -135,7 +135,7 @@ pub extern "C" fn tyrus_runtime_pending_tasks() -> u64 {
 /// warning: `race` and `timeout` cancel the tasks they did not pick, so a
 /// program using them correctly ends with pending tasks by design, and a
 /// warning that fires on correct programs is one people learn to ignore. As an
-/// opt-in it stays useful for the case it was built for — finding the task
+/// opt-in it stays useful for the case it was built for, finding the task
 /// that silently never ran because its `join` was forgotten.
 #[no_mangle]
 pub extern "C" fn tyrus_runtime_shutdown() {

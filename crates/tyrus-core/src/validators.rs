@@ -1772,8 +1772,8 @@ fn is_integer(ty: &Type) -> bool {
 /// check must use the same one: reducing every value to `f64`, as this module
 /// once did, silently rounds any `i64`/`u64` past 2^53, so the compiler ends up
 /// answering about a number the program never mentions. That broke the
-/// invariant the whole feature rests on — a literal proven valid at compile
-/// time must never fail at runtime — and let `@min(9007199254740993)` accept
+/// invariant the whole feature rests on, a literal proven valid at compile
+/// time must never fail at runtime, and let `@min(9007199254740993)` accept
 /// `9007199254740992`, which is smaller than the minimum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NumericDomain {
@@ -1813,8 +1813,8 @@ fn float_literal(expr: &Expr) -> Option<f64> {
 }
 
 /// Every numeric validator, decided in the target's own arithmetic. `None`
-/// means the literal says nothing about this rule — a non-literal value, or a
-/// value that does not belong to the domain — and the caller stays silent.
+/// means the literal says nothing about this rule, a non-literal value, or a
+/// value that does not belong to the domain, and the caller stays silent.
 fn validate_numeric_literal(
     name: &str,
     args: &[Expr],

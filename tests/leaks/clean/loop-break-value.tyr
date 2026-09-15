@@ -3,7 +3,7 @@
 //
 // It leaked, once per iteration: `break <value>` stores an independent clone
 // into the loop's result slot and releases the source, precisely so the payload
-// outlives the body scope — but the ownership registration that would later
+// outlives the body scope, but the ownership registration that would later
 // free it died with that scope, and `emit_loop_expr` handed the loaded value
 // back without claiming it. Measured at 6 bytes per iteration for the string
 // buffer and 12 for the whole `3 x i32` array buffer.

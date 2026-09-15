@@ -2,7 +2,7 @@
 // stack slot instead of a heap buffer, so nothing releases it and nothing may
 // try to. The first wiring of that optimization crashed here: the literal
 // declined to register a release plan, and the *declaration* claimed the
-// binding anyway — by syntax and type, in `statements.rs` — so scope exit
+// binding anyway, by syntax and type, in `statements.rs`, so scope exit
 // handed a stack address to `free`.
 //
 // This file is the shape that crashed, plus the shapes next to it that must
@@ -22,7 +22,7 @@ const main = (): void => {
 
     // Escaping shapes, each of which must keep its heap buffer and release it
     // exactly once. Passing it to a callee, aliasing it, and growing it are the
-    // three ways the buffer outlives — or outgrows — the literal that made it.
+    // three ways the buffer outlives (or outgrows) the literal that made it.
     for (let i: i32 = 0; i < 500; i += 1) {
         const passed: i32[] = [1, 2, 3];
         total += take(passed);

@@ -1,8 +1,8 @@
 use super::*;
 use crate::ast::ExprKind;
 use crate::ast::StmtKind;
-// This file compiles in two parents — inside `module_loader` via `#[path]`, and
-// as a module of the `unit` test crate — so items are reached through `crate::`,
+// This file compiles in two parents, inside `module_loader` via `#[path]`, and
+// as a module of the `unit` test crate, so items are reached through `crate::`,
 // which `tests/unit.rs` re-exports to make resolvable in both.
 use crate::module_loader::render_parse_error;
 use crate::parser::ParseError;
@@ -1625,8 +1625,8 @@ fn two_modules_may_each_declare_an_enum_with_the_same_name() {
     fs::remove_dir_all(root).unwrap();
 }
 
-/// A math constant lives in three tables — the module's exports, the name list
-/// and the value list — and adding one means editing all three. Driving the
+/// A math constant lives in three tables, the module's exports, the name list
+/// and the value list, and adding one means editing all three. Driving the
 /// test from the name list rather than from a copy of it is what turns "added
 /// to two of the three" into a failure instead of a constant that resolves and
 /// then has no value, or has a value nobody can import.
@@ -2159,7 +2159,7 @@ fn original_global_name_undoes_only_a_real_module_prefix() {
 /// code frame, exactly like a type error in the same file. This was a real
 /// regression in experience: the parser stashed `E0003`, the range of the name
 /// and a rename suggestion, and all three were discarded by formatting the
-/// error as a plain message — so a reserved keyword reported no position while
+/// error as a plain message, so a reserved keyword reported no position while
 /// a type error two lines below reported `file:line:column` with a `^^^`.
 #[test]
 fn a_parse_error_with_a_span_is_rendered_as_a_code_frame() {

@@ -6,7 +6,7 @@ This document records the invariants used by the native `tyrus:crypto` ABI. It i
 
 - Every non-null pointer must be correctly aligned, point to a live allocation of the declared layout, remain valid for the full call, and obey Rust aliasing rules.
 - A byte pointer may be null only when its paired length is zero; every non-empty byte range must be readable for exactly its declared length.
-- A `string` argument arrives by value as `{ pointer, packed lengths }`. Its pointer must reference readable storage of exactly the recorded byte length, holding valid UTF-8 — which may include U+0000, since the length delimits the text rather than a terminator. The caller retains ownership; the runtime copies anything it needs to keep.
+- A `string` argument arrives by value as `{ pointer, packed lengths }`. Its pointer must reference readable storage of exactly the recorded byte length, holding valid UTF-8, which may include U+0000, since the length delimits the text rather than a terminator. The caller retains ownership; the runtime copies anything it needs to keep.
 - An output `TyrusArray` pointer must reference writable initialized storage. On success, the runtime replaces it with `{ data, length, capacity }`, where non-empty `data` comes from the C allocator and `capacity == length`; generated array cleanup owns and frees that allocation.
 - Option structs and every nested pointer they expose are borrowed for the duration of the call. String-array data points to `length` readable `string` values, not byte elements.
 - A `DigestStream` pointer must originate from `tyrus_crypto_digest_create`, remain exclusively owned, and be passed to `tyrus_crypto_digest_stream_free` at most once. Generated code enforces lexical cleanup and disarms it after explicit `dispose()`.
@@ -29,7 +29,7 @@ This document records the invariants used by the native `tyrus:crypto` ABI. It i
 - `slice::from_raw_parts` is reached only after rejecting a null non-empty pointer and lengths above the applicable limit; liveness, alignment, and readable allocation size remain caller obligations.
 - `ptr::copy_nonoverlapping` copies from Rust-owned immutable slices into fresh non-overlapping C allocations whose exact size was checked before use.
 - `malloc` results are checked for null before writes. Empty arrays use a null pointer without calling `malloc(0)`.
-- `free` is used only for allocations returned by the same C allocator or payloads whose ABI contract transfers that ownership. A `string`'s buffer is released only when its ownership bit is set, which is what keeps a value over static storage — an error message, a literal — from ever reaching `free`.
+- `free` is used only for allocations returned by the same C allocator or payloads whose ABI contract transfers that ownership. A `string`'s buffer is released only when its ownership bit is set, which is what keeps a value over static storage (an error message, a literal) from ever reaching `free`.
 - `Box::from_raw` is used only for live `DigestStream` handles created by `Box::into_raw`; generated ownership tracking prevents a second automatic drop after `dispose()`.
 - Raw promise payload slots are allocated to their exact pointee size, initialized before fulfillment, and paired with the destructor matching the stored payload type.
 - Thread-local synchronous errors contain only process-lifetime static text, are consumed exactly once, and never retain borrowed input or secret material. Their `string` values carry a clear ownership bit, so a caller that releases every string it holds still cannot free them.

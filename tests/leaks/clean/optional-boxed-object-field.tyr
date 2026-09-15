@@ -1,7 +1,7 @@
 // Two bugs in one shape: a function returning `Account?` (an object with an
 // optional field) that builds the object in one arm of an `if` and bare
-// `return;`s in the other failed to compile at all — "invalid LLVM IR:
-// Instruction does not dominate all uses" — because the object literal's own
+// `return;`s in the other failed to compile at all, "invalid LLVM IR:
+// Instruction does not dominate all uses", because the object literal's own
 // `Fields`-plan pending registration stayed on the pre-box struct value, a
 // different SSA register than the box pointer everything downstream held, so
 // it was never forgotten by identity and was eventually swept from the
@@ -10,8 +10,8 @@
 // pending registration now re-registers that plan against the box itself.
 //
 // Stress-testing that fix surfaced a second, independent, non-leak bug:
-// `account?.nickname` — chaining into a field that is *itself* already
-// `string?` — malloc'd a second box around the field's own (already a
+// `account?.nickname`, chaining into a field that is *itself* already
+// `string?`, malloc'd a second box around the field's own (already a
 // pointer) value instead of returning it directly, so every read through the
 // flattened `Optional<string>` type the caller expects saw one level of
 // indirection too many. No crash, no error: just garbage output where the

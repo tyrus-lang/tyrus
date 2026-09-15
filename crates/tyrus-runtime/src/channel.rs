@@ -1,22 +1,22 @@
 //! Typed channels for `tyrus:task` (`channel<T>`).
 //!
-//! A channel message is a boxed payload plus its drop function — exactly the
+//! A channel message is a boxed payload plus its drop function, exactly the
 //! convention `Promise<T>` already uses (`TyrusPromiseDrop`, see
 //! `promise.rs`): the codegen heap-allocates the value being sent and hands
 //! the runtime the same pointer/drop pair it would give `tyrus_promise_
 //! resolve`. This is why channel payloads are restricted to the same subset
-//! `Promise<T>` supports today — strings, Copy arrays, and Copy scalars —
+//! `Promise<T>` supports today, strings, Copy arrays, and Copy scalars,
 //! not arbitrary interfaces; codegen picks the drop function from the same
 //! match arms `emit_promise_instance_method` uses for a resolved payload.
 //!
 //! `recv(): Promise<T?>` needs one more level of boxing than it looks like it
 //! should: an `Optional<T>` is, at the LLVM level, always a pointer that is
 //! null for `None` and a boxed `T` for `Some` (see `llvm_type`'s `Type::
-//! Optional` arm) — but a *resolved* `Promise<P>`'s payload pointer is
+//! Optional` arm), but a *resolved* `Promise<P>`'s payload pointer is
 //! itself a box holding a `P`-shaped value (`await` loads `llvm_type(P)`
 //! from it, see `core.rs`'s await codegen). With `P = Optional<T>`, that
 //! means the resolve payload must be a box *containing* the `T?` pointer,
-//! not the `T?` pointer forwarded directly as if it already were that box —
+//! not the `T?` pointer forwarded directly as if it already were that box,
 //! passing it directly lets a present value's own bytes be read back as this
 //! outer pointer instead, corrupting the very first non-`None` receive.
 //! `box_recv_payload`/`drop_recv_payload` below do that extra wrapping.
@@ -62,7 +62,7 @@ impl Drop for ChannelMessage {
 /// pointer itself (null for `None`, a boxed `T` for `Some`) plus the drop
 /// function that frees that inner box, if any. A plain `await` only ever
 /// reads the first word (the `inner` pointer, matching `llvm_type(T?)`) and
-/// frees the whole allocation with `free()` once done — `inner_drop` exists
+/// frees the whole allocation with `free()` once done, `inner_drop` exists
 /// only so `drop_recv_payload` can also release the inner box on the other
 /// path, a promise dropped without ever being awaited.
 #[repr(C)]
@@ -154,9 +154,9 @@ unsafe fn new_pair(capacity: Option<usize>, out: *mut TyrusChannelPair) {
     }
 }
 
-/// Create a channel — `channel<T>(capacity?)`. `capacity` is `usize?`'s own
+/// Create a channel, `channel<T>(capacity?)`. `capacity` is `usize?`'s own
 /// native ABI shape: null for the omitted/`None` case (unbounded), or a
-/// pointer to a boxed `usize` otherwise (bounded) — the same "an `Optional`
+/// pointer to a boxed `usize` otherwise (bounded), the same "an `Optional`
 /// is always a pointer, whatever it boxes" representation every other
 /// `T?`-typed native parameter already uses (see `tyrus_net_resolve`'s own
 /// `timeoutMs?: u64`), which matters here because `capacity?` is not only
@@ -164,7 +164,7 @@ unsafe fn new_pair(capacity: Option<usize>, out: *mut TyrusChannelPair) {
 /// passes a value whose presence is decided at runtime, not by how many
 /// arguments the call has syntactically. Writes the result through `out` (a
 /// single out-param, not a returned struct: see the `<Módulo>Error`
-/// convention in `AGENTS.md` — this avoids depending on how a multi-field
+/// convention in `AGENTS.md`, this avoids depending on how a multi-field
 /// aggregate crosses the `extern "C"` ABI on every target, native and WASM
 /// alike).
 ///
@@ -224,7 +224,7 @@ pub unsafe extern "C" fn tyrus_channel_receiver_free(receiver: *const TyrusChann
     }
 }
 
-/// `Sender<T>.send(value): Promise<void>` — waits for space when the
+/// `Sender<T>.send(value): Promise<void>`, waits for space when the
 /// channel is bounded and full; settles immediately once accepted (an
 /// unbounded channel, or a bounded one with room). Rejects if every
 /// `Receiver<T>` has already been dropped.
@@ -267,10 +267,10 @@ pub unsafe extern "C" fn tyrus_channel_send(
     promise
 }
 
-/// `Sender<T>.trySend(value): boolean` — never waits: `true` when the value
+/// `Sender<T>.trySend(value): boolean`, never waits: `true` when the value
 /// was accepted immediately, `false` when the channel is full (bounded only)
 /// or every `Receiver<T>` has already been dropped. On `false` the caller
-/// keeps ownership of `value` — codegen must not treat it as consumed the
+/// keeps ownership of `value`, codegen must not treat it as consumed the
 /// way `send`'s always-accepted payload is.
 ///
 /// # Safety
@@ -292,7 +292,7 @@ pub unsafe extern "C" fn tyrus_channel_try_send(
     i32::from(result)
 }
 
-/// `Receiver<T>.recv(): Promise<T?>` — waits for the next message, or
+/// `Receiver<T>.recv(): Promise<T?>`, waits for the next message, or
 /// resolves to `None` (a null payload) once every `Sender<T>` has been
 /// dropped and no message remains buffered.
 ///
@@ -332,9 +332,9 @@ pub unsafe extern "C" fn tyrus_channel_recv(
     promise
 }
 
-/// `Receiver<T>.tryRecv(): T?` — never waits: the boxed next message if one
+/// `Receiver<T>.tryRecv(): T?`, never waits: the boxed next message if one
 /// is already buffered, or null (`None`) if the channel is empty right now
-/// (whether or not it is closed — a caller cannot tell those two apart from
+/// (whether or not it is closed, a caller cannot tell those two apart from
 /// `tryRecv` alone, matching `Promise<T>`'s own settle-once semantics: there
 /// is no separate "closed" signal here, only "nothing available yet").
 ///
@@ -351,7 +351,7 @@ pub unsafe extern "C" fn tyrus_channel_try_recv(
     // which always runs inside a spawned task), and a real owner of a
     // `Receiver<T>` never has two callers contending for it at once (the
     // borrow checker only lets one binding hold it, mirroring Rust's own
-    // `mpsc::Receiver`, which is not `Clone`) — so a lock that is briefly
+    // `mpsc::Receiver`, which is not `Clone`), so a lock that is briefly
     // held elsewhere is treated the same as "nothing available yet" rather
     // than risking a synchronous block on the caller's thread.
     let Ok(mut guard) = receiver.kind.try_lock() else {
@@ -370,7 +370,7 @@ pub unsafe extern "C" fn tyrus_channel_try_recv(
     }
 }
 
-/// `Receiver<T>.close(): void` — the canonical close point for a channel
+/// `Receiver<T>.close(): void`, the canonical close point for a channel
 /// (see `../tyrus-roadmaps/tasks.md`, Fase 5). Chosen over `Sender<T>.
 /// close()` because it maps directly onto tokio's own `Receiver::close()`/
 /// `UnboundedReceiver::close()`: tokio has no sender-side close at all (a
@@ -387,7 +387,7 @@ pub unsafe extern "C" fn tyrus_channel_try_recv(
 pub unsafe extern "C" fn tyrus_channel_close(receiver: *const TyrusChannelReceiver) {
     let receiver = unsafe { &*receiver };
     // `try_lock`, not a blocking lock: this can run on a tokio worker thread,
-    // where a real blocking lock is unsound, and — like `tryRecv` — a
+    // where a real blocking lock is unsound, and (like `tryRecv`) a
     // `Receiver<T>` has exactly one owner under the borrow checker's move
     // semantics, so contention here should not arise in a well-typed program.
     let Ok(mut guard) = receiver.kind.try_lock() else {

@@ -25,7 +25,7 @@ Cria uma cópia estrutural independente.
 
 O resultado é um valor comum do próprio tipo. Uma decoration pertence ao campo de onde o valor foi lido, não ao valor, então nada da declaração de origem acompanha a cópia.
 
-É o que o compilador sugere quando um campo não pode ser movido para fora: `order.items.copy()` diz o que faz e mantém o custo visível, o que uma cópia inserida em silêncio não faria.
+Ler um campo para um binding do mesmo tipo o move: `const items = order.items;` entrega o campo a `items`, `order` continua utilizável pelos outros campos, e ler `order.items` ou `order` inteiro depois é recusado (`E0382`) até o campo ser atribuído de novo. Onde o move não pode acontecer, o compilador sugere `copy()`: quando os campos do dono têm validators, cujas regras descrevem o valor inteiro, quando o campo é alcançado por uma referência, ou quando o binding é declarado com um tipo diferente do campo, como um `string` lido de um `string?` estreitado (`E3081`). `order.items.copy()` diz o que faz e mantém o custo visível, o que uma cópia inserida em silêncio não faria.
 
 <!-- @include: ../../.fragments/language/objects/automatic-data-copy.md -->
 

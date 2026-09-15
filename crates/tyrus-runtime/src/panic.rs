@@ -8,12 +8,12 @@ use tyrus_string::TyrusString;
 ///
 /// Only the last two lines differ between targets: a WASM instance has no
 /// process to exit and no file descriptors, so the text goes to the buffer the
-/// playground worker reads and the instance traps. The message itself — which
-/// is the part generated code and the tests care about — is produced once.
+/// playground worker reads and the instance traps. The message itself, which
+/// is the part generated code and the tests care about, is produced once.
 ///
 /// # Safety
 ///
-/// `message` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `message` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 pub(crate) unsafe fn abort_with(message: TyrusString, fallback: &str) -> ! {
     let text = if message.is_null() {
         fallback.to_string()
@@ -65,7 +65,7 @@ pub unsafe extern "C" fn tyrus_panic(message: *const c_char) -> ! {
 ///
 /// # Safety
 ///
-/// `message` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `message` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_panic_user(message: TyrusString) -> ! {
     abort_with(message, "explicit panic")

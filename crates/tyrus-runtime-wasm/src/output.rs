@@ -15,7 +15,7 @@ struct OutputBuffer {
     len: UnsafeCell<usize>,
 }
 
-// SAFETY: WASM is single-threaded — no concurrent access possible.
+// SAFETY: WASM is single-threaded, no concurrent access possible.
 unsafe impl Sync for OutputBuffer {}
 
 impl OutputBuffer {

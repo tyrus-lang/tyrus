@@ -2,21 +2,21 @@
 // `hello-tyrus` aggregator under valgrind, unrelated to each other beyond all
 // three being missing registrations for a value nothing else claims.
 //
-// `buildGreeter("TitenQ");` as a bare statement — a call returning a fresh
-// closure, discarded outright — held the one reference its construction
+// `buildGreeter("TitenQ");` as a bare statement, a call returning a fresh
+// closure, discarded outright, held the one reference its construction
 // handed over with nobody to release it, leaking the whole environment
 // (and, indirectly, every non-`Copy` capture inside it). `VarDecl` already
 // retains or skips a retain for this exact set of "fresh" shapes (a call, an
 // arrow-function literal) when binding a closure to a name; discarding it as
-// a bare statement needs the opposite — release the reference immediately,
+// a bare statement needs the opposite, release the reference immediately,
 // since nothing else will ever own it. Closed in
 // `emit_expr_for_side_effects`'s catch-all arm: a `Function`-typed statement
 // expression whose shape is one of those "fresh" ones now emits the value
 // and releases it via `emit_closure_release`, instead of just evaluating it
 // for a side effect that was never there.
 //
-// A `[T; N]` tuple materialized into a `T[]` array — `return local;` from a
-// function declared to return `T[]`, or `let filled: T[] = someTuple;` — is
+// A `[T; N]` tuple materialized into a `T[]` array, `return local;` from a
+// function declared to return `T[]`, or `let filled: T[] = someTuple;`, is
 // built fresh by `materialize_tuple_as_array` (a `tyrus_array_slice` call
 // over the tuple's own stack slot) and was returned completely unclaimed.
 // Closed by registering the result at its own construction site, the same
@@ -27,7 +27,7 @@
 // `array.flatMap(callback)` leaked its callback's own return value on every
 // call: the callback returns a fresh array once per source element, and
 // `emit_flattened_value` copies each of its elements into the accumulated
-// result by value — correct — but never freed the now-empty source array's
+// result by value (correct) but never freed the now-empty source array's
 // own buffer afterward. Fixed at `flatMap`'s own call site specifically, not
 // inside the shared `emit_flattened_value` helper: that helper is also used
 // by `.flat()`'s recursive descent into an array that is an *element of the

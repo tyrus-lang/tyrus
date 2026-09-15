@@ -91,7 +91,7 @@ fn splay(
             root.left = Some(left);
             rotate_right(root)
         } else {
-            // zig: key is the left child — rotate right once.
+            // zig: key is the left child, rotate right once.
             root.left = left.right.take();
             left.right = Some(root);
             left
@@ -124,7 +124,7 @@ fn splay(
             root.right = Some(right);
             rotate_left(root)
         } else {
-            // zig: key is the right child — rotate left once.
+            // zig: key is the right child, rotate left once.
             root.right = right.left.take();
             right.left = Some(root);
             right

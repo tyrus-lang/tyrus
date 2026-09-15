@@ -64,7 +64,7 @@ pub(crate) struct Edge {
 }
 
 impl TyrusGraph {
-    /// Number of nodes, in insertion order — the index base the path
+    /// Number of nodes, in insertion order, the index base the path
     /// algorithms share with `nodes()`/`edgesSources()`/`edgesTargets()`.
     pub(crate) fn node_count(&self) -> usize {
         self.nodes.len()

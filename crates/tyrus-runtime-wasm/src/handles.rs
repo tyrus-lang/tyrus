@@ -1,6 +1,6 @@
 //! Handles and layouts the sandbox stubs name but never build.
 //!
-//! Their real definitions live in native modules that cannot compile for wasm —
+//! Their real definitions live in native modules that cannot compile for wasm,
 //! `promise` carries a `Mutex` and a `Condvar`, `executor` an `AtomicU8` and a
 //! Tokio runtime, `types::HttpRouter` an axum `Router`. Generated code only ever
 //! holds a *pointer* to these, so the sandbox needs the name and not the layout.
@@ -15,7 +15,7 @@ use std::ffi::c_char;
 // The handles below are opaque: generated code only ever holds a pointer, never
 // a value, so the sandbox needs the *name* rather than the layout. The native
 // definitions carry a `Mutex`, an `AtomicU8` and an axum `Router`, none of which
-// belong in a single-threaded WASM instance — these stand in for them there.
+// belong in a single-threaded WASM instance, these stand in for them there.
 
 /// Opaque promise handle. See `promise::TyrusPromise` for the real one.
 #[repr(C)]

@@ -366,6 +366,7 @@ impl Backend {
             import_type_aliases,
             import_enums,
             import_throws,
+            reachable_interfaces,
         ) = self
             .add_import_diagnostics(uri, source, &mut analysis)
             .await;
@@ -393,6 +394,7 @@ impl Backend {
                     import_type_aliases: Some(&import_type_aliases),
                     import_enums: Some(&import_enums),
                     import_throws: Some(&import_throws),
+                    reachable_interfaces: Some(&reachable_interfaces),
                     env_schema: env_schema.as_ref(),
                 },
             );
@@ -472,7 +474,9 @@ impl Backend {
         HashMap<String, Type>,
         HashMap<String, tyrus_core::ast::ResolvedEnum>,
         HashMap<String, Vec<Type>>,
+        HashMap<String, Vec<Field>>,
     ) {
+        let mut reachable_interfaces = HashMap::new();
         let mut import_types = HashMap::new();
         let mut import_interfaces = HashMap::new();
         let mut import_behaviors = HashMap::new();
@@ -487,6 +491,7 @@ impl Backend {
                 import_type_aliases,
                 import_enums,
                 import_throws,
+                reachable_interfaces,
             );
         };
         for import in analysis
@@ -539,7 +544,7 @@ impl Backend {
                     }
                     // A native module's exported object type (e.g. temporal's
                     // `Duration`, `PlainDate`) carries field info the type
-                    // checker needs to recognize the name in annotations —
+                    // checker needs to recognize the name in annotations,
                     // without it, `check_type_name` sees no interface/alias
                     // for the name and raises a spurious E0412.
                     if let Some((_, Some(fields), _)) =
@@ -619,6 +624,11 @@ impl Backend {
                     if let Some(Type::Object(fields)) = &target.semantic_type {
                         import_interfaces.insert(import.name.clone(), fields.clone());
                         import_types.insert(import.name.clone(), Type::Named(imported.to_string()));
+                        tyrus_core::analysis::collect_reachable_interfaces(
+                            std::slice::from_ref(fields),
+                            &|name| exported_interface_fields(&target_analysis, name),
+                            &mut reachable_interfaces,
+                        );
                     }
                 } else if target.kind == SymbolKind::TypeAlias {
                     if let Some(ty) = &target.semantic_type {
@@ -675,6 +685,7 @@ impl Backend {
             import_type_aliases,
             import_enums,
             import_throws,
+            reachable_interfaces,
         )
     }
 
@@ -864,7 +875,7 @@ impl Backend {
         None
     }
 
-    /// The object fields of a symbol usable as an object literal's type — an
+    /// The object fields of a symbol usable as an object literal's type, an
     /// interface, a `type` alias to an object, or an import resolving to either.
     /// Returns `None` for anything else.
     pub(super) async fn object_type_fields(
@@ -1673,4 +1684,18 @@ mod tests {
             Some("(options?: { pretty: boolean }) => string".to_string())
         );
     }
+}
+
+/// The fields of the interface `name` that `analysis` exports, if it does.
+fn exported_interface_fields(analysis: &DocumentAnalysis, name: &str) -> Option<Vec<Field>> {
+    analysis
+        .symbols
+        .iter()
+        .find(|symbol| {
+            symbol.exported && symbol.kind == SymbolKind::Interface && symbol.name == name
+        })
+        .and_then(|symbol| match &symbol.semantic_type {
+            Some(Type::Object(fields)) => Some(fields.clone()),
+            _ => None,
+        })
 }

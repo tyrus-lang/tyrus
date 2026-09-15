@@ -62,7 +62,7 @@ fn run_program(name: &str, source: &str) -> String {
 /// the elements back. `push` used to copy the argument's raw pointer bytes into
 /// the array without taking ownership, so the temporary was released as an
 /// ordinary statement temporary right after the call and every element became a
-/// dangling pointer into recycled heap memory — printing punctuation from
+/// dangling pointer into recycled heap memory, printing punctuation from
 /// whatever the allocator had written into the freed blocks, and segfaulting in
 /// `strlen` under the HTTP dispatcher.
 #[test]
@@ -84,7 +84,7 @@ fn push_of_a_computed_string_in_a_loop_keeps_every_element_readable() {
 }
 
 /// The same ownership transfer, through a method call rather than a
-/// concatenation, and read back by index instead of `join` — neither the loop
+/// concatenation, and read back by index instead of `join`, neither the loop
 /// nor `join` was load-bearing for the crash.
 #[test]
 fn push_of_a_method_result_survives_the_statement_that_pushed_it() {
@@ -136,8 +136,8 @@ const main = (): void => {
     assert_eq!(stdout, "KEY\n");
 }
 
-/// Static string literals were never the broken case — they point at `.rodata`
-/// and stayed valid — so this guards the fix against regressing them while the
+/// Static string literals were never the broken case, they point at `.rodata`
+/// and stayed valid, so this guards the fix against regressing them while the
 /// array now stores a clone of each pushed element.
 #[test]
 fn push_of_static_string_literals_still_reads_back() {
@@ -227,7 +227,7 @@ function main(): void {
 /// `windows` used to reserve capacity on a freshly `alloca`ed window before
 /// filling it, so `tyrus_array_reserve` read whatever the stack happened to
 /// hold and called `realloc` on a garbage pointer. The IR verified and the
-/// markers were all in place — only running it showed the crash.
+/// markers were all in place, only running it showed the crash.
 #[test]
 fn windows_produces_every_window_without_reading_uninitialized_memory() {
     let root = project_root("array-windows");
@@ -575,7 +575,7 @@ function main(): void {
 /// String equality settles on the pointers when two values share a buffer, and
 /// that fast path must not change a single answer. Assigning a `string` shares
 /// its buffer rather than copying, and identical literals resolve to one
-/// global, so the shortcut fires constantly — a wrong answer here would be a
+/// global, so the shortcut fires constantly, a wrong answer here would be a
 /// silent, widespread miscompare rather than a crash.
 ///
 /// The cases that matter are the ones where pointer identity and text equality

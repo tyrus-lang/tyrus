@@ -126,7 +126,7 @@ pub(super) fn byte_range_to_lsp(source: &str, range: std::ops::Range<usize>) -> 
 
 /// The byte range of the imported name inside an import specifier. For
 /// `import { foo }` it is the local binding itself; for `import { foo as bar }`
-/// it is `foo` — the part that must change when the exported symbol is renamed,
+/// it is `foo`, the part that must change when the exported symbol is renamed,
 /// leaving the local alias `bar` untouched.
 pub(super) fn imported_specifier_range(
     source: &str,
@@ -172,7 +172,7 @@ pub(super) fn signature_active_parameter(
 }
 
 /// Every byte range that refers to `symbol`: its declaration plus each bound
-/// reference. Works uniformly for every symbol kind — parameters included —
+/// reference. Works uniformly for every symbol kind, parameters included,
 /// because `analysis.references` resolves param uses to their declaration too.
 /// Ranges are sorted and de-duped.
 pub(super) fn symbol_occurrence_ranges(

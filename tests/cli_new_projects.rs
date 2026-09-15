@@ -1,0 +1,83 @@
+//! Every project `tyrus new` generates has to build as generated.
+//!
+//! The scaffold tests inspect the text of the files, which let both templates
+//! ship code the compiler refuses: `process.env.TYRUS_ENV` bound to a local was
+//! reported as a move out of a field, and so was `request.body` in the `api`
+//! controller. Building the generated project is the only check that sees that.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+struct Workspace {
+    root: PathBuf,
+}
+
+impl Workspace {
+    fn new(label: &str) -> Self {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("tyrus-new-{label}-{suffix}"));
+        fs::create_dir_all(&root).unwrap();
+        Self { root }
+    }
+
+    fn tyrus(&self, directory: &PathBuf, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_tyrus"))
+            .args(args)
+            .current_dir(directory)
+            .output()
+            .unwrap()
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn assert_success(output: &Output, step: &str) {
+    assert!(
+        output.status.success(),
+        "{step} failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn build_generated_project(target: &str) -> (Workspace, PathBuf) {
+    let workspace = Workspace::new(target);
+    let name = format!("generated-{target}");
+    let created = workspace.tyrus(&workspace.root, &["new", &name, "--target", target]);
+    assert_success(&created, "tyrus new");
+    let project = workspace.root.join(&name);
+    let built = workspace.tyrus(&project, &["build"]);
+    assert_success(&built, "tyrus build");
+    (workspace, project)
+}
+
+#[test]
+fn the_script_project_builds_and_runs_as_generated() {
+    let (_workspace, project) = build_generated_project("script");
+    let binary = project.join("target").join("generated-script");
+    let output = Command::new(binary).current_dir(&project).output().unwrap();
+    assert_success(&output, "running the generated script");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "hello, tyrus!\ndevelopment\n"
+    );
+}
+
+#[test]
+fn the_cli_project_builds_as_generated() {
+    build_generated_project("cli");
+}
+
+#[test]
+fn the_api_project_builds_as_generated() {
+    build_generated_project("api");
+}

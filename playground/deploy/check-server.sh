@@ -4,7 +4,7 @@
 # Run this on the target machine. Every check either passes or prints what to
 # do about it. The sandbox requirements are the ones worth checking in advance:
 # the backend refuses to start without a working jail, so an unprepared server
-# fails the deploy rather than serving without isolation — this turns that into
+# fails the deploy rather than serving without isolation, this turns that into
 # a clear answer beforehand instead of a failed deploy.
 
 set -uo pipefail
@@ -50,8 +50,8 @@ else
 fi
 
 # Ubuntu 23.10+ ships this at 1, which blocks unprivileged user namespaces via
-# AppArmor even when the sysctls above look permissive. Ubuntu 24.04 LTS — the
-# usual VPS image — is affected.
+# AppArmor even when the sysctls above look permissive. Ubuntu 24.04 LTS, the
+# usual VPS image, is affected.
 if aa="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)"; then
   if [ "$aa" = "0" ]; then
     ok "kernel.apparmor_restrict_unprivileged_userns = 0"
@@ -77,7 +77,7 @@ fi
 
 echo
 echo "=== Binaries ==="
-for entry in "nsjail:https://github.com/google/nsjail — see playground/README.md" \
+for entry in "nsjail:https://github.com/google/nsjail, see playground/README.md" \
              "node:apt install nodejs (or NodeSource); the unit expects /usr/bin/node" \
              "nginx:apt install nginx" \
              "mongod:apt install mongodb-org (or point MONGO_URI elsewhere)"; do
@@ -136,11 +136,11 @@ if command -v nsjail >/dev/null 2>&1; then
     bad "the jail did not start or did not contain" \
         "${detail:-$out}
           If this mentions cgroups, the service needs Delegate=yes and
-          NSJAIL_CGROUP_MOUNT — see 'Cgroup delegation' in playground/README.md.
+          NSJAIL_CGROUP_MOUNT, see 'Cgroup delegation' in playground/README.md.
           Note this check runs as $(id -un); the service runs as 'deploy'."
   fi
 else
-  note "skipped — nsjail is not installed yet"
+  note "skipped, nsjail is not installed yet"
 fi
 
 echo

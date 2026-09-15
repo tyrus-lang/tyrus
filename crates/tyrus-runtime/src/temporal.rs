@@ -684,7 +684,7 @@ pub extern "C" fn tyrus_temporal_zoned_date_time_format(
 ///
 /// A WASM instance has no clock of its own: `Timestamp::now()` traps there
 /// because there is no syscall behind it. The host supplies the reading instead,
-/// through the single `env` import below — the playground worker already builds
+/// through the single `env` import below, the playground worker already builds
 /// the import object, so this costs it one field. Everything else in this module
 /// is arithmetic over values and needs no such help, which is why the split is
 /// one function wide.

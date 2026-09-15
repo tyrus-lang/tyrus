@@ -1,8 +1,8 @@
 // Reassigning a plain (synchronous, non-`async`) mutable `string` local from
 // an allocating expression, inside a loop, used to leak every value but the
-// last. Not specific to any one allocating expression — `.toUpperCase()`
+// last. Not specific to any one allocating expression, `.toUpperCase()`
 // here, but a template-literal interpolation or `+` concatenation
-// reproduce the identical shape — because the root cause was a
+// reproduce the identical shape, because the root cause was a
 // compile-time-only mechanism.
 //
 // `prepare_owned_native_assignment` (crates/tyrus-codegen/src/core.rs)
@@ -12,7 +12,7 @@
 // code (`s = a(); s = b();`, two separate statements) that is exactly right:
 // by the time the second is compiled, the first has already registered its
 // plan. Inside a loop, the *same* `Assign` statement compiles exactly once,
-// so `prepare_owned_native_assignment` ran exactly once too — the
+// so `prepare_owned_native_assignment` ran exactly once too, the
 // "previous" value it could ever see was whatever `s` held at compile time
 // (here, the static, never-owned `""` the declaration used), never what a
 // *prior runtime iteration* of the very same statement produced.
@@ -24,12 +24,12 @@
 // rewritten on every reassignment, so the release decision follows the
 // value actually there at run time instead of the state of compilation.
 // `owned_native_vars`'s static plan is skipped entirely for a binding
-// tracked this way — the two are mutually exclusive per name, so nothing is
+// tracked this way, the two are mutually exclusive per name, so nothing is
 // ever swept twice.
 //
 // Found chasing this, and closed in the same pass: `a + b` (string
 // concatenation via `BinOp::Add`) never registered its own fresh buffer as
-// owned at all — leaking on every use, reassigned in a loop or not. Closed
+// owned at all, leaking on every use, reassigned in a loop or not. Closed
 // by claiming it at `emit_binop`'s own call site, the same way an
 // allocating string method already claims itself immediately after its own
 // low-level call.
@@ -60,7 +60,7 @@ const main = (): void => {
     console.log(accumulated.length);
 
     // Reassigned from an owned value on one branch and a literal on the
-    // other, inside a loop — mixing an owned and a static source across
+    // other, inside a loop, mixing an owned and a static source across
     // iterations must still free only what was actually allocated.
     let mixed: string = "";
     for (let i: i32 = 0; i < 50; i += 1) {
@@ -84,7 +84,7 @@ const main = (): void => {
     console.log(broken);
 
     // A `let` declared *inside* the loop body, reassigned differently per
-    // branch, redeclared fresh every iteration — the enclosing block's own
+    // branch, redeclared fresh every iteration, the enclosing block's own
     // scope exit (compiled once, executed every iteration) already frees
     // it correctly without any special casing of its own.
     for (let i: i32 = 0; i < 50; i += 1) {
@@ -97,7 +97,7 @@ const main = (): void => {
         console.log(inner.length);
     }
 
-    // Reassigned from a destructured tuple element — an owned `string`
+    // Reassigned from a destructured tuple element, an owned `string`
     // extracted, not a call's direct return.
     let fromTuple: string = "";
     for (let i: i32 = 0; i < 20; i += 1) {

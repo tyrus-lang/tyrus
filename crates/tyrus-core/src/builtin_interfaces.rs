@@ -6,24 +6,24 @@
 //! `Type::Named` interface to an LLVM struct whose field order must match
 //! what the runtime's `#[repr(C)]` FFI structs (or, for `HttpRequest`, the
 //! native HTTP server) actually produce. A single source keeps the two from
-//! drifting out of sync — see `crates/tyrus-core/src/type_checker.rs` and
+//! drifting out of sync, see `crates/tyrus-core/src/type_checker.rs` and
 //! `crates/tyrus-codegen/src/core.rs`.
 //!
 //! An interface whose fields are themselves parameterized by another native
 //! module (e.g. crypto's namespace interfaces, CLI's prompt option
-//! interfaces) is not here — each of those already has its own dedicated,
+//! interfaces) is not here, each of those already has its own dedicated,
 //! already-shared function (`crypto::crypto_namespace_interface_fields`,
 //! `cli::option_interfaces`) that both consumers call directly.
 //!
 //! Codegen calls [`builtin_interfaces`] and always gets every interface
 //! here: it needs a native call's full struct layout to generate correct IR
 //! regardless of which type names the file being compiled happens to
-//! import. The type checker calls [`ambient_builtin_interfaces`] instead —
+//! import. The type checker calls [`ambient_builtin_interfaces`] instead,
 //! a deliberately smaller set. An interface tied to a language feature
 //! (`@validate`'s `ValidationIssue`/`ValidationError`) or an ambient
 //! namespace (`process`'s `MemoryInfo`/`CpuUsage`) has nothing to import, so
 //! it stays ambient; `tyrus:os`'s own interfaces (`UserInfo`, `CpuInfo`,
-//! `BatteryInfo`, `NetworkInterface`) do not — the checker only accepts
+//! `BatteryInfo`, `NetworkInterface`) do not, the checker only accepts
 //! those by name once the file imports them, registered as importable
 //! exports in `os_builtins` (`os.rs`), which calls the same per-interface
 //! field functions below to avoid a second, divergent field list.
@@ -51,7 +51,7 @@ fn readonly_field(name: &str, ty: Type) -> Field {
 }
 
 /// An omittable field in an options-style object literal (`NotifyOptions`'s
-/// `icon`/`urgency`/`timeout`): `ty` is the plain, present-value type — the
+/// `icon`/`urgency`/`timeout`): `ty` is the plain, present-value type, the
 /// `optional` flag alone is what lets a literal leave it out, and codegen's
 /// `field_storage_type` derives the boxed `Optional<ty>` storage from it
 /// (the same convention `tyrus:cli`'s prompt options already use).
@@ -1367,6 +1367,17 @@ pub fn cookie_options_fields() -> Vec<Field> {
     ]
 }
 
+/// One element of `reply.setCookies([...])`. `options` names `CookieOptions`,
+/// which resolves to the checker's or the runtime's layout of it, so one list
+/// of fields serves both.
+pub fn http_cookie_fields() -> Vec<Field> {
+    vec![
+        field("name", Type::Str),
+        field("value", Type::Str),
+        optional_field("options", Type::Named("CookieOptions".to_string())),
+    ]
+}
+
 /// The same interface as the runtime lays it out. See
 /// [`cors_options_abi_fields`] for why `sameSite` is a `string` here and a
 /// union of literals for the type checker.
@@ -1402,7 +1413,7 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
                 // statically known to always be `"ValidationError"`. Codegen
                 // resolves `Type::Lit` to its underlying primitive's LLVM
                 // type before laying out the struct, so this does not change
-                // the struct layout — it just gives the checker narrower
+                // the struct layout, it just gives the checker narrower
                 // information than `Str` would.
                 readonly_field(
                     "name",
@@ -1442,7 +1453,7 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
 }
 
 /// Every built-in interface, ambient or import-required. Codegen is the only
-/// caller — see the module docs for why it needs the full set unconditionally.
+/// caller, see the module docs for why it needs the full set unconditionally.
 pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     let mut interfaces = ambient_builtin_interfaces();
     interfaces.insert("HttpRequest".to_string(), http_request_abi_fields());
@@ -1470,6 +1481,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
         fetch_policy_options_fields(),
     );
     interfaces.insert("CookieOptions".to_string(), cookie_options_abi_fields());
+    interfaces.insert("HttpCookie".to_string(), http_cookie_fields());
     interfaces.insert("UserInfo".to_string(), user_info_fields());
     interfaces.insert("ProcessError".to_string(), process_error_fields());
     interfaces.insert("ChildProcess".to_string(), child_process_fields());
@@ -1603,18 +1615,18 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces
 }
 
-/// Every built-in `ResolvedEnum`, regardless of import — the enum-typed
+/// Every built-in `ResolvedEnum`, regardless of import, the enum-typed
 /// sibling of [`builtin_interfaces`], for the same reason: codegen's
 /// `async_owned_value_supported`/`is_copy_for_async` (`crates/tyrus-codegen/
 /// src/core.rs`) needs to know a field like `DirEntry.type: DirEntryType` is
 /// a plain integer repr, not a heap-owning value, to decide whether an
 /// aggregate containing it needs drop glue at all. That lookup used to go
 /// through `Codegen::enums`, populated only from `Item::EnumDecl` nodes the
-/// *user's own source* declares — so a native enum the type checker already
+/// *user's own source* declares, so a native enum the type checker already
 /// knew about (registered as `ResolvedEnum` in each module's `ExportInfo`,
 /// per `AGENTS.md`'s convention) was invisible to it unless the file
 /// happened to import that exact enum by name. `readdir()`'s result leaked
-/// its whole `Array<DirEntry>` — buffer and every entry's `name` — whenever
+/// its whole `Array<DirEntry>` (buffer and every entry's `name`) whenever
 /// the file imported `readdir`/`DirEntry` without also importing the
 /// `DirEntryType` it never spells out by name, because `is_copy_for_async`
 /// answered "not Copy, not supported" for a field it did not recognize.

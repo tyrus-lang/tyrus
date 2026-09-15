@@ -236,6 +236,9 @@ fn is_query_method(method: &Method) -> bool {
 /// long as any writer can reach it.
 struct ResponseSlot {
     response: std::cell::UnsafeCell<HttpResponse>,
+    /// Whether the names of the request's cookies were filed under this slot,
+    /// so a request that sent none never takes the lock to remove them.
+    cookie_names: AtomicBool,
 }
 
 // SAFETY: the slot has one writer at a time. Generated code writes it until the
@@ -248,7 +251,18 @@ impl ResponseSlot {
     fn new() -> Arc<Self> {
         Arc::new(Self {
             response: std::cell::UnsafeCell::new(HttpResponse::empty()),
+            cookie_names: AtomicBool::new(false),
         })
+    }
+
+    /// Files the names of the request's cookies under this slot, for
+    /// `reply.clearCookies()`. The slot removes them when it is dropped.
+    fn register_cookie_names(&self, names: Option<&Arc<[String]>>) {
+        if let Some(names) = names {
+            request_cookie_names_lock()
+                .insert(reply_header_key(self.response.get()), Arc::clone(names));
+            self.cookie_names.store(true, Ordering::Relaxed);
+        }
     }
 
     fn as_ptr(&self) -> *mut HttpResponse {
@@ -275,6 +289,9 @@ impl Drop for ResponseSlot {
         // inherit the headers of a request that was abandoned.
         unregister_reply_writable(self.response.get());
         clear_reply_headers(self.response.get());
+        if self.cookie_names.load(Ordering::Relaxed) {
+            let _ = request_cookie_names_lock().remove(&reply_header_key(self.response.get()));
+        }
         // SAFETY: the slot is being destroyed, so no writer remains.
         unsafe { (*self.response.get()).release() };
     }
@@ -285,6 +302,70 @@ impl Drop for ResponseSlot {
 /// exposing a newline-delimited wire representation to generated programs.
 static REPLY_HEADERS: LazyLock<Mutex<HashMap<usize, Vec<(HeaderName, HeaderValue)>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The names of the cookies a request carried, filed under each response a
+/// handler or preHandler writes, so `reply.clearCookies()` can expire them. A
+/// reply only knows the request through this map: the `HttpResponse` ABI has no
+/// room for it, and a function that takes only the reply has no request.
+/// Requests without a `Cookie` header file nothing.
+static REQUEST_COOKIE_NAMES: LazyLock<Mutex<HashMap<usize, Arc<[String]>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn request_cookie_names_lock() -> std::sync::MutexGuard<'static, HashMap<usize, Arc<[String]>>> {
+    match REQUEST_COOKIE_NAMES.lock() {
+        Ok(names) => names,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// The distinct, well-formed cookie names of every `Cookie` header, in the
+/// order they were sent. A name that could not be written back into a
+/// `Set-Cookie` header is left out, since it could not be expired either.
+fn request_cookie_names(headers: &axum::http::HeaderMap) -> Option<Arc<[String]>> {
+    let mut seen = std::collections::HashSet::new();
+    let mut names = Vec::new();
+    for header in headers.get_all(axum::http::header::COOKIE) {
+        let Ok(header) = header.to_str() else {
+            continue;
+        };
+        for pair in header.split(';') {
+            let name = pair.trim().split('=').next().unwrap_or_default();
+            if valid_cookie_name(name) && seen.insert(name) {
+                names.push(name.to_string());
+            }
+        }
+    }
+    (!names.is_empty()).then(|| names.into())
+}
+
+/// Files the request's cookie names under a preHandler's response for as long
+/// as the preHandler runs, and removes them however the call ends.
+struct PreHandlerCookieNames(Option<usize>);
+
+impl PreHandlerCookieNames {
+    fn register(response: *const HttpResponse, names: Option<&Arc<[String]>>) -> Self {
+        let Some(names) = names else {
+            return Self(None);
+        };
+        let key = reply_header_key(response);
+        request_cookie_names_lock().insert(key, Arc::clone(names));
+        Self(Some(key))
+    }
+}
+
+impl Drop for PreHandlerCookieNames {
+    fn drop(&mut self) {
+        if let Some(key) = self.0 {
+            let _ = request_cookie_names_lock().remove(&key);
+        }
+    }
+}
+
+/// How many responses currently hold the names of their request's cookies.
+#[cfg(test)]
+pub(crate) fn request_cookie_names_len() -> usize {
+    request_cookie_names_lock().len()
+}
 
 /// A handler opens a writable reply before its Promise settles. This signal
 /// lets the request future hand the response head and bounded body adapter to
@@ -1267,6 +1348,7 @@ async fn invoke(
     let query = query_json(&query);
     let headers = headers_json(request.headers());
     let cookies = cookies_json(request.headers());
+    let cookie_names = request_cookie_names(request.headers());
     // A message that carries both `content-length` and `transfer-encoding` has
     // two answers for where its body ends. Every hop is free to believe a
     // different one, which is the whole of request smuggling: the proxy reads
@@ -1358,6 +1440,7 @@ async fn invoke(
         }
     };
     let slot = ResponseSlot::new();
+    slot.register_cookie_names(cookie_names.as_ref());
     let writable_signal = register_reply_writable(slot.as_ptr());
     // Keep all request-side raw pointers in a scope that ends before the await.
     // Generated async handlers clone their request argument into the owned frame
@@ -1365,13 +1448,13 @@ async fn invoke(
     let promise_address = {
         // Each field used to be copied into a `CString` purely to gain a
         // terminator, and each copy carried a fallback for the case where the
-        // text held a NUL — a request body from the network can. That failure
+        // text held a NUL, a request body from the network can. That failure
         // no longer exists: the representation describes its length instead of
         // ending at a byte, so a body with a NUL is passed through intact
         // rather than replaced with `""`.
         // A `string` is UTF-8, so a body that is not gets replacement
         // characters rather than being cut short. The old path could not say
-        // anything about encoding — it only stopped at the first NUL.
+        // anything about encoding, it only stopped at the first NUL.
         let body_bytes = body.as_ref();
         let body = String::from_utf8_lossy(body_bytes);
         // SAFETY: every source outlives this scope, which ends before the await.
@@ -1407,6 +1490,7 @@ async fn invoke(
             // under, so the key is read here rather than after the value moves.
             let mut pre_response = HttpResponse::empty();
             let pre_key: *const HttpResponse = &pre_response;
+            let _cookie_names = PreHandlerCookieNames::register(pre_key, cookie_names.as_ref());
             let produced = unsafe { pre_handler(&request, &mut pre_response) };
             if produced != 0 {
                 return finalize_response(
@@ -1579,7 +1663,7 @@ pub(crate) fn finalize_response(
 
     // Which field was safe to reclaim used to be an open question: `.body` can
     // hold text the handler allocated or text that lives in `.rodata`, and
-    // nothing in a bare pointer told the two apart — so freeing it
+    // nothing in a bare pointer told the two apart, so freeing it
     // unconditionally risked a crash and not freeing it leaked every allocated
     // body. The ownership bit answers it: releasing a value that owns nothing is
     // a no-op. This is the same release a cancelled request gets from the slot's
@@ -2981,7 +3065,7 @@ unsafe fn server_shutdown_timeout(options: *const HttpServerOptions) -> Option<D
     }
 }
 
-/// `app.start(port, options?): HttpServer` — binds and serves without blocking.
+/// `app.start(port, options?): HttpServer`, binds and serves without blocking.
 ///
 /// Returns null with the pending error set when the bind fails, which the
 /// generated code raises as `HttpError`, exactly as `listen` does.
@@ -3051,7 +3135,7 @@ pub unsafe extern "C" fn tyrus_http_server_free(server: *const TyrusHttpServer) 
     }
 }
 
-/// `HttpServer.closed(): Promise<void>` — settles when the server has stopped.
+/// `HttpServer.closed(): Promise<void>`, settles when the server has stopped.
 ///
 /// # Safety
 ///
@@ -3257,7 +3341,7 @@ async fn watch_shutdown_signals() {
     shut_down_on_signal("Ctrl+C", second).await;
 }
 
-/// `HttpServer.close(): Promise<void>` — stops accepting, waits for the
+/// `HttpServer.close(): Promise<void>`, stops accepting, waits for the
 /// requests already in flight, and settles when the server has stopped.
 ///
 /// `shutdownTimeout` bounds that wait, and bounds the requests themselves:
@@ -3433,8 +3517,8 @@ pub unsafe extern "C" fn tyrus_http_set_validation_error(
     let message = text(&message).unwrap_or_else(|_| "validation failed".to_string());
     // The decorations that rejected the request recorded what failed as they
     // ran, so the body can name the field and the rule instead of only saying
-    // that something was wrong. A rejection that never reached a decoration —
-    // malformed JSON, a field of the wrong type — has nothing to list, and the
+    // that something was wrong. A rejection that never reached a decoration,
+    // malformed JSON, a field of the wrong type, has nothing to list, and the
     // array is empty for the reason it says.
     let issues = crate::validation::take_validation_issues()
         .into_iter()
@@ -3529,11 +3613,91 @@ pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
     if !valid_cookie_name(&name) {
         return reject_reply(format_args!("`{name}` is not a valid cookie name"));
     }
-    append_cookie(
-        response,
-        format!("{name}=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"),
-    );
+    append_cookie(response, expired_cookie(&name));
     0
+}
+
+/// Sets every cookie of the list, or none of them: each name, value and set of
+/// options is validated before the first one is written, so a rejected entry
+/// never leaves the reply with half of the list. The list is borrowed.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_reply_set_cookies(
+    response: *mut HttpResponse,
+    cookies: *const TyrusArray,
+) -> i32 {
+    let (Some(response), Some(cookies)) = (response.as_mut(), cookies.as_ref()) else {
+        return reject_reply(format_args!(
+            "`setCookies` received an unreadable list of cookies"
+        ));
+    };
+    if cookies.length == 0 {
+        return 0;
+    }
+    if cookies.data.is_null() {
+        return reject_reply(format_args!(
+            "`setCookies` received an unreadable list of cookies"
+        ));
+    }
+    let entries = std::slice::from_raw_parts(
+        cookies.data.cast::<crate::types::HttpCookie>(),
+        cookies.length,
+    );
+    let mut lines = String::new();
+    for entry in entries {
+        let (Ok(name), Ok(value)) = (text(&entry.name), text(&entry.value)) else {
+            return reject_reply(format_args!(
+                "`setCookies` received an unreadable name or value"
+            ));
+        };
+        if !valid_cookie_name(&name) {
+            return reject_reply(format_args!("`{name}` is not a valid cookie name"));
+        }
+        if invalid_cookie_value(&value) {
+            return reject_reply(format_args!(
+                "the value of cookie `{name}` contains a character a cookie cannot carry"
+            ));
+        }
+        let Ok(cookie) = format_cookie_with_options(&name, &value, entry.options) else {
+            return reject_reply(format_args!(
+                "the options of cookie `{name}` are not a valid combination; \
+                 `sameSite: \"none\"` requires `secure: true`, `maxAge` cannot be negative, \
+                 and `domain` and `path` must be well formed"
+            ));
+        };
+        if !lines.is_empty() {
+            lines.push('\n');
+        }
+        lines.push_str(&cookie);
+    }
+    append_cookie(response, lines);
+    0
+}
+
+/// Expires every cookie the request carried. A server only knows the cookies a
+/// client sent with this request, so those are the ones cleared; a request
+/// without cookies leaves the reply unchanged.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_reply_clear_cookies(response: *mut HttpResponse) -> i32 {
+    let key = reply_header_key(response);
+    let Some(response) = response.as_mut() else {
+        return reject_reply(format_args!("`clearCookies` received an unreadable reply"));
+    };
+    let Some(names) = request_cookie_names_lock().get(&key).cloned() else {
+        return 0;
+    };
+    let mut lines = String::new();
+    for name in names.iter() {
+        if !lines.is_empty() {
+            lines.push('\n');
+        }
+        lines.push_str(&expired_cookie(name));
+    }
+    append_cookie(response, lines);
+    0
+}
+
+fn expired_cookie(name: &str) -> String {
+    format!("{name}=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
 }
 
 #[no_mangle]
@@ -3928,7 +4092,7 @@ unsafe fn append_cookie(response: &mut HttpResponse, cookie: String) {
     current.push_str(&cookie);
     // `response.cookies` is only ever produced by this function (via
     // `into_raw`) or left null, so any prior value here is always our own
-    // heap allocation, never borrowed/static — safe to reclaim before the
+    // heap allocation, never borrowed/static, safe to reclaim before the
     // overwrite below, unlike `response.body`, which codegen and native
     // handlers can also point at static memory.
     let previous = std::mem::replace(

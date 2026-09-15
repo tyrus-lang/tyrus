@@ -31,7 +31,7 @@ use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, 
 // The `system-allocator` feature opts back out, and `scripts/leak-check*` build with it for a
 // reason: valgrind's memcheck cannot see through mimalloc. mimalloc serves allocations from its own
 // mmap'd arena, which memcheck never records, while the `free` calls still land on memcheck's
-// interposed symbol — every release then reports `Invalid free()` against an address memcheck
+// interposed symbol, every release then reports `Invalid free()` against an address memcheck
 // believes was never allocated. A leak corpus run that way is not merely noisy, it is blind: real
 // leaks cannot be distinguished from that noise. Linking the crate without registering it here is
 // enough to restore a clean memcheck run (verified: 0 errors), so the feature only gates this

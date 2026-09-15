@@ -435,8 +435,8 @@ fn accepts_export_prefix_with_commented_decorators() {
 
 #[test]
 fn export_flags_every_raw_decorator_in_the_file() {
-    // `export` on PORT makes the file shell-sourced, so every raw decorator —
-    // including HOST's, which has no `export` of its own — is flagged.
+    // `export` on PORT makes the file shell-sourced, so every raw decorator,
+    // including HOST's, which has no `export` of its own, is flagged.
     let source = "@type(string)\nHOST=localhost\n\n@type(u32)\n@port()\nexport PORT=3000\n";
     let diagnostics = parse_errors(source);
     assert_eq!(diagnostics.len(), 3);

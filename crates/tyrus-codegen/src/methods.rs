@@ -191,7 +191,7 @@ impl<'ctx> Codegen<'ctx> {
                     (&(storage as PointerValue<'ctx>), present_block),
                 ]);
                 // A fresh box around a fresh array of freshly-`CString`'d
-                // captures — nothing here ever claimed either.
+                // captures, nothing here ever claimed either.
                 self.record_owned_native_result_with(
                     phi.as_basic_value(),
                     Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),
@@ -298,7 +298,7 @@ impl<'ctx> Codegen<'ctx> {
                     (&(storage as PointerValue<'ctx>), present_block),
                 ]);
                 // A fresh box around a fresh array of fresh arrays of
-                // freshly-`CString`'d captures — nothing claimed it either.
+                // freshly-`CString`'d captures, nothing claimed it either.
                 self.record_owned_native_result_with(
                     phi.as_basic_value(),
                     Type::Optional(Box::new(Type::Array(Box::new(Type::Array(Box::new(
@@ -340,7 +340,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// `receiver?.field` — reads `field` when the receiver is present, and
+    /// `receiver?.field`, reads `field` when the receiver is present, and
     /// yields the absent optional otherwise. The present branch reuses the plain
     /// field-access emission through a temporary bound to the unwrapped value,
     /// exactly like `emit_optional_method_call` does for methods.
@@ -424,12 +424,12 @@ impl<'ctx> Codegen<'ctx> {
         // string`) is represented the same way this whole expression is: a raw,
         // possibly-null pointer. `field_type_on` returns that declared type
         // as-is (matching `expr_type_hint`'s own flattening for `receiver?.field`
-        // just above — a `T??` does not exist, so the type-hint never
+        // just above, a `T??` does not exist, so the type-hint never
         // double-wraps either), so `result` here already *is* the correct
         // value for the merge, needing no box of its own: it is an alias into
         // whatever the receiver's own field holds, not a fresh allocation this
-        // expression creates. Unconditionally re-boxing it regardless — as if
-        // every field were a bare, non-optional value — stored a pointer
+        // expression creates. Unconditionally re-boxing it regardless, as if
+        // every field were a bare, non-optional value, stored a pointer
         // *inside* a second, freshly malloc'd pointer-sized cell: every read
         // through the flattened `Optional<Str>` type the caller expects saw
         // one level of indirection too many, printing garbage instead of the
@@ -474,11 +474,11 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         phi.add_incoming(&[(&null_result, absent_block), (&storage, present_block)]);
         // Unlike `emit_optional_method_call`, this box's own release was never
-        // registered at all — found while closing `optional-chain`, as an
+        // registered at all, found while closing `optional-chain`, as an
         // 8-byte-per-iteration leak neither a bound local nor a `??` ever
         // claimed. `Value`, not `Deep`: the field may hold a static string a
         // struct literal was built with, so only the header may be freed
-        // unconditionally — freeing the payload here would risk exactly the
+        // unconditionally, freeing the payload here would risk exactly the
         // segfault that first narrowed the `??` fix to method calls only.
         self.record_owned_native_result_with(
             phi.as_basic_value(),
@@ -606,8 +606,8 @@ impl<'ctx> Codegen<'ctx> {
         // `Deep` rather than a flat plan: every string-returning method reached
         // through `?.` genuinely allocates (the same reasoning
         // `async_owned_string_expression` already relies on elsewhere), so a
-        // box this becomes the sole owner of — a `?.` result bound to a name
-        // with no further `??` — has to recurse into its payload when released,
+        // box this becomes the sole owner of, a `?.` result bound to a name
+        // with no further `??`, has to recurse into its payload when released,
         // or that payload leaks forever. `Deep` on a `Type::Optional` already
         // does exactly that: it is what `emit_async_drop_value_in_place`'s own
         // `Type::Optional` arm performs, null-checked, for a plain scope-owned
@@ -616,7 +616,7 @@ impl<'ctx> Codegen<'ctx> {
         // The one place that is wrong is `??`: it hands the payload out *by
         // value* (cloned, so the merged result is independently owned), and
         // recursing here too would free memory the coalesce result still needs.
-        // `emit_null_coalesce` accounts for this itself — it forgets this exact
+        // `emit_null_coalesce` accounts for this itself, it forgets this exact
         // registration and frees only the box's own header, bypassing this plan
         // entirely, once it has safely dealt with the payload on its own terms.
         self.record_owned_native_result_with(
@@ -791,7 +791,7 @@ impl<'ctx> Codegen<'ctx> {
                     let result = self.emit_template_value_string(value, Some(&ty))?;
                     // A `string`/`boolean` source renders to an alias (its
                     // own pointer, or a static `"true"`/`"false"` constant),
-                    // never a fresh allocation — only an integer or a float
+                    // never a fresh allocation, only an integer or a float
                     // actually builds a new buffer here, and nothing ever
                     // claimed it.
                     //
@@ -874,8 +874,8 @@ impl<'ctx> Codegen<'ctx> {
 
         if let Some(Type::Map(key, value)) = self.expr_type_hint(object) {
             let result = self.emit_map_method(object, &key, &value, method, args)?;
-            // `get` hands back a freshly `malloc`ed `T?` box — `tyrus_map_get`
-            // always allocates one, hit or miss — that nothing else claims:
+            // `get` hands back a freshly `malloc`ed `T?` box, `tyrus_map_get`
+            // always allocates one, hit or miss, that nothing else claims:
             // the general owned-container check at a call site only reacts to
             // a `FnCall`, not a `MethodCall`, and `get`'s own type hint is
             // already `Optional`, which is exactly what excludes it from the
@@ -885,7 +885,7 @@ impl<'ctx> Codegen<'ctx> {
             // `keys`/`values` build their result array through the same
             // allocating path an array method like `.map()` uses, but an
             // array method is claimed right after `emit_array_method` returns
-            // (below, gated on `array_method_allocates`) — Map dispatches
+            // (below, gated on `array_method_allocates`), Map dispatches
             // here instead and returned directly, bypassing that check.
             // `entries` shared the same gap for three buffers, not one: its
             // own tuple array, plus the key and value arrays it builds and
@@ -931,7 +931,7 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         // `Range<T>` is a Copy stack struct, so `.contains(x)` needs no
-        // allocation bookkeeping — the same bounds check `x in a..b` lowers to.
+        // allocation bookkeeping, the same bounds check `x in a..b` lowers to.
         if method == "contains" {
             if let Some(Type::Range(element)) =
                 self.expr_type_hint(object).map(|ty| self.resolve_type(&ty))
@@ -959,7 +959,7 @@ impl<'ctx> Codegen<'ctx> {
             // string method owns its characters.
             if tyrus_core::async_types::array_method_allocates(method) {
                 // `map` may change the element type, so the result's own type
-                // is what describes the allocation — not the receiver's.
+                // is what describes the allocation, not the receiver's.
                 let call = Expr::synthetic(ExprKind::MethodCall {
                     object: Box::new(object.clone()),
                     method: method.to_string(),
@@ -971,7 +971,7 @@ impl<'ctx> Codegen<'ctx> {
                     match transparent_codegen_type(&ty) {
                         Type::Array(_) | Type::Tuple(_) | Type::Str => {
                             // `entries()` copies each element's *value* into
-                            // a fresh `[usize, T]` tuple — for a non-`Copy`
+                            // a fresh `[usize, T]` tuple, for a non-`Copy`
                             // `T` that value is a pointer, so the copy is an
                             // alias of the receiver's own element, never a
                             // clone. `Deep` here recurses into that alias and
@@ -982,7 +982,7 @@ impl<'ctx> Codegen<'ctx> {
                             // the identical pointer again once this array
                             // goes out of scope (confirmed, a genuine double
                             // free). Neither depends on the receiver's own
-                            // plan — `entries()` never clones, so `Buffer`
+                            // plan, `entries()` never clones, so `Buffer`
                             // (claim only the fresh `entries()` array itself)
                             // is the only release that is ever correct for
                             // it, receiver plan notwithstanding.
@@ -995,7 +995,7 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         Type::Optional(_) => {
                             // `at`/`find`/`findLast` never remove the
-                            // element — the array still owns it afterward,
+                            // element, the array still owns it afterward,
                             // so a `string` inside the box is an alias the
                             // array will free later, and `Deep` here would
                             // double free it (confirmed: freed a `.rodata`
@@ -1006,8 +1006,8 @@ impl<'ctx> Codegen<'ctx> {
                             //
                             // `pop`/`shift` genuinely remove the element, so
                             // ownership transfers into the box *when the
-                            // receiver's own elements are themselves owned*
-                            // — a `string[]` literal with no computed element
+                            // receiver's own elements are themselves owned*,
+                            // a `string[]` literal with no computed element
                             // (`["a", "b"]`) never `strdup`s its elements at
                             // all, so popping one and freeing it the same way
                             // would hit the identical double free. The
@@ -1035,7 +1035,7 @@ impl<'ctx> Codegen<'ctx> {
                             // every `pop`/`shift` inside an `async` function fall
                             // to `Value`, which frees the box the element was
                             // moved into and leaves the element's own allocation
-                            // behind — one leaked string per call, measured at
+                            // behind, one leaked string per call, measured at
                             // 2400 bytes over 200 iterations.
                             let removal_root = matches!(method, "pop" | "shift")
                                 .then(|| tyrus_core::ast::place_root_ident(object))
@@ -1093,7 +1093,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.record_owned_native_result(result, Type::Array(Box::new(Type::Str)));
             }
             // `chars` builds a fresh array of `char` (Copy, but the buffer
-            // itself is still a fresh allocation) — never optional, unlike
+            // itself is still a fresh allocation), never optional, unlike
             // `match`/`exec`, which register themselves inline where their
             // `Optional` box is built.
             if method == "chars" {
@@ -1101,7 +1101,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             // `matchAll` builds a fresh `string[][]` of freshly-`CString`'d
             // captures, sharing `tyrus_regex_exec_all` with `execAll`
-            // above — never optional (an empty array stands in for "no
+            // above, never optional (an empty array stands in for "no
             // matches").
             if method == "matchAll" {
                 self.record_owned_native_result(
@@ -1964,7 +1964,7 @@ impl<'ctx> Codegen<'ctx> {
 
         // A function-typed field is callable directly (`obj.onClick(x)`): load
         // the field's function value and call it indirectly.
-        // Algorithm module types — `uf.find(x)`, `bh.push(x)`, etc.
+        // Algorithm module types, `uf.find(x)`, `bh.push(x)`, etc.
         if let Some(ty) = self.expr_type_hint(object) {
             let is_algorithm = matches!(
                 transparent_codegen_type(&ty),
@@ -2103,7 +2103,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// The extension method `object.method(...)` dispatches to, resolved
-    /// read-only from static types — the same lookup `emit_method_call`
+    /// read-only from static types, the same lookup `emit_method_call`
     /// performs before synthesizing its `FnCall`.
     pub(super) fn extension_method_for(
         &self,
@@ -4595,7 +4595,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// The result type of an extension method call. Dispatch lowers the call to
-    /// a plain function, so the type is that function's return type — looked up
+    /// a plain function, so the type is that function's return type, looked up
     /// exactly like `expr_type_hint`'s `FnCall` arm does, covering both a
     /// method with an inline body (a `fn_signatures` entry) and a shorthand
     /// binding to a `const` arrow (a closure-typed variable).
@@ -4638,7 +4638,7 @@ impl<'ctx> Codegen<'ctx> {
         type_args: &[Type],
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
-        // Case 1: Direct namespace call — `digest.sha256(data)`
+        // Case 1: Direct namespace call, `digest.sha256(data)`
         // The object is an Ident whose type is a crypto namespace.
         if let ExprKind::Ident(namespace) = object.kind() {
             if matches!(namespace.as_str(), "utf8" | "utf16") {
@@ -4674,7 +4674,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        // Case 1b: DigestStream instance method — `stream.update(data)`, `stream.digest()`, `stream.reset()`
+        // Case 1b: DigestStream instance method, `stream.update(data)`, `stream.digest()`, `stream.reset()`
         if ty_name == "DigestStream" {
             if let Some(target) = tyrus_core::crypto::digest_stream_method_target(method) {
                 // Prepend the object (self) to the args for the runtime call.
@@ -4684,7 +4684,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        // Case 2: Nested namespace — `cipher.aes.encrypt(data, key)`
+        // Case 2: Nested namespace, `cipher.aes.encrypt(data, key)`
         // The object is a FieldAccess { object: "cipher", field: "aes" }.
         // Resolve the inner type (e.g., "CipherAesNamespace") and look up the method.
         if let ExprKind::FieldAccess {
@@ -4710,7 +4710,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        // Algorithm module types — `uf.find(x)`, `uf.union(x, y)`, etc.
+        // Algorithm module types, `uf.find(x)`, `uf.union(x, y)`, etc.
         if let Some(result) = self.emit_algorithm_method_call(object, method, args) {
             return Some(result);
         }
@@ -5034,7 +5034,7 @@ impl<'ctx> Codegen<'ctx> {
                     // `emit_print_value_inline_to`, like every other type. It
                     // used to be special-cased here, reachable only for a bare
                     // variable, and it `return`ed instead of continuing the
-                    // loop — which silently dropped every later argument and
+                    // loop, which silently dropped every later argument and
                     // the trailing newline.
                     let val = self.emit_expr(arg)?;
                     self.emit_print_value_inline_to(
@@ -5323,7 +5323,7 @@ impl<'ctx> Codegen<'ctx> {
             let text = self.emit_format_f64(float);
             self.emit_print_string_to(text, output);
             // `emit_format_f64` hands back a fresh `malloc`'d buffer every
-            // call and never registers or frees it itself — deliberately,
+            // call and never registers or frees it itself, deliberately,
             // since its other callers (a template literal's interpolation)
             // already track and free it on their own terms. This one never
             // did: every `console.log` of a plain float, or a float nested
@@ -5394,7 +5394,7 @@ impl<'ctx> Codegen<'ctx> {
                 // use is a runtime question. The value has to be back in
                 // memory for that: the tag and the payload are read by
                 // `getelementptr`, and a value that arrived by `extractvalue`
-                // — an interface field, a call result, an element — has no
+                // (an interface field, a call result, an element) has no
                 // address of its own.
                 Type::Union(variants) => {
                     let slot = self
@@ -5632,8 +5632,8 @@ impl<'ctx> Codegen<'ctx> {
             .into_struct_value()
     }
 
-    /// Format a float with an exact decimal-place count — the template
-    /// literal `${x:.Nf}` specifier — instead of the shortest round-trip
+    /// Format a float with an exact decimal-place count, the template
+    /// literal `${x:.Nf}` specifier, instead of the shortest round-trip
     /// rendering `emit_format_f64` produces.
     pub(super) fn emit_format_f64_precision(
         &self,
@@ -5674,8 +5674,8 @@ impl<'ctx> Codegen<'ctx> {
             .into_struct_value()
     }
 
-    /// Format an integer zero-padded to a total width — the template literal
-    /// `${x:0Nd}` specifier — widening to 128 bits first exactly like the
+    /// Format an integer zero-padded to a total width, the template literal
+    /// `${x:0Nd}` specifier, widening to 128 bits first exactly like the
     /// plain (unformatted) integer path does, so a narrow or unsigned type
     /// renders correctly through the same varargs call.
     pub(super) fn emit_format_int_padded(
@@ -5723,7 +5723,7 @@ impl<'ctx> Codegen<'ctx> {
             .into_struct_value()
     }
 
-    /// Render a `char` — a code point in a 32-bit integer — as its UTF-8 text.
+    /// Render a `char` (a code point in a 32-bit integer) as its UTF-8 text.
     pub(super) fn emit_format_char(&self, code_point: IntValue<'ctx>) -> StructValue<'ctx> {
         let i32_type = self.context.i32_type();
         let format_fn = self.declare_libc_fn(
@@ -5796,7 +5796,7 @@ impl<'ctx> Codegen<'ctx> {
     /// `printf("%s")`.
     ///
     /// `%s` reads until the first NUL byte, so it printed a prefix of any
-    /// string that held one — the truncation this representation exists to
+    /// string that held one, the truncation this representation exists to
     /// remove. `tyrus_print_str` writes exactly `byte_len` bytes, through the
     /// same libc stream `printf` writes to, so a line assembled from several
     /// calls still comes out in order.
@@ -5820,7 +5820,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
     }
 
-    /// Print a string wrapped in double quotes — how a string reads when it is
+    /// Print a string wrapped in double quotes, how a string reads when it is
     /// nested inside an array, tuple or object rather than logged on its own.
     fn emit_print_string_quoted_to(&self, value: StructValue<'ctx>, output: ConsoleOutput) {
         self.emit_literal_to("\"", "print.str.open", output);
@@ -5858,7 +5858,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Print an interface/struct value as `{ field: value, ... }`. An optional
     /// field that is absent (`null`) is omitted entirely, matching how an unset
-    /// optional property reads in TypeScript — so separators are decided at
+    /// optional property reads in TypeScript, so separators are decided at
     /// runtime via a `printed` flag.
     fn emit_print_struct_to(
         &self,
@@ -6136,7 +6136,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// C varargs promote anything narrower than `int` to `int`, so an `i8`/`i16`
-    /// value must be widened before it reaches `printf` — extended with its sign
+    /// value must be widened before it reaches `printf`, extended with its sign
     /// when the source type is signed, with zeroes when it is unsigned.
     fn promote_int_for_printf(&self, value: IntValue<'ctx>, unsigned: bool) -> IntValue<'ctx> {
         let i32_type = self.context.i32_type();
@@ -6563,7 +6563,7 @@ fn string_method_allocates(method: &str) -> bool {
 }
 
 /// Whether an `tyrus:algorithm` method hands back a freshly allocated value
-/// that the caller owns — the `getSuffixArray` and `queryPath` result
+/// that the caller owns, the `getSuffixArray` and `queryPath` result
 /// buffers, for now.
 pub(super) fn algorithm_method_allocates(method: &str) -> bool {
     matches!(method, "getSuffixArray" | "queryPath")

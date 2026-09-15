@@ -14,6 +14,10 @@ struct VarState {
     active_borrow: Option<ActiveBorrow>,
     /// True when control-flow analysis proved an optional value is not null.
     known_non_null: bool,
+    /// Field paths moved out of this binding (`items`, `inner.tag`). The
+    /// binding stays usable through its other fields; the whole value and
+    /// these paths are not, until they are assigned again.
+    moved_fields: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +92,9 @@ pub struct BorrowChecker {
     /// Closures in this position borrow their captures by reference (stack env) rather
     /// than moving them, so non-Copy captures must not be invalidated in the outer scope.
     in_non_escaping_callback: bool,
+    /// Fields of every interface this module can see, local and imported, so a
+    /// move out of a field can tell whether its owner carries validation rules.
+    interface_fields: HashMap<String, Vec<Field>>,
 }
 
 impl Default for BorrowChecker {
@@ -111,7 +118,14 @@ impl BorrowChecker {
             replacing_imports: HashSet::new(),
             async_depth: 0,
             in_non_escaping_callback: false,
+            interface_fields: HashMap::new(),
         }
+    }
+
+    /// The fields of the interfaces this module imports, or reaches through the
+    /// fields of those it imports. Local interfaces are added by `check_program`.
+    pub fn set_interface_fields(&mut self, fields: HashMap<String, Vec<Field>>) {
+        self.interface_fields.extend(fields);
     }
 
     fn push_scope(&mut self) {
@@ -303,6 +317,7 @@ impl BorrowChecker {
                     borrow: BorrowState::None,
                     active_borrow,
                     known_non_null: false,
+                    moved_fields: Vec::new(),
                 },
             );
         }
@@ -518,9 +533,103 @@ impl BorrowChecker {
                         .and_then(|scope| scope.get(name))
                         .is_some_and(|branch_var| branch_var.known_non_null)
                 });
+                // A field moved on any path that reaches here may be gone.
+                let mut moved_fields = Vec::new();
+                for branch_var in branches
+                    .iter()
+                    .filter_map(|branch| branch.get(scope_index).and_then(|scope| scope.get(name)))
+                {
+                    for path in &branch_var.moved_fields {
+                        if !moved_fields.contains(path) {
+                            moved_fields.push(path.clone());
+                        }
+                    }
+                }
+                var.moved_fields = moved_fields;
             }
         }
         merged
+    }
+
+    /// What every binding visible before a loop body holds, to compare with
+    /// what it holds after one pass through the body.
+    fn outer_move_state(&self) -> Vec<(usize, String, Availability, Vec<String>)> {
+        self.scopes
+            .iter()
+            .enumerate()
+            .flat_map(|(index, scope)| {
+                scope.iter().map(move |(name, var)| {
+                    (
+                        index,
+                        name.clone(),
+                        var.availability,
+                        var.moved_fields.clone(),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    /// A loop body runs again with whatever the previous pass left. A binding
+    /// from outside the loop that one pass moves, and does not assign again, is
+    /// moved when the next pass reaches it: the second pass would use it and
+    /// release it a second time. A body that always leaves the loop at its end
+    /// has no next pass.
+    fn report_moves_repeated_by_loop(
+        &mut self,
+        before: &[(usize, String, Availability, Vec<String>)],
+        body: &[Stmt],
+    ) {
+        let leaves_every_pass = body.last().is_some_and(|stmt| {
+            matches!(
+                stmt.kind(),
+                StmtKind::Return(_) | StmtKind::Throw(_) | StmtKind::Break(_)
+            )
+        });
+        if leaves_every_pass {
+            return;
+        }
+        let mut repeated = Vec::new();
+        for (index, name, availability, moved_fields) in before {
+            let Some(var) = self.scopes.get(*index).and_then(|scope| scope.get(name)) else {
+                continue;
+            };
+            if *availability == Availability::Available && var.availability == Availability::Moved {
+                repeated.push(format!(
+                    "error: use of moved value: `{name}` (moved in the previous iteration of the loop)"
+                ));
+            }
+            for path in &var.moved_fields {
+                if !moved_fields.contains(path) {
+                    repeated.push(format!(
+                        "error: use of moved value: `{name}.{path}` (moved in the previous iteration of the loop)"
+                    ));
+                }
+            }
+        }
+        for message in repeated {
+            self.error(message);
+        }
+    }
+
+    /// The same checks a read of `name` as a whole value gets, except for moved
+    /// fields: a read through one of its fields asks about that path instead.
+    fn check_binding_state(&mut self, name: &str) {
+        match self.lookup(name) {
+            None if !self.is_external(name) => {
+                self.error(format!("error: use of undeclared variable `{name}`"))
+            }
+            Some(v) if v.availability == Availability::Moved => {
+                self.error(format!("error: use of moved value: `{name}`"))
+            }
+            Some(v) if v.availability == Availability::Dropped => {
+                self.error(format!("error: use of dropped value: `{name}`"))
+            }
+            Some(v) if v.borrow == BorrowState::Mutable => self.error(format!(
+                "error: cannot use `{name}` while it is mutably borrowed"
+            )),
+            _ => {}
+        }
     }
 
     /// Merge only paths that can reach the statement after the branch. A value
@@ -835,6 +944,11 @@ impl BorrowChecker {
     // ── Public API ────────────────────────────────────────────────────────────
 
     pub fn check_program(&mut self, program: &Program) -> Vec<String> {
+        for item in &program.items {
+            if let Item::InterfaceDecl { name, fields, .. } = item {
+                self.interface_fields.insert(name.clone(), fields.clone());
+            }
+        }
         self.data_interface_names
             .extend(program.items.iter().filter_map(|item| {
                 let Item::InterfaceDecl { name, .. } = item else {
@@ -1054,7 +1168,7 @@ impl BorrowChecker {
                             ..
                         } => self.lookup(src).map(|var| var.ty.clone()),
                         // `const guard = await mutex.lock();` / `const guard =
-                        // mutex.tryLock();` — this pass has no general
+                        // mutex.tryLock();`, this pass has no general
                         // expression-typing of its own (unlike
                         // `type_checker.rs`), so without this arm `guard`
                         // would fall back to `Type::Infer`, which the
@@ -1062,7 +1176,7 @@ impl BorrowChecker {
                         // this file (interior mutability through `.value`,
                         // held-across-`await` tracking) would then silently
                         // never recognize.
-                        // `const counter = Mutex<u32>(0);` — recorded here
+                        // `const counter = Mutex<u32>(0);`, recorded here
                         // for the same reason as the `Await`/`MethodCall`
                         // arms below: without it, `counter` falls back to
                         // `Type::Infer`, and `mutex_guard_return_type` (used
@@ -1090,7 +1204,7 @@ impl BorrowChecker {
                             name: "RwLock".to_string(),
                             args: type_args.clone(),
                         }),
-                        // `const limit = Semaphore(2);` — no type argument,
+                        // `const limit = Semaphore(2);`, no type argument,
                         // since `Semaphore` protects no value of its own.
                         Expr {
                             kind: ExprKind::FnCall { callee, .. },
@@ -1154,7 +1268,7 @@ impl BorrowChecker {
                 if let ExprKind::Ident(src) = value.kind() {
                     self.maybe_move(src, ty);
                 }
-                self.reject_move_out_of_field(value, ty);
+                self.move_out_of_field(value, ty);
                 let declare_ty = inferred_type.as_ref().unwrap_or(ty);
                 self.declare_with_active_borrow(
                     name,
@@ -1194,6 +1308,7 @@ impl BorrowChecker {
                 if let Some(var) = self.lookup_mut(name) {
                     var.known_non_null = false;
                     var.active_borrow = active_borrow;
+                    var.moved_fields.clear();
                 }
             }
 
@@ -1223,7 +1338,7 @@ impl BorrowChecker {
                 if let Some(name) = crate::ast::place_root_ident(object) {
                     // `guard.value` on a `MutexGuard<T>` is interior
                     // mutability through a handle, not a mutation of the
-                    // `guard` binding itself — see the matching exemption
+                    // `guard` binding itself, see the matching exemption
                     // (and its rationale) in `type_checker.rs`'s own
                     // `StmtKind::FieldAssign` check.
                     let is_mutex_guard_value = field == "value"
@@ -1246,8 +1361,35 @@ impl BorrowChecker {
                         }
                     }
                 }
-                self.check_expr_read(object);
                 self.check_expr_read(value);
+                // Writing a field is not a read of the whole value, and it gives
+                // back a field a move took out. Writing inside a field that is
+                // itself gone is still a use of it.
+                let assigned = Expr::synthetic(ExprKind::FieldAccess {
+                    object: Box::new(object.clone()),
+                    field: field.clone(),
+                });
+                match field_move_path(&assigned) {
+                    Some((root, path)) if self.lookup(&root).is_some() => {
+                        let moved_ancestor = self.lookup(&root).and_then(|var| {
+                            var.moved_fields
+                                .iter()
+                                .find(|moved| path.starts_with(&format!("{moved}.")))
+                                .cloned()
+                        });
+                        if let Some(ancestor) = moved_ancestor {
+                            self.error(format!("error: use of moved value: `{root}.{ancestor}`"));
+                        } else {
+                            self.check_binding_state(&root);
+                            if let Some(var) = self.lookup_mut(&root) {
+                                var.moved_fields.retain(|moved| {
+                                    moved != &path && !moved.starts_with(&format!("{path}."))
+                                });
+                            }
+                        }
+                    }
+                    _ => self.check_expr_read(object),
+                }
             }
 
             StmtKind::Return(expr) => {
@@ -1274,19 +1416,23 @@ impl BorrowChecker {
 
             StmtKind::While { cond, body } => {
                 self.check_expr_read(cond);
+                let before = self.outer_move_state();
                 self.push_scope();
                 for stmt in body {
                     self.check_stmt(stmt);
                 }
                 self.pop_scope();
+                self.report_moves_repeated_by_loop(&before, body);
             }
 
             StmtKind::DoWhile { body, cond } => {
+                let before = self.outer_move_state();
                 self.push_scope();
                 for stmt in body {
                     self.check_stmt(stmt);
                 }
                 self.pop_scope();
+                self.report_moves_repeated_by_loop(&before, body);
                 self.check_expr_read(cond);
             }
 
@@ -1299,12 +1445,14 @@ impl BorrowChecker {
                 self.push_scope();
                 self.check_stmt(init);
                 self.check_expr_read(cond);
+                let before = self.outer_move_state();
                 self.push_scope();
                 for stmt in body {
                     self.check_stmt(stmt);
                 }
                 self.pop_scope();
                 self.check_stmt(update);
+                self.report_moves_repeated_by_loop(&before, body);
                 self.pop_scope();
             }
             StmtKind::ForOf {
@@ -1314,12 +1462,14 @@ impl BorrowChecker {
                 body,
             } => {
                 self.check_expr_read(iterable);
+                let before = self.outer_move_state();
                 self.push_scope();
                 self.declare(name, *mutable, Type::Infer);
                 for stmt in body {
                     self.check_stmt(stmt);
                 }
                 self.pop_scope();
+                self.report_moves_repeated_by_loop(&before, body);
             }
 
             StmtKind::ForIn { name, object, body } => {
@@ -1568,6 +1718,27 @@ impl BorrowChecker {
                 ) {
                     return;
                 }
+                // A read through a field of a binding asks whether that path is
+                // still there, not whether the whole binding is.
+                let read = Expr::synthetic(ExprKind::FieldAccess {
+                    object: object.clone(),
+                    field: field.clone(),
+                });
+                if let Some((root, path)) = field_move_path(&read) {
+                    if let Some(var) = self.lookup(&root) {
+                        let moved = var
+                            .moved_fields
+                            .iter()
+                            .find(|moved| paths_overlap(moved, &path))
+                            .cloned();
+                        if let Some(moved) = moved {
+                            self.error(format!("error: use of moved value: `{root}.{moved}`"));
+                        } else {
+                            self.check_binding_state(&root);
+                        }
+                        return;
+                    }
+                }
                 self.check_expr_read(object);
             }
             ExprKind::OptionalFieldAccess { object, .. } => {
@@ -1587,13 +1758,41 @@ impl BorrowChecker {
                 Some(v) if v.availability == Availability::Dropped => {
                     self.error(format!("error: use of dropped value: `{name}`"))
                 }
+                Some(v) if !v.moved_fields.is_empty() => self.error(format!(
+                    "error: use of moved value: `{name}` (its field `{}` was moved out)",
+                    v.moved_fields[0]
+                )),
                 Some(v) if v.borrow == BorrowState::Mutable => self.error(format!(
                     "error: cannot use `{name}` while it is mutably borrowed"
                 )),
                 _ => {}
             },
 
-            ExprKind::Borrow { mutable, name, .. } => {
+            ExprKind::Borrow {
+                mutable,
+                name,
+                place,
+            } => {
+                // A borrow of a moved field, or of the whole of a value one of
+                // whose fields was moved, reads what is no longer there.
+                if let Some(var) = self.lookup(name) {
+                    let borrowed = place
+                        .as_deref()
+                        .and_then(field_move_path)
+                        .map(|(_, path)| path);
+                    let moved = var
+                        .moved_fields
+                        .iter()
+                        .find(|moved| match &borrowed {
+                            Some(path) => paths_overlap(moved, path),
+                            None => true,
+                        })
+                        .cloned();
+                    if let Some(moved) = moved {
+                        self.error(format!("error: use of moved value: `{name}.{moved}`"));
+                        return;
+                    }
+                }
                 // Extract all needed data first to avoid simultaneous borrows of self
                 let state = self.lookup(name).map(|v| {
                     (
@@ -1839,16 +2038,16 @@ impl BorrowChecker {
                 // Predicate-based array methods accept an implicit condition
                 // (`numbers.count(number > 3)`) that is synthesized as a
                 // callback by the type checker and code generator.
-                // never desugars into a real `ArrowFn` node in this AST — the
+                // never desugars into a real `ArrowFn` node in this AST, the
                 // type checker only synthesizes one transiently for its own
-                // check — so a free identifier here would otherwise report
+                // check, so a free identifier here would otherwise report
                 // as an ordinary undeclared variable. Declare every name the
                 // type checker would treat as free (same detection, same
                 // helper) as a synthetic local before reading the argument,
                 // so a genuinely undeclared *second* name still errors, but
-                // the sole free variable — or all of them, when there is more
+                // the sole free variable, or all of them, when there is more
                 // than one and the type checker's own `E1356` already owns
-                // that diagnostic — does not also get flagged here.
+                // that diagnostic, does not also get flagged here.
                 if matches!(
                     method.as_str(),
                     "count"
@@ -1966,11 +2165,13 @@ impl BorrowChecker {
             }
 
             ExprKind::Loop { body } => {
+                let before = self.outer_move_state();
                 self.push_scope();
                 for stmt in body {
                     self.check_stmt(stmt);
                 }
                 self.pop_scope();
+                self.report_moves_repeated_by_loop(&before, body);
             }
 
             ExprKind::ArrowFn {
@@ -1997,7 +2198,9 @@ impl BorrowChecker {
                 if is_escaping {
                     for (name, ty) in &captures {
                         if let Some(v) = self.lookup(name) {
-                            if v.availability != Availability::Available {
+                            if v.availability != Availability::Available
+                                || !v.moved_fields.is_empty()
+                            {
                                 self.error(format!(
                                     "error: use of moved value: `{name}` (captured by closure)"
                                 ));
@@ -2061,7 +2264,7 @@ impl BorrowChecker {
                 self.async_depth = previous_async_depth;
 
                 // After the body is checked, invalidate non-Copy captures in the outer
-                // scope — they were moved into the closure's heap-allocated environment.
+                // scope, they were moved into the closure's heap-allocated environment.
                 if is_escaping {
                     for (name, ty) in &captures {
                         if !ty.is_copy() {
@@ -2134,12 +2337,26 @@ impl BorrowChecker {
     /// moves: `basket` would have to stay usable for its other fields while
     /// `items` alone became unavailable. Until that exists, a borrow is the
     /// operation the program actually wants, and it is what the help suggests.
-    fn reject_move_out_of_field(&mut self, value: &Expr, declared: &Type) {
+    fn move_out_of_field(&mut self, value: &Expr, declared: &Type) {
         let ExprKind::FieldAccess { object, field } = value.kind() else {
             return;
         };
+        // Without an annotation the binding takes the field's own type, which
+        // the interfaces this module sees can answer. Skipping every inferred
+        // declaration left `const alias = basket.items` untracked: two owners
+        // of one buffer.
+        let field_type = field_move_path(value).and_then(|(root, path)| {
+            self.lookup(&root)
+                .map(|var| var.ty.clone())
+                .and_then(|ty| self.field_type_on_path(&ty, &path))
+        });
+        let moved_type = match (declared, &field_type) {
+            (Type::Infer, Some(field_type)) => field_type.clone(),
+            (Type::Infer, None) => return,
+            (declared, _) => declared.clone(),
+        };
         // A `Copy` field is read, not moved: nothing is shared afterwards.
-        if declared.is_copy() || matches!(declared, Type::Infer) {
+        if moved_type.is_copy() {
             return;
         }
         // Child-process descriptors are computed capability getters. Each read
@@ -2155,6 +2372,21 @@ impl BorrowChecker {
         {
             return;
         }
+        // `process.env.NAME` is not a field of a value either: every read asks
+        // the runtime for the variable and hands back a value of its own, so
+        // there is no owner left holding a moved-from field. Refusing it broke
+        // the first line of every project `tyrus new` generates.
+        if let ExprKind::FieldAccess {
+            object: env_object,
+            field: env_field,
+        } = object.kind()
+        {
+            if env_field == "env"
+                && matches!(env_object.kind(), ExprKind::Ident(name) if name == "process")
+            {
+                return;
+            }
+        }
         // `Status.Created` is an enum member, not a field of a value: the name
         // on the left is a namespace, declared as a binding only so the member
         // resolves. There is nothing to take ownership of, and no binding that
@@ -2168,6 +2400,25 @@ impl BorrowChecker {
         // already spelled with `&`, so it must not be caught here.
         if matches!(object.kind(), ExprKind::Borrow { .. }) {
             return;
+        }
+        // A path of fields down to a binding of this function is a partial
+        // move: the binding keeps its other fields and loses this one.
+        if let Some((root, path)) = field_move_path(value) {
+            if self.lookup(&root).is_some() {
+                // A binding written with another type than the field's would
+                // need the value converted in place, which a move cannot do.
+                if let Some(field_type) = field_type.as_ref().filter(|field_type| {
+                    !matches!(declared, Type::Infer) && *field_type != declared
+                }) {
+                    let owner = crate::ast::place_path(object).unwrap_or_else(|| root.to_string());
+                    self.error(format!(
+                        "error: cannot move out of `{owner}`: field `{field}` holds `{field_type}` and the binding is declared `{declared}`, so the value would have to change shape where it stands; use `{owner}.{field}` directly to work on it in place, `&{owner}.{field}` to borrow it, or `{owner}.{field}.copy()` for an independent value"
+                    ));
+                    return;
+                }
+                self.record_field_move(&root, &path, object, field);
+                return;
+            }
         }
         // The whole path, not just its root: for `request.query.tag` the owner
         // is `request.query`, and naming only `request` made the suggestion
@@ -2189,6 +2440,109 @@ impl BorrowChecker {
         self.error(format!(
             "error: cannot move out of `{owner}`: taking ownership of field `{field}` would leave `{owner}` holding a value it no longer owns; use `{owner}.{field}` directly to work on it in place, `&{owner}.{field}` to borrow it, or `{owner}.{field}.copy()` for an independent value"
         ));
+    }
+
+    /// Takes `path` out of the binding `root`, or reports why it cannot go.
+    fn record_field_move(&mut self, root: &str, path: &str, object: &Expr, field: &str) {
+        let owner = crate::ast::place_path(object).unwrap_or_else(|| root.to_string());
+        let Some(var) = self.lookup(root) else {
+            return;
+        };
+        if is_reference_type(&var.ty) {
+            self.error(format!(
+                "error: cannot move out of `{owner}`: taking ownership of field `{field}` through a reference would take it from the value the reference borrows; use `{owner}.{field}` directly to work on it in place, or `{owner}.{field}.copy()` for an independent value"
+            ));
+            return;
+        }
+        if var.availability == Availability::Moved {
+            self.error(format!("error: use of moved value: `{root}`"));
+            return;
+        }
+        if var.availability == Availability::Dropped {
+            self.error(format!("error: use of dropped value: `{root}`"));
+            return;
+        }
+        if var.borrow != BorrowState::None {
+            self.error(format!(
+                "error: cannot move out of `{root}` while it is borrowed"
+            ));
+            return;
+        }
+        let already_moved = var
+            .moved_fields
+            .iter()
+            .find(|moved| paths_overlap(moved, path))
+            .cloned();
+        if let Some(moved) = already_moved {
+            self.error(format!("error: use of moved value: `{root}.{moved}`"));
+            return;
+        }
+        if self.is_captured_by_pending_finalizer(root) {
+            self.error(format!(
+                "error: cannot move `{root}` because it is captured by a pending finalizer"
+            ));
+            return;
+        }
+        let declared = var.ty.clone();
+        if let Some(decorated) = self.validated_owner_on_path(&declared, path) {
+            self.error(format!(
+                "error: cannot move out of `{owner}`: taking ownership of field `{field}` would leave `{decorated}`, whose fields carry validation rules, holding a value those rules no longer describe; use `{owner}.{field}` directly to work on it in place, `&{owner}.{field}` to borrow it, or `{owner}.{field}.copy()` for an independent value"
+            ));
+            return;
+        }
+        if let Some(var) = self.lookup_mut(root) {
+            var.moved_fields.push(path.to_string());
+        }
+    }
+
+    /// The first type along `path` from `ty` whose fields carry validation
+    /// rules: those rules describe the value as a whole, which a partial move
+    /// would break.
+    fn validated_owner_on_path(&self, ty: &Type, path: &str) -> Option<String> {
+        let segments = path.split('.').collect::<Vec<_>>();
+        let mut current = ty.clone();
+        for (index, segment) in segments.iter().enumerate() {
+            let (name, fields) = self.fields_of(&current)?;
+            if fields.iter().any(|field| !field.decorators.is_empty()) {
+                return Some(name.unwrap_or_else(|| current.to_string()));
+            }
+            if index + 1 == segments.len() {
+                break;
+            }
+            current = fields
+                .iter()
+                .find(|field| field.name == *segment)?
+                .ty
+                .clone();
+        }
+        None
+    }
+
+    /// The declared type of the field at `path` inside a value of type `ty`.
+    fn field_type_on_path(&self, ty: &Type, path: &str) -> Option<Type> {
+        let mut current = ty.clone();
+        for segment in path.split('.') {
+            let (_, fields) = self.fields_of(&current)?;
+            let field = fields.iter().find(|field| field.name == segment)?;
+            current = if field.optional && !matches!(field.ty, Type::Optional(_)) {
+                Type::Optional(Box::new(field.ty.clone()))
+            } else {
+                field.ty.clone()
+            };
+        }
+        Some(current)
+    }
+
+    fn fields_of(&self, ty: &Type) -> Option<(Option<String>, Vec<Field>)> {
+        match ty {
+            Type::Named(name) => self
+                .interface_fields
+                .get(name)
+                .map(|fields| (Some(name.clone()), fields.clone())),
+            Type::Object(fields) => Some((None, fields.clone())),
+            Type::Readonly(inner) | Type::Optional(inner) => self.fields_of(inner),
+            _ => None,
+        }
     }
 
     /// Invalidates ownership of `src` if the type is non-Copy.
@@ -2214,7 +2568,7 @@ impl BorrowChecker {
 
     /// The `MutexGuard<T>` (or `MutexGuard<T>?` for `tryLock`) a `mutex.lock()`
     /// / `mutex.tryLock()` call produces, resolved from `mutex`'s own
-    /// registered type — this pass has no general method-call return-type
+    /// registered type, this pass has no general method-call return-type
     /// inference, so `Mutex<T>`'s two methods are recognized by shape here
     /// directly instead.
     fn mutex_guard_return_type(&self, expr: &Expr) -> Option<Type> {
@@ -2365,7 +2719,7 @@ fn transparent_borrow_type(ty: &Type) -> &Type {
 }
 
 /// Returns true for array methods whose callbacks are consumed synchronously and
-/// never outlive the call — the closure environment can be stack-allocated and
+/// never outlive the call, the closure environment can be stack-allocated and
 /// captures are borrowed rather than moved.
 fn is_sync_array_method(method: &str) -> bool {
     matches!(
@@ -2542,7 +2896,7 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
                     expr_refs(initial, names);
                 }
             }
-            // Nested closures form their own capture boundary — they are opaque here.
+            // Nested closures form their own capture boundary, they are opaque here.
             ExprKind::ArrowFn { .. } => {}
             ExprKind::If {
                 cond,
@@ -2714,4 +3068,32 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
         }
     }
     refs
+}
+
+/// The binding and the dotted field path of `expr`, when it is a chain of
+/// field accesses that starts at a name (`order.items`, `outer.inner.tag`).
+fn field_move_path(expr: &Expr) -> Option<(String, String)> {
+    let mut segments = Vec::new();
+    let mut current = expr;
+    loop {
+        match current.kind() {
+            ExprKind::FieldAccess { object, field } => {
+                segments.push(field.clone());
+                current = object;
+            }
+            ExprKind::Ident(name) if !segments.is_empty() => {
+                segments.reverse();
+                return Some((name.clone(), segments.join(".")));
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Whether two field paths of one binding share storage: the same field, or
+/// one inside the other.
+fn paths_overlap(left: &str, right: &str) -> bool {
+    left == right
+        || left.starts_with(&format!("{right}."))
+        || right.starts_with(&format!("{left}."))
 }

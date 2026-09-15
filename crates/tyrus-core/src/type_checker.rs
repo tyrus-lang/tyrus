@@ -49,7 +49,7 @@ pub struct CheckDiagnostic {
     pub span: Option<Span>,
     pub subject: Option<String>,
     /// Concrete `help:` lines for this diagnostic, when the checker knows a
-    /// correction the generic per-code help cannot express — the name of the
+    /// correction the generic per-code help cannot express, the name of the
     /// interface to annotate with, for one. Empty means the generic help
     /// applies. A Quick Fix reads these rather than re-deriving the answer.
     pub help: Vec<String>,
@@ -79,6 +79,9 @@ pub struct ImportedProgramSymbols<'a> {
     pub type_aliases: &'a HashMap<String, Type>,
     pub enums: &'a HashMap<String, ResolvedEnum>,
     pub throws: &'a HashMap<String, Vec<Type>>,
+    /// Interfaces reached through imported interfaces' fields; see
+    /// `AnalyzeContext::reachable_interfaces`.
+    pub reachable_interfaces: &'a HashMap<String, Vec<Field>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -288,11 +291,11 @@ pub struct TypeChecker {
     /// The closure declarations whose value never leaves the function that
     /// declared it. Those capture by reference, so a write from inside one
     /// reaches the binding outside; every other closure copies, and a write to
-    /// a copy is discarded — which is what the check below reports.
+    /// a copy is discarded, which is what the check below reports.
     confined_closures: crate::escape_analysis::ConfinedClosures,
     /// The item currently being visited by one of the declaration passes, which
     /// run before any statement is checked. It is the base anchor for a diagnostic
-    /// raised there — a duplicate interface, for one — where the span stack below
+    /// raised there (a duplicate interface, for one) where the span stack below
     /// is still empty.
     item_span: Option<Span>,
     /// The AST node currently being checked, innermost last.
@@ -328,7 +331,7 @@ pub struct TypeChecker {
     /// Namespace prefixes (`import * as m`) whose member list is not known,
     /// because this file is being checked on its own without module
     /// resolution. A member under such a prefix cannot be proven missing, so
-    /// it must not be reported — an editor would flag valid code.
+    /// it must not be reported, an editor would flag valid code.
     unresolved_namespaces: Vec<String>,
     validator_facts: Vec<HashMap<String, ValidatorFacts>>,
     /// The type a `for` counter should be declared with, parked here by the
@@ -345,6 +348,9 @@ pub struct TypeChecker {
     /// Nominal data interfaces declared by user modules. Native interfaces and
     /// aliases do not receive automatic data methods.
     data_interfaces: HashSet<String>,
+    /// Interfaces known only because an imported interface reaches them through
+    /// a field: their fields resolve, but writing the name needs an import.
+    reachable_only_types: HashSet<String>,
     type_aliases: HashMap<String, Type>,
     /// Generic type definitions (interfaces/aliases), for resolving generic
     /// applications and `keyof` in type positions.
@@ -353,7 +359,7 @@ pub struct TypeChecker {
     /// parameter name, innermost scope last. Lets member access on a value typed
     /// as `T` resolve against the constraint's shape inside a generic body.
     type_param_constraints: Vec<HashMap<String, Type>>,
-    /// Every generic type-parameter name in scope, innermost last — including
+    /// Every generic type-parameter name in scope, innermost last, including
     /// the unconstrained ones, which `type_param_constraints` does not hold.
     /// A `T` is a type that exists, so a name check must see it.
     type_param_names: Vec<HashSet<String>>,
@@ -433,8 +439,8 @@ pub struct TypeChecker {
     async_function_stack: Vec<bool>,
     /// Names of `JoinHandle<T>` locals already consumed by a `.join()` call,
     /// one set per scope (mirrors `scopes`, pushed/popped alongside it).
-    /// `JoinHandle<T>` carries no ownership-move tracking of its own — unlike
-    /// every other non-`Copy` value, which `borrow_checker.rs` tracks — since
+    /// `JoinHandle<T>` carries no ownership-move tracking of its own, unlike
+    /// every other non-`Copy` value, which `borrow_checker.rs` tracks, since
     /// that pass never learns `spawn`'s real return type (see the comment on
     /// its `.join()` handling in `check_method_call`, `ExprKind::MethodCall`),
     /// so this check lives here instead, where `spawn(...)`'s type is
@@ -444,9 +450,9 @@ pub struct TypeChecker {
     /// one, so a second `.join()`/an `.abort()` afterward is a real
     /// use-after-free, not just a style issue.
     /// The value is the span of the call that consumed the name. An expression
-    /// can be checked more than once — an `await` nested inside another
+    /// can be checked more than once, an `await` nested inside another
     /// expression is visited both while its enclosing expression is inferred
-    /// and while it is checked — so recording *where* a handle was consumed is
+    /// and while it is checked, so recording *where* a handle was consumed is
     /// what separates the same call seen twice from two different calls.
     joined_handle_names: Vec<HashMap<String, Span>>,
     /// Names of `Promise<T>` bindings already consumed by an `await`, one map
@@ -456,11 +462,11 @@ pub struct TypeChecker {
     /// is: `await` takes the runtime's single reference and releases it, so a
     /// second `await` on the same binding is a use-after-free rather than a
     /// second read of a settled value. Without this it compiled and died on
-    /// SIGSEGV. The span serves the same purpose it does for handles — see
+    /// SIGSEGV. The span serves the same purpose it does for handles, see
     /// `is_join_handle_consumed`.
     awaited_promise_names: Vec<HashMap<String, Span>>,
     /// Names of `MutexGuard<T>`-typed locals currently in scope, one set per
-    /// nested scope — populated on `VarDecl` and consulted at every `await`
+    /// nested scope, populated on `VarDecl` and consulted at every `await`
     /// (`E3034`): holding a lock guard across a suspension
     /// point is a common source of deadlock and starvation, so it is rejected
     /// outright rather than left to a runtime hang. Cleared on `pop_scope`,
@@ -509,6 +515,7 @@ impl TypeChecker {
             onfail_bindings: Vec::new(),
             interfaces,
             data_interfaces: HashSet::new(),
+            reachable_only_types: HashSet::new(),
             type_aliases: HashMap::new(),
             generic_defs: crate::type_resolve::GenericDefs::default(),
             type_param_constraints: Vec::new(),
@@ -603,7 +610,7 @@ impl TypeChecker {
             return;
         }
         // An omitted return type (`function main() { ... }`) is implicitly
-        // `void`, same as any other function without an annotation — but that
+        // `void`, same as any other function without an annotation, but that
         // is only known once `main`'s body has actually been inferred, which
         // hasn't happened yet at this point in the pass. Defer to
         // `check_entry_point_inferred_return`, run after the whole program
@@ -675,6 +682,7 @@ impl TypeChecker {
         let type_aliases = HashMap::new();
         let enums = HashMap::new();
         let throws = HashMap::new();
+        let reachable_interfaces = HashMap::new();
         self.analyze_program_with_imports(
             program,
             ImportedProgramSymbols {
@@ -684,6 +692,7 @@ impl TypeChecker {
                 type_aliases: &type_aliases,
                 enums: &enums,
                 throws: &throws,
+                reachable_interfaces: &reachable_interfaces,
             },
         )
         .diagnostics
@@ -699,6 +708,7 @@ impl TypeChecker {
         let type_aliases = HashMap::new();
         let enums = HashMap::new();
         let throws = HashMap::new();
+        let reachable_interfaces = HashMap::new();
         self.analyze_program_with_imports(
             program,
             ImportedProgramSymbols {
@@ -708,6 +718,7 @@ impl TypeChecker {
                 type_aliases: &type_aliases,
                 enums: &enums,
                 throws: &throws,
+                reachable_interfaces: &reachable_interfaces,
             },
         )
         .diagnostics
@@ -725,6 +736,7 @@ impl TypeChecker {
             type_aliases: import_type_aliases,
             enums: import_enums,
             throws: import_throws,
+            reachable_interfaces: import_reachable_interfaces,
         } = imports;
         let mut program = program.clone();
         crate::validators::resolve_membership_decorator_constants(&mut program, import_enums);
@@ -750,6 +762,31 @@ impl TypeChecker {
         for interface in crate::cli::option_interfaces() {
             self.interfaces
                 .insert(interface.name.to_string(), interface.fields);
+        }
+        // A name this module declares or imports is its own; only the rest is
+        // registered as reachable.
+        let declared_here = program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::InterfaceDecl { name, .. }
+                | Item::EnumDecl { name, .. }
+                | Item::TypeAlias { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect::<HashSet<_>>();
+        for (name, fields) in import_reachable_interfaces {
+            if declared_here.contains(name.as_str())
+                || import_interfaces.contains_key(name)
+                || import_type_aliases.contains_key(name)
+                || import_enums.contains_key(name)
+                || self.interfaces.contains_key(name)
+            {
+                continue;
+            }
+            self.interfaces.insert(name.clone(), fields.clone());
+            self.data_interfaces.insert(name.clone());
+            self.reachable_only_types.insert(name.clone());
         }
         for (name, fields) in import_interfaces {
             self.interfaces
@@ -1954,7 +1991,7 @@ impl TypeChecker {
             // A loop condition guarded by a short-circuiting operand gets its own
             // diagnostic: the guard decides whether the suspension happens at all,
             // so the fix is to move the suspension into the body, never to reorder
-            // the operands — that would await even when the guard is false.
+            // the operands, that would await even when the guard is false.
             if let Some(span) = async_loop_guard_before_await(statement) {
                 self.error_at(
                     "E3010",
@@ -2136,7 +2173,7 @@ impl TypeChecker {
         name == "Promise" && args.len() == 1 && args[0].is_copy()
     }
 
-    /// The type of an expression, asked outside the scope that declares its names —
+    /// The type of an expression, asked outside the scope that declares its names,
     /// a loop condition is inspected here after the loop scope is gone, and the
     /// `for` binding it mentions no longer resolves. The question is a query, not a
     /// check, so whatever it complained about is discarded.
@@ -2860,7 +2897,7 @@ impl TypeChecker {
             Type::Named(name) if name == "Error" => true,
             // `Semaphore`/`SemaphorePermit` carry no type parameter (unlike
             // `Mutex<T>`/`RwLock<T>`), so they are `Type::Named` rather than
-            // `Type::Apply` — otherwise the same reasoning as the channel
+            // `Type::Apply`, otherwise the same reasoning as the channel
             // endpoint/lock types below.
             Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit") => true,
             Type::Named(name) if name == "WebSocket" => true,
@@ -3425,7 +3462,7 @@ impl TypeChecker {
                 }
                 // `row["name"] = v` is `row.name = v`: the key is written in
                 // the source, so it names a field rather than a run-time slot.
-                // Only a literal key on a struct receiver — the same pair of
+                // Only a literal key on a struct receiver, the same pair of
                 // conditions the read form uses.
                 if let ExprKind::StrLit(field) = index.kind() {
                     if self.is_struct_like(&target.ty) {
@@ -3499,7 +3536,7 @@ impl TypeChecker {
                 value,
             } => {
                 // A `const` binding is deeply immutable, so mutating a field
-                // through it is rejected exactly like an indexed assignment —
+                // through it is rejected exactly like an indexed assignment,
                 // except `guard.value` on a `MutexGuard<T>`: the guard is a
                 // handle to a lock, not the protected value itself, so its
                 // own `const`/`let` binding is orthogonal to whether the
@@ -3510,7 +3547,7 @@ impl TypeChecker {
                 // guard.value += 1;`.
                 if let Some(root) = crate::ast::place_root_ident(object) {
                     // `RwWriteGuard<T>.value` gets the same exemption as
-                    // `MutexGuard<T>.value` above, for the same reason —
+                    // `MutexGuard<T>.value` above, for the same reason,
                     // but `RwReadGuard<T>.value` deliberately does NOT: a
                     // read guard's whole purpose is read-only access, so
                     // `field_is_readonly` rejects an assignment through it
@@ -3805,7 +3842,7 @@ impl TypeChecker {
                     }
                     (Some(expected), None) => {
                         // A bare `return;` in a function whose return type is
-                        // optional yields the absent value — tyrus has no `null`
+                        // optional yields the absent value, tyrus has no `null`
                         // literal, so this is how absence is produced explicitly.
                         if !matches!(transparent_type(&expected), Type::Optional(_)) {
                             let is_async =
@@ -4115,8 +4152,8 @@ impl TypeChecker {
             }
             StmtKind::Expr(expr) => {
                 // A logical expression statement (`cond && effect();`) runs the
-                // right side for its short-circuit side effect, so — unlike the
-                // expression form — the right operand need not be boolean.
+                // right side for its short-circuit side effect, so, unlike the
+                // expression form, the right operand need not be boolean.
                 if self.check_panic_statement(expr) {
                 } else if let Expr {
                     kind:
@@ -4397,7 +4434,7 @@ impl TypeChecker {
     }
 
     /// Reports coverage problems, and answers whether the arms leave nothing
-    /// uncovered — which the return-path analysis needs and cannot work out.
+    /// uncovered, which the return-path analysis needs and cannot work out.
     fn check_match_exhaustiveness(
         &mut self,
         subject_ty: &ValueType,
@@ -4965,7 +5002,7 @@ impl TypeChecker {
         }
         // A `char` is written as a string literal of exactly one Unicode scalar
         // value: `const letter: char = 'A';`. The annotation is what makes it a
-        // `char` — the quotes carry no meaning, so `"A"` reads the same. A
+        // `char`, the quotes carry no meaning, so `"A"` reads the same. A
         // literal of any other length is not a character.
         if matches!(transparent_type(&resolved), Type::Char) {
             if let ExprKind::StrLit(text) = expr.kind() {
@@ -4994,7 +5031,7 @@ impl TypeChecker {
         // An array literal whose elements are each a member of the expected
         // element union is an array of that union. Without pushing the
         // annotation down, the elements unify on their own to `string` and
-        // `const arr: Status[] = ["active", "pending"]` was rejected — valid
+        // `const arr: Status[] = ["active", "pending"]` was rejected, valid
         // TypeScript, and the natural way to write a table of states.
         if let Type::Array(element) = transparent_type(&resolved) {
             if matches!(transparent_type(element), Type::Union(_)) {
@@ -5020,7 +5057,7 @@ impl TypeChecker {
         }
         // A ternary whose branches are each a member of the expected union is
         // that union. Without pushing the annotation down, the two branches
-        // unify on their own to `string` — a type no literal union accepts —
+        // unify on their own to `string`, a type no literal union accepts,
         // and `const s: Status = flag ? "active" : "pending"` was rejected even
         // though each branch names a variant.
         //
@@ -5226,7 +5263,7 @@ impl TypeChecker {
         // type to the editor instead of the pending "integer literal" kind:
         // the expected type is what the binding actually gets, so a hover or
         // an inlay hint reading `integer literal` would be noise. Only the
-        // recorded string changes here — the value type returned to the rest
+        // recorded string changes here, the value type returned to the rest
         // of the checker is untouched. Same motivation as the tuple case
         // above, which types positionally so hover reads `[i32, string]`
         // rather than `integer literal[]`.
@@ -5290,7 +5327,7 @@ impl TypeChecker {
         // A closure that leaves the frame that built it carries a *copy* of what
         // it captured, because a pointer into that frame would dangle once the
         // frame is gone. Reading the copy is well defined; writing it is not
-        // useful — the write lands in the environment and nothing outside can
+        // useful, the write lands in the environment and nothing outside can
         // ever observe it, so the statement looks like it does something and
         // does nothing. A confined closure points at the real slot instead, and
         // is left alone.
@@ -5309,7 +5346,7 @@ impl TypeChecker {
                     continue;
                 }
                 // Anchored on the write, which is the statement that does
-                // nothing — not on the closure, and not on some later mention
+                // nothing, not on the closure, and not on some later mention
                 // of the same name.
                 self.error_at_with_help(
                     "E0436",
@@ -5483,7 +5520,7 @@ impl TypeChecker {
     }
 
     /// `expected` is the type the surrounding context requires, when it has
-    /// one — the annotation on a binding, a parameter type, a return type. It
+    /// one, the annotation on a binding, a parameter type, a return type. It
     /// is only consulted by the arms that cannot type themselves without it;
     /// everything else types bottom-up and is checked against the context by
     /// the caller.
@@ -5900,8 +5937,8 @@ impl TypeChecker {
                 // `row["name"]` is `row.name` when the receiver is a struct: the
                 // key is written in the source, so the field it names is known
                 // at compile time and the access is a fixed offset. Only a
-                // *literal* key qualifies — `row[key]` stays `E0608`, because a
-                // struct has no run-time lookup — and only a struct receiver,
+                // *literal* key qualifies, `row[key]` stays `E0608`, because a
+                // struct has no run-time lookup, and only a struct receiver,
                 // since `Record<string, T>` is a real hash map whose string
                 // index is a genuine lookup and is handled just below.
                 if let ExprKind::StrLit(field) = index.kind() {
@@ -6393,7 +6430,7 @@ impl TypeChecker {
                     self.error_at(
                         "E3034",
                         format!(
-                            "`{name}` is a lock guard still holding a lock; it cannot be alive across `await` — holding a lock across a suspension point is a common source of deadlock and starvation"
+                            "`{name}` is a lock guard still holding a lock; it cannot be alive across `await`, holding a lock across a suspension point is a common source of deadlock and starvation"
                         ),
                         expr.span,
                     );
@@ -6454,7 +6491,7 @@ impl TypeChecker {
                     // returning early: `actual` here is `Promise<T>` (the
                     // `.join()` call's own return type), and `await` still
                     // has to peel it down to `T`, exactly as it would for any
-                    // other `Promise<T>` — the diagnostic just rides along.
+                    // other `Promise<T>`, the diagnostic just rides along.
                 }
                 match actual {
                     ValueType::Known(ty) => match promise_payload(&ty) {
@@ -6914,7 +6951,7 @@ impl TypeChecker {
             BinOp::NullCoalesce => match &left_ty {
                 ValueType::Known(Type::Optional(inner)) => {
                     // The fallback is checked against the payload type, so a
-                    // literal takes its meaning from it — `letter ?? 'x'` reads
+                    // literal takes its meaning from it, `letter ?? 'x'` reads
                     // `'x'` as the `char` the left side promises.
                     let inner = inner.as_ref().clone();
                     let right_ty = self.check_expr_as(right, &inner);
@@ -7129,8 +7166,8 @@ impl TypeChecker {
             }
             // `check_expr` refuses arrow-fn literals outright (they are
             // checked contextually); a native generic function whose
-            // parameter is itself a function type — like `spawn<T>(task: ()
-            // => Promise<T>)` — has to route such an argument through
+            // parameter is itself a function type, like `spawn<T>(task: ()
+            // => Promise<T>)`, has to route such an argument through
             // `check_expr_with_expected` instead, the same way a fixed
             // (non-generic) function parameter would.
             let actuals = args
@@ -8240,7 +8277,7 @@ impl TypeChecker {
     /// The backend resolves it at compile time, so it has to be a literal and
     /// one the runtime supports. That validation lived only in code generation,
     /// which meant `readFileSync(path, "latin1")` passed `tyrus check` and then
-    /// failed the build — the front end has to answer for it instead.
+    /// failed the build, the front end has to answer for it instead.
     fn check_file_encoding_argument(&mut self, callee: &str, args: &[Expr]) {
         // The author may have aliased the import, so the target is what
         // identifies the function.
@@ -11353,7 +11390,7 @@ impl TypeChecker {
             }
             if is_functional_array_method(method) {
                 // `sort` mutates its receiver in place, and this path returns
-                // before the mutation gate below ever runs — so a readonly array
+                // before the mutation gate below ever runs, so a readonly array
                 // could be sorted through a `let` binding, which `E0384` does not
                 // catch either.
                 if readonly_receiver && is_array_mutating_method(method) {
@@ -13249,8 +13286,8 @@ impl TypeChecker {
     }
 
     /// `panic(message)`: unconditionally aborts the process (see
-    /// `../tyrus-roadmaps/panic.md`). Recognized only as a bare statement —
-    /// `panic("x");`, not `let y = panic("x");` or `f(panic("x"))` — because
+    /// `../tyrus-roadmaps/panic.md`). Recognized only as a bare statement,
+    /// `panic("x");`, not `let y = panic("x");` or `f(panic("x"))`, because
     /// codegen ends the block with an LLVM `unreachable` and the statement
     /// loop already skips whatever (dead) code follows a terminated block;
     /// consuming `panic`'s "value" from inside a larger expression would
@@ -13290,7 +13327,7 @@ impl TypeChecker {
     }
 
     /// Whether `expr` is a call to a `spawn`-shaped generic function (see
-    /// `is_spawn_shaped`) — used to flag `await spawn(...)` and `await
+    /// `is_spawn_shaped`), used to flag `await spawn(...)` and `await
     /// spawn(...).join()` as `E3031`. A read-only
     /// `lookup`, not `read_symbol`: this only peeks at the callee's type to
     /// classify the call shape, and must not report an unrelated
@@ -13930,7 +13967,7 @@ impl TypeChecker {
     }
 
     /// Whether the interface `actual_name` has every field that `expected_name`
-    /// requires, with assignable types — i.e. it would satisfy `expected_name`
+    /// requires, with assignable types, i.e. it would satisfy `expected_name`
     /// under structural typing (which tyrus deliberately does not use between
     /// named interfaces).
     fn interface_structurally_satisfies(&self, actual_name: &str, expected_name: &str) -> bool {
@@ -13947,7 +13984,7 @@ impl TypeChecker {
 
     /// An integer literal must fit the type it is written against. Nothing else
     /// rejects it: the literal is assignable to every integer type, so without
-    /// this check the value silently wraps at code generation — `const a: i32 =
+    /// this check the value silently wraps at code generation, `const a: i32 =
     /// 3_000_000_000` would run as `-1294967296`.
     ///
     /// The caret lands on the literal, which is the value that is wrong, not on
@@ -14070,7 +14107,7 @@ impl TypeChecker {
         }
     }
 
-    /// Whether a value is a struct — an interface or an inline object type —
+    /// Whether a value is a struct, an interface or an inline object type,
     /// as opposed to an array, a map, or a scalar.
     ///
     /// This is what decides whether a string index is a field name or a
@@ -14524,7 +14561,7 @@ impl TypeChecker {
             return ValueType::Error;
         }
         // `panic` is recognized only as a bare statement (`check_panic_statement`),
-        // so it reaches here — the generic unresolved-identifier fallback — for
+        // so it reaches here (the generic unresolved-identifier fallback) for
         // every other position. A dedicated message beats the plain "undeclared
         // identifier" one because the name is in fact reserved (`AMBIENT_BUILTINS`),
         // just not usable the way this call site is trying to use it.
@@ -14548,7 +14585,7 @@ impl TypeChecker {
 
     /// `as` converts; it does not reinterpret.
     ///
-    /// The backend can only build the target value for a numeric conversion —
+    /// The backend can only build the target value for a numeric conversion,
     /// every other pair falls through code generation and hands the source bits
     /// to code that reads them as the target type. That turned `1 as string`
     /// into a dereference of the address `0x1`, and let a value be laundered
@@ -14582,12 +14619,12 @@ impl TypeChecker {
         }
         // An enum *is* its representation, so it converts as that primitive:
         // `HttpStatus as i64` reads the discriminant the value already holds.
-        // The reverse is not a conversion but a fabrication — an arbitrary
-        // integer is not necessarily a member — so it stays an error.
+        // The reverse is not a conversion but a fabrication, an arbitrary
+        // integer is not necessarily a member, so it stays an error.
         let converted = self.enum_repr_of(source).unwrap_or_else(|| source.clone());
         // Asserting a type the value already has moves no bits, so it is safe
         // even when it is redundant. Everything else must be a conversion the
-        // backend can actually perform, which today means number to number —
+        // backend can actually perform, which today means number to number,
         // either infallibly (`i64 as i32`, which aborts when the value does not
         // fit) or falliby (`i64 as i32?`, which yields absence instead).
         let numeric_source = value_type_is_numeric(&converted);
@@ -14685,7 +14722,7 @@ impl TypeChecker {
     ///
     /// Code generation assumes every `Type::Named` it reaches was resolved to an
     /// interface, an enum or an alias, so an undeclared name used to reach it
-    /// and panic — a compiler crash, with no span, where a typo should have
+    /// and panic, a compiler crash, with no span, where a typo should have
     /// produced an error. The name is checked here, at the declaration that
     /// writes it.
     fn check_type_name(&mut self, ty: &Type, span: Span) {
@@ -14695,6 +14732,17 @@ impl TypeChecker {
             // A native type exists but is only in scope once the file imports
             // it by name, so "cannot find type" is true and unhelpful on its
             // own. Naming the import turns it into something actionable.
+            if self.reachable_only_types.contains(&name) {
+                self.error_at_with_help(
+                    "E0412",
+                    format!("cannot find type `{name}` in this scope"),
+                    span,
+                    vec![format!(
+                        "`{name}` reaches this module through an imported interface; add `{name}` to the import from the module that declares it"
+                    )],
+                );
+                continue;
+            }
             match crate::module_loader::native_module_exporting(&name) {
                 Some(module) => self.error_at_with_help(
                     "E0412",
@@ -14716,12 +14764,12 @@ impl TypeChecker {
     fn collect_unknown_type_names(&self, ty: &Type, missing: &mut Vec<String>) {
         match ty {
             Type::Named(name) | Type::Generic(name) => {
-                if !self.type_name_exists(name) {
+                if !self.type_name_exists(name) || self.reachable_only_types.contains(name) {
                     missing.push(name.clone());
                 }
             }
             Type::Apply { name, args } => {
-                if !self.type_name_exists(name) {
+                if !self.type_name_exists(name) || self.reachable_only_types.contains(name) {
                     missing.push(name.clone());
                 }
                 for arg in args {
@@ -14984,7 +15032,7 @@ impl TypeChecker {
                 ValueType::Known(Type::Object(actual_fields)) => {
                     self.known_object_fields_assignable(expected_fields, actual_fields)
                 }
-                // An object literal against an inline object type — which is what
+                // An object literal against an inline object type, which is what
                 // a generic application substitutes `Boxed<Inner>` into. This has
                 // to resolve interfaces, because a field of the expected type may
                 // well be one (`value: Inner`) while the literal that fills it is
@@ -15047,8 +15095,8 @@ impl TypeChecker {
     /// Whether `field` is declared `readonly` on the interface or object type
     /// backing `object_ty`. Used to reject reassignment of a readonly property.
     fn field_is_readonly(&self, object_ty: &ValueType, field: &str) -> bool {
-        // `RwReadGuard<T>.value` is read-only by design — the whole point of
-        // a read guard is shared, non-exclusive read access — unlike
+        // `RwReadGuard<T>.value` is read-only by design, the whole point of
+        // a read guard is shared, non-exclusive read access, unlike
         // `MutexGuard<T>.value`/`RwWriteGuard<T>.value`, which are both
         // read-write.
         if field == "value" {
@@ -15098,7 +15146,7 @@ impl TypeChecker {
             };
         }
         // `guard.value` reads/writes straight through to the value `Mutex<T>`
-        // protects, in place, while this guard holds the lock — a synthetic
+        // protects, in place, while this guard holds the lock, a synthetic
         // field with no backing struct, the same pattern `Regex.source`/
         // `.flags` and `.size` below already use for a native type. It is
         // both readable and assignable: nothing here has to special-case
@@ -15432,10 +15480,11 @@ impl TypeChecker {
         };
         for (field, value) in fields {
             match field.as_str() {
-                "path" | "title" | "version" | "description" => {
+                "path" | "title" | "version" | "description" | "css" => {
                     let actual = self.check_expr_as(value, &Type::Str);
                     self.require_assignable(&Type::Str, &actual, field, "E0308");
                 }
+                "auth" => self.check_http_docs_auth(value),
                 "preHandler" => self.check_http_route_pre_handlers(value),
                 _ => {
                     self.check_expr(value);
@@ -15445,6 +15494,172 @@ impl TypeChecker {
                         Some(field),
                     );
                 }
+            }
+        }
+    }
+
+    /// `auth: { bearer?, bearerFormat?, apiKey?, oauth2? }` in `app.docs()`.
+    ///
+    /// The document is built during compilation, so every value is a literal,
+    /// like the durations of `listen` options. A scheme is what gives the page
+    /// its Authorize button, and an `auth` that names none describes nothing.
+    fn check_http_docs_auth(&mut self, value: &Expr) {
+        let ExprKind::ObjectLit(fields) = value.kind() else {
+            self.check_expr(value);
+            self.error(
+                "E0308",
+                "`docs` option `auth` expects an object literal naming its schemes: `bearer`, `apiKey` or `oauth2`".to_string(),
+                Some("auth"),
+            );
+            return;
+        };
+        let literal_string = |expr: &Expr| matches!(expr.kind(), ExprKind::StrLit(_));
+        let mut bearer = false;
+        let mut bearer_format = false;
+        let mut schemes = 0;
+        for (key, entry) in fields {
+            match key.as_str() {
+                "bearer" => match entry.kind() {
+                    ExprKind::BoolLit(enabled) => {
+                        bearer = *enabled;
+                        if *enabled {
+                            schemes += 1;
+                        }
+                    }
+                    _ => {
+                        self.check_expr(entry);
+                        self.error(
+                            "E0308",
+                            "`auth.bearer` must be written as `true` or `false`: the document is built from it during compilation".to_string(),
+                            Some(key),
+                        );
+                    }
+                },
+                "bearerFormat" => {
+                    bearer_format = true;
+                    if !literal_string(entry) {
+                        self.check_expr(entry);
+                        self.error(
+                            "E0308",
+                            "`auth.bearerFormat` must be written as a string literal, such as `\"JWT\"`".to_string(),
+                            Some(key),
+                        );
+                    }
+                }
+                "apiKey" => {
+                    schemes += 1;
+                    self.check_http_docs_auth_object(
+                        key,
+                        entry,
+                        &[("name", true), ("in", true)],
+                        |checker, name, value| {
+                            if name == "in" {
+                                if let ExprKind::StrLit(location) = value.kind() {
+                                    if !matches!(location.as_str(), "header" | "query" | "cookie") {
+                                        checker.error(
+                                            "E0308",
+                                            format!("`auth.apiKey.in` is `{location}`; an API key travels in `\"header\"`, `\"query\"` or `\"cookie\"`"),
+                                            Some(name),
+                                        );
+                                    }
+                                }
+                            }
+                        },
+                    );
+                }
+                "oauth2" => {
+                    schemes += 1;
+                    self.check_http_docs_auth_object(
+                        key,
+                        entry,
+                        &[
+                            ("authorizationUrl", false),
+                            ("tokenUrl", true),
+                            ("scopes", false),
+                        ],
+                        |_, _, _| {},
+                    );
+                }
+                _ => {
+                    self.check_expr(entry);
+                    self.error(
+                        "E0609",
+                        format!("unknown `auth` option `{key}`; `auth` names `bearer`, `bearerFormat`, `apiKey` and `oauth2`"),
+                        Some(key),
+                    );
+                }
+            }
+        }
+        if bearer_format && !bearer {
+            self.error(
+                "E0308",
+                "`auth.bearerFormat` describes the bearer scheme, which `auth` does not enable; add `bearer: true`".to_string(),
+                Some("bearerFormat"),
+            );
+        }
+        if schemes == 0 {
+            self.error(
+                "E0308",
+                "`auth` names no scheme; add `bearer: true`, `apiKey: { name, in }` or `oauth2: { tokenUrl }`".to_string(),
+                Some("auth"),
+            );
+        }
+    }
+
+    /// One scheme object of `auth`: literal string fields, `scopes` a literal
+    /// array of strings, the required ones present and nothing else.
+    fn check_http_docs_auth_object(
+        &mut self,
+        scheme: &str,
+        value: &Expr,
+        allowed: &[(&str, bool)],
+        extra: impl Fn(&mut Self, &str, &Expr),
+    ) {
+        let ExprKind::ObjectLit(fields) = value.kind() else {
+            self.check_expr(value);
+            self.error(
+                "E0308",
+                format!("`auth.{scheme}` expects an object literal"),
+                Some(scheme),
+            );
+            return;
+        };
+        for (key, entry) in fields {
+            let Some(_) = allowed.iter().find(|(name, _)| name == key) else {
+                self.check_expr(entry);
+                self.error(
+                    "E0609",
+                    format!("unknown `auth.{scheme}` option `{key}`"),
+                    Some(key),
+                );
+                continue;
+            };
+            let literal = if key == "scopes" {
+                matches!(entry.kind(), ExprKind::ArrayLit(items) if items.iter().all(|item| matches!(item.kind(), ExprKind::StrLit(_))))
+            } else {
+                matches!(entry.kind(), ExprKind::StrLit(_))
+            };
+            if !literal {
+                self.check_expr(entry);
+                self.error(
+                    "E0308",
+                    format!(
+                        "`auth.{scheme}.{key}` must be written as {}: the document is built from it during compilation",
+                        if key == "scopes" { "an array of string literals" } else { "a string literal" }
+                    ),
+                    Some(key),
+                );
+                continue;
+            }
+            extra(self, key, entry);
+        }
+        for (name, required) in allowed {
+            if *required && !fields.iter().any(|(key, _)| key == name) {
+                self.error(
+                    "E2741",
+                    format!("`auth.{scheme}` is missing required field `{name}`"),
+                    Some(scheme),
+                );
             }
         }
     }
@@ -17156,6 +17371,70 @@ impl TypeChecker {
                     optional_receiver,
                 ))
             }
+            "setCookies" => {
+                let object_ty = transparent_value_type(object_ty)?;
+                http_reply_payload(object_ty)?;
+                let [cookies] = args else {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`reply.setCookies` expects 1 argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                    return Some(ValueType::Known(object_ty.clone()));
+                };
+                if !self.interfaces.contains_key("HttpCookie") {
+                    self.error(
+                        "E0412",
+                        "cannot find type `HttpCookie` in this scope".to_string(),
+                        Some(method),
+                    );
+                    self.check_expr(cookies);
+                    return Some(ValueType::Known(object_ty.clone()));
+                }
+                let expected = Type::Array(Box::new(Type::Named("HttpCookie".to_string())));
+                let actual = self.check_expr_as(cookies, &expected);
+                if !self.is_assignable(&expected, &actual) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "`reply.setCookies` cookies expects `{expected}`, found `{}`",
+                            actual.display()
+                        ),
+                        expression_subject(cookies),
+                    );
+                }
+                Some(optional_value_type(
+                    ValueType::Known(object_ty.clone()),
+                    optional_receiver,
+                ))
+            }
+            "clearCookies" => {
+                let object_ty = transparent_value_type(object_ty)?;
+                http_reply_payload(object_ty)?;
+                if !args.is_empty() {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`reply.clearCookies` expects 0 argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                    for arg in args {
+                        self.check_expr(arg);
+                    }
+                }
+                Some(optional_value_type(
+                    ValueType::Known(object_ty.clone()),
+                    optional_receiver,
+                ))
+            }
             "clearCookie" => {
                 let object_ty = transparent_value_type(object_ty)?;
                 http_reply_payload(object_ty)?;
@@ -18031,7 +18310,7 @@ impl TypeChecker {
     }
 
     /// Records that `name` was consumed by the `.join()` call at `span`, in
-    /// the innermost scope — the same scope a plain declaration would land in.
+    /// the innermost scope, the same scope a plain declaration would land in.
     fn mark_join_handle_consumed(&mut self, name: &str, span: Span) {
         if let Some(scope) = self.joined_handle_names.last_mut() {
             scope.insert(name.to_string(), span);
@@ -18054,7 +18333,7 @@ impl TypeChecker {
     }
 
     /// Records that `name` is a `MutexGuard<T>`-typed local, in the innermost
-    /// scope — the same scope its own declaration lands in, so it stops
+    /// scope, the same scope its own declaration lands in, so it stops
     /// being tracked exactly when a real guard's scope-exit unlock would run.
     fn mark_mutex_guard_local(&mut self, name: &str) {
         if let Some(scope) = self.mutex_guard_names.last_mut() {
@@ -18063,7 +18342,7 @@ impl TypeChecker {
     }
 
     /// The name of any `MutexGuard<T>`-typed local currently in scope (this
-    /// scope or an enclosing one), if there is one — used to reject `await`
+    /// scope or an enclosing one), if there is one, used to reject `await`
     /// while a lock guard is held (`E3034`).
     fn live_mutex_guard_name(&self) -> Option<&str> {
         self.mutex_guard_names
@@ -18469,7 +18748,7 @@ impl TypeChecker {
                 let start_ty = start.as_ref().map(|bound| bound_ty(self, bound));
                 let end_ty = end.as_ref().map(|bound| bound_ty(self, bound));
                 // A warning, not an error, matching the roadmap's own wording
-                // ("Warning ou erro") — only when both bounds are literals we
+                // ("Warning ou erro"), only when both bounds are literals we
                 // can compare at compile time.
                 if let (Some(start), Some(end)) = (start, end) {
                     if let (Some(start_value), Some(end_value)) =
@@ -19050,7 +19329,7 @@ impl TypeChecker {
     ///
     /// This is the channel every diagnostic should use. The older [`error`]
     /// below carries a name instead of a position, and `analysis.rs` has to find
-    /// that name again in the token stream — which is why an error could land on
+    /// that name again in the token stream, which is why an error could land on
     /// the last mention of a symbol rather than the one that was wrong. A
     /// `Span::DUMMY` means the node was synthesized and has no place in the
     /// source, so the fallback still applies to it.
@@ -19112,7 +19391,7 @@ impl TypeChecker {
     }
 
     /// Reports an error anchored at `span`, carrying a `subject` that only feeds
-    /// the `help:` text — the span already answers *where*, so the subject is
+    /// the `help:` text, the span already answers *where*, so the subject is
     /// never searched for in the token stream.
     fn error_at_with_subject(
         &mut self,
@@ -19220,7 +19499,7 @@ impl TypeChecker {
     /// (`E3035`).
     ///
     /// Only a literal is judged. A capacity computed at run time cannot be
-    /// checked here, and guessing would turn a lint into a false accusation —
+    /// checked here, and guessing would turn a lint into a false accusation,
     /// the point is to catch the constant somebody wrote by mistake, which is
     /// the case that would otherwise deadlock with no explanation.
     fn check_positive_capacity(
@@ -19268,7 +19547,7 @@ impl TypeChecker {
             "this loop never yields to the executor: it cannot end and its body never awaits, so it starves every other task sharing its worker thread".to_string(),
             span,
             vec![
-                "add an `await` inside the loop — `await sleepAsync(...)` is enough to hand control back — or give it a `break`, `return` or `throw` that can end it".to_string(),
+                "add an `await` inside the loop, `await sleepAsync(...)` is enough to hand control back, or give it a `break`, `return` or `throw` that can end it".to_string(),
             ],
         );
     }
@@ -19330,14 +19609,14 @@ fn expression_can_end_loop(expression: &Expr) -> bool {
 
 /// `Promise<T>` and `JoinHandle<T>` bypass ordinary async-frame ownership
 /// tracking entirely (see the `promise_handle` local in
-/// `crates/tyrus-codegen/src/core.rs`): both are consumed exactly once — a
+/// `crates/tyrus-codegen/src/core.rs`): both are consumed exactly once, a
 /// `Promise` by `await`, a `JoinHandle` by `.join()`, which the borrow
-/// checker now treats as a move (see `maybe_move` in `borrow_checker.rs`) —
+/// checker now treats as a move (see `maybe_move` in `borrow_checker.rs`),
 /// so there is nothing left to free at scope exit once that single
 /// consumption has happened. `Sender<T>`/`Receiver<T>` are deliberately NOT
 /// included here: unlike the other two, they are ordinary reusable
 /// resources (send/recv any number of times) with no single consuming
-/// operation, so they need real RAII-style scope-exit cleanup instead —
+/// operation, so they need real RAII-style scope-exit cleanup instead,
 /// see `async_owned_value_supported`'s `Sender`/`Receiver` arm.
 fn async_promise_handle(ty: &Type) -> bool {
     matches!(
@@ -20572,7 +20851,7 @@ fn mutex_guard_payload(ty: &Type) -> Option<&Type> {
 }
 
 /// Whether `ty` is `MutexGuard<T>` directly, or `MutexGuard<T>?` (`tryLock`'s
-/// own return shape) — either way, a local of this type holds a `Mutex<T>`'s
+/// own return shape), either way, a local of this type holds a `Mutex<T>`'s
 /// lock and must not be alive across an `await`.
 pub(crate) fn is_mutex_guard_typed(ty: &Type) -> bool {
     match transparent_type(ty) {
@@ -20620,7 +20899,7 @@ pub(crate) fn is_rwlock_write_guard_typed(ty: &Type) -> bool {
     }
 }
 
-/// Whether `ty` is any `RwLock<T>` guard — read or write — directly or
+/// Whether `ty` is any `RwLock<T>` guard (read or write) directly or
 /// through the `Optional<T>` shape `tryRead`/`tryWrite` return. Either kind
 /// of guard must not be alive across an `await`, the same way a
 /// `MutexGuard<T>` must not.
@@ -20632,8 +20911,8 @@ fn is_rwlock_guard_typed(ty: &Type) -> bool {
 /// `<T>(task: () => Promise<T>): JoinHandle<T>`. There is no symbol-table
 /// provenance linking a call site back to the specific native `tyrus:task`
 /// export it imported (`Symbol` only carries a `ValueType`, not an import
-/// source) — and an aliased import (`import { spawn as launch }`) means the
-/// callee name at the call site is not reliably `"spawn"` either — so a
+/// source), and an aliased import (`import { spawn as launch }`) means the
+/// callee name at the call site is not reliably `"spawn"` either, so a
 /// structural match on the generic function's signature is what identifies
 /// "this call is spawning a task" for the `E3030` and
 /// `E3031` diagnostics below.
@@ -20737,7 +21016,7 @@ fn is_mutex_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: 
 /// `Mutex<T>` boxes its protected value the exact same way a channel payload
 /// is boxed (`channel.rs`/`mutex.rs` in `tyrus-runtime` share the convention),
 /// so it is restricted to the same subset: strings, arrays of `Copy`
-/// elements, and `Copy` scalars — not arbitrary interfaces.
+/// elements, and `Copy` scalars, not arbitrary interfaces.
 fn is_supported_mutex_payload(ty: &Type) -> bool {
     is_supported_channel_payload(ty)
 }
@@ -20772,7 +21051,7 @@ fn is_supported_rwlock_payload(ty: &Type) -> bool {
 }
 
 /// Whether `(type_params, params)` takes exactly one `JoinHandle<T>[]`
-/// argument — the shared shape of `joinAll<T>` and `race<T>`. Both consume
+/// argument, the shared shape of `joinAll<T>` and `race<T>`. Both consume
 /// every handle in that array (mirroring `.join()`'s own single-consumption
 /// rule), so this identifies the call structurally, the same reason
 /// `is_channel_shaped` does: no symbol-table provenance ties a call back to
@@ -20803,7 +21082,7 @@ fn is_join_handle_array_consuming_shaped(
 /// same way a `Promise<T>` payload is (see `channel.rs` in `tyrus-runtime`),
 /// so they are restricted to the same subset codegen already knows how to
 /// box/drop for a settled `Promise<T>`: strings, arrays of `Copy` elements,
-/// and `Copy` scalars — not arbitrary interfaces or growable arrays of
+/// and `Copy` scalars, not arbitrary interfaces or growable arrays of
 /// non-`Copy` elements.
 fn is_supported_channel_payload(ty: &Type) -> bool {
     match transparent_type(ty) {
@@ -20862,7 +21141,7 @@ struct SequenceReceiver {
     /// The receiver is deeply readonly, so no method may mutate it.
     readonly: bool,
     /// The receiver's length is fixed (a tuple), so a method that grows or
-    /// shrinks it cannot exist at all — a stronger reason than `readonly`.
+    /// shrinks it cannot exist at all, a stronger reason than `readonly`.
     fixed_length: bool,
 }
 
@@ -20919,7 +21198,7 @@ fn sequence_receiver(ty: &Type) -> Option<SequenceReceiver> {
         }),
         // Only a uniform tuple exposes the sequence surface. A mixed tuple has no
         // single element to work with, and the lowering has no contiguous run to
-        // point at — so it must not type-check either, or the checker would
+        // point at, so it must not type-check either, or the checker would
         // accept calls that codegen cannot emit.
         Type::Tuple(elements) => match tuple_sequence(elements) {
             TupleSequence::Uniform { element } => Some(SequenceReceiver {
@@ -20935,7 +21214,7 @@ fn sequence_receiver(ty: &Type) -> Option<SequenceReceiver> {
 
 /// Wrap a type read out of a `readonly` value so that `readonly` stays
 /// transitive: fields and elements reached through a deeply readonly receiver
-/// are themselves readonly. Only mutable containers gain the wrapper —
+/// are themselves readonly. Only mutable containers gain the wrapper,
 /// primitives cannot be mutated in place, so they are returned untouched and
 /// keep clean diagnostics/hover. Already-`readonly` types are idempotent.
 fn deep_readonly(ty: Type) -> Type {
@@ -21324,8 +21603,8 @@ fn parse_trusted_proxy(value: &str) -> Option<(std::net::IpAddr, u8)> {
 /// optional field is expressible.
 ///
 /// Writing a response only has to leave the field out, so an optional of any
-/// supported type works. Reading a request has to tell three outcomes apart —
-/// present, absent, and wrong — and absence is distinguished by the status the
+/// supported type works. Reading a request has to tell three outcomes apart,
+/// present, absent, and wrong, and absence is distinguished by the status the
 /// scalar getter returns. The nested and array readers have no equivalent, so
 /// an optional of those cannot be read yet.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21578,8 +21857,8 @@ fn http_reply_payload_assignable(expected: &Type, actual: &Type) -> bool {
 /// annotation. Integer literals default to `i32`, widening to `i64` and then
 /// `i128` as needed; float literals default to `f64`. Every other value uses
 /// its natural type (`string`, `boolean`, object, array, or a known type).
-/// Returns `None` when the type cannot be inferred — e.g. an empty array or an
-/// ambiguous union — so the caller can require an explicit annotation.
+/// Returns `None` when the type cannot be inferred, e.g. an empty array or an
+/// ambiguous union, so the caller can require an explicit annotation.
 fn infer_binding_type(value: &Expr, actual: &ValueType) -> Option<Type> {
     if matches!(
         actual,
@@ -22297,7 +22576,7 @@ fn infer_array_element_type(values: &[ValueType]) -> Option<Type> {
 
 /// The key and value types of `Map([[k, v], ...])`, read off the already
 /// checked initializer. Every entry has to be a pair, and the keys and the
-/// values each have to agree on a single type — the same rule an array
+/// values each have to agree on a single type, the same rule an array
 /// literal's elements answer to, applied to the two halves separately.
 fn infer_map_entry_types(entries: &ValueType) -> Option<(Type, Type)> {
     // An initializer that already has a type (a binding, not a literal) names
@@ -22613,7 +22892,7 @@ fn integer_type_bounds(ty: &Type) -> Option<(i128, Option<i128>)> {
     })
 }
 
-/// The narrowest integer type that holds `literal` — the annotation the `help:`
+/// The narrowest integer type that holds `literal`, the annotation the `help:`
 /// suggests. It keeps the signedness the code already asked for: a value written
 /// against a `u8` is offered a wider *unsigned* type, so the suggestion does not
 /// quietly turn an unsigned binding into a signed one.
@@ -23199,7 +23478,7 @@ fn array_method_len_delta(method: &str, args: &[Expr]) -> Option<i64> {
     }
 }
 
-/// Collect the names a block mutates — reassigned, grown or shrunk via a
+/// Collect the names a block mutates, reassigned, grown or shrunk via a
 /// mutating method, or handed out as a mutable borrow. Used to drop the known
 /// length of bindings mutated inside a loop before checking its body, which
 /// keeps constant out-of-bounds detection sound across iterations.
@@ -24101,14 +24380,14 @@ fn stmt_always_returns(statement: &Stmt, exhaustive: &HashSet<Span>) -> bool {
         // `loop` is the same divergence written without the condition, and has
         // to be read the same way here. Missing this arm made `loop { return
         // x; }` fail E0310 while the `while (true)` spelling of the very same
-        // function compiled — a difference the language does not otherwise
+        // function compiled, a difference the language does not otherwise
         // admit, since `loop` is specified as equivalent to `while (true)`.
         StmtKind::Expr(Expr {
             kind: ExprKind::Loop { body },
             ..
         }) => !block_has_loop_break(body),
         // Catching an error and returning a fallback is the idiom this language
-        // asks for — a decorated call has to be handled — so a `try` whose body
+        // asks for (a decorated call has to be handled) so a `try` whose body
         // and handler both return does return on every path. A `finally` that
         // returns settles it on its own, because it runs whichever way the
         // `try` went.
@@ -24137,7 +24416,7 @@ fn stmt_always_returns(statement: &Stmt, exhaustive: &HashSet<Span>) -> bool {
         }
         StmtKind::Match { arms, default, .. } => {
             // The catch-all may be a `default` clause, a `_` arm, or an
-            // unguarded binding arm — all three take whatever the others left.
+            // unguarded binding arm, all three take whatever the others left.
             // A guard makes an arm refutable, so it catches nothing on its own.
             let catches_everything = default.is_some()
                 || arms.iter().any(|arm| {
@@ -24148,7 +24427,7 @@ fn stmt_always_returns(statement: &Stmt, exhaustive: &HashSet<Span>) -> bool {
                         )
                 });
             // Or the arms already cover every variant the subject's type has,
-            // which the type checker worked out and recorded — a `match` over a
+            // which the type checker worked out and recorded, a `match` over a
             // closed enum with all variants listed may be total.
             (catches_everything || exhaustive.contains(&statement.span))
                 && default
@@ -24163,7 +24442,7 @@ fn stmt_always_returns(statement: &Stmt, exhaustive: &HashSet<Span>) -> bool {
 }
 
 /// Whether a statement block contains a `break` that would exit the enclosing
-/// loop — one not nested inside another loop or a `switch`/`match`, which would
+/// loop, one not nested inside another loop or a `switch`/`match`, which would
 /// capture the `break` themselves.
 fn block_has_loop_break(body: &[Stmt]) -> bool {
     body.iter().any(stmt_has_loop_break)

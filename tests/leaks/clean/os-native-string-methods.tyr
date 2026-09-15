@@ -6,7 +6,7 @@
 // covered by `fs-read-file-sync-owned-and-resolved-path.tyr`. This file
 // exercises that path for the new module: the loop case, an unbound
 // temporary, a bound name, and a rebind. `EOL` and `platform`/`arch` are not
-// covered here — `EOL` is a compile-time global constant (never heap
+// covered here, `EOL` is a compile-time global constant (never heap
 // allocated) and `platform`/`arch` return a plain `i32` enum ordinal.
 import { hostname, release, systemName, locale, language } from "tyrus:os";
 

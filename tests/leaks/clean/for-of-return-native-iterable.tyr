@@ -4,7 +4,7 @@
 // The array is a temporary with no name, so it is not in `owned_native_vars`
 // (keyed by binding name, and what `break` and scope exit walk). `emit_for_of`
 // instead forgot the pending registration and emitted the release manually
-// after the loop — in the loop's exit block. `break` reaches that block;
+// after the loop, in the loop's exit block. `break` reaches that block;
 // `return` jumps straight to the function's return path and skips it.
 //
 // The boundary was exactly that intersection, each half confirmed separately: a
@@ -18,11 +18,11 @@
 // the array now goes to a third place, `for_of_iterable_cleanups`, which that
 // sweep does not touch and every nested `return` drains on its way out. The
 // entries survive being emitted, because each `return` and the exit block are
-// separate blocks, none of which reaches another — the same value released in
+// separate blocks, none of which reaches another, the same value released in
 // all of them is one release at run time.
 //
-// The second half this was waiting on — cloning the returned element, which
-// lives *inside* the array about to be released — turned out to be already
+// The second half this was waiting on, cloning the returned element, which
+// lives *inside* the array about to be released, turned out to be already
 // there: the owned-return path clones into `owned.return` before running any
 // cleanup, for the unrelated `ValidationError` case. Returning `node` out of
 // the array and then freeing the array is therefore a clone and a release, not

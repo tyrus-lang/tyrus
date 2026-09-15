@@ -2,7 +2,7 @@
 //!
 //! The analyzer decides whether a suspension has a lowering, and code generation
 //! then produces it. When each side answers with its own copy of the rule they
-//! drift, and the program type-checks but fails to build — so both read the rules
+//! drift, and the program type-checks but fails to build, so both read the rules
 //! from here.
 
 use crate::ast::{BinOp, Expr, ExprKind, TemplatePart};

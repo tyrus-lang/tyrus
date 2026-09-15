@@ -93,7 +93,7 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
                 // A native constant: `ty` is a plain value type (not
                 // `Type::Function`), so it type-checks as a read-only import
                 // binding rather than a call. Codegen recognizes `target` in
-                // the identifier fallback and emits the value directly — see
+                // the identifier fallback and emits the value directly, see
                 // the "native constants" match in
                 // `crates/tyrus-codegen/src/expressions.rs`.
                 target: "__tyrus_os_EOL".to_string(),

@@ -75,7 +75,7 @@ const main = (): void => {
     );
 }
 
-/// Every one of these carries the array — or a reference to it — somewhere the
+/// Every one of these carries the array (or a reference to it) somewhere the
 /// scope does not reach, and each is checked on its own so a regression names
 /// the shape it broke rather than a count.
 #[test]
@@ -222,7 +222,7 @@ const build = (): i32[] => {
 }
 
 /// A closure is a frame of its own, so an array declared inside one is judged
-/// against that body — and one captured *by* a closure escapes the function
+/// against that body, and one captured *by* a closure escapes the function
 /// that declared it.
 #[test]
 fn a_captured_array_escapes_and_a_closure_local_does_not() {
@@ -257,7 +257,7 @@ const main = (): void => {
 }
 
 /// An `async` function's locals live in a heap frame that outlives the stack
-/// each poll runs on, so nothing declared in one can be contained — reserving
+/// each poll runs on, so nothing declared in one can be contained, reserving
 /// the slot on the stack and reading it back after a suspension was a
 /// use-after-return that ended in SIGSEGV.
 #[test]
@@ -338,7 +338,7 @@ const main = (): void => {
 
 /// The shape the whole thing exists for: a closure that only ever gets called
 /// stays inside the frame, so it can point at what it captured instead of
-/// copying it — which is what makes a write from inside reach the outside.
+/// copying it, which is what makes a write from inside reach the outside.
 #[test]
 fn a_closure_that_is_only_called_is_confined() {
     assert_eq!(
@@ -411,7 +411,7 @@ function main(): void {
 }
 
 /// An `async` arrow builds an owned environment of its own that survives every
-/// suspension — a different mechanism, left alone here.
+/// suspension, a different mechanism, left alone here.
 #[test]
 fn an_async_closure_is_never_confined() {
     assert!(confined_names(
@@ -473,7 +473,7 @@ function main(): void {
     );
 }
 
-/// The writes a closure body makes to names it did not declare — the ones a
+/// The writes a closure body makes to names it did not declare, the ones a
 /// copied environment discards.
 #[test]
 fn assigned_captures_names_the_writes_and_not_the_reads() {
@@ -536,7 +536,7 @@ fn collect_arrow_assignments(program: &Program, found: &mut Vec<String>) {
 /// The walker never saw it: an assignment's target is a name, not an
 /// expression, so no arm reached it. The declaration stayed contained, the
 /// literal went on the stack, and the assignment's own heap buffer registered a
-/// release against the slot — which on the path where the assignment never runs
+/// release against the slot, which on the path where the assignment never runs
 /// hands a stack address to `free`. Reproduced as a SIGSEGV before the fix; the
 /// case lives in `tests/leaks/clean/contained-array-replaced-by-assignment.tyr`.
 #[test]
@@ -676,7 +676,7 @@ const main = (): void => {
 
 /// A readonly global table is the best candidate there is for read-only memory,
 /// so the `readonly` qualifier must not disqualify the declaration. Both
-/// spellings — the keyword form and the type-position form — reach here as
+/// spellings (the keyword form and the type-position form) reach here as
 /// `readonly i32[]`.
 #[test]
 fn a_readonly_global_const_table_is_still_constant() {

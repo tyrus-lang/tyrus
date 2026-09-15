@@ -104,7 +104,7 @@ export RUSTFLAGS ASAN_OPTIONS LSAN_OPTIONS TYRUS_LINK_ADDRESS_SANITIZER CARGO_TA
 
 # The same opt-out `scripts/leak-check` uses, and for the same reason: neither
 # tool can see through mimalloc's arena. It matters more here than there,
-# because ASan does not merely lose visibility — mimalloc's process
+# because ASan does not merely lose visibility, mimalloc's process
 # initialization calls `clock_gettime` through ASan's interceptor before ASan
 # has finished installing it, and the null pointer crashes the binary before a
 # single test runs.
@@ -126,7 +126,7 @@ sanitizer_runtime_cargo=(
 #
 #   tyrus-runtime staticlib is required for JIT symbol resolution
 #
-# Build it first, with the same toolchain, flags and target as the run — the
+# Build it first, with the same toolchain, flags and target as the run, the
 # objects end up linked into instrumented binaries, so they have to be
 # instrumented too.
 echo "==> Building the runtime staticlib for JIT symbol resolution"

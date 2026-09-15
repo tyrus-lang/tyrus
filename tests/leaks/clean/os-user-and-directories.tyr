@@ -4,11 +4,11 @@
 // `record_owned_native_result(result, Type::Str)`, the same mechanism
 // already covered by `os-native-string-methods.tyr`. `userInfo()` returns a
 // struct of three owned strings (`UserInfo`), released via
-// `ReleasePlan::Deep` walking each `Str` field — a case not covered by any
+// `ReleasePlan::Deep` walking each `Str` field, a case not covered by any
 // existing leak test, since `MemoryInfo`/`CpuUsage` (Phase 2) only have
 // scalar `u64` fields. `desktopDir`/`documentsDir` return `string?`, boxed
 // the way the compiler represents a present optional (a malloc'd slot
-// holding the string pointer, freed via the `Optional` box path) — also new,
+// holding the string pointer, freed via the `Optional` box path), also new,
 // and the exact case that originally crashed (segfault) before
 // `box_optional_pointer` in `crates/tyrus-runtime/src/os.rs` fixed it.
 import {

@@ -8,7 +8,7 @@
 //!
 //! Unlike Node.js, where `argv[0]` is the interpreter and `argv[1]` is the
 //! script, a tyrus program is the executable, so `argv[0]` is the program's own
-//! path and the user's arguments start at index 1 — the C and Rust convention.
+//! path and the user's arguments start at index 1, the C and Rust convention.
 
 use super::abi::{CpuUsage, MemoryUsage, ProcessErrorTaken, TyrusArray, TyrusStringArray};
 use super::strings::alloc_string;
@@ -659,7 +659,7 @@ mod tests {
 
     #[test]
     fn uptime_is_a_small_but_non_negative_number_of_milliseconds() {
-        // The test process itself just started, so this must be small — but
+        // The test process itself just started, so this must be small, but
         // never negative/huge, which would mean start/now got swapped.
         assert!(tyrus_process_uptime() < 60_000);
     }

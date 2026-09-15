@@ -535,6 +535,40 @@ pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
     }
 }
 
+/// The options of `app.docs(...)`, never read here: the stub only has to
+/// accept the same pointer generated code passes on every target.
+#[repr(C)]
+pub struct DocsOptions {
+    _opaque: [u8; 0],
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_reply_clear_cookies(_response: *mut HttpResponse) -> i32 {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `replyClearCookies` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_reply_set_cookies(
+    _response: *mut HttpResponse,
+    _cookies: *const TyrusArray,
+) -> i32 {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `replySetCookies` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
@@ -1965,10 +1999,7 @@ pub unsafe extern "C" fn tyrus_http_router_describe(
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn tyrus_http_router_docs(
     router: *mut HttpRouter,
-    path: TyrusString,
-    title: TyrusString,
-    version: TyrusString,
-    description: TyrusString,
+    options: *const DocsOptions,
     pre_handlers: *const HttpPreHandler,
     pre_handlers_len: usize,
 ) -> i32 {

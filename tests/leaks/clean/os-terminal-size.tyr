@@ -1,4 +1,4 @@
-// `terminalSize()` returns `[u16, u16]?` — a boxed tuple of two `Copy`
+// `terminalSize()` returns `[u16, u16]?`, a boxed tuple of two `Copy`
 // elements, the same box-a-primitive shape as `cpuTemp()`'s `f32?`, just
 // with a 4-byte payload instead of 4 bytes of a single scalar. Absence is
 // expected and valid here: this leak corpus runs headless (no tty attached

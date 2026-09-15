@@ -581,7 +581,7 @@ impl LanguageServer for Backend {
             return Ok(None);
         }
         let mut analysis = analyze(&source);
-        let (_, _, import_behaviors, _, _, _) = self
+        let (_, _, import_behaviors, _, _, _, _) = self
             .add_import_diagnostics(&uri, &source, &mut analysis)
             .await;
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
@@ -769,7 +769,7 @@ impl LanguageServer for Backend {
                 }
             };
             let detail = match &import_edit {
-                Some((_, module)) => format!("{} — auto import from {module}", export.ty),
+                Some((_, module)) => format!("{}, auto import from {module}", export.ty),
                 None => export.ty.clone(),
             };
             let mut item = CompletionItem {
@@ -973,8 +973,8 @@ impl LanguageServer for Backend {
         };
         let analysis = analyze(&source);
         let mut entries: Vec<(std::ops::Range<usize>, u32)> = Vec::new();
-        // Parameter uses (in the body) and their declarations (in the signature)
-        // — the grammar only colors the first parameter, so the declarations are
+        // Parameter uses (in the body) and their declarations (in the signature),
+        // the grammar only colors the first parameter, so the declarations are
         // surfaced here for every one.
         for range in analysis.parameter_refs(&source) {
             entries.push((range, SEMANTIC_TOKEN_PARAMETER));
@@ -1377,7 +1377,7 @@ pub(super) fn push_borrow_instead_of_move_code_actions(
     // Borrowing at the move site alone only *is* a fix while the binding's
     // type still follows from its initializer. Against an explicit `: string`
     // the borrow contradicts the annotation, and the edit trades one error for
-    // another (`E0308: expected \`string\`, found \`&string\``) — so the
+    // another (`E0308: expected \`string\`, found \`&string\``), so the
     // annotated declaration is the only fix offered there, and it becomes the
     // preferred one. Found by a user clicking the CodeLens on
     // `const b: string = a;`.
@@ -1449,7 +1449,7 @@ pub(super) fn push_borrow_instead_of_move_code_actions(
 ///
 /// Deliberately syntactic and line-bound: it decides whether an edit would
 /// contradict an annotation the author wrote, and a declaration split across
-/// lines simply answers `None` — which keeps the minimal fix on offer, exactly
+/// lines simply answers `None`, which keeps the minimal fix on offer, exactly
 /// as before this check existed.
 fn declaration_annotation(statement: &str) -> Option<&str> {
     let rest = statement
@@ -1708,8 +1708,8 @@ pub(super) fn comment_all_raw_decorators_action(
 ///
 /// The diagnostic anchors on the literal, so the annotation has to be located on
 /// the same line: it is the type written between the last `:` and the `=` that
-/// precede the literal. When there is no annotation to widen — a reassignment,
-/// say — there is no deterministic fix and no action is offered.
+/// precede the literal. When there is no annotation to widen, a reassignment,
+/// say, there is no deterministic fix and no action is offered.
 pub(super) fn push_widen_integer_annotation_code_action(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
@@ -2459,7 +2459,7 @@ pub(super) fn global_builtin_hover_at(
 ///
 /// Only the direct form is fixed. `await spawn(...).join()` is reported by the
 /// same diagnostic, but its fix is to store the handle, do other work, then
-/// join — which work goes between them is the author's decision, and a Quick
+/// join, which work goes between them is the author's decision, and a Quick
 /// Fix that guessed would be rewriting the program rather than correcting it.
 ///
 /// The diagnostic's range covers the whole `spawn(...)` call, so the argument
@@ -3066,7 +3066,7 @@ pub(super) fn diagnostic_change_async_return_type_help(message: &str) -> Option<
 /// initialized with a borrow.
 ///
 /// The diagnostic's own range is the annotation, so the correction is a
-/// straight replacement of it — nothing to guess.
+/// straight replacement of it, nothing to guess.
 pub(super) fn diagnostic_change_annotation_to_borrow_help(message: &str) -> Option<String> {
     message
         .strip_prefix("change the annotation to `")

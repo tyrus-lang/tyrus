@@ -2172,7 +2172,7 @@ fn array_element_in_dispatches_to_the_same_helper_as_includes() {
 
 #[test]
 fn range_in_emits_a_bounds_check_with_no_allocation() {
-    // `n in a..b` is a stack-only bounds check (`Range<T>` is Copy) — the IR
+    // `n in a..b` is a stack-only bounds check (`Range<T>` is Copy), the IR
     // must not call any allocator for it.
     let source = r#"
         function main() {
@@ -2246,7 +2246,7 @@ fn not_in_negates_the_membership_check_like_a_plain_not() {
 #[test]
 fn structural_in_over_an_object_compares_field_names_by_length_and_bytes() {
     // The original "does this object have a field named `key`" behaviour must
-    // survive for `Named`/`Object` receivers — now decided by comparing the
+    // survive for `Named`/`Object` receivers, now decided by comparing the
     // lengths first and only then the bytes.
     let source = r#"
         interface Point {
@@ -2498,12 +2498,12 @@ fn for_of_over_a_range_emits_a_counting_loop_with_no_array_materialization() {
 
 #[test]
 fn slice_via_index_syntax_emits_the_same_slice_call_as_calling_slice_by_hand() {
-    // `arr[a..b]` desugars entirely in the parser to `arr.slice(a, b)` — the
+    // `arr[a..b]` desugars entirely in the parser to `arr.slice(a, b)`, the
     // same `tyrus_array_slice` call with the same arguments `.slice()` itself
     // emits. The two compiles are not byte-identical modules: cleanup order
     // for the scope's owned locals comes from a `HashMap` (`owned_native_vars`,
     // pre-existing and unrelated to slicing), whose iteration order varies
-    // between separate `Codegen` instances — harmless (each buffer is still
+    // between separate `Codegen` instances, harmless (each buffer is still
     // freed exactly once either way), but it rules out a whole-module
     // equality assertion.
     let via_index = r#"
@@ -2544,7 +2544,7 @@ fn slice_via_index_syntax_emits_the_same_slice_call_as_calling_slice_by_hand() {
 #[test]
 fn string_array_slice_concat_toreversed_with_and_values_clone_their_elements() {
     // A raw byte copy only duplicates each `string` pointer, never the string
-    // it points to — the destination array still frees its own elements at
+    // it points to, the destination array still frees its own elements at
     // scope exit, corrupting memory (confirmed under valgrind: an invalid
     // free pointing at a `.rodata` segment for a literal source). Each of
     // these five methods must instead call the owned-string runtime variant,
@@ -2595,7 +2595,7 @@ fn string_array_slice_concat_toreversed_with_and_values_clone_their_elements() {
 fn values_registers_its_result_as_owned_like_every_other_allocating_array_method() {
     // `values()` allocates a fresh array through the exact same codegen as
     // `slice`/`toReversed`, but was missing from `array_method_allocates`, so
-    // its result was never registered for cleanup at all — a leak for any
+    // its result was never registered for cleanup at all, a leak for any
     // element type, and (after the fix above) unreachable code for owned
     // strings specifically, since nothing ever released the cloned elements
     // either.
@@ -2719,7 +2719,7 @@ fn split_at_registers_its_tuple_result_as_owned() {
 fn binding_a_chained_allocating_method_call_frees_the_original_before_the_clone() {
     // `VarDecl`'s "nested owned" path (taken because the inner call's own
     // result is still separately pending) deep-clones the bound value into
-    // its slot, then must also free the pre-clone original — which requires
+    // its slot, then must also free the pre-clone original, which requires
     // recognizing a `MethodCall` as a provable allocation, not just a plain
     // user function call. Before the fix, neither `splitAt` chained through
     // a `Tuple` nor a plain `.slice().slice()` chain was recognized, so the
@@ -2768,8 +2768,8 @@ fn clones_the_string_element_of_a_returned_owned_tuple() {
     // the string element rather than copying its raw pointer. `Type::Tuple`
     // had no arm there (only the sibling drop function did, added for
     // `Map.entries()`), so it fell to the catch-all plain `store`: a tuple
-    // literal's string field — a pointer to a static constant, never
-    // allocated — was copied as-is, and the caller then freed it believing
+    // literal's string field, a pointer to a static constant, never
+    // allocated, was copied as-is, and the caller then freed it believing
     // it owned a fresh clone. `munmap_chunk(): invalid pointer` at runtime,
     // not a leak. This asserts the fix at the IR level: a `strdup` call
     // feeding the tuple's second field.
@@ -2811,9 +2811,9 @@ fn destructuring_a_direct_calls_owned_tuple_does_not_leave_a_dangling_pending_re
     // `build_extract_value`; it never claimed, transferred, or discarded the
     // ownership `pair()`'s call site registered for its own return
     // (`record_owned_native_result`). The entry stayed pending past this
-    // statement until whatever *next* called `discard_owned_native_result`
-    // — here, `helper()` as a bare expression statement in a second,
-    // separately-compiled function — froze a stale LLVM value reference
+    // statement until whatever *next* called `discard_owned_native_result`,
+    // here, `helper()` as a bare expression statement in a second,
+    // separately-compiled function, froze a stale LLVM value reference
     // from the first function's already-finished IR into a `store` emitted
     // while compiling the second: "Instruction does not dominate all uses",
     // a build failure, not a runtime crash. `compile` returning `Ok` is
@@ -2861,14 +2861,14 @@ fn destructuring_a_direct_calls_owned_tuple_does_not_leave_a_dangling_pending_re
 fn reassigning_a_mutable_string_in_a_loop_emits_a_runtime_release_check() {
     // `prepare_owned_native_assignment` decides whether to release a
     // binding's previous value exactly once, at the single point in the AST
-    // where an `Assign` statement compiles — correct for two separate
+    // where an `Assign` statement compiles, correct for two separate
     // statements in straight-line code, but a loop compiles the same
     // `Assign` once and executes it many times, so a static decision can
     // never see what a *prior runtime iteration* of that store produced.
     // Every reassignment leaked but the last. Closed by giving a
     // `let`-declared `string` its own runtime ownership bit
     // (`mutable_string_ownership`), read and rewritten on every
-    // reassignment: this asserts the fix at the IR level — a conditional
+    // reassignment: this asserts the fix at the IR level, a conditional
     // branch guarding the release, not a decision baked in once at compile
     // time.
     let source = r#"
@@ -2905,12 +2905,12 @@ fn reassigning_a_mutable_string_in_a_loop_emits_a_runtime_release_check() {
 #[test]
 fn string_concatenation_registers_its_own_fresh_buffer_as_owned() {
     // `a + b` built a fresh `calloc`'d buffer via `emit_string_concat` but
-    // never registered it as owned anywhere — `emit_binop`'s `BinOp::Add`
+    // never registered it as owned anywhere, `emit_binop`'s `BinOp::Add`
     // arm returned it unclaimed, so it leaked whether bound to a name,
     // discarded as a temporary, or reassigned in a loop. Closed by claiming
     // it at `emit_binop`'s own call site, the same way an allocating string
     // method already claims itself immediately after its own low-level
-    // call — this asserts the fix at the IR level: a `strdup` is not
+    // call, this asserts the fix at the IR level: a `strdup` is not
     // involved here, but the same `record_owned_native_result`-driven
     // release-at-scope-exit path a plain owned string binding already
     // takes must fire, which the string-concat leak test's valgrind result
@@ -2945,7 +2945,7 @@ fn string_concatenation_registers_its_own_fresh_buffer_as_owned() {
 #[test]
 fn object_literal_registers_a_boxed_optional_field_as_owned() {
     // A `T?` field coerced from a bare literal in an object literal passes
-    // through `emit_optional_box`, which never registers its own release —
+    // through `emit_optional_box`, which never registers its own release,
     // `emit_object_literal_fields` had no equivalent of `VarDecl`'s
     // registration at its own call site, so the box leaked: one
     // pointer-sized allocation per field, per construction. Closed by
@@ -3076,7 +3076,7 @@ fn object_update_registers_a_boxed_optional_field_as_owned() {
     // would double-free whatever the base itself already owns), so its own
     // boxed field never had anywhere to register. A first attempt
     // registered the box but left it for the caller's general "nested
-    // pending result" fallback to also pick up — which corrupted memory by
+    // pending result" fallback to also pick up, which corrupted memory by
     // freeing the same box twice, since this exact literal shape never
     // triggered that fallback before and nothing forgot the registration
     // once the fallback (also fixed, for the allocating-override shape
@@ -3126,20 +3126,20 @@ fn object_update_with_an_already_allocating_optional_override_leaves_the_general
     // registered) *before* it gets boxed into `label`'s `string?` storage.
     //
     // `ReleasePlan::Box` (introduced closing the `optionals/examples.tyr`
-    // dominance crash — an object literal with an owned optional field,
+    // dominance crash, an object literal with an owned optional field,
     // boxed for a `return` inside one arm of an `if` whose other arm bare-
     // returns, left an orphaned pending entry nothing downstream could ever
     // match by identity again) changed *how* this case gets claimed: the
     // generic `(_, Optional(inner))` boxing arm now takes the raw string's
     // own pending entry and re-registers it against the box itself before
-    // this update's own field processing ever sees it — so `boxed_here`'s
+    // this update's own field processing ever sees it, so `boxed_here`'s
     // gate (`pending_owned_native_results.is_empty()`) now finds the box's
     // *own* new entry already there and correctly folds it into this
     // update's `Fields` plan directly, the same way every other override
     // is claimed. The recursive, expression-shape-driven fallback this test
     // originally guarded (`emit_async_cleanup_source_expression`'s
     // `Type::Named`/`Type::Object` arm reaching an `ObjectUpdate` override)
-    // is no longer what frees this specific shape — confirmed clean with
+    // is no longer what frees this specific shape, confirmed clean with
     // valgrind reporting zero heap blocks in use at exit across 200
     // iterations before and after this change, so this now asserts the more
     // direct path fires instead: the field is released through `Fields`,
@@ -3414,8 +3414,8 @@ fn persists_copy_array_rest_and_destructured_async_parameters() {
     assert!(ir.contains("__tyrus_async_poll_fromRest"));
     // A rest parameter of Copy elements must clone into the frame like every
     // other array parameter. Adopting the caller's buffer by pointer gave it
-    // two owners — the caller releases the synthesized rest array right after
-    // the call, and the frame's drop glue released it again — and, because an
+    // two owners, the caller releases the synthesized rest array right after
+    // the call, and the frame's drop glue released it again, and, because an
     // async frame outlives the call, reading `values[i]` afterwards was a
     // use-after-free.
     let rest_poll = ir
@@ -4949,7 +4949,7 @@ fn accepts_const_string_local_from_owned_function_return() {
 // instance method, so it fell through `async_owned_string_expression`'s
 // method check (which only recognizes calls like `"x".trim()`) and hit the
 // "async frame storage ... is not implemented yet" codegen error for any
-// const holding its result inside an `async function` — even unawaited,
+// const holding its result inside an `async function`, even unawaited,
 // since it is declared after the function's last suspension point but a
 // non-Copy type still runs the frame-storage classification.
 #[test]
@@ -5000,8 +5000,8 @@ fn stores_and_releases_owned_string_local_from_native_crypto_call_in_async_fn() 
 // An aggregate is *cloned* into the async frame (`strdup` per string field),
 // not moved like a plain string local, so the source must be released right
 // after the clone. `jwt.verify` left no pending ownership registration to
-// identity-match — inside an async function `record_owned_native_result` is a
-// deliberate no-op — and no shape predicate recognized it, so both claim
+// identity-match, inside an async function `record_owned_native_result` is a
+// deliberate no-op, and no shape predicate recognized it, so both claim
 // strings from `tyrus_json_document_get_string` leaked (confirmed under
 // Valgrind: 22 bytes in 2 blocks, gone after the fix).
 #[test]
@@ -6364,7 +6364,7 @@ fn escaping_closure_clones_owned_captures_and_generates_a_destructor() {
 fn reference_counts_a_returned_closure_bound_to_a_name() {
     // Every closure-typed binding owns a reference it releases at scope exit,
     // so both programs release. What separates them is the alias: `const g = f`
-    // copies a closure that already exists, so it retains — adding an owner —
+    // copies a closure that already exists, so it retains, adding an owner,
     // while a binding straight from a call receives a reference the callee
     // already accounted for and does not.
     let owned = r#"
@@ -6784,7 +6784,7 @@ fn emits_runtime_string_concatenation() {
     // Concatenation is two `memcpy`s into one buffer whose size is the sum of
     // two lengths the values already carry. What this replaced called `strlen`
     // on both operands to learn those sizes, then walked both buffers again
-    // through `strcpy` and `strcat` — four traversals to copy two strings.
+    // through `strcpy` and `strcat`, four traversals to copy two strings.
     assert!(
         ir.contains("@llvm.memcpy"),
         "expected the concatenation to copy by length:\n{ir}"
@@ -7160,7 +7160,7 @@ fn fs_read_file_sync_resolves_the_path_before_opening_and_frees_it_after() {
 #[test]
 fn fs_read_file_sync_return_value_is_registered_as_owned() {
     // `readFileSync`'s returned buffer is a fresh `calloc`, but nothing
-    // registered it for cleanup — a leak on every call. Asserted here at the
+    // registered it for cleanup, a leak on every call. Asserted here at the
     // IR level; the actual leak is guarded by `tests/leaks/clean/`.
     let source = r#"
         function main() {
@@ -8189,7 +8189,7 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
     );
     assert!(ir.contains("@tyrus_http_set_validation_error"));
     // The body needs no ownership hand-off any more: a `string` carries its own
-    // ownership bit, so `finalize_response` releases whatever it finds — a
+    // ownership bit, so `finalize_response` releases whatever it finds, a
     // literal releases as a no-op, an allocation is reclaimed. The side table
     // that used to answer "may I free this?" is gone with the pointer it
     // stood in for.
@@ -8738,7 +8738,7 @@ fn emits_contextual_synchronous_functional_array_methods() {
     ] {
         assert!(ir.contains(marker), "missing LLVM marker `{marker}`");
     }
-    // Synchronous callbacks use stack-allocated environments — no free is needed.
+    // Synchronous callbacks use stack-allocated environments, no free is needed.
     assert!(
         !ir.contains("closure_environment"),
         "synchronous callbacks must not use heap-allocated closure environments"
@@ -8963,7 +8963,7 @@ fn non_escaping_callback_uses_stack_environment_without_malloc() {
 #[test]
 fn a_confined_closure_captures_by_reference() {
     // A closure that only ever gets called stays inside the frame, so its
-    // environment is a stack struct of pointers into that frame — no `malloc`,
+    // environment is a stack struct of pointers into that frame, no `malloc`,
     // no reference count, and a write from inside reaches the binding outside.
     let source = r#"
         function main(): void {
@@ -9010,7 +9010,7 @@ fn a_confined_closure_environment_is_never_released() {
 fn escaping_closure_heap_allocates_non_copy_capture() {
     // `f` is returned, so it outlives the frame that built it: the capture has
     // to be cloned into a heap environment the closure owns. Merely binding a
-    // closure to a name is not what makes it escape — a closure that stays
+    // closure to a name is not what makes it escape, a closure that stays
     // inside its function points at the slots it captured instead, which is
     // what `a_confined_closure_captures_by_reference` covers.
     let source = r#"
@@ -9258,7 +9258,7 @@ fn emits_normalized_runtime_validator_checks() {
 /// blocks it leaves behind are where the body has to carry on from.
 ///
 /// Resuming at the *last* block appended to `main` is not the same thing: a
-/// validated declaration appends its failure block — which ends in a `throw` —
+/// validated declaration appends its failure block, which ends in a `throw`,
 /// after the block that carries on. `main` then resumed inside code that had
 /// already left the function, and a module-level `const` of a decorated
 /// interface failed to compile at all: `` `main` was terminated before its
@@ -10812,7 +10812,7 @@ fn switch_coerces_case_literals_to_the_subject_width() {
     // `icmp eq i64 ..., i32 ...`, which is invalid IR. The labels must be
     // widened to the subject type first. Constant labels now reach the jump
     // table instead of the comparison chain, so the widening shows up on the
-    // `switch` operands — the same requirement, checked where it now lives.
+    // `switch` operands, the same requirement, checked where it now lives.
     let source = r#"
         const value: i64 = 2;
         switch (value) {
@@ -10882,7 +10882,7 @@ fn a_switch_over_enum_members_becomes_a_jump_table() {
 #[test]
 fn a_switch_with_a_duplicate_label_stays_on_the_comparison_chain() {
     // LLVM rejects a `switch` carrying the same label twice. The chain gives a
-    // duplicate the reachable meaning — the first arm wins — so it is the
+    // duplicate the reachable meaning (the first arm wins) so it is the
     // correct fallback rather than an error.
     let source = r#"
         function classify(n: i32): i32 {
@@ -10937,7 +10937,7 @@ fn a_ternary_over_scalar_operands_becomes_a_select() {
 #[test]
 fn a_ternary_widens_a_bare_literal_arm_to_the_other_arms_width() {
     // An integer literal with nothing to pin it down is emitted as `i32`, so
-    // this used to build a `phi i32` fed by an `i64` — invalid IR, and a
+    // this used to build a `phi i32` fed by an `i64`, invalid IR, and a
     // compile error on a program that is perfectly well typed. The literal is
     // the arm with no width of its own, so it is the one that moves.
     let source = r#"
@@ -10957,7 +10957,7 @@ fn a_ternary_widens_a_bare_literal_arm_to_the_other_arms_width() {
 fn a_ternary_whose_arm_can_abort_keeps_its_branches() {
     // `select` evaluates both arms. The codegen guards `*` with an overflow
     // check that aborts the program, so speculating the multiply would abort on
-    // an overflow the branching form never reaches — the arm has to stay behind
+    // an overflow the branching form never reaches, the arm has to stay behind
     // its branch.
     let source = r#"
         function guarded(a: i32, b: i32): i32 {
@@ -11435,7 +11435,7 @@ fn lowers_await_inside_an_async_closure_stored_in_a_local() {
 #[test]
 fn async_closures_do_not_clean_up_locals_of_the_enclosing_frame() {
     // The closure body is emitted as its own poll function. With the caller's scopes
-    // still in place it emitted a cleanup for `one` — a slot in *main's* frame —
+    // still in place it emitted a cleanup for `one`, a slot in *main's* frame,
     // inside the poll of `two`, which is a cross-function reference and invalid IR.
     // `compile` verifies the module, so a regression fails right here.
     let source = r#"
@@ -12230,7 +12230,7 @@ fn lowers_an_await_nested_in_a_loop_condition() {
 #[test]
 fn releases_allocated_strings_and_arrays_at_scope_exit() {
     // A method that builds a fresh string or array hands its allocation to the
-    // caller. Nothing released it, so every such call leaked — and inside a
+    // caller. Nothing released it, so every such call leaked, and inside a
     // loop the leak grew with the iteration count, which is memory exhaustion
     // for a long-running program rather than a tidy-up detail. Measured with
     // valgrind before the fix: 3 bytes per iteration, exactly proportional.
@@ -12264,7 +12264,7 @@ fn releases_allocated_strings_and_arrays_at_scope_exit() {
 
 #[test]
 fn array_count_with_no_argument_emits_no_runtime_call_at_all() {
-    // Same value already extracted for `.length` — zero allocation, zero loop.
+    // Same value already extracted for `.length`, zero allocation, zero loop.
     let source = r#"
         function main() {
             const numbers: i32[] = [1, 2, 3];
@@ -12324,7 +12324,7 @@ fn array_count_with_an_implicit_condition_emits_a_loop_that_never_exits_early() 
         "expected the dedicated `array.count` loop:\n{ir}"
     );
     // Unlike `.some()`/`.every()`, `.count()` never leaves the loop once a
-    // match is found — every element must still be visited to tally the
+    // match is found, every element must still be visited to tally the
     // rest, so there is no dedicated "terminal" early-exit block.
     assert!(
         !ir.contains("predicate.terminal"),
@@ -12348,7 +12348,7 @@ fn string_count_reads_the_length_field_or_calls_count_occurrences() {
     compile(&program, "string_count_ir", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    // Argument-less `count()` counts code points, like `length` — and reads
+    // Argument-less `count()` counts code points, like `length`, and reads
     // the count off the value instead of calling anything, which is why the
     // runtime helper no longer appears.
     assert!(
@@ -12366,7 +12366,7 @@ fn string_count_reads_the_length_field_or_calls_count_occurrences() {
 fn string_count_with_an_explicit_type_annotation_does_not_take_the_array_only_path() {
     // Regression test: `emit_expr_as`'s functional-array-method fast path
     // matched on method name alone (`is_functional_array_method("count")`),
-    // with no check that the receiver was actually an array — so
+    // with no check that the receiver was actually an array, so
     // `const len: usize = text.count();` (an explicit-type binding, which is
     // exactly what routes through `emit_expr_as`) forced the array-only
     // `functional_array_view` onto a `string` receiver and failed with
@@ -12397,7 +12397,7 @@ fn string_count_with_an_explicit_type_annotation_does_not_take_the_array_only_pa
 #[test]
 fn string_char_at_registers_its_result_as_owned() {
     // `charAt` builds a fresh single-character string but was missing from
-    // `string_method_allocates`, so nothing ever claimed it — confirmed via
+    // `string_method_allocates`, so nothing ever claimed it, confirmed via
     // valgrind to leak 2 bytes per call. This asserts the fix reaches
     // codegen: the bound result must be released at scope exit.
     let source = r#"
@@ -12429,7 +12429,7 @@ fn string_char_at_registers_its_result_as_owned() {
 #[test]
 fn string_concat_with_three_arguments_frees_every_intermediate_result() {
     // With N variadic arguments, `concat` built N-1 intermediate buffers
-    // before the final result — only the last was ever claimed. Confirmed
+    // before the final result, only the last was ever claimed. Confirmed
     // via valgrind to leak exactly N-1 blocks, scaling with argument count.
     // This asserts the loop frees a superseded intermediate before
     // overwriting it: three `free` calls total (two intermediates plus the
@@ -12470,7 +12470,7 @@ fn string_concat_with_three_arguments_frees_every_intermediate_result() {
 fn array_join_keys_and_entries_register_their_result_as_owned() {
     // `join` builds a fresh `string` (excluded by the registration call
     // site's `Type::Array`-only filter until widened) and `keys`/`entries`
-    // build fresh arrays — all three were missing from
+    // build fresh arrays, all three were missing from
     // `array_method_allocates` and leaked unconditionally.
     let source = r#"
         function main() {
@@ -12565,14 +12565,14 @@ fn printing_an_async_owned_handle_keeps_its_frame_drop_armed() {
 #[test]
 fn array_entries_never_recurses_into_its_tuples_own_string_element() {
     // `entries()` copies each element's *value* into a fresh `[usize, T]`
-    // tuple — for a non-`Copy` `T` that value is a pointer, so the copy is
+    // tuple, for a non-`Copy` `T` that value is a pointer, so the copy is
     // an alias of the receiver's own element, never a clone. Registering
     // the result as `Deep` (the default every other method here uses)
     // recurses into that alias and frees it: a segfault freeing a
     // `.rodata` address for a static-string receiver (`["a", "b"]`), and a
     // double free for a receiver that already owns its own elements
     // (`["a".toUpperCase(), "b".toUpperCase()]`) once the receiver's own
-    // cleanup runs — confirmed with both under valgrind before this test
+    // cleanup runs, confirmed with both under valgrind before this test
     // existed. Closed with a plain `Buffer` release for `entries()`
     // specifically, regardless of the receiver's own plan, since `entries()`
     // never clones an element either way. This asserts the fix at the IR
@@ -12615,7 +12615,7 @@ fn array_entries_never_recurses_into_its_tuples_own_string_element() {
 fn array_pop_on_a_static_string_literal_frees_only_the_box_not_the_element() {
     // `pop`/`shift` box a fresh `T?`. A first attempt always freed the boxed
     // element too (`ReleasePlan::Deep`), reasoning that removal transfers
-    // ownership — correct for a dynamically-built array, but a pure
+    // ownership, correct for a dynamically-built array, but a pure
     // `string[]` literal never `strdup`s its elements at all, so this froze
     // a `.rodata` address: "Invalid free()" under valgrind, a genuine
     // double free rather than a leak. Closed by looking up the receiver's
@@ -12657,7 +12657,7 @@ fn array_pop_on_a_dynamically_built_array_still_frees_the_element_deeply() {
     // The dynamically-owned sibling of the test above: every element here
     // is a fresh `toUpperCase()` allocation, so the receiver's own plan is
     // `Deep`, and popping must still fully free the removed element, not
-    // just the box — this is the case the first, unconditional-`Deep`
+    // just the box, this is the case the first, unconditional-`Deep`
     // attempt got right, and the fix must not regress.
     let source = r#"
         function main() {
@@ -12694,7 +12694,7 @@ fn mixed_array_literal_releases_the_buffer_and_only_the_owned_elements() {
     // A `string[]` literal mixing static and freshly-allocated elements
     // (`["alpha", "beta".toUpperCase(), "gamma"]`) could previously only be
     // claimed all-or-nothing: every element owned (`Deep`) or none (`Buffer`).
-    // A mix was left entirely unclaimed — both the buffer and the owned
+    // A mix was left entirely unclaimed, both the buffer and the owned
     // element leaked, confirmed via valgrind even with zero method calls on
     // the array. Closed by `ReleasePlan::ArrayElements`, naming the buffer
     // offsets that are individually owned, mirroring what `Fields` already
@@ -12720,9 +12720,9 @@ fn mixed_array_literal_releases_the_buffer_and_only_the_owned_elements() {
     // What this asserts moved when a `string[]` began recording `Deep`
     // whatever its elements looked like at construction. The per-element
     // release the `ArrayElements` plan emitted inline now happens inside
-    // `tyrus_array_drop_string_contents`, which releases every element — each
-    // deciding by its own ownership bit, so the two static ones stay untouched
-    // — and frees the buffer. Counting inline `free` calls therefore
+    // `tyrus_array_drop_string_contents`, which releases every element, each
+    // deciding by its own ownership bit, so the two static ones stay untouched,
+    // and frees the buffer. Counting inline `free` calls therefore
     // undercounts by exactly the element this case is named after.
     //
     // The two calls below are the branches of the array's runtime ownership
@@ -12744,9 +12744,9 @@ fn mixed_array_literal_releases_the_buffer_and_only_the_owned_elements() {
 #[test]
 fn reduce_with_a_string_accumulator_frees_every_superseded_intermediate() {
     // `words.reduce((acc, w) => acc.concat(w), "")` built a fresh string on
-    // every call — even a bare `(acc, w) => acc` clones on return, since
+    // every call, even a bare `(acc, w) => acc` clones on return, since
     // every synchronous closure return already clones whenever the return
-    // type is owned-value-supported — but the loop discarded every
+    // type is owned-value-supported, but the loop discarded every
     // intermediate accumulator except by coincidence, and never claimed the
     // final result at all. Confirmed via valgrind to leak N allocations for
     // N array elements. Closed with a runtime ownership bit (the loop body
@@ -12789,12 +12789,12 @@ fn a_mutable_string_reassigned_from_a_closure_compiling_call_does_not_desync_sco
     // leak: `emit_arrow_fn`/`emit_async_arrow_fn` save and restore several
     // parallel scope-stack fields while compiling a closure's body in
     // isolation (`vars`, `owned_native_vars`, `pending_owned_native_results`,
-    // ...) but were missing three — `conditionally_owned_vars`,
+    // ...) but were missing three, `conditionally_owned_vars`,
     // `pending_conditionally_owned_results`, `mutable_string_ownership`.
     // Compiling a second closure in the same outer scope left those three
     // permanently one scope deeper than `vars`, and the next scope-exit
     // cleanup indexed into `vars` with that stale, too-large scope index.
-    // Reproduced with no `reduce` involved at all — any two calls compiling
+    // Reproduced with no `reduce` involved at all, any two calls compiling
     // a closure, assigned to a mutable `string` binding and reassigned,
     // triggered it.
     let source = r#"
@@ -12828,7 +12828,7 @@ fn returning_an_object_literal_with_an_owned_optional_field_from_one_if_arm_comp
     // Regression test for a compiler panic, not a leak: `return { id: 1,
     // nickname: "ada" };` inside one arm of an `if` whose other arm is a
     // bare `return;` (function returns `Account?`) failed with "invalid
-    // LLVM IR: Instruction does not dominate all uses" — the object
+    // LLVM IR: Instruction does not dominate all uses", the object
     // literal's own `Fields`-plan pending registration stayed on the
     // *pre-box* struct value, a different SSA register than the box pointer
     // everything downstream (including the *other* `if` arm's own
@@ -12883,12 +12883,12 @@ fn returning_an_object_literal_with_an_owned_optional_field_from_one_if_arm_comp
 fn optional_chaining_into_an_already_optional_field_does_not_double_box() {
     // `account?.nickname` where `nickname` is itself declared `string?`:
     // `expr_type_hint` already flattens this to `Optional<Str>` (a `T??`
-    // does not exist), but `emit_optional_field_access`'s codegen did not —
+    // does not exist), but `emit_optional_field_access`'s codegen did not,
     // it unconditionally malloc'd a *second* box and stored the field's own
     // (already-a-pointer) value inside it, so every read through the
     // flattened `Optional<Str>` type the caller expects saw one level of
-    // indirection too many. This produced no error and no crash — just
-    // garbage output where the field's string should have been — found
+    // indirection too many. This produced no error and no crash, just
+    // garbage output where the field's string should have been, found
     // stress-testing the fix above with a present nickname read through
     // `?.` rather than narrowing, which happened to avoid this path
     // entirely. Closed by returning the field's own value directly when its
@@ -13036,8 +13036,8 @@ fn materializes_f128_literals_from_their_source_text() {
 /// `"héllo".length` has nothing left to count at run time. Both are checked on
 /// text where they differ: five characters in six bytes.
 ///
-/// The constant is one word holding both — the byte length low, the character
-/// count high — because that is the form the C ABI passes a sixteen-byte struct
+/// The constant is one word holding both, the byte length low, the character
+/// count high, because that is the form the C ABI passes a sixteen-byte struct
 /// in. `(5 << 32) | 6` is `21474836486`.
 #[test]
 fn a_string_literal_carries_both_lengths_as_a_constant() {
@@ -13056,7 +13056,7 @@ fn a_string_literal_carries_both_lengths_as_a_constant() {
 
 /// The ownership bit is clear on a literal. A `.rodata` buffer that reported
 /// itself as freeable would be freed, and freeing a literal is a crash rather
-/// than a leak — which is the whole reason the bit exists.
+/// than a leak, which is the whole reason the bit exists.
 #[test]
 fn a_string_literal_is_never_owned() {
     let context = Context::create();
@@ -13084,7 +13084,7 @@ fn a_string_literal_is_never_owned() {
 /// The value the generated code describes has to be the one the runtime reads:
 /// two fields, a pointer and a single word. Written as three fields it still
 /// verifies and still links, and silently drops the character count on every
-/// call — so the shape is pinned here rather than trusted.
+/// call, so the shape is pinned here rather than trusted.
 #[test]
 fn a_string_is_two_fields_wide_as_the_c_abi_requires() {
     let context = Context::create();
@@ -13178,7 +13178,7 @@ fn a_two_operand_concatenation_is_unchanged() {
 /// No `alloca` is emitted inside a loop body.
 ///
 /// An `alloca` is a stack allocation *when it runs*, and the stack it takes is
-/// not given back until the function returns — so one inside a loop allocates
+/// not given back until the function returns, so one inside a loop allocates
 /// on every iteration. Two million iterations of a shape that spent thirty-two
 /// bytes each overflowed the eight megabytes a thread gets, and crashed inside
 /// the allocator with a backtrace that named neither the loop nor the cause.
@@ -13256,7 +13256,7 @@ fn concurrent_stdout_captures_do_not_steal_each_others_output() {
     // File descriptor 1 belongs to the process, not to the caller. Without
     // serialization inside `capture_stdout`, one thread's `dup2` restores the
     // descriptor while another is still capturing, and that other thread reads
-    // a pipe nothing ever wrote to — the REPL and JIT tests saw this as a step
+    // a pipe nothing ever wrote to, the REPL and JIT tests saw this as a step
     // that produced no output at all.
     let threads = (0..8)
         .map(|id| {
@@ -13461,7 +13461,7 @@ fn a_counting_loop_emits_no_bounds_check_for_its_own_indexing() {
 }
 
 /// A `readonly const` table has its element count written in the source, so a
-/// literal index below that count is settled before code generation starts —
+/// literal index below that count is settled before code generation starts,
 /// the type checker already rejects the ones above it with `E0606`.
 #[test]
 fn a_constant_index_into_a_readonly_const_table_emits_no_bounds_check() {
@@ -13629,7 +13629,7 @@ fn a_counting_loop_emits_no_bounds_check_when_it_writes_elements() {
 fn a_string_array_held_by_an_object_is_released_deeply() {
     // An array literal records its release plan at construction: `Deep` when
     // its elements are allocations, `Buffer` when they are `.rodata` pointers.
-    // `[]` has no elements, so it recorded `Buffer` — and a later `push` of a
+    // `[]` has no elements, so it recorded `Buffer`, and a later `push` of a
     // computed string made that answer wrong, leaving the element to leak. A
     // plain local escapes this because mutating one promotes its own runtime
     // ownership mode; an array inside an object has no such slot, so the plan
@@ -13665,8 +13665,8 @@ fn a_literal_of_static_strings_in_an_object_still_frees_only_once() {
     // The other half of the same change, and the one that would be corruption
     // rather than a leak if the reasoning were wrong: releasing a literal of
     // `.rodata` strings deeply must free the buffer and leave the elements
-    // alone. That is the runtime's job — each element reports that it owns
-    // nothing — so the IR is the same single deep release either way.
+    // alone. That is the runtime's job, each element reports that it owns
+    // nothing, so the IR is the same single deep release either way.
     let ir = compile_to_ir(
         r#"
         interface Bucket {
@@ -13755,7 +13755,7 @@ fn a_move_hands_the_release_to_the_destination_binding() {
 fn a_global_const_table_needs_no_run_time_construction() {
     // A global `const` array used to be built by the top of `main`: a `malloc`,
     // one store per element, and a `free` at the end. None of it is necessary
-    // for a value that is constant, deeply immutable and known now — the buffer
+    // for a value that is constant, deeply immutable and known now, the buffer
     // becomes a constant global the loader maps read-only, and the header a
     // constant pointing at it.
     //
@@ -13807,7 +13807,7 @@ fn no_scratch_slot_is_reserved_inside_a_loop() {
     // flat heap the whole way, and AddressSanitizer named it `stack-overflow`.
     //
     // The fix is `entry_alloca`, which already existed for exactly this; the
-    // sites had drifted back to `build_alloca`. Only the reservation moves — a
+    // sites had drifted back to `build_alloca`. Only the reservation moves, a
     // store that resets the slot stays where it was, so each iteration still
     // starts from a cleared value.
     //
@@ -13888,7 +13888,7 @@ fn no_scratch_slot_is_reserved_inside_a_loop() {
 }
 
 /// A runtime helper cannot be both pure-and-total and pure-but-aborting, and a
-/// name in neither table silently gets no attributes at all — so the tables
+/// name in neither table silently gets no attributes at all, so the tables
 /// overlapping would mean one of the two claims is wrong about the same body.
 #[test]
 fn the_described_runtime_tables_do_not_overlap() {
@@ -13993,7 +13993,7 @@ fn an_async_splice_cleans_its_inserted_temporary_exactly_once() {
 /// An array literal element named by a binding is not a temporary the literal
 /// can claim: the binding's own cleanup still releases it. Storing the value
 /// as-is gave one allocation two owners, and they disagreed the moment the
-/// array outlived the binding — `return [v]` had the callee release `v` at
+/// array outlived the binding, `return [v]` had the callee release `v` at
 /// scope end and the caller release the same element when it dropped the array
 /// it received, which valgrind reported as an invalid read inside
 /// `TyrusString::release`.
@@ -14149,7 +14149,7 @@ fn a_capture_larger_than_the_pipe_buffer_completes() {
 /// A panic inside the captured program must not leave stdout redirected.
 ///
 /// Without the restore guard, descriptor 1 kept pointing at a pipe nobody was
-/// reading for the rest of the process — every later `println!` vanished, and
+/// reading for the rest of the process, every later `println!` vanished, and
 /// the cause was nowhere near where the output stopped appearing.
 #[test]
 fn a_panic_inside_a_capture_still_restores_stdout() {
@@ -14251,7 +14251,7 @@ fn a_native_interface_keeps_the_field_order_the_runtime_agrees_on() {
     // `BatteryInfo` is `{ level: f32, charging: boolean, timeToFull: u32?,
     // timeToEmpty: u32? }`, and sorting it would put the two pointers first.
     // The `#[repr(C)]` struct the runtime writes through this pointer would
-    // then be read one field out of step — silently, because a struct read at
+    // then be read one field out of step, silently, because a struct read at
     // the wrong offset does not fail, it just answers with the neighbour.
     let native: Vec<String> = codegen.interfaces["BatteryInfo"]
         .iter()
@@ -14337,7 +14337,7 @@ fn emits_array_repeat_string_value_with_clone() {
         "#,
         "array_repeat_string",
     );
-    // String literals are static references (mode bit set) — no deep clone needed.
+    // String literals are static references (mode bit set), no deep clone needed.
     // The IR stores the same literal pointer into all slots.
     assert!(
         ir.contains("getelementptr") && ir.contains("store { ptr, i64 }"),

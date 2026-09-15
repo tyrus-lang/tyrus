@@ -257,6 +257,15 @@ pub struct CookieOptions {
     pub same_site: *const TyrusString,
 }
 
+/// One element of `reply.setCookies([...])`, as generated code lays it out:
+/// the fields in declared order, and the omitted `options` as a null pointer.
+#[repr(C)]
+pub struct HttpCookie {
+    pub name: TyrusString,
+    pub value: TyrusString,
+    pub options: *const CookieOptions,
+}
+
 /// Cache metadata supplied with `reply.send(body, { cache })`.
 #[repr(C)]
 pub struct HttpCacheOptions {
@@ -279,7 +288,7 @@ pub type HttpHandler =
 
 /// A route `preHandler`. It receives the request and a response slot to fill and
 /// returns `1` when it produced a response (short-circuiting the chain) or `0` to
-/// let the next `preHandler` — or the handler — run.
+/// let the next `preHandler` (or the handler) run.
 pub type HttpPreHandler = unsafe extern "C" fn(*const HttpRequest, *mut HttpResponse) -> i32;
 
 /// A server-wide callback invoked after an HTTP response body is finished or

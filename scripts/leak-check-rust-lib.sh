@@ -2,7 +2,7 @@
 #
 # Shared helper for the Rust-unit-test-based leak checks
 # (`scripts/leak-check-repl`, `scripts/leak-check-jit`). Not runnable on its
-# own — source it and call `run_rust_leak_test <test_name>`.
+# own, source it and call `run_rust_leak_test <test_name>`.
 #
 # Appends to the caller's `failures` array and expects the caller to have
 # already `cd`'d into the project root.

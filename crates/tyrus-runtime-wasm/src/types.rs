@@ -9,7 +9,7 @@ use tyrus_string::TyrusString;
 /// Read a `string` value into an owned `String`, rejecting the null string.
 ///
 /// The shared modules reach this through `use super::*`, exactly as they reach
-/// the native crate's copy — the two must agree, since they are one source.
+/// the native crate's copy, the two must agree, since they are one source.
 pub(crate) fn text(value: &TyrusString) -> Result<String, ()> {
     if value.is_null() {
         return Err(());

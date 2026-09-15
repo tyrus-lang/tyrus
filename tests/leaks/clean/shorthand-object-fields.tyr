@@ -1,5 +1,5 @@
 // `{ name }` desugars at parse time to a field whose value is `Ident(name)`
-// — the exact same AST shape `{ name: name }` already produces — so the
+// (the exact same AST shape `{ name: name }` already produces) so the
 // existing object-literal ownership rules (an `Ident` field borrows/moves
 // whatever the local already owns; the object claims itself only when every
 // field was independently provable as a fresh allocation) apply unchanged.

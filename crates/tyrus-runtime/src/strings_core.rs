@@ -2,7 +2,7 @@
 //!
 //! Every function here takes `&str` and returns a `String`, an index or a
 //! boolean. None of them knows what a `*const c_char` is, and none allocates a
-//! representation — the entry points in [`crate::strings`] do that.
+//! representation, the entry points in [`crate::strings`] do that.
 //!
 //! # Why the split exists
 //!
@@ -40,7 +40,7 @@ use tyrus_validators::{
 ///
 /// This is the other half of what the representation bought. Recording the
 /// character count made `length` O(1), but it did not make `slice(1, 3)` O(1)
-/// on its own — that still had to turn character indices into byte offsets, and
+/// on its own, that still had to turn character indices into byte offsets, and
 /// that conversion walked the buffer for the same reason `length` used to. The
 /// ASCII case is not a rare one; it is most of the text a program handles.
 fn byte_offset(text: &str, chars: usize, index: usize) -> usize {
@@ -281,7 +281,7 @@ fn tokenize_words(text: &str) -> Vec<String> {
     words
 }
 
-/// `string.toSlugCase()` — URL-friendly slug with accent normalization.
+/// `string.toSlugCase()`, URL-friendly slug with accent normalization.
 ///
 /// Normalizes via NFKD, strips combining marks and non-alphanumeric characters
 /// (except separators), tokenizes by word boundaries (including camelCase),
@@ -314,7 +314,7 @@ fn is_combining_mark(c: char) -> bool {
     )
 }
 
-/// `string.toDashCase()` — like `toSlugCase` but without accent normalization.
+/// `string.toDashCase()`, like `toSlugCase` but without accent normalization.
 ///
 /// Tokenizes on whitespace, underscores, hyphens and camelCase boundaries, then
 /// joins with hyphens. Accented characters are preserved.
@@ -323,7 +323,7 @@ pub(crate) fn to_dash_case(text: &str) -> String {
     words.join("-")
 }
 
-/// `string.toPascalCase()` — each word capitalized, no separators.
+/// `string.toPascalCase()`, each word capitalized, no separators.
 pub(crate) fn to_pascal_case(text: &str) -> String {
     let words = tokenize_words(text);
     let mut result = String::with_capacity(text.len());
@@ -338,7 +338,7 @@ pub(crate) fn to_pascal_case(text: &str) -> String {
     result
 }
 
-/// `string.toCamelCase()` — first word lowercase, subsequent words capitalized.
+/// `string.toCamelCase()`, first word lowercase, subsequent words capitalized.
 pub(crate) fn to_camel_case(text: &str) -> String {
     let words = tokenize_words(text);
     let mut result = String::with_capacity(text.len());
@@ -355,13 +355,13 @@ pub(crate) fn to_camel_case(text: &str) -> String {
     result
 }
 
-/// `string.toSnakeCase()` — like `toDashCase` but with underscores.
+/// `string.toSnakeCase()`, like `toDashCase` but with underscores.
 pub(crate) fn to_snake_case(text: &str) -> String {
     let words = tokenize_words(text);
     words.join("_")
 }
 
-/// `string.truncate(maxLength)` — first `max_length` code points.
+/// `string.truncate(maxLength)`, first `max_length` code points.
 ///
 /// Characters are counted as Unicode scalar values (code points), matching the
 /// rest of the string API.
@@ -370,7 +370,7 @@ pub(crate) fn truncate(text: &str, max_length: i64) -> String {
     text.chars().take(max).collect()
 }
 
-/// `string.truncateEllipsis(maxLength)` — truncate and append `...` when text
+/// `string.truncateEllipsis(maxLength)`, truncate and append `...` when text
 /// overflows. The `...` occupies 3 of the `max_length` budget when present.
 pub(crate) fn truncate_ellipsis(text: &str, max_length: i64) -> String {
     let max = max_length.max(0) as usize;
@@ -386,7 +386,7 @@ pub(crate) fn truncate_ellipsis(text: &str, max_length: i64) -> String {
     result
 }
 
-/// `string.stripHtml()` — remove all HTML/XML tags, leaving only text content.
+/// `string.stripHtml()`, remove all HTML/XML tags, leaving only text content.
 pub(crate) fn strip_html(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
     let mut in_tag = false;
@@ -451,7 +451,7 @@ fn decode_html_entities(text: &str) -> String {
     result
 }
 
-/// `string.escapeHtml()` — escape special characters into HTML entities.
+/// `string.escapeHtml()`, escape special characters into HTML entities.
 ///
 /// `&` `<` `>` `"` `'` are escaped, preventing XSS injection.
 pub(crate) fn escape_html(text: &str) -> String {
@@ -493,7 +493,7 @@ pub(crate) fn escape_debug(text: &str) -> String {
     result
 }
 
-/// `string.urlEncode()` — percent-encode for use as a URL query parameter.
+/// `string.urlEncode()`, percent-encode for use as a URL query parameter.
 ///
 /// Encodes all characters except unreserved characters (letters, digits, `-`,
 /// `_`, `.`, `~`), matching `encodeURIComponent`.
@@ -511,7 +511,7 @@ pub(crate) fn url_encode(text: &str) -> String {
     percent_encode(text.as_bytes(), ENCODE_SET).collect::<String>()
 }
 
-/// `string.urlDecode()` — decode percent-encoded text.
+/// `string.urlDecode()`, decode percent-encoded text.
 ///
 /// Returns the original text when the input is not valid percent-encoding.
 pub(crate) fn url_decode(text: &str) -> String {

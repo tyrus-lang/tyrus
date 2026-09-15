@@ -1,6 +1,6 @@
 // `clipboardWrite`/`clipboardRead` follow the same owned-string patterns
 // already covered elsewhere in this module (`clipboardRead` boxes its
-// `string?` the way `whoami()` does). Absence is treated as valid here too —
+// `string?` the way `whoami()` does). Absence is treated as valid here too,
 // on Linux under X11, reading back a value immediately after writing it, in
 // the same process, can transiently see it as absent while the clipboard's
 // ownership handoff to a background process is still in flight, so this

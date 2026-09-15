@@ -2,7 +2,7 @@
 //!
 //! `styleText` resolves its style names to ANSI escape sequences at compile
 //! time; this helper wraps the (possibly dynamic) text with those sequences,
-//! but only when color output is enabled — respecting `NO_COLOR`,
+//! but only when color output is enabled, respecting `NO_COLOR`,
 //! `FORCE_COLOR`, and whether stdout is a terminal.
 
 use std::io::IsTerminal;
@@ -53,7 +53,7 @@ unsafe fn text_of(value: &TyrusString) -> String {
 ///
 /// # Safety
 ///
-/// `open`, `text`, `close` must each be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `open`, `text`, `close` must each be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_style(
     open: TyrusString,

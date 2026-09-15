@@ -1210,13 +1210,13 @@ pub(super) fn join_handle_completion_items(payload: &Type) -> Vec<CompletionItem
             "join",
             format!("() => Promise<{payload}>"),
             "join()",
-            "Resolves to the task's result once it completes. Consumes the handle, like Rust's own `JoinHandle::join(self)` — joining it again, or calling `abort()` afterward, is a compile error.",
+            "Resolves to the task's result once it completes. Consumes the handle, like Rust's own `JoinHandle::join(self)`, joining it again, or calling `abort()` afterward, is a compile error.",
         ),
         (
             "abort",
             "() => void".to_string(),
             "abort()",
-            "Cooperatively cancels the task, reusing `tyrus:task.cancel`'s mechanism. Does not consume the handle — may be called any number of times before `join()`, which afterward observes the cancellation through its rejection.",
+            "Cooperatively cancels the task, reusing `tyrus:task.cancel`'s mechanism. Does not consume the handle, may be called any number of times before `join()`, which afterward observes the cancellation through its rejection.",
         ),
     ]
     .into_iter()
@@ -1482,7 +1482,7 @@ pub(super) fn semaphore_completion_items() -> Vec<CompletionItem> {
             "acquire",
             "() => Promise<SemaphorePermit>",
             "acquire()",
-            "Waits for a permit, then resolves with one giving access to the limited region. The permit is released automatically when it goes out of scope — unlike a lock guard, holding it across an `await` is expected and allowed.",
+            "Waits for a permit, then resolves with one giving access to the limited region. The permit is released automatically when it goes out of scope, unlike a lock guard, holding it across an `await` is expected and allowed.",
         ),
         (
             "tryAcquire",
@@ -2630,7 +2630,7 @@ pub(super) fn http_router_completion_items() -> Vec<CompletionItem> {
         ),
         (
             "docs",
-            "(options?: { path?: string, title?: string, version?: string, description?: string, preHandler?: ((request: HttpRequest) => HttpResponse | true)[] }) => void",
+            "(options?: { path?: string, title?: string, version?: string, description?: string, auth?: { bearer?: boolean, bearerFormat?: string, apiKey?: { name: string, in: string }, oauth2?: { authorizationUrl?: string, tokenUrl: string, scopes?: string[] } }, css?: string, preHandler?: ((request: HttpRequest) => HttpResponse | true)[] }) => void",
             &[][..],
         ),
         (

@@ -1,5 +1,5 @@
 // Conditionally replacing a stack-contained array used to free a stack
-// address — a reproducible SIGSEGV, not a leak.
+// address, a reproducible SIGSEGV, not a leak.
 //
 // The escape analysis decides at the *declaration* whether an array's buffer
 // lives on the stack. Its walker looked at every expression it could reach,
@@ -7,7 +7,7 @@
 // ever saw `numbers = [...]`: the declaration stayed contained and the literal
 // went on the stack, while the assignment allocated a heap buffer and
 // registered a release against the binding. On the path where the assignment
-// never runs, that release loads the slot — still holding the stack pointer —
+// never runs, that release loads the slot, still holding the stack pointer,
 // and hands it to `free`.
 //
 // Found while adding the loop-counter subject the bounds-check analysis needs,

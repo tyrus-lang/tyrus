@@ -1765,7 +1765,7 @@ async function main(): Promise<void> {
 }
 
 // `JoinHandle<T>.join()` consumes the handle in codegen (forwards its single
-// `*mut TyrusPromise` reference instead of retaining a second one — retaining
+// `*mut TyrusPromise` reference instead of retaining a second one, retaining
 // left the original reference from `spawn()` itself leaked, confirmed with
 // `valgrind --leak-check=full` on a 5,000-iteration spawn+join loop before
 // this fix landed: heap usage at exit grew with the iteration count instead
@@ -5129,9 +5129,9 @@ async function main(): Promise<void> {
 
 #[test]
 fn accepts_joining_a_handle_inside_an_enclosing_expression() {
-    // Regression: an `await` nested in another expression is checked twice —
+    // Regression: an `await` nested in another expression is checked twice,
     // once while the enclosing expression is inferred and once while it is
-    // checked — and the second visit used to report the very same `.join()`
+    // checked, and the second visit used to report the very same `.join()`
     // call as a second consumption of the handle.
     let project = AsyncProject::new(
         r#"import { spawn } from "tyrus:task";
@@ -5165,7 +5165,7 @@ async function main(): Promise<void> {
 fn keeps_an_array_local_alive_across_a_suspension() {
     // Regression: the contained-array optimization reserved the buffer on the
     // native stack, which an `async` function does not keep across a
-    // suspension — its locals live in a heap frame, so the next poll read the
+    // suspension, its locals live in a heap frame, so the next poll read the
     // array back through a pointer into a stack frame that was already gone
     // and the program died on SIGSEGV.
     let project = AsyncProject::new(
@@ -5388,8 +5388,8 @@ async function main(): Promise<void> {
 
 /// Inside an `async` function nothing registers an owned allocation: the frame
 /// reconstructs every release from the *shape* of the initializer. A number
-/// rendering itself to a string matched no shape, so its buffer was never freed
-/// — and a `const s: string = n.toString();` local was refused outright, since
+/// rendering itself to a string matched no shape, so its buffer was never freed,
+/// and a `const s: string = n.toString();` local was refused outright, since
 /// the same predicate decides whether the frame can hold it.
 #[test]
 fn an_async_function_owns_a_string_rendered_from_a_number() {
@@ -5421,7 +5421,7 @@ async function main(): Promise<void> {
 
     let output = project.run();
     assert!(output.status.success());
-    // "round0"/"round1"/"round2" is 6, the bare digit 1, "1.5" 3 — ten per round.
+    // "round0"/"round1"/"round2" is 6, the bare digit 1, "1.5" 3, ten per round.
     assert_eq!(String::from_utf8_lossy(&output.stdout), "30\n");
 }
 
@@ -5472,7 +5472,7 @@ async function main(): Promise<void> {
 
 /// The boundary of the rule above: only a number rendering itself allocates.
 /// A `string` receiver returns an alias of its own buffer and a `boolean` a
-/// static constant, so neither may ever be claimed by the frame — claiming one
+/// static constant, so neither may ever be claimed by the frame, claiming one
 /// would free a buffer the binding does not own. Neither shape has frame
 /// storage at all today, and this test pins that: whoever gives them one has to
 /// answer the ownership question deliberately rather than inherit the numeric
@@ -5507,11 +5507,11 @@ async function main(): Promise<void> {
 /// used to segfault, deterministically, in an ordinary debug build.
 ///
 /// The three runtime entry points hand back the acquired guard's own pointer,
-/// or null — described at the call sites as "exactly the `Optional<Guard>`
+/// or null, described at the call sites as "exactly the `Optional<Guard>`
 /// representation already". It is not one: a `T?` here is a heap box holding
 /// the payload, which is what every consumer of an optional dereferences.
 /// Cloning the bare pointer into an async frame therefore read the guard
-/// struct's *first field* — the lock handle — and stored that as the guard, so
+/// struct's *first field* (the lock handle) and stored that as the guard, so
 /// the frame's drop glue later unlocked a `TyrusRwLock` as a
 /// `TyrusRwLockWriteGuard` and dropped a permit that was never there.
 ///
@@ -5565,7 +5565,7 @@ async function main(): Promise<void> {
 /// The frame has one slot per name and one teardown, so a loop redeclaring
 /// `[tx, rx]` released only the last iteration's endpoints; clearing the slot
 /// before each store is what fixed it. The risk that introduces is the
-/// opposite one — releasing a value the next statement still reads — so this
+/// opposite one (releasing a value the next statement still reads) so this
 /// asserts the received message, not just that the program exits.
 #[test]
 fn channel_endpoints_redeclared_in_a_loop_stay_valid_each_iteration() {
@@ -5607,7 +5607,7 @@ fn an_async_loop_rebinding_an_owned_array_frees_it_exactly_once() {
     // The other half of re-enabling temporary tracking inside async functions.
     // `transfer_owned_native_result` located the pending entry of a value being
     // bound to a name and then, inside an async function, returned without
-    // removing it — harmless only while nothing was ever recorded. With
+    // removing it, harmless only while nothing was ever recorded. With
     // recording on for `await`-free statements it became a use-after-free: the
     // heap frame's drop glue released `numbers` at scope exit and the
     // statement-end sweep released it again at the end of the declaration that

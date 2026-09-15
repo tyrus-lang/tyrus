@@ -8,8 +8,8 @@
 // that corrupts whatever its byte count says, which is the check that matters
 // for this shape.
 //
-// The tables are read the two ways the analysis permits — by index and by
-// `.length` — and the loop is what would make a per-iteration mistake visible.
+// The tables are read the two ways the analysis permits, by index and by
+// `.length`, and the loop is what would make a per-iteration mistake visible.
 // A non-promoted global is covered by the cases around it; the promotion is
 // refused for anything that could move or grow the buffer.
 const PRIMES: i32[] = [2, 3, 5, 7, 11, 13, 17, 19];

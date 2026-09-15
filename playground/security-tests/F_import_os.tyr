@@ -1,4 +1,4 @@
-// Snippet F: Import tyrus:os — must fail with --sandbox.
+// Snippet F: Import tyrus:os, must fail with --sandbox.
 //
 // Named F_import_process.tyr until it was found to be testing nothing.
 //

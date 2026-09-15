@@ -13,7 +13,7 @@
 //! - [`ReservedKind::Builtin`]: the name of an ambient builtin function
 //!   (for example `print`, `assert`). Unlike `Active`/`Future`, these lex as
 //!   plain identifiers and are never given a dedicated token or editor
-//!   keyword coloring — they are ordinary function calls, just calls the
+//!   keyword coloring, they are ordinary function calls, just calls the
 //!   compiler resolves without an import and that a declaration can never
 //!   redefine.
 //!
@@ -169,7 +169,7 @@ pub const RESERVED_FUTURE: &[&str] = &[
 ];
 
 /// Ambient builtin functions: always callable without an import (`print(1)`,
-/// `assert(x)`, `console.log(x)`), but never a language keyword — they lex as
+/// `assert(x)`, `console.log(x)`), but never a language keyword, they lex as
 /// plain identifiers and get ordinary function-call editor coloring, not
 /// keyword coloring. Reserved here so a declaration (function, variable,
 /// type, parameter, catch binding, import alias, destructured name, ...) can
@@ -179,7 +179,7 @@ pub const RESERVED_FUTURE: &[&str] = &[
 /// silently becoming a dedicated token without updating this list.
 ///
 /// `printCR` is listed even though its codegen does not exist yet (only
-/// `print`/`printRaw` do) — reserving the name now costs nothing and avoids
+/// `print`/`printRaw` do), reserving the name now costs nothing and avoids
 /// a user declaring `printCR` today and having it collide with the builtin
 /// once its emission lands.
 pub const AMBIENT_BUILTINS: &[&str] = &[

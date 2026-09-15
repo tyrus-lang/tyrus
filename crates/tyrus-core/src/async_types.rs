@@ -88,17 +88,17 @@ pub fn owned_string_frame_method(method: &str) -> bool {
 /// Methods returning a scalar (`length`, `indexOf`, `includes`) allocate
 /// nothing.
 ///
-/// `join` builds a fresh `string`, not an array — its result is `Type::Str`,
+/// `join` builds a fresh `string`, not an array, its result is `Type::Str`,
 /// not `Type::Array`/`Type::Tuple`, so the call site widens its own type
 /// filter to cover it too; the name only needs to be here.
 ///
 /// `at`/`pop`/`shift`/`find`/`findLast` box a fresh `T?` (the compiler's
 /// nullable-pointer representation), for any element type including a
-/// `Copy` one — the call site picks the release plan per method, since
+/// `Copy` one, the call site picks the release plan per method, since
 /// `pop`/`shift` genuinely remove the element (full ownership transfers to
 /// the box) while `at`/`find`/`findLast` leave the array unchanged (the box
 /// is a fresh allocation, but a `string` element inside it is still an alias
-/// the array itself will free later — only the box may be released, never
+/// the array itself will free later, only the box may be released, never
 /// what it points to).
 pub fn array_method_allocates(method: &str) -> bool {
     matches!(
