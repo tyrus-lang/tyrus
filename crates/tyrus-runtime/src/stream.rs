@@ -568,6 +568,14 @@ impl ByteStreamProducer {
     pub(crate) fn fail(&self) {
         self.controller.fail(StreamError::SOURCE_FAILED);
     }
+
+    pub(crate) fn fail_with(&self, error: StreamError) {
+        self.controller.fail(error);
+    }
+
+    pub(crate) async fn writable_reader_gone(&self) {
+        self.writable.shared.wait_for_reader_gone().await;
+    }
 }
 
 impl ByteStreamConsumer {

@@ -1508,6 +1508,12 @@ pub(super) fn semaphore_completion_items() -> Vec<CompletionItem> {
 pub(super) fn websocket_completion_items() -> Vec<CompletionItem> {
     [
         (
+            "stream",
+            "() => Promise<DuplexStream<u8[], u8[]>>",
+            "stream()",
+            "Transfers binary message I/O to a bounded duplex. Each read and write is exactly one complete binary WebSocket message; receiving a text message fails its readable side with `StreamError`.",
+        ),
+        (
             "receive",
             "() => Promise<WebSocketMessage?>",
             "receive()",
@@ -3669,6 +3675,27 @@ mod tests {
         for expected in ["has", "delete", "keys", "size"] {
             assert!(labels.contains(&expected.to_string()), "missing {expected}");
         }
+    }
+
+    #[test]
+    fn member_completion_offers_the_websocket_binary_duplex() {
+        let source = "import { WebSocket } from \"tyrus:http\";\nconst socket: WebSocket = socket;\nsocket.\n";
+        let offset = source.rfind("socket.").unwrap() + "socket.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        let stream = items
+            .iter()
+            .find(|item| item.label == "stream")
+            .expect("WebSocket.stream should be offered");
+        assert_eq!(stream.kind, Some(CompletionItemKind::METHOD));
+        assert_eq!(
+            stream.detail.as_deref(),
+            Some("() => Promise<DuplexStream<u8[], u8[]>>")
+        );
+        assert!(stream
+            .documentation
+            .as_ref()
+            .is_some_and(|documentation| matches!(documentation, Documentation::String(text) if text.contains("complete binary"))));
     }
 
     #[test]

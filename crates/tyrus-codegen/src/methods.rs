@@ -1127,6 +1127,20 @@ impl<'ctx> Codegen<'ctx> {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let socket = self.emit_expr(object)?.into_pointer_value();
             match method {
+                "stream" if args.is_empty() => {
+                    let function = self.declare_libc_fn(
+                        "tyrus_websocket_stream_duplex",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return self
+                        .builder
+                        .build_call(function, &[socket.into()], "websocket.stream")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or_else(|| "internal: WebSocket.stream returned nothing".to_string());
+                }
                 "receive" if args.is_empty() => {
                     let function = self.declare_libc_fn(
                         "tyrus_websocket_receive",

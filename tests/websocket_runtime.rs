@@ -121,6 +121,47 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn a_websocket_binary_duplex_preserves_whole_messages_end_to_end() {
+    let stdout = build_and_run(
+        "websocket-duplex",
+        r#"import { connectWebSocket, createRouter, HttpError, HttpRouter, HttpServer, WebSocket } from "tyrus:http";
+import { DuplexStream, StreamError } from "tyrus:stream";
+
+async function echo(socket: WebSocket): Promise<void> throws HttpError | StreamError {
+    const duplex: DuplexStream<u8[], u8[]> = await socket.stream();
+    const message: u8[]? = await duplex.readable.read();
+    if (message) {
+        await duplex.writable.write(message);
+    }
+    await duplex.writable.close();
+}
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.ws("/echo", { handler: echo });
+    try {
+        const server: HttpServer = app.start(0);
+        const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/echo`);
+        const duplex: DuplexStream<u8[], u8[]> = await socket.stream();
+        await duplex.writable.write([4, 5, 6]);
+        const reply: u8[]? = await duplex.readable.read();
+        if (reply) {
+            console.log("reply", reply.length, reply[0], reply[2]);
+        }
+        await duplex.writable.close();
+        const eof: u8[]? = await duplex.readable.read();
+        console.log("eof", eof ?? []);
+        await server.close();
+    } catch (error: HttpError | StreamError) {
+        console.error("client", error.code);
+    }
+}
+"#,
+    );
+    assert_eq!(stdout, "reply 3 4 6\neof []\n");
+}
+
+#[test]
 fn an_inline_websocket_handler_that_closes_ends_the_client_receive() {
     let stdout = build_and_run(
         "websocket-inline-close",

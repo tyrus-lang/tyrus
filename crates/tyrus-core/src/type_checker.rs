@@ -11872,6 +11872,17 @@ impl TypeChecker {
                 args: vec![payload],
             };
             let (expected, result, rejects) = match method {
+                "stream" => (
+                    Vec::new(),
+                    promise_of(Type::Apply {
+                        name: "DuplexStream".to_string(),
+                        args: vec![
+                            Type::Array(Box::new(Type::U8)),
+                            Type::Array(Box::new(Type::U8)),
+                        ],
+                    }),
+                    true,
+                ),
                 "receive" => (
                     Vec::new(),
                     promise_of(Type::Optional(Box::new(Type::Named(

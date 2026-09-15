@@ -1931,6 +1931,14 @@ pub unsafe extern "C" fn tyrus_websocket_receive(
 
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_stream_duplex(
+    handle: *const WebSocketHandle,
+) -> *mut TyrusPromise {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_websocket_send_text(
     handle: *const WebSocketHandle,
     message: TyrusString,

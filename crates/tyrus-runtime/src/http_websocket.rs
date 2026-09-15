@@ -46,6 +46,9 @@ const DEFAULT_MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 const HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 #[cfg(test)]
 const HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
+/// Whole binary messages stay whole stream chunks, so a read has one precise
+/// meaning rather than ambiguously returning a fragment or a full message.
+const WEBSOCKET_STREAM_CAPACITY_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WebSocketError {
@@ -85,6 +88,10 @@ impl WebSocketError {
     const ALLOCATION: Self = Self {
         code: "ERR_HTTP_WS_ALLOCATION",
         message: "WebSocket memory allocation failed",
+    };
+    const STREAMED: Self = Self {
+        code: "ERR_HTTP_WS_STREAMED",
+        message: "the WebSocket was handed to stream() and is read and written through it",
     };
     const URL: Self = Self {
         code: "ERR_HTTP_WS_URL",
@@ -152,6 +159,12 @@ pub struct WebSocketHandle {
     /// The subprotocol both ends agreed on, empty when none was negotiated.
     protocol: String,
     closed: AtomicBool,
+    /// Direct message operations cannot race the duplex pumps after ownership
+    /// moves to `stream()`.
+    streamed: AtomicBool,
+    /// The duplex writable side may start the close handshake without ending
+    /// the independent readable side.
+    write_closed: AtomicBool,
     /// The close code last received from the peer. `-1` means the connection
     /// has not received a close frame (including an unclean transport end).
     peer_close_code: AtomicI32,
@@ -189,6 +202,8 @@ impl WebSocketHandle {
             source: Mutex::new(receiver),
             protocol,
             closed: AtomicBool::new(false),
+            streamed: AtomicBool::new(false),
+            write_closed: AtomicBool::new(false),
             peer_close_code: AtomicI32::new(-1),
             going_away: AtomicBool::new(false),
             close_signal,
@@ -336,6 +351,13 @@ impl WebSocketHandle {
     /// Resolves with the next whole message, or with `None` once the peer has
     /// closed the connection.
     pub(crate) async fn receive(&self) -> Result<Option<Incoming>, WebSocketError> {
+        if self.streamed.load(Ordering::Acquire) {
+            return Err(WebSocketError::STREAMED);
+        }
+        self.receive_frame().await
+    }
+
+    async fn receive_frame(&self) -> Result<Option<Incoming>, WebSocketError> {
         let mut closed = self.close_signal.subscribe();
         if self.closed.load(Ordering::Acquire) {
             return self.closed_receive();
@@ -392,8 +414,15 @@ impl WebSocketHandle {
 
     /// Resolves once the frame has been written and flushed.
     pub(crate) async fn send(&self, frame: Outgoing) -> Result<(), WebSocketError> {
+        if self.streamed.load(Ordering::Acquire) {
+            return Err(WebSocketError::STREAMED);
+        }
+        self.send_frame(frame).await
+    }
+
+    async fn send_frame(&self, frame: Outgoing) -> Result<(), WebSocketError> {
         let mut closed = self.close_signal.subscribe();
-        if self.closed.load(Ordering::Acquire) {
+        if self.closed.load(Ordering::Acquire) || self.write_closed.load(Ordering::Acquire) {
             return Err(WebSocketError::CLOSED);
         }
         tokio::select! {
@@ -447,6 +476,36 @@ impl WebSocketHandle {
         let mut sink = self.sink.lock().await;
         let _ = sink.send(Outgoing::Close(code, reason)).await;
         let _ = sink.close().await;
+    }
+
+    /// Starts the close handshake for a duplex writable close. The socket can
+    /// still receive the peer's final messages and close frame afterwards.
+    async fn close_write(&self) {
+        if self.write_closed.swap(true, Ordering::AcqRel) || self.closed.load(Ordering::Acquire) {
+            return;
+        }
+        let mut sink = self.sink.lock().await;
+        let _ = sink.send(Outgoing::Close(1000, String::new())).await;
+    }
+
+    fn take_stream(&self) -> Result<(), WebSocketError> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(WebSocketError::CLOSED);
+        }
+        if self
+            .streamed
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err(WebSocketError::STREAMED);
+        }
+        // The direct receiver and the readable pump both consume the one
+        // application-message queue. Refuse the handoff while it is busy.
+        if self.source.try_lock().is_err() {
+            self.streamed.store(false, Ordering::Release);
+            return Err(WebSocketError::BUSY);
+        }
+        Ok(())
     }
 }
 
@@ -587,6 +646,111 @@ unsafe fn fulfill_void(promise: *mut TyrusPromise, (): ()) {
 fn closed_promise() -> *mut TyrusPromise {
     let promise = crate::tyrus_promise_pending();
     reject(promise, WebSocketError::CLOSED);
+    promise
+}
+
+unsafe extern "C" fn drop_duplex_stream_payload(value: *mut c_void) {
+    if value.is_null() {
+        return;
+    }
+    let stream = unsafe { *Box::from_raw(value.cast::<*const crate::stream::TyrusDuplexStream>()) };
+    unsafe { crate::stream::tyrus_duplex_stream_free(stream) };
+}
+
+fn websocket_stream_error() -> crate::stream::StreamError {
+    crate::stream::StreamError {
+        code: "ERR_STREAM_WS_TEXT_MESSAGE",
+        message: "the WebSocket byte stream received a text message",
+    }
+}
+
+fn spawn_duplex_pumps(
+    socket: Arc<WebSocketHandle>,
+    producer: crate::stream::ByteStreamProducer,
+    consumer: crate::stream::ByteStreamConsumer,
+) {
+    let reader_socket = Arc::clone(&socket);
+    executor().spawn(async move {
+        loop {
+            let next = tokio::select! {
+                message = reader_socket.receive_frame() => Some(message),
+                () = producer.writable_reader_gone() => None,
+            };
+            match next {
+                Some(Ok(Some(Incoming::Binary(bytes)))) => {
+                    if producer.write(bytes).await.is_err() {
+                        return;
+                    }
+                }
+                Some(Ok(Some(Incoming::Text(_)))) => {
+                    producer.fail_with(websocket_stream_error());
+                    return;
+                }
+                Some(Ok(Some(_))) | Some(Ok(None)) => {
+                    producer.close();
+                    return;
+                }
+                Some(Err(_)) => {
+                    producer.fail();
+                    return;
+                }
+                None => return,
+            }
+        }
+    });
+    executor().spawn(async move {
+        loop {
+            match consumer.read().await {
+                Ok(Some(bytes)) => {
+                    if socket.send_frame(Outgoing::Binary(bytes)).await.is_err() {
+                        consumer.fail();
+                        return;
+                    }
+                }
+                Ok(None) => {
+                    socket.close_write().await;
+                    consumer.close();
+                    return;
+                }
+                Err(_) => return,
+            }
+        }
+    });
+}
+
+/// Transfers binary message I/O to a bounded `DuplexStream<u8[], u8[]>`.
+/// Every readable chunk and every writable chunk is exactly one complete
+/// binary WebSocket message. A received text message fails the readable side
+/// with `ERR_STREAM_WS_TEXT_MESSAGE` instead of silently changing its bytes.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_stream_duplex(
+    handle: *const WebSocketHandle,
+) -> *mut TyrusPromise {
+    let promise = crate::tyrus_promise_pending();
+    let Some(socket) = (unsafe { retained(handle) }) else {
+        reject(promise, WebSocketError::CLOSED);
+        return promise;
+    };
+    if let Err(error) = socket.take_stream() {
+        reject(promise, error);
+        return promise;
+    }
+    let (readable, producer) = crate::stream::byte_readable_stream(WEBSOCKET_STREAM_CAPACITY_BYTES);
+    let (writable, consumer) = crate::stream::byte_writable_stream(WEBSOCKET_STREAM_CAPACITY_BYTES);
+    spawn_duplex_pumps(socket, producer, consumer);
+    let duplex = unsafe { crate::stream::tyrus_duplex_stream_new(readable, writable) };
+    unsafe {
+        crate::stream::tyrus_readable_stream_free(readable);
+        crate::stream::tyrus_writable_stream_free(writable);
+    }
+    let payload = Box::into_raw(Box::new(duplex));
+    unsafe {
+        crate::tyrus_promise_fulfill_owned(
+            promise,
+            payload.cast(),
+            Some(drop_duplex_stream_payload),
+        );
+    }
     promise
 }
 
@@ -1132,6 +1296,7 @@ pub unsafe extern "C" fn tyrus_http_websocket_connect(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::stream;
     use std::time::Duration;
 
     /// Echoes every message back, then resolves once the peer closes.
@@ -1175,6 +1340,75 @@ mod tests {
 
     fn echo_route(origins: Vec<String>, protocols: Vec<String>, max: usize) -> axum::Router {
         echo_route_with(origins, protocols, max, test_config(), Vec::new())
+    }
+
+    #[tokio::test]
+    async fn binary_duplex_preserves_message_boundaries_and_excludes_direct_io() {
+        let sink = futures_util::sink::drain().sink_map_err(|never| match never {});
+        let source = stream::iter(vec![
+            Ok(Incoming::Binary(vec![1, 2])),
+            Ok(Incoming::Binary(vec![3])),
+            Ok(Incoming::Closed(None)),
+        ]);
+        let socket = WebSocketHandle::new(Box::pin(sink), Box::pin(source), String::new());
+        socket.take_stream().unwrap();
+        let (readable, producer) = crate::stream::byte_readable_stream(16);
+        let (writable, consumer) = crate::stream::byte_writable_stream(16);
+        spawn_duplex_pumps(Arc::clone(&socket), producer, consumer);
+
+        assert_eq!(
+            unsafe { crate::stream::read_byte_stream(readable) }
+                .await
+                .unwrap(),
+            Some(vec![1, 2])
+        );
+        assert_eq!(
+            unsafe { crate::stream::read_byte_stream(readable) }
+                .await
+                .unwrap(),
+            Some(vec![3])
+        );
+        assert_eq!(
+            unsafe { crate::stream::read_byte_stream(readable) }
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(matches!(
+            socket.receive().await,
+            Err(WebSocketError::STREAMED)
+        ));
+        assert_eq!(
+            socket.send(Outgoing::Binary(vec![9])).await,
+            Err(WebSocketError::STREAMED)
+        );
+        unsafe {
+            crate::stream::tyrus_readable_stream_free(readable);
+            crate::stream::tyrus_writable_stream_free(writable);
+        }
+    }
+
+    #[tokio::test]
+    async fn binary_duplex_rejects_a_text_message_without_coercing_it() {
+        let sink = futures_util::sink::drain().sink_map_err(|never| match never {});
+        let source = stream::iter(vec![Ok(Incoming::Text("text".into()))]);
+        let socket = WebSocketHandle::new(Box::pin(sink), Box::pin(source), String::new());
+        socket.take_stream().unwrap();
+        let (readable, producer) = crate::stream::byte_readable_stream(16);
+        let (writable, consumer) = crate::stream::byte_writable_stream(16);
+        spawn_duplex_pumps(socket, producer, consumer);
+
+        assert_eq!(
+            unsafe { crate::stream::read_byte_stream(readable) }
+                .await
+                .unwrap_err()
+                .code,
+            "ERR_STREAM_WS_TEXT_MESSAGE"
+        );
+        unsafe {
+            crate::stream::tyrus_readable_stream_free(readable);
+            crate::stream::tyrus_writable_stream_free(writable);
+        }
     }
 
     fn echo_route_with(

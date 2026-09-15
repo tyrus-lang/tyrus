@@ -35,7 +35,7 @@ import { connectWebSocket, CookieOptions, CorsOptions, CsrfOptions, createRouter
 | `ServerOptions` | `interface ServerOptions` | Host, limites, configurações de ciclo de vida e logging opcional passados para `app.listen(...)`. |
 | `HttpError` | `interface HttpError` | Falha recuperável lançada por `app.listen(...)`, com um `code` estável e uma `message` legível. |
 | `HttpServer` | `type HttpServer` | Servidor em execução devolvido por `app.start(...)`, com `port()`, `close()` e `closed()`. |
-| [`WebSocket`](./websocket.md) | `type WebSocket` | Uma conexão WebSocket aberta, com `receive()`, `sendText(text)`, `sendBytes(data)`, `close()`, `protocol()` e `closeCode()`. |
+| [`WebSocket`](./websocket.md) | `type WebSocket` | Uma conexão WebSocket aberta, com `stream()`, `receive()`, `sendText(text)`, `sendBytes(data)`, `close()`, `protocol()` e `closeCode()`. |
 | `WebSocketMessage` | `interface WebSocketMessage` | Uma mensagem WebSocket inteira: `binary`, e seu `text` ou seus `bytes`. |
 | [`connectWebSocket`](./websocket.md) | `(url: string, protocols?: string[]) => Promise<WebSocket> throws HttpError` | Abre uma conexão WebSocket para uma URL `ws://` ou `wss://`. |
 | `fetch` | `(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError` | Envia uma requisição e lê a resposta. |

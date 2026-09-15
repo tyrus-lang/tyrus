@@ -8,7 +8,7 @@ description: Transporte sequências limitadas de valores entre APIs nativas do T
 `tyrus:stream` define streams separados por capacidade para transportar valores progressivamente. Uma capacidade de leitura não pode escrever, uma capacidade de escrita não pode ler, e streams duplex e de transformação expõem seus dois lados explicitamente.
 
 ::: warning Estado da integração
-A camada compartilhada de streams está concluída: seus tipos, métodos, ABI nativa, fila limitada com backpressure, ciclo de vida e suporte do editor estão disponíveis. Os adaptadores de filesystem são públicos por meio de `readFileStream` e `writeFileStream`, os adaptadores de processo são públicos por meio de `ChildProcess`, e HTTP expõe corpos progressivos de requisição e resposta por `StreamBody`, `fetch.stream(...)` e `FetchOptions.bodyStream`. TCP e WebSocket ainda não retornam esses handles publicamente.
+A camada compartilhada de streams está concluída: seus tipos, métodos, ABI nativa, fila limitada com backpressure, ciclo de vida e suporte do editor estão disponíveis. Os adaptadores de filesystem são públicos por meio de `readFileStream` e `writeFileStream`, os adaptadores de processo são públicos por meio de `ChildProcess`, e HTTP expõe corpos progressivos de requisição e resposta por `StreamBody`, `fetch.stream(...)` e `FetchOptions.bodyStream`. TCP e WebSocket retornam duplexes de bytes limitados por `TcpStream.stream()` e `WebSocket.stream()`; cada chunk de WebSocket é uma mensagem binária completa.
 :::
 
 ## Imports

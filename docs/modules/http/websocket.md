@@ -22,6 +22,7 @@ A WebSocket is a long-lived, two-way connection. `app.ws(path, options)` turns a
 
 | Method | Signature | Purpose |
 | --- | --- | --- |
+| `stream` | `() => Promise<DuplexStream<u8[], u8[]>>` | Transfers binary message I/O to a bounded duplex. Each chunk is one complete binary WebSocket message. |
 | `receive` | `() => Promise<WebSocketMessage?>` | Waits for the next whole message; resolves with no message once the peer has closed the connection. |
 | `sendText` | `(text: string) => Promise<void>` | Sends one text message and resolves once it has been written. |
 | `sendBytes` | `(data: u8[]) => Promise<void>` | Sends one binary message and resolves once it has been written. |
@@ -31,11 +32,13 @@ A WebSocket is a long-lived, two-way connection. `app.ws(path, options)` turns a
 
 `WebSocketMessage` carries one whole message, never a piece of one: `binary` says which field holds it, `text` for a text message and `bytes` for a binary one. Pings are answered automatically and never reach the program. The runtime also sends a heartbeat ping every 30 seconds; if the peer misses the following probe, the socket ends and a pending `receive()` resolves with no message.
 
+`stream()` hands binary message I/O to a `DuplexStream<u8[], u8[]>`. Its readable and writable chunks are each one complete binary WebSocket message, never a fragment. The handoff makes `receive()`, `sendText()` and `sendBytes()` reject with `ERR_HTTP_WS_STREAMED`, so they cannot race the duplex. Closing its writable side starts the close handshake while the readable side can still receive the peer's final messages. A received text message cannot become bytes silently: it fails the readable side with `StreamError` code `ERR_STREAM_WS_TEXT_MESSAGE`.
+
 A send waits for the connection to accept the message, so a fast sender slows down to the pace of a slow peer instead of queueing without limit. Only one `receive` may be pending at a time. `server.close()` closes every open socket with code 1001 and waits for its handler, within `shutdownTimeout`; a `receive` the handler has pending resolves with no message.
 
 ## Errors
 
-Failures reject with `HttpError`: `ERR_HTTP_WS_CLOSED` after `close()`, `ERR_HTTP_WS_BUSY` for a second pending `receive`, `ERR_HTTP_WS_MESSAGE_TOO_LARGE`, `ERR_HTTP_WS_RECEIVE`, `ERR_HTTP_WS_SEND`, and `ERR_HTTP_WS_CLOSE_CODE` or `ERR_HTTP_WS_CLOSE_REASON` for a `close` whose code or reason is not allowed. `connectWebSocket` adds `ERR_HTTP_WS_URL`, `ERR_HTTP_WS_DNS`, `ERR_HTTP_WS_CONNECT`, `ERR_HTTP_WS_TLS`, `ERR_HTTP_WS_HANDSHAKE`, and `ERR_HTTP_FETCH_BLOCKED` when `app.fetchPolicy(...)` refuses the destination, which it judges the same way it judges `fetch`.
+Failures reject with `HttpError`: `ERR_HTTP_WS_CLOSED` after `close()`, `ERR_HTTP_WS_STREAMED` after `stream()` has the message I/O, `ERR_HTTP_WS_BUSY` for a second pending `receive` or a handoff while one is pending, `ERR_HTTP_WS_MESSAGE_TOO_LARGE`, `ERR_HTTP_WS_RECEIVE`, `ERR_HTTP_WS_SEND`, and `ERR_HTTP_WS_CLOSE_CODE` or `ERR_HTTP_WS_CLOSE_REASON` for a `close` whose code or reason is not allowed. `connectWebSocket` adds `ERR_HTTP_WS_URL`, `ERR_HTTP_WS_DNS`, `ERR_HTTP_WS_CONNECT`, `ERR_HTTP_WS_TLS`, `ERR_HTTP_WS_HANDSHAKE`, and `ERR_HTTP_FETCH_BLOCKED` when `app.fetchPolicy(...)` refuses the destination, which it judges the same way it judges `fetch`.
 
 ## Usage
 

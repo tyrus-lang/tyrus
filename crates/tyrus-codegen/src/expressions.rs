@@ -15501,6 +15501,13 @@ impl<'ctx> Codegen<'ctx> {
                         args: vec![payload],
                     };
                     return match method.as_str() {
+                        "stream" => Some(promise_of(Type::Apply {
+                            name: "DuplexStream".to_string(),
+                            args: vec![
+                                Type::Array(Box::new(Type::U8)),
+                                Type::Array(Box::new(Type::U8)),
+                            ],
+                        })),
                         "receive" => Some(promise_of(Type::Optional(Box::new(Type::Named(
                             "WebSocketMessage".to_string(),
                         ))))),
