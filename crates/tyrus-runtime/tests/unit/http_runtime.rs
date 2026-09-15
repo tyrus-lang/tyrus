@@ -2126,7 +2126,13 @@ async fn a_cancelled_request_outlives_its_handler_and_leaves_no_metadata() {
     let app = unsafe { (*router).router.clone() };
     let before = crate::http::reply_headers_len();
 
-    let call = app.oneshot(Request::builder().uri("/slow").body(Body::empty()).unwrap());
+    let call = app.oneshot(
+        Request::builder()
+            .uri("/slow")
+            .header("cookie", "cancelled-probe=1")
+            .body(Body::empty())
+            .unwrap(),
+    );
     // Let the handler start and register its header, then abandon the request
     // the way a disconnecting client does.
     assert!(
@@ -2135,6 +2141,12 @@ async fn a_cancelled_request_outlives_its_handler_and_leaves_no_metadata() {
             .is_err(),
         "the handler was expected to still be running"
     );
+    // The handler is still writing, so the slot, and the cookie names filed
+    // under it for `clearCookies`, are still alive.
+    assert_eq!(
+        crate::http::request_cookie_names_holding("cancelled-probe"),
+        1
+    );
 
     // Outlive the handler's write, which lands well after the request is gone.
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -2142,6 +2154,11 @@ async fn a_cancelled_request_outlives_its_handler_and_leaves_no_metadata() {
         crate::http::reply_headers_len(),
         before,
         "an abandoned request left reply metadata behind"
+    );
+    assert_eq!(
+        crate::http::request_cookie_names_holding("cancelled-probe"),
+        0,
+        "an abandoned request left its cookie names behind"
     );
 
     unsafe { tyrus_http_router_free(router) };

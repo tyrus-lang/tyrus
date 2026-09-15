@@ -467,7 +467,7 @@ The file keeps the standard `KEY=VALUE` format, so it remains readable by other 
 - **No inline comments.** A `#` after a value is part of the value.
 - **An `export` prefix is accepted** (`export KEY=value`) for files that are also sourced by a shell. When any variable uses `export`, the whole file is meant to be shell-sourced, so **every** validator decoration must be commented (`# @type(...)`), a raw decorator anywhere in such a file would break the shell and is an `E3152` error (with a quick fix that comments them all).
 
-Each variable is annotated with Validator Decorations: the `.env`-only `@type(T, message?)` plus any of the existing [Validator Decorations](#validator-decorations) (`@min`, `@max`, `@email`, `@regex`, ...) that are compatible with the declared type.
+Each variable is annotated with Validator Decorations: the `.env`-only `@type(T, message?)` plus any of the existing [Validator Decorators](#validator-decorators) (`@min`, `@max`, `@email`, `@regex`, ...) that are compatible with the declared type.
 
 ```dotenv
 @type(string)
@@ -2080,7 +2080,7 @@ console.log(user.isAdult()); // true
 console.log(user.ageText()); // "21"
 ```
 
-Fields can be marked `readonly` to prevent reassignment after initialization or with `?` to make them optional. Reading an optional field produces `T?`, so the value must be handled with the same null-safety rules as any other optional value. Object literals are checked for missing, extra, and incorrectly typed fields, and `{ ...object, key: value }` creates an immutable update with the same interface layout as the source object. Field-level validation metadata is covered separately in [Validator Decorations](#validator-decorations).
+Fields can be marked `readonly` to prevent reassignment after initialization or with `?` to make them optional. Reading an optional field produces `T?`, so the value must be handled with the same null-safety rules as any other optional value. Object literals are checked for missing, extra, and incorrectly typed fields, and `{ ...object, key: value }` creates an immutable update with the same interface layout as the source object. Field-level validation metadata is covered separately in [Validator Decorators](#validator-decorators).
 
 A field can be assigned in place with `object.field = value` (and the compound forms such as `+=`), including through nested receivers like `line.start.x = 42` and indexed elements like `points[0].x = 99`. In-place assignment requires a mutable binding: a `const` binding is deeply immutable, and a `readonly` field or a value of a `readonly` type rejects the write at compile time. In-place field mutation is currently lowered for `Copy`-typed fields (numbers, booleans, chars); to replace a heap field such as a `string`, an array, or a nested object, build a new value with `{ ...object, key: value }`.
 

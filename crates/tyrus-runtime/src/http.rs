@@ -361,10 +361,15 @@ impl Drop for PreHandlerCookieNames {
     }
 }
 
-/// How many responses currently hold the names of their request's cookies.
+/// How many responses currently hold a request cookie named `name`. Tests ask
+/// by a name only they send, so requests running concurrently in other tests
+/// cannot change the answer.
 #[cfg(test)]
-pub(crate) fn request_cookie_names_len() -> usize {
-    request_cookie_names_lock().len()
+pub(crate) fn request_cookie_names_holding(name: &str) -> usize {
+    request_cookie_names_lock()
+        .values()
+        .filter(|names| names.iter().any(|held| held == name))
+        .count()
 }
 
 /// A handler opens a writable reply before its Promise settles. This signal
