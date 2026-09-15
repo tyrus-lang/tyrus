@@ -124,11 +124,20 @@ export default defineConfig({
     ['link', { rel: 'stylesheet', href: '/theme/style.css' }],
     ['link', { rel: 'icon', type: 'image/png', href: '/favicon.png' }],
     ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { property: 'og:title', content: 'tyrus - TypeScript syntax. Rust semantics.' }],
-    ['meta', { property: 'og:description', content: 'A native language for reliable backend systems.' }],
-    ['meta', { property: 'og:image', content: 'https://tyrus.dev/og-image.svg' }],
+    ['meta', { property: 'og:site_name', content: 'Tyrus' }],
+    ['meta', { property: 'og:url', content: 'https://tyruslang.org/' }],
+    ['meta', { property: 'og:title', content: 'Tyrus - TypeScript syntax Rust semantics' }],
+    ['meta', { property: 'og:description', content: 'A programming language made for devs' }],
+    ['meta', { property: 'og:image', content: 'https://tyruslang.org/tyrus-1200x630-compress.png' }],
+    ['meta', { property: 'og:image:type', content: 'image/png' }],
+    ['meta', { property: 'og:image:width', content: '1200' }],
+    ['meta', { property: 'og:image:height', content: '630' }],
+    ['meta', { property: 'og:image:alt', content: 'Tyrus - TypeScript syntax Rust semantics' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
-    ['meta', { name: 'twitter:image', content: 'https://tyrus.dev/og-image.svg' }]
+    ['meta', { name: 'twitter:title', content: 'Tyrus - TypeScript syntax Rust semantics' }],
+    ['meta', { name: 'twitter:description', content: 'A programming language made for devs' }],
+    ['meta', { name: 'twitter:image', content: 'https://tyruslang.org/tyrus-1200x630-compress.png' }],
+    ['meta', { name: 'twitter:image:alt', content: 'Tyrus - TypeScript syntax Rust semantics' }]
   ],
   markdown: {
     theme: {
