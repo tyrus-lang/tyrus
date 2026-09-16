@@ -12,11 +12,8 @@ const invalid: Example = { handle: "no-at-sign" }; // [!code error]
 ```
 
 ```text
-error: value must include "@"
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { handle: "no-at-sign" }; // [!code error]
-   |                            ^^^^^^ @includes("@")
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@includes("@")` failed for `handle`: value must include "@"
+at /src/main.tyr:6:36
+const invalid: Example = { handle: "no-at-sign" };  
+                                   ^^^^^^^^^^^^
 ```
