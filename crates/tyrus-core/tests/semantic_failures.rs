@@ -457,6 +457,10 @@ fn rejects_semantically_invalid_programs() {
             "E0707",
         ),
         (
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 20, globalMax: 0, timeWindow: '1 minute' });",
+            "E0707",
+        ),
+        (
             "const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 20, timeWindow: '2 fortnights' });",
             "E3115",
         ),

@@ -16024,6 +16024,20 @@ impl TypeChecker {
                         );
                     }
                 }
+                "globalMax" => {
+                    let actual = self.check_expr(value);
+                    self.require_http_config_integer("globalMax", &actual);
+                    if matches!(value.kind(), ExprKind::IntLit(number) if *number <= 0)
+                        || matches!(value.kind(), ExprKind::UIntLit(number) if *number == 0)
+                    {
+                        self.error_at_with_help(
+                            "E0707",
+                            format!("{subject} `rateLimit.globalMax` must be greater than zero"),
+                            value.span,
+                            vec!["leave `globalMax` out to limit each client identity without a shared server-wide cap".to_string()],
+                        );
+                    }
+                }
                 "timeWindow" => {
                     seen_time_window = true;
                     self.check_http_config_time_window_in(value, subject);

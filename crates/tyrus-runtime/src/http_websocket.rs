@@ -1121,6 +1121,7 @@ pub unsafe extern "C" fn tyrus_http_router_ws(
     pre_handlers_len: usize,
     rate_limit_max: i64,
     rate_limit_window_millis: i64,
+    rate_limit_global_max: i64,
 ) -> i32 {
     let (Some(router), Some(handler), Ok(path)) =
         (unsafe { router.as_mut() }, handler, text(&path))
@@ -1151,8 +1152,13 @@ pub unsafe extern "C" fn tyrus_http_router_ws(
             unsafe { std::slice::from_raw_parts(pre_handlers, pre_handlers_len) }.to_vec()
         },
         route_params: crate::http::RouteParams::parse(&path),
-        rate_limiter: (rate_limit_max >= 0 && rate_limit_window_millis >= 0)
-            .then(|| crate::http::RateLimiter::new(rate_limit_max, rate_limit_window_millis)),
+        rate_limiter: (rate_limit_max >= 0 && rate_limit_window_millis >= 0).then(|| {
+            crate::http::RateLimiter::new_with_global(
+                rate_limit_max,
+                rate_limit_window_millis,
+                rate_limit_global_max,
+            )
+        }),
     });
     let current = std::mem::take(&mut router.router);
     router.router = current.route(
@@ -1706,7 +1712,8 @@ mod tests {
     #[tokio::test]
     async fn the_server_rate_limit_counts_websocket_upgrades() {
         let config = test_config();
-        config.write().unwrap().rate_limit = Some(crate::http::RateLimiter::new(1, 60_000));
+        config.write().unwrap().rate_limit =
+            Some(crate::http::RateLimiter::new_with_global(1, 60_000, -1));
         let address = serve_router(echo_route_with(
             Vec::new(),
             Vec::new(),
@@ -1732,7 +1739,7 @@ mod tests {
             config: test_config(),
             pre_handlers: Vec::new(),
             route_params: crate::http::RouteParams::parse("/echo"),
-            rate_limiter: Some(crate::http::RateLimiter::new(1, 60_000)),
+            rate_limiter: Some(crate::http::RateLimiter::new_with_global(1, 60_000, -1)),
         });
         let address =
             serve_router(axum::Router::new().route("/echo", websocket_route_service(route))).await;

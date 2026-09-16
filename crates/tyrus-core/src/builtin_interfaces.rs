@@ -1345,15 +1345,20 @@ pub fn tls_options_fields() -> Vec<Field> {
     vec![field("cert", Type::Str), field("key", Type::Str)]
 }
 
-/// The shape of a rate limit, in `listen` options and in a route's `config`.
+/// The shape of a server or route rate limit.
 ///
-/// Both fields are required: a `max` with no window has no window to count in,
-/// and a window with no `max` has nothing to count to. The window is a string
-/// rather than a number of milliseconds because it is read during compilation,
-/// which is what makes a malformed one a compiler error instead of a server
-/// that starts without the limit the program asked for.
+/// `max` and `timeWindow` are required: a `max` with no window has no window to
+/// count in, and a window with no `max` has nothing to count to. `globalMax`
+/// optionally adds one shared cap across client identities. The window is a
+/// string rather than a number of milliseconds because it is read during
+/// compilation, which is what makes a malformed one a compiler error instead
+/// of a server that starts without the limit the program asked for.
 pub fn rate_limit_fields() -> Vec<Field> {
-    vec![field("max", Type::I32), field("timeWindow", Type::Str)]
+    vec![
+        field("max", Type::I32),
+        field("timeWindow", Type::Str),
+        optional_field("globalMax", Type::I32),
+    ]
 }
 
 pub fn cookie_options_fields() -> Vec<Field> {

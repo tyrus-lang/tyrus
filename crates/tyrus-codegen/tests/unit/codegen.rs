@@ -7987,9 +7987,10 @@ fn emits_native_http_router_calls() {
             credentials: false,
             maxAge: 3600
         });
+        app.rateLimit({ max: 100, globalMax: 250, timeWindow: "1 minute" });
         app.get("/health", {
             response: { 200: HealthResponse },
-            config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
+            config: { rateLimit: { max: 20, globalMax: 50, timeWindow: "1 minute" } },
             handler: handler
         });
         app.options("/health", { response: { 200: HealthResponse }, handler: handler });
@@ -8007,12 +8008,15 @@ fn emits_native_http_router_calls() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("@tyrus_http_router_new"));
     assert!(ir.contains("@tyrus_http_router_cors"));
+    assert!(ir.contains("@tyrus_http_router_rate_limit"));
     assert!(ir.contains("@tyrus_http_router_get"));
     assert!(ir.contains("@tyrus_http_router_options"));
     assert!(ir.contains("@tyrus_http_router_query"));
     assert!(ir.contains("@tyrus_http_router_listen"));
     assert!(ir.contains("@__tyrus_http_callback_handler"));
     assert!(ir.contains("i64 20"));
+    assert!(ir.contains("i64 50"));
+    assert!(ir.contains("i64 250"));
     assert!(ir.contains("i64 60000"));
     std::fs::remove_file(ir_path).unwrap();
 }

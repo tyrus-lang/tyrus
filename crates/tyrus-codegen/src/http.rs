@@ -151,6 +151,7 @@ struct HttpRouteOptions<'a> {
 
 struct HttpRouteRateLimit<'a> {
     max: &'a Expr,
+    global_max: Option<&'a Expr>,
     window_millis: i64,
 }
 
@@ -227,7 +228,15 @@ fn http_route_rate_limit<'a>(fields: &'a [(String, Expr)]) -> Option<HttpRouteRa
         .as_millis()
         .try_into()
         .unwrap_or(i64::MAX);
-    Some(HttpRouteRateLimit { max, window_millis })
+    let global_max = rate_limit
+        .iter()
+        .find(|(field, _)| field == "globalMax")
+        .map(|(_, value)| value);
+    Some(HttpRouteRateLimit {
+        max,
+        global_max,
+        window_millis,
+    })
 }
 
 impl<'ctx> Codegen<'ctx> {
@@ -1613,13 +1622,31 @@ impl<'ctx> Codegen<'ctx> {
                         .to_string(),
                 );
             };
+            let global_max = match fields
+                .iter()
+                .find(|(name, _)| name == "globalMax")
+                .map(|(_, value)| value.kind())
+            {
+                Some(ExprKind::IntLit(global_max)) => *global_max,
+                Some(_) => {
+                    return Err(
+                        "error: `rateLimit.globalMax` must be an integer literal".to_string()
+                    )
+                }
+                None => -1,
+            };
             let window_millis = tyrus_core::http_config::parse_time_window(window)
                 .map_err(|reason| format!("error: {reason}"))?
                 .as_millis();
             let i64_type = self.context.i64_type();
             let function = self.declare_libc_fn(
                 "tyrus_http_router_rate_limit",
-                &[pointer.into(), i64_type.into(), i64_type.into()],
+                &[
+                    pointer.into(),
+                    i64_type.into(),
+                    i64_type.into(),
+                    i64_type.into(),
+                ],
                 Some(i32_type.into()),
             );
             let status = self
@@ -1636,6 +1663,9 @@ impl<'ctx> Codegen<'ctx> {
                                 i64::try_from(window_millis).unwrap_or(i64::MAX) as u64,
                                 true,
                             )
+                            .into(),
+                        i64_type
+                            .const_int(i64::try_from(global_max).unwrap_or(i64::MAX) as u64, true)
                             .into(),
                     ],
                     "http_rate_limit",
@@ -1768,13 +1798,20 @@ impl<'ctx> Codegen<'ctx> {
         };
         let i64_type = self.context.i64_type();
         let usize_type = self.usize_type();
-        let (rate_limit_max, rate_limit_window_millis) = match &route.rate_limit {
+        let (rate_limit_max, rate_limit_window_millis, rate_limit_global_max) = match &route
+            .rate_limit
+        {
             Some(rate_limit) => (
                 self.emit_expr_as(rate_limit.max, &Type::I64)?
                     .into_int_value(),
                 i64_type.const_int(rate_limit.window_millis as u64, false),
+                match rate_limit.global_max {
+                    Some(global_max) => self.emit_expr_as(global_max, &Type::I64)?.into_int_value(),
+                    None => i64_type.const_int((-1_i64) as u64, true),
+                },
             ),
             None => (
+                i64_type.const_int((-1_i64) as u64, true),
                 i64_type.const_int((-1_i64) as u64, true),
                 i64_type.const_int((-1_i64) as u64, true),
             ),
@@ -1782,12 +1819,13 @@ impl<'ctx> Codegen<'ctx> {
         let (pre_handlers_ptr, pre_handlers_len) = self.emit_http_pre_handlers(&route)?;
         let params = if path.is_some() {
             // (router, path, callback, body_limit, rate_limit_max,
-            //  rate_limit_window_millis, route_flags,
+            //  rate_limit_window_millis, rate_limit_global_max, route_flags,
             //  pre_handlers, pre_handlers_len)
             vec![
                 pointer.into(),
                 self.string_abi_type(),
                 pointer.into(),
+                i64_type.into(),
                 i64_type.into(),
                 i64_type.into(),
                 i64_type.into(),
@@ -1814,6 +1852,7 @@ impl<'ctx> Codegen<'ctx> {
             values.push(i64_type.const_int(route.body_limit as u64, true).into());
             values.push(rate_limit_max.into());
             values.push(rate_limit_window_millis.into());
+            values.push(rate_limit_global_max.into());
             let body_schema = route
                 .contract
                 .request_schemas
@@ -2308,17 +2347,25 @@ impl<'ctx> Codegen<'ctx> {
         let usize_type = self.usize_type();
         // A route's own limit replaces the server-wide one, as it does for an
         // HTTP route; `-1` is an omitted limit.
-        let (rate_limit_max, rate_limit_window_millis) = match http_route_rate_limit(fields) {
-            Some(rate_limit) => (
-                self.emit_expr_as(rate_limit.max, &Type::I64)?
-                    .into_int_value(),
-                i64_type.const_int(rate_limit.window_millis as u64, false),
-            ),
-            None => (
-                i64_type.const_int((-1_i64) as u64, true),
-                i64_type.const_int((-1_i64) as u64, true),
-            ),
-        };
+        let (rate_limit_max, rate_limit_window_millis, rate_limit_global_max) =
+            match http_route_rate_limit(fields) {
+                Some(rate_limit) => (
+                    self.emit_expr_as(rate_limit.max, &Type::I64)?
+                        .into_int_value(),
+                    i64_type.const_int(rate_limit.window_millis as u64, false),
+                    match rate_limit.global_max {
+                        Some(global_max) => {
+                            self.emit_expr_as(global_max, &Type::I64)?.into_int_value()
+                        }
+                        None => i64_type.const_int((-1_i64) as u64, true),
+                    },
+                ),
+                None => (
+                    i64_type.const_int((-1_i64) as u64, true),
+                    i64_type.const_int((-1_i64) as u64, true),
+                    i64_type.const_int((-1_i64) as u64, true),
+                ),
+            };
         let max_message_bytes = match field("maxMessageBytes") {
             Some(value) => self.emit_expr_as(value, &Type::I64)?.into_int_value(),
             None => i64_type.const_int((-1_i64) as u64, true),
@@ -2334,6 +2381,7 @@ impl<'ctx> Codegen<'ctx> {
                 i64_type.into(),
                 pointer.into(),
                 usize_type.into(),
+                i64_type.into(),
                 i64_type.into(),
                 i64_type.into(),
             ],
@@ -2354,6 +2402,7 @@ impl<'ctx> Codegen<'ctx> {
                     usize_type.const_int(pre_handlers_len as u64, false).into(),
                     rate_limit_max.into(),
                     rate_limit_window_millis.into(),
+                    rate_limit_global_max.into(),
                 ],
                 "http_ws",
             )

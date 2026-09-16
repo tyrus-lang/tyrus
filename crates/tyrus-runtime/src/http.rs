@@ -424,23 +424,30 @@ struct RateLimitBucket {
     credit: u128,
 }
 
-/// A bounded, per-client token bucket.
+struct RateLimiterState {
+    buckets: HashMap<IpAddr, RateLimitBucket>,
+    global: Option<RateLimitBucket>,
+}
+
+/// Bounded per-client token buckets with an optional aggregate bucket.
 ///
 /// One of these is built per route that declares `config.rateLimit`, and one
-/// more for the `listen` option that covers every route without its own. They
+/// more for the router policy that covers every route without its own. They
 /// count separately on purpose: a route's own limit replaces the server-wide
 /// default for that route rather than applying on top of it, so a route can be
 /// looser as easily as it can be stricter.
 pub(crate) struct RateLimiter {
     max: u64,
+    global_max: Option<u64>,
     window: Duration,
     capacity: u128,
+    global_capacity: Option<u128>,
     window_nanos: u128,
-    buckets: Mutex<HashMap<IpAddr, RateLimitBucket>>,
+    state: Mutex<RateLimiterState>,
 }
 
 impl RateLimiter {
-    pub(crate) fn new(max: i64, window_millis: i64) -> Arc<Self> {
+    pub(crate) fn new_with_global(max: i64, window_millis: i64, global_max: i64) -> Arc<Self> {
         // Invalid dynamic values fail closed. Literal values are rejected by the
         // type checker, but a runtime value must never silently disable a
         // declared rate limiter.
@@ -449,12 +456,19 @@ impl RateLimiter {
         let window = Duration::from_millis(window_millis);
         let window_nanos = window.as_nanos().max(1);
         let capacity = u128::from(max).saturating_mul(window_nanos);
+        let global_max = (global_max >= 0).then(|| u64::try_from(global_max).unwrap_or(0));
+        let global_capacity = global_max.map(|max| u128::from(max).saturating_mul(window_nanos));
         Arc::new(Self {
             max,
+            global_max,
             window,
             capacity,
+            global_capacity,
             window_nanos,
-            buckets: Mutex::new(HashMap::new()),
+            state: Mutex::new(RateLimiterState {
+                buckets: HashMap::new(),
+                global: None,
+            }),
         })
     }
 
@@ -463,10 +477,11 @@ impl RateLimiter {
     }
 
     fn allow_at(&self, peer: IpAddr, now: StdInstant) -> Result<(), Duration> {
-        let mut buckets = match self.buckets.lock() {
-            Ok(buckets) => buckets,
+        let mut state = match self.state.lock() {
+            Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
         };
+        let RateLimiterState { buckets, global } = &mut *state;
         if !buckets.contains_key(&peer) && buckets.len() >= MAX_RATE_LIMIT_BUCKETS {
             buckets.retain(|_, bucket| now.duration_since(bucket.updated_at) < self.window);
             // Every bucket is still active, so nothing expired. The oldest one
@@ -490,22 +505,49 @@ impl RateLimiter {
             updated_at: now,
             credit: self.capacity,
         });
-        let elapsed = now.saturating_duration_since(bucket.updated_at).as_nanos();
-        bucket.credit = bucket
-            .credit
-            .saturating_add(elapsed.saturating_mul(u128::from(self.max)))
-            .min(self.capacity);
-        bucket.updated_at = now;
-        if bucket.credit < self.window_nanos {
-            let missing = self.window_nanos - bucket.credit;
-            let nanos = missing.saturating_add(u128::from(self.max).saturating_sub(1))
-                / u128::from(self.max).max(1);
-            return Err(Duration::from_nanos(
-                u64::try_from(nanos).unwrap_or(u64::MAX),
-            ));
+        Self::refill(bucket, now, self.max, self.capacity);
+        if let (Some(global_max), Some(global_capacity)) = (self.global_max, self.global_capacity) {
+            let global = global.get_or_insert(RateLimitBucket {
+                updated_at: now,
+                credit: global_capacity,
+            });
+            Self::refill(global, now, global_max, global_capacity);
+            let identity_retry = Self::retry_after(bucket, self.window_nanos, self.max);
+            let global_retry = Self::retry_after(global, self.window_nanos, global_max);
+            if identity_retry.is_some() || global_retry.is_some() {
+                return Err(identity_retry
+                    .into_iter()
+                    .chain(global_retry)
+                    .max()
+                    .expect("a rejected rate limit has a retry duration"));
+            }
+            bucket.credit -= self.window_nanos;
+            global.credit -= self.window_nanos;
+            return Ok(());
+        }
+        if let Some(retry) = Self::retry_after(bucket, self.window_nanos, self.max) {
+            return Err(retry);
         }
         bucket.credit -= self.window_nanos;
         Ok(())
+    }
+
+    fn refill(bucket: &mut RateLimitBucket, now: StdInstant, max: u64, capacity: u128) {
+        let elapsed = now.saturating_duration_since(bucket.updated_at).as_nanos();
+        bucket.credit = bucket
+            .credit
+            .saturating_add(elapsed.saturating_mul(u128::from(max)))
+            .min(capacity);
+        bucket.updated_at = now;
+    }
+
+    fn retry_after(bucket: &RateLimitBucket, cost: u128, max: u64) -> Option<Duration> {
+        (bucket.credit < cost).then(|| {
+            let missing = cost - bucket.credit;
+            let nanos =
+                missing.saturating_add(u128::from(max).saturating_sub(1)) / u128::from(max).max(1);
+            Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
+        })
     }
 }
 
@@ -2413,6 +2455,7 @@ unsafe fn add_route(
     body_limit: i64,
     rate_limit_max: i64,
     rate_limit_window_millis: i64,
+    rate_limit_global_max: i64,
     route_flags: i64,
     pre_handlers: *const HttpPreHandler,
     pre_handlers_len: usize,
@@ -2426,8 +2469,13 @@ unsafe fn add_route(
         return -1;
     }
     let route_params = std::sync::Arc::new(RouteParams::parse(&path));
-    let rate_limiter = (rate_limit_max >= 0 && rate_limit_window_millis >= 0)
-        .then(|| RateLimiter::new(rate_limit_max, rate_limit_window_millis));
+    let rate_limiter = (rate_limit_max >= 0 && rate_limit_window_millis >= 0).then(|| {
+        RateLimiter::new_with_global(
+            rate_limit_max,
+            rate_limit_window_millis,
+            rate_limit_global_max,
+        )
+    });
     let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
     let config = Arc::clone(&router.config);
     let query_route_params = route_params.clone();
@@ -2506,6 +2554,7 @@ macro_rules! route_function {
             body_limit: i64,
             rate_limit_max: i64,
             rate_limit_window_millis: i64,
+            rate_limit_global_max: i64,
             route_flags: i64,
             pre_handlers: *const HttpPreHandler,
             pre_handlers_len: usize,
@@ -2517,6 +2566,7 @@ macro_rules! route_function {
                 body_limit,
                 rate_limit_max,
                 rate_limit_window_millis,
+                rate_limit_global_max,
                 route_flags,
                 pre_handlers,
                 pre_handlers_len,
@@ -2557,18 +2607,19 @@ pub unsafe extern "C" fn tyrus_http_router_rate_limit(
     router: *mut HttpRouter,
     max: i64,
     window_millis: i64,
+    global_max: i64,
 ) -> i32 {
     let Some(router) = router.as_mut() else {
         return -1;
     };
-    if max <= 0 || window_millis <= 0 {
+    if max <= 0 || window_millis <= 0 || global_max == 0 || global_max < -1 {
         return -1;
     }
     let mut config = match router.config.write() {
         Ok(config) => config,
         Err(poisoned) => poisoned.into_inner(),
     };
-    config.rate_limit = Some(RateLimiter::new(max, window_millis));
+    config.rate_limit = Some(RateLimiter::new_with_global(max, window_millis, global_max));
     0
 }
 
@@ -4303,7 +4354,7 @@ mod route_params_tests {
 
     #[test]
     fn rate_limiter_never_exceeds_maximum_under_concurrent_requests() {
-        let limiter = RateLimiter::new(32, 60_000);
+        let limiter = RateLimiter::new_with_global(32, 60_000, -1);
         let accepted = Arc::new(AtomicUsize::new(0));
         let workers: Vec<_> = (0..8)
             .map(|_| {
@@ -4329,7 +4380,7 @@ mod route_params_tests {
     /// by the limiter itself.
     #[test]
     fn a_full_rate_limiter_still_serves_a_new_client() {
-        let limiter = RateLimiter::new(1, 60_000);
+        let limiter = RateLimiter::new_with_global(1, 60_000, -1);
         let start = StdInstant::now();
         for index in 0..MAX_RATE_LIMIT_BUCKETS {
             let peer = IpAddr::V4(Ipv4Addr::from((index as u32).to_be_bytes()));
@@ -4435,7 +4486,7 @@ mod route_params_tests {
 
     #[test]
     fn rate_limiter_refills_one_token_over_its_window() {
-        let limiter = RateLimiter::new(1, 1_000);
+        let limiter = RateLimiter::new_with_global(1, 1_000, -1);
         let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
         let start = StdInstant::now();
         assert!(limiter.allow_at(peer.clone(), start).is_ok());
@@ -4449,7 +4500,7 @@ mod route_params_tests {
 
     #[test]
     fn rate_limiter_refills_continuously_without_a_window_edge_burst() {
-        let limiter = RateLimiter::new(2, 1_000);
+        let limiter = RateLimiter::new_with_global(2, 1_000, -1);
         let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
         let start = StdInstant::now();
         assert!(limiter.allow_at(peer, start).is_ok());
@@ -4464,6 +4515,36 @@ mod route_params_tests {
             .is_err());
         assert!(limiter
             .allow_at(peer, start + Duration::from_millis(1_000))
+            .is_ok());
+    }
+
+    #[test]
+    fn rate_limiter_enforces_global_maximum_across_client_identities() {
+        let limiter = RateLimiter::new_with_global(2, 1_000, 3);
+        let first = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        let second = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2));
+        let start = StdInstant::now();
+        assert!(limiter.allow_at(first, start).is_ok());
+        assert!(limiter.allow_at(first, start).is_ok());
+        assert!(limiter.allow_at(second, start).is_ok());
+        assert!(limiter.allow_at(second, start).is_err());
+    }
+
+    #[test]
+    fn rejected_global_limit_does_not_spend_the_identity_token() {
+        let limiter = RateLimiter::new_with_global(2, 1_000, 1);
+        let first = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        let second = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2));
+        let start = StdInstant::now();
+        assert!(limiter.allow_at(first, start).is_ok());
+        assert!(limiter.allow_at(second, start).is_err());
+        let state = limiter.state.lock().unwrap();
+        assert_eq!(state.buckets.get(&second).unwrap().credit, limiter.capacity);
+        drop(state);
+        // At one second both buckets have refilled, and the second identity can
+        // use its original credit because the rejected request did not spend it.
+        assert!(limiter
+            .allow_at(second, start + Duration::from_millis(1_000))
             .is_ok());
     }
 

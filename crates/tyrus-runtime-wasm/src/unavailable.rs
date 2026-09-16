@@ -1908,6 +1908,7 @@ pub unsafe extern "C" fn tyrus_http_router_ws(
     pre_handlers_len: usize,
     rate_limit_max: i64,
     rate_limit_window_millis: i64,
+    rate_limit_global_max: i64,
 ) -> i32 {
     unsafe { websocket_unavailable() }
 }
