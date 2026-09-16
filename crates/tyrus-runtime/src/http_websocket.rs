@@ -1647,6 +1647,133 @@ mod tests {
             .expect("the handler finishes once its socket goes away");
     }
 
+    /// One route serves many connections at once, and each of them is its own
+    /// conversation: a reply written for one socket reaching another would be
+    /// one client reading another client's data. The handlers also have to end
+    /// when their clients leave, or a server accumulates a task per connection
+    /// it ever served.
+    #[tokio::test]
+    async fn many_sockets_on_one_route_keep_their_own_messages_and_end_with_their_clients() {
+        let config = test_config();
+        let address = serve_router(echo_route_with(
+            Vec::new(),
+            Vec::new(),
+            1024,
+            Arc::clone(&config),
+            Vec::new(),
+        ))
+        .await;
+        let mut sockets = Vec::new();
+        for _ in 0..8 {
+            sockets.push(
+                connect(format!("ws://{address}/echo"), Vec::new())
+                    .await
+                    .unwrap(),
+            );
+        }
+        // Every client speaks before any of them listens, so a route that mixed
+        // its sockets up would have several answers in flight to choose wrongly
+        // from rather than one at a time.
+        for (index, socket) in sockets.iter().enumerate() {
+            socket
+                .send(Outgoing::Text(format!("client-{index}")))
+                .await
+                .unwrap();
+        }
+        for (index, socket) in sockets.iter().enumerate() {
+            match tokio::time::timeout(Duration::from_secs(5), socket.receive())
+                .await
+                .expect("each client is answered")
+            {
+                Ok(Some(Incoming::Text(text))) => assert_eq!(text, format!("echo client-{index}")),
+                _ => panic!("client {index} did not receive its own text message"),
+            }
+        }
+
+        for socket in &sockets {
+            socket.close().await;
+        }
+        let in_flight = Arc::clone(&config.read().unwrap().in_flight);
+        tokio::time::timeout(Duration::from_secs(5), in_flight.wait_idle())
+            .await
+            .expect("every handler ends when its client leaves");
+    }
+
+    /// A send resolves when the connection took the message, so a peer that
+    /// stops reading slows the sender down instead of letting it queue without
+    /// limit. The sink here accepts one message and then waits, which is the
+    /// same shape as a transport whose window is full.
+    #[tokio::test]
+    async fn a_send_waits_for_a_peer_that_is_not_taking_messages() {
+        let (accepted, mut taken) = mpsc::channel::<Outgoing>(1);
+        let sink = futures_util::sink::unfold(accepted, |accepted, message: Outgoing| async move {
+            accepted.send(message).await.map_err(|_| Failure::Closed)?;
+            Ok::<_, Failure>(accepted)
+        });
+        let socket = WebSocketHandle::new(
+            Box::pin(sink),
+            Box::pin(stream::pending::<Result<Incoming, Failure>>()),
+            String::new(),
+        );
+
+        socket.send(Outgoing::Text("first".into())).await.unwrap();
+        let mut waiting = tokio::spawn({
+            let socket = Arc::clone(&socket);
+            async move { socket.send(Outgoing::Text("second".into())).await }
+        });
+        // Nothing has read the first message, so the second send cannot finish.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut waiting)
+                .await
+                .is_err(),
+            "the send resolved before the peer took the first message"
+        );
+
+        // The peer reads, and the waiting send is relieved by the transport
+        // rather than by a queue that grew behind it. Heartbeat pings travel
+        // the same sink, so the read looks for the message itself.
+        while let Some(message) = taken.recv().await {
+            if matches!(message, Outgoing::Text(_)) {
+                break;
+            }
+        }
+        tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the send finishes once the peer takes the message")
+            .unwrap()
+            .unwrap();
+    }
+
+    /// A message the route allows arrives whole, however large: the framing is
+    /// the transport's business and never the program's, so a payload that
+    /// crosses several frames still reaches the handler as one message.
+    #[tokio::test]
+    async fn a_large_binary_message_below_the_limit_survives_the_round_trip() {
+        let address = serve_router(echo_route(Vec::new(), Vec::new(), 2 * 1024 * 1024)).await;
+        let socket = connect(format!("ws://{address}/echo"), Vec::new())
+            .await
+            .unwrap();
+        // A repeating pattern rather than one byte over and over: a payload cut
+        // and rejoined at the wrong offset would still pass a uniform one.
+        let payload: Vec<u8> = (0..512 * 1024).map(|index| (index % 251) as u8).collect();
+        socket
+            .send(Outgoing::Binary(payload.clone()))
+            .await
+            .unwrap();
+        let mut expected = payload;
+        expected.reverse();
+        match tokio::time::timeout(Duration::from_secs(10), socket.receive())
+            .await
+            .expect("the echo arrives")
+        {
+            Ok(Some(Incoming::Binary(bytes))) => {
+                assert_eq!(bytes.len(), expected.len());
+                assert_eq!(bytes, expected);
+            }
+            _ => panic!("the binary echo did not arrive whole"),
+        }
+    }
+
     /// Opens the upgrade by hand so a test can add headers and read the status
     /// a refused upgrade answers with.
     async fn upgrade_status(

@@ -2468,6 +2468,20 @@ unsafe fn add_route(
         eprintln!("error: HTTP route `{path}` must start with `/`");
         return -1;
     }
+    // `route_flags` is a bit set the compiler builds, so a value outside the
+    // bits that exist never came from a route: it is an argument that arrived
+    // in the wrong position. It used to pass silently, and `-1` sets every bit,
+    // which makes a route expect a JSON body, a multipart body and a stream at
+    // once: a plain route then answered `415` to the content type it declared.
+    // Refusing here makes that a failed registration instead.
+    const KNOWN_ROUTE_FLAGS: i64 =
+        ROUTE_EXPECTS_JSON_BODY | ROUTE_EXPECTS_MULTIPART_BODY | ROUTE_EXPECTS_STREAM_BODY;
+    if route_flags & !KNOWN_ROUTE_FLAGS != 0 {
+        eprintln!(
+            "error: HTTP route `{path}` was registered with unknown body flags `{route_flags}`"
+        );
+        return -1;
+    }
     let route_params = std::sync::Arc::new(RouteParams::parse(&path));
     let rate_limiter = (rate_limit_max >= 0 && rate_limit_window_millis >= 0).then(|| {
         RateLimiter::new_with_global(
