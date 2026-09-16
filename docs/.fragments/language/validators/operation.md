@@ -13,13 +13,10 @@ const invalid: Example = { pageSize: 0 }; // [!code error]
 ```
 
 ```text
-error: value must be greater than or equal to 1
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { pageSize: 0 }; // [!code error]
-   |                            ^^^^^^^^ @min(1)
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@min(1)` failed for `pageSize`: value must be greater than or equal to 1
+at /src/main.tyr:6:36
+const invalid: Example = { pageSize: 0 };
+                                     ^
 ```
 
 #### `@max`
@@ -35,13 +32,10 @@ const invalid: Example = { limit: 200 }; // [!code error]
 ```
 
 ```text
-error: value must be less than or equal to 100
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { limit: 200 }; // [!code error]
-   |                            ^^^^^ @max(100)
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@max(100)` failed for `limit`: value must be less than or equal to 100
+at /src/main.tyr:6:33
+const invalid: Example = { limit: 200 };
+                                  ^^^
 ```
 
 #### `@range`
@@ -57,13 +51,10 @@ const invalid: Example = { offset: 60 }; // [!code error]
 ```
 
 ```text
-error: value must be between 1 and 50
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { offset: 60 }; // [!code error]
-   |                            ^^^^^^ @range(1, 50)
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@range(1, 50)` failed for `offset`: value must be between 1 and 50
+at /src/main.tyr:6:34
+const invalid: Example = { offset: 60 };
+                                   ^^
 ```
 
 #### `@positive`
@@ -79,13 +70,10 @@ const invalid: Example = { amount: -5.0 }; // [!code error]
 ```
 
 ```text
-error: value must be positive
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { amount: -5.0 }; // [!code error]
-   |                            ^^^^^^ @positive()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@positive()` failed for `amount`: value must be positive
+at /src/main.tyr:6:34
+const invalid: Example = { amount: -5.0 };
+                                   ^^^^
 ```
 
 #### `@negative`
@@ -101,13 +89,10 @@ const invalid: Example = { debt: 10.0 }; // [!code error]
 ```
 
 ```text
-error: value must be negative
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { debt: 10.0 }; // [!code error]
-   |                            ^^^^ @negative()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@negative()` failed for `debt`: value must be negative
+at /src/main.tyr:6:34
+const invalid: Example = { debt: 10.0 };
+                                 ^^^^
 ```
 
 #### `@nonNegative`
@@ -923,13 +908,10 @@ const invalid: Example = { accountType: "deleted" }; // [!code error]
 ```
 
 ```text
-error: value must be different from "deleted"
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { accountType: "deleted" }; // [!code error]
-   |                            ^^^^^^^^^^^ @notEqual("deleted")
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@notEqual("deleted")` failed for `accountType`: value must be different from "deleted"
+at /src/main.tyr:6:39
+const invalid: Example = { accountType: "deleted" };
+                                        ^^^^^^^^^
 ```
 
 #### `@in`

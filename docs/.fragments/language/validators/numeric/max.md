@@ -12,11 +12,8 @@ const invalid: Example = { limit: 200 }; // [!code error]
 ```
 
 ```text
-error: value must be less than or equal to 100
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { limit: 200 }; // [!code error]
-   |                            ^^^^^ @max(100)
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@max(100)` failed for `limit`: value must be less than or equal to 100
+at /src/main.tyr:6:33
+const invalid: Example = { limit: 200 };
+                                  ^^^
 ```

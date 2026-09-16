@@ -12,11 +12,8 @@ const invalid: Example = { offset: 60 }; // [!code error]
 ```
 
 ```text
-error: value must be between 1 and 50
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { offset: 60 }; // [!code error]
-   |                            ^^^^^^ @range(1, 50)
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@range(1, 50)` failed for `offset`: value must be between 1 and 50
+at /src/main.tyr:6:34
+const invalid: Example = { offset: 60 };
+                                   ^^
 ```
