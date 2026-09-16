@@ -12,11 +12,8 @@ const invalid: Example = { localhost: "999.999.999.999" }; // [!code error]
 ```
 
 ```text
-error: value must be a valid IPv4 address
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { localhost: "999.999.999.999" }; // [!code error]
-   |                            ^^^^^^^^^ @ipv4()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@ipv4()` failed for `localhost`: value must be a valid IPv4 address
+at /src/main.tyr:6:39
+const invalid: Example = { localhost: "999.999.999.999" };  
+                                      ^^^^^^^^^^^^^^^^^
 ```

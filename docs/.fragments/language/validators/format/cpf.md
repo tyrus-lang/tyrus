@@ -12,11 +12,8 @@ const invalid: Example = { taxId: "12345678901" }; // [!code error]
 ```
 
 ```text
-error: value must be a valid Brazilian CPF
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { taxId: "12345678901" }; // [!code error]
-   |                            ^^^^^^ @cpf()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@cpf()` failed for `taxId`: value must be a valid Brazilian CPF
+at /src/main.tyr:6:35
+const invalid: Example = { taxId: "12345678901" }; 
+                                  ^^^^^^^^^^^^^
 ```

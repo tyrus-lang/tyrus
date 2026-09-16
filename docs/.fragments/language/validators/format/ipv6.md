@@ -12,11 +12,8 @@ const invalid: Example = { ipv6Host: "not-ipv6" }; // [!code error]
 ```
 
 ```text
-error: value must be a valid IPv6 address
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { ipv6Host: "not-ipv6" }; // [!code error]
-   |                            ^^^^^^^^^ @ipv6()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@ipv6()` failed for `ipv6Host`: value must be a valid IPv6 address
+at /src/main.tyr:6:38
+const invalid: Example = { ipv6Host: "not-ipv6" };  
+                                     ^^^^^^^^^^
 ```
