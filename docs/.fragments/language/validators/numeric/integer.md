@@ -12,11 +12,8 @@ const invalid: Example = { count: 3.14 }; // [!code error]
 ```
 
 ```text
-error: value must be an integer
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { count: 3.14 }; // [!code error]
-   |                            ^^^^^ @integer()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@integer()` failed for `count`: value must be an integer
+at /src/main.tyr:6:35
+const invalid: Example = { count: 3.14 }; 
+                                  ^^^^
 ```

@@ -12,11 +12,8 @@ const invalid: Example = { quantity: 7 }; // [!code error]
 ```
 
 ```text
-error: value must be a multiple of 5
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { quantity: 7 }; // [!code error]
-   |                            ^^^^^^^^ @multipleOf(5)
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@multipleOf(5)` failed for `quantity`: value must be a multiple of 5
+at /src/main.tyr:6:38
+const invalid: Example = { quantity: 7 };
+                                     ^
 ```

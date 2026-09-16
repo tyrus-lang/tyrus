@@ -12,11 +12,8 @@ const invalid: Example = { balance: -1.0 }; // [!code error]
 ```
 
 ```text
-error: value must be non-negative
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { balance: -1.0 }; // [!code error]
-   |                            ^^^^^^^ @nonNegative()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@nonNegative()` failed for `balance`: value must be non-negative
+at /src/main.tyr:6:37
+const invalid: Example = { balance: -1.0 };
+                                    ^^^^
 ```

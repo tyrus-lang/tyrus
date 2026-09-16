@@ -12,11 +12,8 @@ const invalid: Example = { bio: "   " }; // [!code error]
 ```
 
 ```text
-error: value must not be blank
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { bio: "   " }; // [!code error]
-   |                            ^^^ @notBlank()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@notBlank()` failed for `bio`: value must not be blank
+at /src/main.tyr:6:33
+const invalid: Example = { bio: "   " }; 
+                                ^^^^^
 ```

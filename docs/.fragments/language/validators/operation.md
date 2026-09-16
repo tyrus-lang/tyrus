@@ -108,13 +108,10 @@ const invalid: Example = { balance: -1.0 }; // [!code error]
 ```
 
 ```text
-error: value must be non-negative
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { balance: -1.0 }; // [!code error]
-   |                            ^^^^^^^ @nonNegative()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@nonNegative()` failed for `balance`: value must be non-negative
+at /src/main.tyr:6:37
+const invalid: Example = { balance: -1.0 };
+                                    ^^^^
 ```
 
 #### `@nonPositive`
@@ -130,13 +127,10 @@ const invalid: Example = { withdrawal: 5.0 }; // [!code error]
 ```
 
 ```text
-error: value must be non-positive
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { withdrawal: 5.0 }; // [!code error]
-   |                            ^^^^^^^^^^ @nonPositive()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@nonPositive()` failed for `withdrawal`: value must be non-positive
+at /src/main.tyr:6:40
+const invalid: Example = { withdrawal: 5.0 };
+                                       ^^^
 ```
 
 #### `@multipleOf`
@@ -152,13 +146,10 @@ const invalid: Example = { quantity: 7 }; // [!code error]
 ```
 
 ```text
-error: value must be a multiple of 5
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { quantity: 7 }; // [!code error]
-   |                            ^^^^^^^^ @multipleOf(5)
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@multipleOf(5)` failed for `quantity`: value must be a multiple of 5
+at /src/main.tyr:6:38
+const invalid: Example = { quantity: 7 };
+                                     ^
 ```
 
 #### `@powerOfTwo`
@@ -174,13 +165,10 @@ const invalid: Example = { bufferSize: 3 }; // [!code error]
 ```
 
 ```text
-error: value must be a power of two
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { bufferSize: 3 }; // [!code error]
-   |                            ^^^^^^^^^^ @powerOfTwo()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@powerOfTwo()` failed for `bufferSize`: value must be a power of two
+at /src/main.tyr:6:40
+const invalid: Example = { bufferSize: 3 };
+                                       ^
 ```
 
 #### `@integer`
@@ -196,13 +184,10 @@ const invalid: Example = { count: 3.14 }; // [!code error]
 ```
 
 ```text
-error: value must be an integer
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { count: 3.14 }; // [!code error]
-   |                            ^^^^^ @integer()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@integer()` failed for `count`: value must be an integer
+at /src/main.tyr:6:35
+const invalid: Example = { count: 3.14 }; 
+                                  ^^^^
 ```
 
 #### `@safeInteger`
@@ -218,13 +203,11 @@ const invalid: Example = { largeId: 9007199254740993 }; // [!code error]
 ```
 
 ```text
-error: value must be a safe integer
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { largeId: 9007199254740993 }; // [!code error]
-   |                            ^^^^^^^ @safeInteger()
-   |
-   = note: validator-decorations-violation
+error[E0308]: type mismatch for `largeId`: expected `f64`, found `9007199254740993`
+at /src/main.tyr:6:28
+const invalid: Example = { largeId: 9007199254740993 }; 
+                           ^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 
 #### `@port`
@@ -240,13 +223,10 @@ const invalid: Example = { serverPort: 80 }; // [!code error]
 ```
 
 ```text
-error: value must be a registered port between 1024 and 49151
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { serverPort: 80 }; // [!code error]
-   |                            ^^^^^^^^^^ @port()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@port()` failed for `serverPort`: value must be a registered port between 1024 and 49151
+at src/main.tyr:6:40
+const invalid: Example = { serverPort: 80 }; 
+                                       ^^
 ```
 
 #### `@statusCode`
@@ -262,13 +242,10 @@ const invalid: Example = { responseCode: 99 }; // [!code error]
 ```
 
 ```text
-error: value must be a valid HTTP status code between 100 and 599
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { responseCode: 99 }; // [!code error]
-   |                            ^^^^^^^^^^^^ @statusCode()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@statusCode()` failed for `responseCode`: value must be a valid HTTP status code between 100 and 599
+at /src/main.tyr:6:42
+const invalid: Example = { responseCode: 99 }; 
+                                         ^^
 ```
 
 ### String validators
@@ -286,13 +263,10 @@ const invalid: Example = { username: "ab" }; // [!code error]
 ```
 
 ```text
-error: value must contain at least 3 characters
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { username: "ab" }; // [!code error]
-   |                            ^^^^^^^^ @minLength(3)
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@minLength(3)` failed for `username`: value must contain at least 3 characters
+at /src/main.tyr:6:38
+const invalid: Example = { username: "ab" }; 
+                                     ^^^^
 ```
 
 #### `@maxLength`
@@ -330,13 +304,10 @@ const invalid: Example = { code: "1234567" }; // [!code error]
 ```
 
 ```text
-error: value must have exactly 8 characters
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { code: "1234567" }; // [!code error]
-   |                            ^^^^ @length(8)
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@length(8)` failed for `code`: value must have exactly 8 characters
+at /src/main.tyr:6:34
+const invalid: Example = { code: "1234567" };
+                                 ^^^^^^^^^
 ```
 
 #### `@notEmpty`
@@ -352,13 +323,10 @@ const invalid: Example = { firstName: "" }; // [!code error]
 ```
 
 ```text
-error: value must not be empty
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { firstName: "" }; // [!code error]
-   |                            ^^^^^^^^^ @notEmpty()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@notEmpty()` failed for `firstName`: value must not be empty
+at /src/main.tyr:6:39
+const invalid: Example = { firstName: "" }; 
+                                      ^^
 ```
 
 #### `@notBlank`
@@ -374,13 +342,10 @@ const invalid: Example = { bio: "   " }; // [!code error]
 ```
 
 ```text
-error: value must not be blank
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { bio: "   " }; // [!code error]
-   |                            ^^^ @notBlank()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@notBlank()` failed for `bio`: value must not be blank
+at /src/main.tyr:6:33
+const invalid: Example = { bio: "   " }; 
+                                ^^^^^
 ```
 
 #### `@isTrimmed`
@@ -396,13 +361,10 @@ const invalid: Example = { title: " spaces " }; // [!code error]
 ```
 
 ```text
-error: value must already be trimmed
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { title: " spaces " }; // [!code error]
-   |                            ^^^^^ @isTrimmed()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@isTrimmed()` failed for `title`: value must already be trimmed
+at /src/main.tyr:6:35
+const invalid: Example = { title: " spaces " }; 
+                                  ^^^^^^^^^^
 ```
 
 #### `@isLowercase`
@@ -418,13 +380,10 @@ const invalid: Example = { slug: "Invalid-Slug" }; // [!code error]
 ```
 
 ```text
-error: value must already be lowercase
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { slug: "Invalid-Slug" }; // [!code error]
-   |                            ^^^^ @isLowercase()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@isLowercase()` failed for `slug`: value must already be lowercase
+at /src/main.tyr:6:34
+const invalid: Example = { slug: "Invalid-Slug" }; 
+                                 ^^^^^^^^^^^^^^
 ```
 
 #### `@isUppercase`
@@ -440,13 +399,10 @@ const invalid: Example = { countryCode: "br" }; // [!code error]
 ```
 
 ```text
-error: value must already be uppercase
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { countryCode: "br" }; // [!code error]
-   |                            ^^^^^^^^^^^ @isUppercase()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@isUppercase()` failed for `countryCode`: value must already be uppercase
+at /src/main.tyr:6:41
+const invalid: Example = { countryCode: "br" }; 
+                                        ^^^^
 ```
 
 #### `@startsWith`
