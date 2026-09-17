@@ -500,7 +500,7 @@ Strings work natively with the `Regex` type:
 
 <!-- @include: ../.fragments/language/strings/regexp-integration.md -->
 
-::: danger String literals are not `char`
+String literals are not `char`
 A multi-character string literal cannot be assigned to `char`:
 
 ::: danger error
@@ -509,6 +509,4 @@ A multi-character string literal cannot be assigned to `char`:
 
 ::: danger error
 <!-- @include: ../.fragments/language/strings/error-char-output.md -->
-:::
-
 :::

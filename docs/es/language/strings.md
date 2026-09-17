@@ -500,7 +500,7 @@ Las cadenas funcionan de forma nativa con el tipo `Regex`:
 
 <!-- @include: ../../.fragments/language/strings/regexp-integration.md -->
 
-::: danger Los literales de cadena no son `char`
+Los literales de cadena no son `char`
 Un literal de cadena de múltiples caracteres no puede asignarse a `char`:
 
 ::: danger error
@@ -509,6 +509,4 @@ Un literal de cadena de múltiples caracteres no puede asignarse a `char`:
 
 ::: danger error
 <!-- @include: ../../.fragments/language/strings/error-char-output.md -->
-:::
-
 :::

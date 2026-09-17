@@ -8,10 +8,14 @@ const updated: string[] = colors.with(1, "yellow");
 ::: danger error
 ```tyrus
 const colors: string[] = ["red", "green", "blue"];
-const updated: string[] = colors.with(10, "yellow"); // [!code error]
+const updated: string[] = colors.with(1, 42); // [!code error]
 ```
 
 ```text
-  Finished — no errors
+error[E0308]: type mismatch for `with`: expected `string`, found `integer literal`
+at /src/main.tyr:2:27
+const updated: string[] = colors.with(1, 42);
+                          ^^^^^^^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::
